@@ -242,6 +242,29 @@ function editScene(bytes, edit) {
     ? { name: f.name, data: utf8.encode(edit(utf8.decode(f.data))) } : f)));
 }
 
+test('embedded MVR restore reports additions and deletions by object kind and UUID', () => {
+  const original = exportMvr(fixtureShow.rig, fixtureShow.stage);
+  const clean = importMvr(original);
+  assert.deepEqual(clean.report.findings, []);
+  const edited = editScene(original, (xml) => {
+    const screen = xml.match(/<VideoScreen\b[\s\S]*?<\/VideoScreen>/)[0];
+    const screenUuid = screen.match(/ uuid="([^"]+)"/)[1];
+    const matrix = '<Matrix>{1,0,0}{0,1,0}{0,0,1}{2000,0,5000}</Matrix>';
+    return xml.replace(screen,
+      `<VideoScreen uuid="C3087A36-63D0-4C49-A37A-464CF64F99A1" name="Guest screen">${matrix}</VideoScreen>` +
+      `<Truss uuid="${screenUuid}" name="Guest truss">${matrix}</Truss>`);
+  });
+  const restored = importMvr(edited);
+  const additions = restored.report.findings.find(({ message }) => /added in another tool/.test(message));
+  const deletions = restored.report.findings.find(({ message }) => /deleted in the MVR/.test(message));
+  assert.equal(additions?.severity, 'warn');
+  assert.equal(additions?.count, 2);
+  assert.match(additions.fixtureIds.join(' '), /Guest screen.*Guest truss|Guest truss.*Guest screen/);
+  assert.equal(deletions?.count, 1, 'changing the object kind cannot conceal deletion of its former UUID');
+  assert.deepEqual(restored.rig, clean.rig);
+  assert.deepEqual(restored.stage, clean.stage);
+});
+
 test('a re-import refuses far truss moves, ignores whole turns of yaw and reports moves it does not merge', () => {
   const rig = referenceRig();
   rig.trussPods[0].rotationY += 2 * Math.PI; // 390°: the same bearing, so not a move

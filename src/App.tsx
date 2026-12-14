@@ -1097,6 +1097,24 @@ export const App: React.FC = () => {
     installBundleAssets(reference);
     interchangeRef.current = interchange;
   };
+  const isShowAttachment = (entry: BundleAssetManifestEntry) =>
+    entry.role !== 'mvr-resource' && entry.role !== 'gdtf-profile';
+  const retainRigReplacementAssets = (stage?: NativeStage, imported?: AssetBundleReference) => {
+    const current = activeBundleAssets.current;
+    const models = new Set(stage?.layout?.models?.map(model => model.assetSha256));
+    const entries = (current?.entries ?? []).filter(entry => isShowAttachment(entry) &&
+      (entry.role !== 'venue-prop-glb' || models.has(entry.id)));
+    if (!entries.length) return imported?.retain();
+    entries.push(...imported?.entries ?? []);
+    const digests = new Set(entries.map(entry => entry.sha256));
+    const available = new Set([...(current?.availableDigests ?? []), ...(imported?.availableDigests ?? [])]);
+    return bundleAssetStore.retainEntries(entries, [...available].filter(digest => digests.has(digest)), current?.corruptDigests);
+  };
+  const clearRigInterchange = () => {
+    const reference = retainRigReplacementAssets();
+    try { installInterchange(undefined, reference); }
+    finally { reference?.release(); }
+  };
   // Replacing the rig drops authored walls, hangs and wall cues; never do that silently.
   const confirmDiscardStage = (desk?: DeskSessionSnapshot | null) => {
     const stage = pruneNativeStage(desk ? desk.stage : nativeStage.current);
@@ -6742,7 +6760,7 @@ export const App: React.FC = () => {
         aiBridgeRef.current?.notifyDocumentChanged();
         installStage();
         installCrowd();
-        installInterchange();
+        clearRigInterchange();
         wallClock.set(0, false);
         timeline.stop();
         timeline.syncWallDuration(0, false, true);
@@ -7265,10 +7283,10 @@ export const App: React.FC = () => {
       return;
     }
     const { rig: next, stage, interchange, report } = pending.result;
-    const reference = pending.bundleAssets?.retain();
+    restoreStageFromConcert(false);
+    const reference = retainRigReplacementAssets(stage, pending.bundleAssets);
     const openToken = pending.desktopOpenToken;
     pending.desktopOpenToken = undefined;
-    restoreStageFromConcert(false);
     try {
       applyDocumentEdit('Imported an MVR scene', () => {
         resetMvrDocument();
@@ -11076,7 +11094,7 @@ export const App: React.FC = () => {
                     clearShowcaseLookDefaults();
                   }
                   installCrowd();
-                  installInterchange();
+                  clearRigInterchange();
                 }
                 applyRig(next, replacing && !isPristinePreset(next), replacing ? (isPristinePreset(next) ? 'preset' : 'replace') : 'edit');
               }, { replaceLook: replacing, gesture });
@@ -11167,9 +11185,10 @@ export const App: React.FC = () => {
             const replacingDesign = replacing || Boolean(designerSavedDraft);
             if (replacingDesign && !confirmDiscardStage()) return false;
             const activeModelDigests = new Set((stage?.layout?.models ?? []).map(m => m.assetSha256));
-            const existingAssets = replacingDesign ? [] : (activeBundleAssets.current?.readAll() ?? []);
+            const existingAssets = activeBundleAssets.current?.readAll() ?? [];
             const keptAssets = existingAssets.filter(
-              item => item.entry.role !== 'venue-prop-glb' || activeModelDigests.has(item.entry.id),
+              item => (!replacingDesign || isShowAttachment(item.entry)) &&
+                (item.entry.role !== 'venue-prop-glb' || activeModelDigests.has(item.entry.id)),
             );
             const prunedModelAssets = keptAssets.length !== existingAssets.length;
             const addedAssets = (stagedAssets ?? []).filter(
@@ -11192,7 +11211,7 @@ export const App: React.FC = () => {
             }
             try {
               applyDocumentEdit('Stage layout changed', () => {
-                if (replacingDesign) installInterchange();
+                if (replacingDesign) interchangeRef.current = undefined;
                 if (updateBundleAssets) installBundleAssets(nextAssets);
                 // The designer edits walls, hangs and layout alongside the rig; its stage keeps existing wall cues.
                 const hadEvents = (nativeStage.current?.screenEvents.length ?? 0) > 0;

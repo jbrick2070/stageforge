@@ -10,7 +10,9 @@ const compiler = await createServer({ configFile: false, server: { middlewareMod
 after(() => compiler.close());
 const { createShowBundle, openShowBundle, parseImportedShowJson, parseLooseShow, relinkBundleAssets, serializeLooseShow, serializeShowJson, serializeShowSave } =
   await compiler.ssrLoadModule('/src/data/showBundle.ts');
-const { MAX_SHOW_JSON_BYTES, parseShowFile, referencedFiles } = await compiler.ssrLoadModule('/src/data/showFile.ts');
+const { makeShowFile, MAX_SHOW_JSON_BYTES, parseShowFile, referencedFiles } = await compiler.ssrLoadModule('/src/data/showFile.ts');
+const { createBundleAsset, verifyBundleAssetInputs } = await compiler.ssrLoadModule('/src/data/bundleAssets.ts');
+const { buildSfTrajectory, encodeSfTrajectory } = await compiler.ssrLoadModule('/src/spectacle/drones/sfTrajectory.ts');
 const show = parseShowFile(await readFile(new URL('./fixtures/native-authoring-v3.stageforge.show.json', import.meta.url), 'utf8'));
 const refs = [...referencedFiles(show.media, show.cues, show.timeline, show.stage)];
 const media = new Map(refs.map(key => [key, { file: new File([key], key.slice(6), { type: 'video/mp4' }) }]));
@@ -30,6 +32,37 @@ test('file-open dispatch reads BOM-prefixed shows and rigs, and the save dispatc
     assert.deepEqual(result.bytes, await bytes(result.blob));
     assert.deepEqual((await openShowBundle(result.bytes)).show, show);
   }
+});
+
+test('portable saves verify the trajectory ID, digest and bytes against the document declarations', async () => {
+  const metadata = {
+    id: 'encore', role: 'drone-trajectory', name: 'encore.sf-trajectory', mime: 'application/octet-stream', required: false,
+    provenance: { source: 'test', importedAt: '2026-01-01T00:00:00.000Z', originalName: 'encore.sf-trajectory' },
+  };
+  const payload = encodeSfTrajectory(buildSfTrajectory([{
+    id: 1, originM: [0, 0, 0], segments: [{ t0Ms: 0, durMs: 1000, degree: 0, points: [0, 0, 0] }],
+  }], 1000));
+  const exact = await createBundleAsset(metadata, payload);
+  const alias = await createBundleAsset({ ...metadata, id: 'other' }, payload);
+  const wrongDigest = await createBundleAsset(metadata, new Uint8Array(payload.byteLength));
+  const droneShow = makeShowFile(show.rig, show.cues, show.look, show.activeCueId, show.controls,
+    show.timeline, show.media, show.stage, show.interchange, show.crowd, show.cameraShots, {
+    spectacle: { version: 1, mode: 'preview-only', seed: 1, assets: [{
+      id: metadata.id, role: metadata.role, sha256: exact.entry.sha256, bytes: exact.entry.bytes,
+      format: 'sf-trajectory', version: 1, droneCount: 1, durationMs: 1000,
+    }] },
+  });
+  const missing = /Missing required drone trajectory asset "encore"/;
+  const [placeholder] = await verifyBundleAssetInputs([exact.entry], () => undefined);
+  for (const assets of [[], [alias], [wrongDigest], [placeholder]]) {
+    await assert.rejects(createShowBundle(droneShow, media, assets), missing);
+  }
+  assert.throws(() => serializeLooseShow(droneShow, [alias.entry]), missing);
+  assert.throws(() => serializeLooseShow(droneShow, [{ ...exact.entry, bytes: payload.byteLength + 1 }]), missing);
+  await assert.rejects(serializeShowSave('show', droneShow, media, []), missing);
+  const opened = await openShowBundle(await bytes(await createShowBundle(droneShow, media, [exact])));
+  assert.deepEqual(opened.show.spectacle.assets, droneShow.spectacle.assets);
+  assert.deepEqual(opened.assets[0].data, payload);
 });
 
 test('plain show JSON and bundle show.json compact to the inclusive UTF-8 reader limit', async () => {

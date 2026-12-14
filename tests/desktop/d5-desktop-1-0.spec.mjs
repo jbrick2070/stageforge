@@ -42,6 +42,70 @@ async function makeSfshowArchive(targetPath, fixtureObj) {
   return zip;
 }
 
+test('Desktop keeps attached drone bytes across native MVR open and Save As to a fresh profile', async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'stageforge-s71-drone-'));
+  const fixture = JSON.parse(await readFile(path.join(root, 'public', 'examples', 'amber-walk-on.stageforge.show.json'), 'utf8'));
+  const original = path.join(tmp, 'original.sfshow');
+  const mvr = path.join(tmp, 'same-rig.mvr');
+  const saved = path.join(tmp, 'drone-show.sfshow');
+  let app;
+  try {
+    await makeSfshowArchive(original, fixture);
+    app = await electron.launch({ executablePath: electronExe, args: [appDir, `--user-data-dir=${path.join(tmp, 'author')}`, original] });
+    const page = await app.firstWindow();
+    await expect.poll(() => page.evaluate(async () => (await window.stageforgeDesktop.documentAction({ type: 'getState' })).displayName)).toBe('original.sfshow');
+    const openFiles = page.getByRole('button', { name: 'Show files', exact: true });
+    const files = page.getByRole('dialog', { name: 'Show files', exact: true });
+    await page.getByRole('button', { name: 'Spectacle', exact: true }).click();
+    const csv = 'time_ms,id,x,y,z,r,g,b\n0,a,0,10,-40,255,0,0\n4000,a,0,30,-40,0,255,0\n';
+    await page.getByTestId('f4-import-file').setInputFiles({ name: 'sprint71.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+    await page.getByTestId('f4-import-commit').click();
+    await openFiles.click();
+    await expect(files.getByText(/· drone-trajectory/)).toBeVisible();
+    await files.getByRole('button', { name: 'Close Show files' }).click();
+
+    await app.evaluate(({ Menu, session }, target) => {
+      globalThis.__s71Export = undefined;
+      session.defaultSession.once('will-download', (_event, item) => {
+        item.setSavePath(target);
+        item.once('done', (_event, state) => { globalThis.__s71Export = state; });
+      });
+      Menu.getApplicationMenu().getMenuItemById('file-export-mvr').click();
+    }, mvr);
+    await expect.poll(() => app.evaluate(() => globalThis.__s71Export)).toBe('completed');
+    await page.evaluate(() => { window.confirm = () => true; });
+    await app.evaluate(({ dialog, Menu }, target) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [target] });
+      Menu.getApplicationMenu().getMenuItemById('file-open').click();
+    }, mvr);
+    await expect.poll(() => page.evaluate(async () => (await window.stageforgeDesktop.documentAction({ type: 'getState' })).displayName)).toBe('same-rig.mvr');
+
+    await app.evaluate(({ dialog, Menu }, target) => {
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
+      Menu.getApplicationMenu().getMenuItemById('file-save').click();
+    }, saved);
+    await expect(page.getByText('Saved drone-show.sfshow.')).toBeVisible();
+    const savedZip = unzipSync(await readFile(saved));
+    const show = JSON.parse(strFromU8(savedZip['show.json']));
+    expect(show.spectacle.droneGroups).toHaveLength(1);
+    const trajectory = show.spectacle.assets[0];
+    expect(sha256(savedZip[`assets/${trajectory.sha256}`])).toBe(trajectory.sha256);
+
+    await app.close();
+    app = undefined;
+    app = await electron.launch({ executablePath: electronExe, args: [appDir, `--user-data-dir=${path.join(tmp, 'reader')}`, saved] });
+    const fresh = await app.firstWindow();
+    await expect.poll(() => fresh.evaluate(async () => (await window.stageforgeDesktop.documentAction({ type: 'getState' })).displayName)).toBe('drone-show.sfshow');
+    await fresh.getByRole('button', { name: 'Show files', exact: true }).click();
+    const attachment = fresh.getByRole('dialog', { name: 'Show files', exact: true }).getByText(/· drone-trajectory/);
+    await expect(attachment).toBeVisible();
+    await expect(attachment).not.toContainText('Missing optional asset');
+  } finally {
+    await app?.close().catch(() => {});
+    await rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+});
+
 test.describe('Sprint D5: Desktop 1.0 (.sfshow, queued openPath, Recent, atomic Save, bounds, diagnostics, crash recovery)', () => {
   test.describe.configure({ mode: 'serial' });
 

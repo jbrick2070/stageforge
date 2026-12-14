@@ -49,7 +49,9 @@ export async function serializeShowSave(
     const blob = await createShowBundle(show, media, reference);
     return { blob, bytes: new Uint8Array(await blob.arrayBuffer()) };
   }
-  return { text: format === 'loose-show' ? serializeLooseShow(show, entries) : serializeShowJson(show) };
+  if (format === 'loose-show') return { text: serializeLooseShow(show, entries) };
+  verifyDocumentAssets(show, entries);
+  return { text: serializeShowJson(show) };
 }
 
 export async function fetchShowExample(name: string) {
@@ -162,6 +164,21 @@ export async function createShowBundle(
   return writeShowBundle(show, assets, typed ?? []);
 }
 
+/** Trajectory declarations bind the asset role, ID and content independently of manifest flags. */
+function verifyDocumentAssets(
+  show: StageForgeShowFile, entries: readonly BundleAssetManifestEntry[], hasData?: (path: string) => boolean,
+): void {
+  const trajectories = show.spectacle?.assets;
+  if (!trajectories?.length) return;
+  const byId = new Map(entries.filter(entry => entry.role === 'drone-trajectory').map(entry => [entry.id, entry]));
+  for (const asset of trajectories) {
+    const entry = byId.get(asset.id);
+    if (!entry || entry.sha256 !== asset.sha256 || entry.bytes !== asset.bytes || (hasData && !hasData(entry.path))) {
+      throw new Error(`Missing required drone trajectory asset "${asset.id}". Relink the original trajectory before saving.`);
+    }
+  }
+}
+
 async function writeShowBundle(
   show: StageForgeShowFile, assets: ReadonlyMap<string, { file: File }>, typedInputs: readonly BundleAssetInput[],
 ): Promise<Blob> {
@@ -172,7 +189,6 @@ async function writeShowBundle(
   if (refs.length + typedEntries.length + 2 > MAX_BUNDLE_ENTRIES) {
     throw new Error('Too many show entries for this bundle.');
   }
-  const { bytes: showBytes } = encodeBoundedJson(show, 'Bundle show.json');
   const blobs = new Map<string, BundleAssetInput>();
   const present: BundleAssetManifestEntry[] = [];
   const version = typedEntries.length > 0 ? 2 : 1;
@@ -185,6 +201,8 @@ async function writeShowBundle(
     for (const entry of typedEntries) if (entry.required && !blobs.has(entry.path)) throw requiredBundleAssetError(entry);
     checkBundleAssetBudget(present);
   }
+  verifyDocumentAssets(show, typedEntries, path => blobs.has(path));
+  const { bytes: showBytes } = encodeBoundedJson(show, 'Bundle show.json');
   const media = refs.map(key => ({ ref: keyParts(key), file: assets.get(key)!.file }));
   const sizes = new Map<string, number>([['show.json', showBytes.length], ['manifest.json', 0]]);
   for (const { ref, file } of media) sizes.set(ref.path, file.size);
@@ -441,6 +459,7 @@ export async function openShowBundle(archive: Uint8Array, options?: OpenShowBund
 /** The loose bundle envelope keeps the canonical Show JSON independently usable. */
 export function serializeLooseShow(show: StageForgeShowFile, entries: readonly BundleAssetManifestEntry[]): string {
   const snapshot = parseBundleAssetEntries(entries);
+  verifyDocumentAssets(show, snapshot);
   if (!snapshot.length) return serializeShowJson(show);
   return encodeBoundedJson({ format: LOOSE_FORMAT, version: 2, show, assets: snapshot }, 'This loose show').text;
 }

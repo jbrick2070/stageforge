@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { strToU8, zipSync } from 'fflate';
+import { readFile } from 'node:fs/promises';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 
 /**
  * Sprint F4 — drone swarm, procedural formations, continuous clearance QA, Skybrush / CSV import (VIRTUAL PREVIEW —
@@ -47,6 +48,86 @@ function syntheticSkyc(n = 12) {
 }
 
 const fixtureButtons = (page) => page.getByTestId('spectacle-fixture-list').locator('[data-testid^="spectacle-fixture-"]');
+
+test('rig and reviewed MVR imports preserve drone bytes through a clean-profile bundle reopen', async ({ page, browser }) => {
+  test.setTimeout(120_000);
+  await page.addInitScript(() => Object.defineProperty(window, 'showSaveFilePicker', { value: undefined, configurable: true }));
+  await openStudio(page);
+  page.on('dialog', dialog => void dialog.accept());
+  const showFiles = async (desk) => {
+    await desk.getByRole('button', { name: 'Show files', exact: true }).click();
+    return desk.getByRole('dialog', { name: 'Show files', exact: true });
+  };
+  const droneCount = desk => desk.evaluate(() => window.stageforgeProbe.getOfflineSessionHost().spectacle?.getSubsystem('drones')?.droneCount ?? 0);
+  const attachments = () => page.evaluate(() => window.stageforgeProbe.bundleAssetsDiagnostics().activeAssets);
+  const rigName = () => page.evaluate(() => window.stageforgeProbe.rig().name);
+
+  await page.getByRole('button', { name: 'Spectacle', exact: true }).click();
+  await page.getByTestId('f4-import-file').setInputFiles({ name: 'sprint71.skyc', mimeType: 'application/zip', buffer: syntheticSkyc() });
+  await page.getByTestId('f4-import-commit').click();
+  await expect.poll(() => droneCount(page), POLL).toBe(12);
+  const priorAssets = await attachments();
+  expect(priorAssets).toEqual([expect.objectContaining({ role: 'drone-trajectory', required: true })]);
+  const [trajectory] = priorAssets;
+  const initialRig = await rigName();
+
+  let files = await showFiles(page);
+  const transfer = page.waitForEvent('download');
+  await files.getByRole('button', { name: /Rig for consoles and visualizers/ }).click();
+  const archive = unzipSync(await readFile(await (await transfer).path()));
+  const scene = strFromU8(archive['GeneralSceneDescription.xml']);
+  const matrix = '<Matrix>{1,0,0}{0,1,0}{0,0,1}{2000,0,5000}</Matrix>';
+  const extra = `<Truss uuid="C3087A36-63D0-4C49-A37A-464CF64F99A1" name="Guest truss">${matrix}</Truss>` +
+    `<VideoScreen uuid="C3087A36-63D0-4C49-A37A-464CF64F99A2" name="Guest screen">${matrix}</VideoScreen>`;
+  archive['GeneralSceneDescription.xml'] = strToU8(scene.replace(/<ChildList>/, `$&${extra}`));
+  const mvr = { name: 'edited.mvr', mimeType: 'application/octet-stream', buffer: Buffer.from(zipSync(archive)) };
+
+  const replacement = JSON.parse(strFromU8(archive['StageForge_show.json'])).rig;
+  replacement.name = 'Sprint 71 replacement rig';
+  await files.getByLabel('Open show file').setInputFiles({ name: 'replacement.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(replacement)) });
+  await expect(files).toBeHidden();
+  await expect.poll(rigName).toBe(replacement.name);
+  await expect.poll(() => droneCount(page), POLL).toBe(12);
+  expect(await attachments()).toEqual(priorAssets);
+
+  const report = page.getByRole('dialog', { name: 'MVR import preflight' });
+  files = await showFiles(page);
+  await files.getByLabel('Open show file').setInputFiles(mvr);
+  await expect(report).toContainText('Guest truss');
+  await expect(report).toContainText('Guest screen');
+  await report.getByRole('button', { name: 'Cancel', exact: true }).click();
+  expect(await rigName()).toBe(replacement.name);
+  expect(await attachments()).toEqual(priorAssets);
+
+  files = await showFiles(page);
+  await files.getByLabel('Open show file').setInputFiles(mvr);
+  await report.getByRole('button', { name: 'Import', exact: true }).click();
+  await expect.poll(rigName).toBe(initialRig);
+  await expect.poll(() => droneCount(page), POLL).toBe(12);
+  expect(await attachments()).toContainEqual(trajectory);
+  await page.getByRole('button', { name: 'Undo document edit' }).click();
+  await expect.poll(rigName).toBe(replacement.name);
+  expect(await attachments()).toEqual(priorAssets);
+  await page.getByRole('button', { name: 'Redo document edit' }).click();
+  await expect.poll(rigName).toBe(initialRig);
+
+  files = await showFiles(page);
+  const saving = page.waitForEvent('download');
+  await files.getByRole('button', { name: 'Save show (.sfshow)', exact: true }).click();
+  const bundle = await readFile(await (await saving).path());
+  expect(unzipSync(bundle)[trajectory.path]).toHaveLength(trajectory.bytes);
+  const fresh = await browser.newContext({ baseURL: test.info().project.use.baseURL });
+  try {
+    const reopened = await fresh.newPage();
+    await openStudio(reopened);
+    const freshFiles = await showFiles(reopened);
+    await freshFiles.getByLabel('Open show file').setInputFiles({ name: 'reopened.sfshow', mimeType: 'application/zip', buffer: bundle });
+    await expect(freshFiles).toBeHidden();
+    await expect.poll(() => droneCount(reopened), POLL).toBe(12);
+  } finally {
+    await fresh.close();
+  }
+});
 
 test('F4 render: a swarm is non-black, readPixels 0 on blackout, zero new lights @safety', async ({ page }) => {
   test.setTimeout(120_000);

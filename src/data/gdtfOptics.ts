@@ -4,7 +4,9 @@ import { MAX_ANGLE, MAX_LUMENS, MIN_ANGLE } from './fixtureOptics';
 import { stripXmlBomAndTrailingNuls } from '../interchange/mvr/xml';
 
 const MAX_GDTF_OPTICS_BYTES = 128 * 1024 * 1024;
+const MAX_GDTF_EXPANDED_BYTES = 128 * 1024 * 1024;
 const MAX_DESCRIPTION_BYTES = 8 * 1024 * 1024;
+const MAX_GDTF_ENTRIES = 4096;
 const MAX_OPTICS_PROFILES = 256;
 
 class GdtfOpticsError extends Error {}
@@ -41,28 +43,43 @@ export async function readDetailedGdtfOptics(file: File): Promise<DetailedGdtfOp
   let xml: Uint8Array | undefined;
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
+    let count = 0;
     let compressed = 0;
-    const files = unzipSync(bytes, { filter(entry) {
-      if (entry.name.toLowerCase() !== 'description.xml') return false;
+    let expanded = 0;
+    let description: { name: string; size: number } | undefined;
+    // unzipSync extracts immediately after each accepted entry. Inspect the whole directory first.
+    unzipSync(bytes, { filter(entry) {
+      if (++count > MAX_GDTF_ENTRIES) {
+        throw new GdtfOpticsError(`Cannot read this GDTF archive: more than ${MAX_GDTF_ENTRIES} entries.`);
+      }
       if (entry.compression === 0 && entry.size !== entry.originalSize) {
         throw new GdtfOpticsError('Cannot read this GDTF archive: corrupt entry size.');
       }
       compressed += entry.size;
+      expanded += entry.originalSize;
       if (compressed > bytes.length) {
         throw new GdtfOpticsError('Cannot read this GDTF archive: overlapping entries.');
       }
-      if (entry.originalSize > MAX_DESCRIPTION_BYTES) {
-        throw new GdtfOpticsError('Cannot read this GDTF archive: description.xml exceeds 8 MB.');
+      if (expanded > MAX_GDTF_EXPANDED_BYTES) {
+        throw new GdtfOpticsError('Cannot read this GDTF archive: expanded contents exceed 128 MB.');
       }
-      return true;
+      if (entry.name.toLowerCase() === 'description.xml') {
+        if (description) throw new GdtfOpticsError('Cannot read this GDTF archive: duplicate root description.xml.');
+        if (entry.originalSize > MAX_DESCRIPTION_BYTES) {
+          throw new GdtfOpticsError('Cannot read this GDTF archive: description.xml exceeds 8 MB.');
+        }
+        description = { name: entry.name, size: entry.originalSize };
+      }
+      return false;
     } });
-    const match = Object.keys(files).find((k) => k.toLowerCase() === 'description.xml');
-    xml = match ? files[match] : undefined;
+    if (!description) throw new GdtfOpticsError('The GDTF archive needs a root description.xml.');
+    const selected = description;
+    xml = unzipSync(bytes, { filter: (entry) => entry.name === selected.name })[selected.name];
+    if (xml?.byteLength !== selected.size) throw new GdtfOpticsError('Cannot read this GDTF archive: corrupt description.xml size.');
   } catch (error) {
     if (error instanceof GdtfOpticsError) throw new Error(error.message);
     throw new Error('Cannot read this GDTF archive.');
   }
-  if (!xml) throw new Error('The GDTF archive needs a root description.xml.');
   const source = stripXmlBomAndTrailingNuls(strFromU8(xml));
   if (/<!(DOCTYPE|ENTITY)/i.test(source)) throw new Error('GDTF descriptions with a DTD are unsupported.');
   const doc = new DOMParser().parseFromString(source, 'application/xml');

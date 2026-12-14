@@ -45,7 +45,18 @@ test('import a chosen GDTF emitter, change its lumens, keep the DMX dimmer and r
   await editor.getByLabel('Import GDTF optics').setInputFiles({ ...gdtf, buffer: Buffer.from('invalid') });
   await expect(editor.getByRole('alert')).toContainText('Cannot read this GDTF archive');
   expect((await reading()).lumens).toBe(7500);
-  await editor.getByLabel('Import GDTF optics').setInputFiles(gdtf);
+  for (const [entries, error] of [
+    [{ 'description.xml': strToU8(xml), 'Description.XML': strToU8(xml) }, 'duplicate root description.xml'],
+    [{ 'description.xml': new Uint8Array(8 * 1024 * 1024 + 1) }, 'description.xml exceeds 8 MB'],
+  ]) {
+    const buffer = Buffer.from(zipSync(entries, { level: 6 }));
+    await editor.getByLabel('Import GDTF optics').setInputFiles({ ...gdtf, buffer });
+    await expect(editor.getByRole('alert')).toContainText(error);
+    await expect(editor.getByRole('button', { name: 'Use beam profile' })).toHaveCount(0);
+    expect((await reading()).lumens).toBe(7500);
+  }
+  await editor.getByLabel('Import GDTF optics').setInputFiles({ ...gdtf,
+    buffer: Buffer.from(zipSync({ 'Description.XML': strToU8(xml), 'textures/projector.png': new Uint8Array([1]) })) });
   await editor.getByRole('combobox', { name: 'Beam geometry' }).selectOption({ label: 'Optics rehearsal · Wash' });
   await editor.getByRole('button', { name: 'Use beam profile' }).click();
   await expect.poll(async () => (await reading()).farRadius).toBeGreaterThan(before.farRadius * 3);

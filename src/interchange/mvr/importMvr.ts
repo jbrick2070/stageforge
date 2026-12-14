@@ -637,13 +637,30 @@ function restore(
     }
   }
 
-  const byUuid = new Map(items.map((item) => [item.uuid, item]));
+  const sceneKey = ({ kind, uuid }: Pick<Item, 'kind' | 'uuid'>) => `${kind}:${uuid}`;
+  const actualKeys = new Set<string>();
+  const byIdentity = new Map<string, Item>();
+  const duplicateItems: Item[] = [];
+  for (const item of items) {
+    const key = sceneKey(item);
+    if (actualKeys.has(key)) {
+      if (IMPORTED_KINDS.has(item.kind)) duplicateItems.push(item);
+      byIdentity.delete(key);
+    } else {
+      actualKeys.add(key);
+      byIdentity.set(key, item);
+    }
+  }
+  if (duplicateItems.length) {
+    collector.add('warn', 'uuid-changed', 'Scene objects with duplicate UUIDs could not be matched to the StageForge payload.',
+      duplicateItems.length, duplicateItems.map(item => itemLabel(item.node, item.name, item.uuid, item.kind)));
+  }
   // Merge truss moves made in another tool by UUID; everything else comes from the payload.
   const movedTrussNames: string[] = [];
   const refusedTrussNames: string[] = [];
   const trussTransformIgnored: string[] = [];
   const pods = source.trussPods.map((pod) => {
-    const item = byUuid.get(resolveUuid(`truss:${pod.id}`, interchange));
+    const item = byIdentity.get(sceneKey({ kind: 'Truss', uuid: resolveUuid(`truss:${pod.id}`, interchange) }));
     if (!item || item.invalid) return pod;
     const pose = readPose(item.matrix);
     const yaw = wrapDeg(pod.rotationY / DEG_TO_RAD);
@@ -713,13 +730,13 @@ function restore(
   }
 
   // Report what the merge doesn't take: other moved objects, fixture moves, deleted/added objects, readdressing, extra breaks, renumbering.
-  let expected: Item[] = [];
+  let expected: Item[] | undefined;
   let expectedAfterMove = new Map<string, Item>();
   try {
     expected = itemsOf(exportMvr(source, stageReadable ? payload.stage : undefined, '1', interchange, resources));
     if (movedTrussNames.length) {
       expectedAfterMove = new Map(
-        itemsOf(exportMvr(rig, stageReadable ? stage : undefined, '1', interchange, resources)).map((i) => [i.uuid, i]),
+        itemsOf(exportMvr(rig, stageReadable ? stage : undefined, '1', interchange, resources)).map(i => [sceneKey(i), i]),
       );
     }
   } catch (error) {
@@ -732,8 +749,8 @@ function restore(
     );
   }
   const rigTrusses = new Set(source.trussPods.map((pod) => resolveUuid(`truss:${pod.id}`, interchange)));
-  const ignoredItems = expected.filter((e) => {
-    const item = byUuid.get(e.uuid);
+  const ignoredItems = (expected ?? []).filter((e) => {
+    const item = byIdentity.get(sceneKey(e));
     return item && !item.invalid && !(e.kind === 'Truss' && rigTrusses.has(e.uuid)) && e.kind !== 'Fixture' && !close(item.matrix, e.matrix);
   });
   if (ignoredItems.length) {
@@ -745,7 +762,7 @@ function restore(
       ignoredItems.map((e) => itemLabel(e.node, e.name, e.uuid, e.kind)),
     );
   }
-  const deletedItems = expected.filter((e) => IMPORTED_KINDS.has(e.kind) && !byUuid.has(e.uuid));
+  const deletedItems = (expected ?? []).filter(e => IMPORTED_KINDS.has(e.kind) && !actualKeys.has(sceneKey(e)));
   if (deletedItems.length) {
     collector.add(
       'warn',
@@ -755,12 +772,23 @@ function restore(
       deletedItems.map((e) => itemLabel(e.node, e.name, e.uuid, e.kind)),
     );
   }
-  const movedFixtureItems = expected.filter((e) => {
+  const expectedKeys = new Set(expected?.map(sceneKey));
+  const addedItems = expected ? items.filter(item => IMPORTED_KINDS.has(item.kind) && !expectedKeys.has(sceneKey(item))) : [];
+  if (addedItems.length) {
+    collector.add(
+      'warn',
+      'object-edit-ignored',
+      `${plural(addedItems.length, 'scene object')} added in another tool ${addedItems.length === 1 ? 'was' : 'were'} not merged into the StageForge payload.`,
+      addedItems.length,
+      addedItems.map(item => itemLabel(item.node, item.name, item.uuid, item.kind, item.kind)),
+    );
+  }
+  const movedFixtureItems = (expected ?? []).filter((e) => {
     if (e.kind !== 'Fixture') return false;
-    const item = byUuid.get(e.uuid);
+    const item = byIdentity.get(sceneKey(e));
     if (!item || item.invalid) return false;
     if (close(item.matrix, e.matrix)) return false;
-    const afterTruss = expectedAfterMove.get(e.uuid);
+    const afterTruss = expectedAfterMove.get(sceneKey(e));
     if (afterTruss && close(item.matrix, afterTruss.matrix)) return false;
     return true;
   });
@@ -771,7 +799,7 @@ function restore(
       `${plural(movedFixtureItems.length, 'fixture move')} from the MVR file ${movedFixtureItems.length === 1 ? 'was' : 'were'} not applied; StageForge places fixtures from its rig.`,
       movedFixtureItems.length,
       movedFixtureItems.map((e) => {
-        const item = byUuid.get(e.uuid)!;
+        const item = byIdentity.get(sceneKey(e))!;
         return itemLabel(item.node, item.name, item.uuid, 'Fixture');
       }),
     );
@@ -781,25 +809,13 @@ function restore(
   const units = placeFixtures(resolvedSourceRig);
   const expectedNums = fixtureNumbers(resolvedSourceRig);
   const fixtures = items.filter((i) => i.kind === 'Fixture');
-  const known = new Set(units.map((u) => UUID_CANONICAL.test(u.unitId) ? u.unitId : resolveUuid(fixtureKey(u), interchange)));
-  const expectedUuids = new Set(expected.map((e) => e.uuid));
-  const foreignFixtures = fixtures.filter((f) => !known.has(f.uuid) && !expectedUuids.has(f.uuid));
-  if (foreignFixtures.length) {
-    collector.add(
-      'warn',
-      'object-edit-ignored',
-      `${plural(foreignFixtures.length, 'fixture')} added in another tool ${foreignFixtures.length === 1 ? 'was' : 'were'} not merged.`,
-      foreignFixtures.length,
-      foreignFixtures.map((f) => itemLabel(f.node, f.name, f.uuid, 'Fixture')),
-    );
-  }
   const readdressedIds: string[] = [];
   const extraBreakIds: string[] = [];
   const renumberedIds: string[] = [];
   for (const u of units) {
     const key = fixtureKey(u);
     const uuid = UUID_CANONICAL.test(u.unitId) ? u.unitId : resolveUuid(key, interchange);
-    const item = byUuid.get(uuid);
+    const item = byIdentity.get(sceneKey({ kind: 'Fixture', uuid }));
     if (!item) continue;
     const addrs = readAddresses(item.node);
     const address = addrs[0];
@@ -866,7 +882,7 @@ function restore(
   }
   let foreignFocusCount = 0;
   for (const item of items) {
-    if (!item.uuid || expectedUuids.has(item.uuid) || known.has(item.uuid)) continue;
+    if (!item.uuid || expectedKeys.has(sceneKey(item))) continue;
     if (item.kind === 'Support' || item.kind === 'Projector' || item.kind === 'FocusPoint') {
       const retained = recorder.push(recorder.sceneNodes, item.kind, item.invalid ? item.node : withBakedMatrix(item.node, item.matrix, true));
       if (retained && item.kind === 'FocusPoint') foreignFocusCount++;

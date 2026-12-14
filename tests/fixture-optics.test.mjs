@@ -1,6 +1,7 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'vite';
+import { strToU8, zipSync } from 'fflate';
 
 const compiler = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false, ws: false },
   appType: 'custom', optimizeDeps: { noDiscovery: true } });
@@ -10,6 +11,37 @@ const {
   createCalibratedFrustum, evaluateCalibratedZoom,
 } = await compiler.ssrLoadModule('/src/data/fixtureOptics.ts');
 const { applyPreviewDimmerCurve, usesSquareLawPreviewDimmer } = await compiler.ssrLoadModule('/src/engine/fixtureDimmer.ts');
+const { readGdtfOptics } = await compiler.ssrLoadModule('/src/data/gdtfOptics.ts');
+
+test('GDTF optics checks the whole directory before inflating the root description', async () => {
+  const description = strToU8('<GDTF/>');
+  const invalidFirstStream = (entries) => {
+    const zip = zipSync({ 'description.xml': description, ...entries }, { level: 6 });
+    // In a ZIP written by zipSync, the first data stream follows the 30-byte header and name.
+    zip[30 + 'description.xml'.length] = 7; // reserved DEFLATE block type
+    return zip;
+  };
+  const read = zip => readGdtfOptics(new File([zip], 'fixture.gdtf'));
+  const mixedCase = invalidFirstStream({ 'Description.xml': description });
+  await assert.rejects(read(mixedCase), /duplicate root description.xml/);
+  const exactDuplicate = Buffer.from(mixedCase);
+  for (let next = exactDuplicate.indexOf('Description.xml'); next >= 0; next = exactDuplicate.indexOf('Description.xml', next + 1)) {
+    exactDuplicate[next] = 'd'.charCodeAt(0);
+  }
+  await assert.rejects(read(exactDuplicate), /duplicate root description.xml/);
+
+  const expanded = invalidFirstStream({ 'models/a.glb': Uint8Array.of(1), 'models/b.glb': Uint8Array.of(2) });
+  const view = new DataView(expanded.buffer);
+  const directory = view.getUint32(expanded.length - 6, true);
+  const firstResource = directory + 46 + 'description.xml'.length;
+  const secondResource = firstResource + 46 + 'models/a.glb'.length;
+  for (const entry of [firstResource, secondResource]) view.setUint32(entry + 24, 64 * 1024 * 1024, true);
+  await assert.rejects(read(expanded), /expanded contents exceed 128 MB/);
+
+  const directories = Object.fromEntries(Array.from({ length: 4096 }, (_, i) => [`folder-${i}/`, new Uint8Array()]));
+  await assert.rejects(read(invalidFirstStream(directories)), /more than 4096 entries/);
+  await assert.rejects(read(zipSync({ 'nested/description.xml': description })), /needs a root description.xml/);
+});
 
 test('opted-in aerial beams conserve relative luminous flux through zoom while legacy beams keep their exposure', () => {
   for (const angle of [0.1, 4, 35.3, 179]) {
