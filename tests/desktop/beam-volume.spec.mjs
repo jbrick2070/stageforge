@@ -21,7 +21,11 @@ test('built Desktop renders the Cinematic beam pass and returns to the ordinary 
     await page.goto('stageforge://app/?probe');
     await page.waitForFunction(() => window.stageforgeProbe?.stepAndReadLuminance);
     await page.getByRole('button', { name: /^Cue 4, Arena Rock,/ }).first().click();
-    await page.evaluate(() => window.stageforgeProbe.setQualityPreset('cinematic'));
+    await page.evaluate(() => {
+      const probe = window.stageforgeProbe;
+      probe.setPreviewFramesPaused(true);
+      probe.setQualityPreset('cinematic');
+    });
     await expect.poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().cinematic?.depthFxActive)).toBe(true);
     const cinematic = await page.evaluate(() => {
       const probe = window.stageforgeProbe;

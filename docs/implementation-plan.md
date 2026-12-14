@@ -45,7 +45,11 @@ Sprint 77 (Q02) added the lazy moving-head housings and kept the fixture batches
 
 Sprint 89 (Q04) completed the 50-housing set with PA, booth, hoist, barricade and scenery previews. The stock tentacle passes the calibrated bloom check with the procedural fabric's roughness and metalness. GLB and MVR retain byte parity, and the rig-load and plot-plan checks passed. Studio WebXR and the standalone XR show use procedural housings. The gear chunk stays lazy and outside the XR precache, and browser checks verify the zero-request path in XR and Studio texture counts after ten leases.
 
-The final Editor-VR correction measures custom GLB admission against procedural housings and Lagoon's XR venue geometry, then restores the loaded Studio previews. FOH fitting uses authored envelopes. Capture 8945 reproduced the five reviewed particle-free images and both sheets against the original pre-Q04 reference. The lead's RTX 4060 measurement, physical Quest 3S witness and Pages deployment remain pending. [Sprint 89 receipt](receipts/look-sprint-89.json)
+The final Editor-VR correction measures custom GLB admission against procedural housings and Lagoon's XR venue geometry, then restores the loaded Studio previews. FOH fitting uses authored envelopes. Capture 8945 reproduced the five reviewed particle-free images and both sheets against the original pre-Q04 reference. The RTX 4060 and physical Quest 3S witnesses remain pending. Pages deployed `a767b91` before Q05 began. [Sprint 89 receipt](receipts/look-sprint-89.json) · [Pages deployment](https://github.com/jbrick2070/stageforge/actions/runs/49199804359)
+
+### Optics evidence (2026-12-13)
+
+Sprint 90 (Q05) integrates round fixture beams through haze in the existing Cinematic FX pass. Ray intervals use world metres and the closed proxy gives each clear interval one owner. The current depth data selects a smooth transition to the original shading near blockers. Ordinary Studio, low tier, direct output, active scrims and both XR paths retain the existing beam shading. The byte ledger starts at deployed Sprint 89 and records Studio and XR separately. Resolved-depth clipping remains Q07 work. [Sprint 90 receipt](receipts/look-sprint-90.json) · [Optics startup ledger](receipts/optics-startup-ledger.json)
 
 ### Bundle headroom & cross-cutting constraints (`2026-12-11` on `ad54382`)
 

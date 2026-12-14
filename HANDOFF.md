@@ -965,24 +965,6 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ## Overnight log
 
-### 2026-12-13 Sprint 70 — PWA installation, updates, and offline media
-
-- Wave B scope `394b5d0..3a7e325`. Confirmed findings 18, 19, and 28 and fixed qa-88 R1/R2.
-- The Sprint 45 trace `gate-wave-20261212-170359.log` recorded 54 requests, an unregistered client, and no `sw.js` request. New diagnostics record registration and controller events, failed precache URLs, and every request from start through completion.
-- Cold Studio and XR use independent deadlines and acquire control without reloads. Recovery allows three cold attempts per connection, respects the kill switch, and times precache work by inactivity.
-- A waiting update preserves the controlling generation, the open Studio tab’s offline lazy panels, and its unsaved cue. Obsolete assets retire after the last old client closes. Shell pinning applies once Sprint 70 controls the tab.
-- Detroit opt-in verifies all seven shipped sizes and SHA-256 digests while bounding downloads. HTML, truncation, oversized streams, and altered bytes fail verification.
-- GPT-6.3 Astra returned APPROVE WITH CHANGES in `sprint-70-design-astra-reply.md`. Its Windows sandbox could not read the checkout. Verified native waiting, generation pinning, and kill-aware recovery against source.
-- Sonnet 5.5 found 0 Critical, 1 High, 1 Medium, and 4 Low in `sprint-70-qa-5cbe8e3.md`. `1d2aed6` addressed H1, M1 and L1–L4. The single recheck `sprint-70-recheck-1d2aed6.md` returned CLEAN.
-- Automatic read-only Sonnet 5.5 reviewed `394b5d0..41b3c78` in `sprint-70-qa-41b3c78.md` and reported 0 Critical, 0 High, 1 Medium, and 4 Low. The original H1 idle-timeout regression remains covered by the streamed precache test.
-- `cc3f90e` makes reset use the deployed shell while an older worker still controls the site. Detroit explains that leaving cancels the transfer and rescans saved tracks after Cancel. Regression tests cover reset during an update, early Cancel, corrupt-cache replacement, rollback retention, and decoded response headers. A failed registration chunk still requires a reload. Closing all windows to apply an update is documented in `docs/android.md`.
-- `gate-wave-20261213-072755.log` passed typecheck, 1,241 units, build, bundle, and 485 browser cases with 11 skips. An offline test reloaded before its cached schema response finished. `3a7e325` waits for it and passed three focused runs and the resumed 28-case serial cohort in `gate-wave-20261213-074338.log`.
-- Sprint 23A’s phone run was inconclusive at 0.500 ms baseline noise against a 0.300 ms ceiling. The full three-case phone cohort passed in isolation in `sprint70-followup-phone-benchmark.log` with the same thresholds. The wave resumed at Desktop in `gate-wave-20261213-075022.log` and passed 40 cases with 1 configured skip.
-- Neon reviewed Wave B from `183beba` through `320bf53` in `wave-b-agy-320bf53.md`. No blockers. Confirmed and fixed the Concert capture close warning in `d3e6673` with an Electron regression that failed before and passed after. The two low findings were checked in source. Concert-mode rig changes stop capture and reset input sessions. Sonnet recheck `wave-b-close-guard-recheck-8656e4a.md` was clean after the new case entered the reviewed safety inventory.
-- The final wave passed typecheck, units, build, and bundle. Browser and serial recovery preserved the thresholds. `e3de52b` settles the Cinematic opaque scene, and `0543b22` waits for the PWA reset diagnostic. Seven four-worker graphics cases and the two focused serial cases passed. The unchanged atmosphere check measured +0.10 ms phone against +0.20 ms. The other 484 browser and 29 serial cases passed with 11 configured browser skips.
-- Built Desktop passed 40 cases including the close warning, with one configured skip. `a7db1ea` paces native APC fader pointer events by render frames. Its focused Desktop case and 24 browser APC cases passed with exact end values. See `gate-wave-20261213-083126.log`, `gate-wave-20261213-084401.log`, `gate-wave-20261213-085010.log` and `wave-b-apc-fader-validation.log` for the split checks.
-- Final startup deltas were −381 B Studio and −51 B XR by default, and −282 B Studio and +70 B XR on `/stageforge/` in `wave-b-final-pages-bundle.log`. The default build was restored. Physical Android WebAPK and Quest 3S witnesses remain pending.
-
 ### 2026-12-13 Sprint 75 — XR budget, cue fidelity, and entry warning
 
 - Scope `09f32b6..1d2a081` on local `main`. Confirmed findings 17 and 25.
@@ -1042,3 +1024,17 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - Capture 8945 reproduces all five particle-free views and both sheets from 8944 against reference 8940. RTX 5080 frame-interval p95 was 5.4–5.5 ms. FOH held 175 draws and PA held 136. [Look receipt](docs/receipts/look-sprint-89.json)
 - Final Sonnet 5.5 was CLEAN at `ac8439e`. The lead verified the integrated M1/L1/L2 corrections and the focused browser coverage. An isolated unchanged Sprint 23A check passed at 0.00 ms desktop and 0.05 ms phone. Its raw pairs and the earlier 0.20 ms failure remain recorded in the receipt.
 - The 4060 measurement, physical Quest 3S witness and Pages deployment are pending. Local main only, with upstream at `63e35f3`.
+
+### 2026-12-13 Sprint 90 — Light through haze (Q05)
+
+- `a767b91..6637a11` adds a closed round-beam proxy and single scattering in the existing Cinematic FX pass. The original shader handles uncertain depth, active scrims, phone, direct output and both XR paths.
+- Verified Sprint 89 Pages at `a767b91`. Shared shader source compaction recovered 7,358 B from each Pages entry before expansion. All 12 particle-free views matched after compaction.
+- Final startup deltas were −5,058 B Studio and −5,152 B XR by default, and −4,959 B Studio and −5,031 B XR on Pages. Verified both and restored the default build. [Optics byte ledger](docs/receipts/optics-startup-ledger.json)
+- GPU reference checks covered cylinder, taper, thin limit, caps, nonuniform scale and near cuts. The largest linear step was 0.00031 in the near-plane sweep and 0.00989 at the depth transition. Blocked foreground, dry axial air, scrim and instancing checks passed.
+- FOH Cinematic frame p95 was 5.4/5.6/5.3/5.4 ms in A/B/B/A order. All 14 Cinematic frames kept their draw and texture counts. The 12 ordinary Studio frames matched exactly, and the LED lettering stayed readable with bloom on and off. [Optics receipt](docs/receipts/look-sprint-90.json)
+- GPT-6.3 Astra returned APPROVE WITH CHANGES from the supplied design. Verified near-plane ownership against the actual polygon and kept the legacy path where the current depth is uncertain.
+- Sonnet 5.5 reported 0 Critical, 0 High, 1 Medium and 3 Low in `sprint-90-qa-a8e9fce.md`. `6637a11` addressed all four with regression coverage. The depth confidence transition, disabled shape and batching key were corrected. Active scrims keep their original shading.
+- Fast gate passed 1,259 units and 305 parallel safety cases with seven configured skips. An unchanged PWA kill-switch case passed in isolation, then all 12 serial safety cases passed in `gate-fast-20261213-193209.log`. The receipt records the earlier Prism upload comparison and mocked APC40 timing failures.
+- Focused checks passed 16 ordinary browser cases, two XR serial cases, 22 Desktop safety cases with one skip, and both focused Desktop cases. With the repository’s performance-core affinity, Sprint 23D measured 0.00 ms phone overhead and Sprint 23A measured +0.05 ms. The three-case controlled phone cohort passed.
+- Normalized StageEngine SHA-256 changed from `01bf8b0ab4fe4e4a5625a31215caabb5b358c03b6a35764c0f95e8c3bca862eb` to `66b402a525b0e18ab16f22967d0ffa7b35cf0eac808d98a8ac4a2915f1c9f5f8` for round-beam coverage eligibility.
+- RTX 4060 and physical Quest 3S measurements remain pending. Sprint 90 is local only. Upstream remains at `a767b91`.

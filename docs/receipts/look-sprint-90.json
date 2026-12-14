@@ -1,0 +1,1097 @@
+{
+  "sprint": 90,
+  "card": "Q05",
+  "baseRevision": "a767b91",
+  "candidateRevision": "6637a11",
+  "source": "PowerShell production builds, Chromium hardware captures and built Electron",
+  "numericalReference": "https://github.com/godotengine/godot/blob/f2547cfeeaad81e43a4537c58ee5b27f2eaa19d7/servers/rendering/renderer_rd/shaders/environment/volumetric_fog_process.glsl#L841-L854",
+  "drawingBufferSize": {
+    "width": 1920,
+    "height": 1080
+  },
+  "seed": 600886014,
+  "showTimeMs": 24000,
+  "warmupFrames": 60,
+  "measuredFrames": 240,
+  "renderer": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+  "intervalContract": "Distances are measured along the normalized world ray in metres. The fixture transform preserves that parameter. The closed polygon contains the analytic circular frustum. A surviving front face owns the interval, and the exit owns it when the near plane has clipped the proxy entry.",
+  "depthFallback": "The existing half-resolution Cinematic depth texture provides clearance confidence. Close or uncertain blockers use the legacy shade and clear pixels use one integrated contribution. Confidence feathers between them beyond the soft depth margin. The scrim, ordinary Studio, phone, direct rendering and XR use the legacy path. Resolved-depth interval clipping belongs to Sprint 92.",
+  "rawGpu": {
+    "intervalCaseCount": 13,
+    "zeroHazeAxial": 0,
+    "axial": 0.44222593307495117,
+    "axialLegacy": 0,
+    "inside": 0.04060695692896843,
+    "nearPlaneCut": 0.44761958718299866,
+    "blockedForeground": 0.035691313445568085,
+    "blockedCenterError": 0,
+    "directChannelError": 0,
+    "scrimError": 0,
+    "rectangularError": 0,
+    "individualToInstancedFloatError": 0,
+    "prismFloatError": 0,
+    "zoomFloatError": 0,
+    "crossingFloatError": 0,
+    "largestNearPlaneSweepStep": 0.00030940771102905273,
+    "largestDepthTransitionStep": 0.00988844782114029,
+    "draws": [
+      1,
+      1,
+      1,
+      1
+    ]
+  },
+  "captures": {
+    "location": "%LOCALAPPDATA%/stageforge-overnight/look",
+    "retainedDeployedBuild": "node_modules/.stageforge-s90-base-dist",
+    "compactedBaseline": [
+      9000,
+      9001
+    ],
+    "cinematicNormal": [
+      9010,
+      9021
+    ],
+    "cinematicBloomOff": [
+      9014,
+      9025
+    ],
+    "ordinaryStudio": [
+      9000,
+      9026
+    ],
+    "cinematicCounterbalanced": [
+      9020,
+      9021,
+      9022,
+      9023
+    ],
+    "preliminaryVisualsBeforeDepthFeather": [
+      9011,
+      9012,
+      9015
+    ],
+    "manualReview": "Front-row and deck views retain readable SIGNAL TOWER and LIVE FEED lettering as the beam shafts cross the wall. The normal and bloom-disabled sheets cover bright, dim, haze-off and blackout cues."
+  },
+  "normal": [
+    {
+      "id": "foh",
+      "particleFree": {
+        "beforeSha256": "d9e8a38d25aa32f130282c060c8ebffd6dd2e8201312624db912383cccf369df",
+        "afterSha256": "01b4e50c38155ee7a148b9d285a92205896e16e8f53cba5c41fde49ea80cc349",
+        "changedPixels": 1388416,
+        "maxChannelLsb": 134
+      },
+      "drawDelta": 0,
+      "triangleDelta": 1512,
+      "textureDelta": 0
+    },
+    {
+      "id": "front-row",
+      "particleFree": {
+        "beforeSha256": "1e096b3a33fe2c5c6e358ddb67f9be4e3242e574e818822c3924369ba9542f95",
+        "afterSha256": "15848b8b768bc13d682438b09524406dc7d9806b25c547d20a0fbd6d2fd9c36f",
+        "changedPixels": 1882832,
+        "maxChannelLsb": 117
+      },
+      "drawDelta": 0,
+      "triangleDelta": 1512,
+      "textureDelta": 0
+    },
+    {
+      "id": "stage-side",
+      "particleFree": {
+        "beforeSha256": "0db7e54d06164550a44be9aed93d48ff6979847070800a69845074bb09b38fc4",
+        "afterSha256": "67339aaae22cc75d4f357242e73068abf682ff120223caaf9408176c1f225c49",
+        "changedPixels": 1975262,
+        "maxChannelLsb": 165
+      },
+      "drawDelta": 0,
+      "triangleDelta": 1512,
+      "textureDelta": 0
+    },
+    {
+      "id": "pa-close-up",
+      "particleFree": {
+        "beforeSha256": "f205b5e28a164459cc675efa6999d65d72ca76abc98816140aa09ae8080d0d7c",
+        "afterSha256": "2f2922e59311c00004363ec01c9ebce5909cd688fa408e509b057727e707fe0e",
+        "changedPixels": 1528948,
+        "maxChannelLsb": 168
+      },
+      "drawDelta": 0,
+      "triangleDelta": 1512,
+      "textureDelta": 0
+    },
+    {
+      "id": "overhead",
+      "particleFree": {
+        "beforeSha256": "8d26e9bd75634851e7767f3d317eb3e08377f14c6c1c3e51c97016e3facd8b97",
+        "afterSha256": "863b3ba4e25f0a9495441228f1e867c4b07122737915cf202f4ac9085000b5f0",
+        "changedPixels": 1779788,
+        "maxChannelLsb": 116
+      },
+      "drawDelta": 0,
+      "triangleDelta": 1512,
+      "textureDelta": 0
+    },
+    {
+      "id": "wide-arena",
+      "particleFree": {
+        "beforeSha256": "778fe3b71a4d3b5cc3932560e6680ce4c27ac2f37aaf09b92f53ccd13f4ae277",
+        "afterSha256": "daefc4fe635d975655ada8b7eaa6fe1857a4ed4b721761d233431a1e8aa9c403",
+        "changedPixels": 1233621,
+        "maxChannelLsb": 145
+      },
+      "drawDelta": 0,
+      "triangleDelta": 1512,
+      "textureDelta": 0
+    },
+    {
+      "id": "z-crowd",
+      "particleFree": {
+        "beforeSha256": "0de78398b0025cfcf2f094cb9239e08ddcb2122fc01d5161803b053bae407d24",
+        "afterSha256": "f5e6d0b180c0dbf95687248d26963cd382bb466e2594dafaa6dbd45f31666b70",
+        "changedPixels": 1498485,
+        "maxChannelLsb": 102
+      },
+      "drawDelta": 0,
+      "triangleDelta": 1512,
+      "textureDelta": 0
+    },
+    {
+      "id": "z-deck",
+      "particleFree": {
+        "beforeSha256": "31fbd00eea1b88bd7d3af5bba7062c587348788d2a6389d9c1142fe64aea982b",
+        "afterSha256": "28f633dc545d1e8041e66181502ff9ff53f77613e6c9fb1809f768949850e761",
+        "changedPixels": 1093989,
+        "maxChannelLsb": 75
+      },
+      "drawDelta": 0,
+      "triangleDelta": 1512,
+      "textureDelta": 0
+    },
+    {
+      "id": "z-truss",
+      "particleFree": {
+        "beforeSha256": "65e73b724c40a50c0f92a0319d80fa265902fb6b6011e1c916a49fe43d3a59ec",
+        "afterSha256": "0d364f6004eb21776dd7e5fecdabc44221360606fdeb1f73ee04dcaad541f010",
+        "changedPixels": 1785049,
+        "maxChannelLsb": 140
+      },
+      "drawDelta": 0,
+      "triangleDelta": 1512,
+      "textureDelta": 0
+    },
+    {
+      "id": "dim",
+      "particleFree": {
+        "beforeSha256": "aabdc7f038bab760024bd5f1860ca46f9d27fa2d3ad23dc40da1317e967e4a9f",
+        "afterSha256": "684e7901efac01013707564f296a1cefd31ef1b0bed81e914f3026155eb7157d",
+        "changedPixels": 880636,
+        "maxChannelLsb": 86
+      },
+      "drawDelta": 0,
+      "triangleDelta": 1512,
+      "textureDelta": 0
+    },
+    {
+      "id": "detroit",
+      "particleFree": {
+        "beforeSha256": "66cba70eab0da6bc7a9887d1d83788c9576b13a9efff688f65c9e22b8c2cceef",
+        "afterSha256": "66cba70eab0da6bc7a9887d1d83788c9576b13a9efff688f65c9e22b8c2cceef",
+        "changedPixels": 0,
+        "maxChannelLsb": 0
+      },
+      "drawDelta": 0,
+      "triangleDelta": 0,
+      "textureDelta": 0
+    },
+    {
+      "id": "festival",
+      "particleFree": {
+        "beforeSha256": "7fd91269b2797eeb3fb6f03fddca45c9dc0bf422c29e3558da7273fabfb6bd41",
+        "afterSha256": "de1681deac340b4d4e85d7afdc74b4392a4279133bce648483c6657a50f3228e",
+        "changedPixels": 1090991,
+        "maxChannelLsb": 103
+      },
+      "drawDelta": 0,
+      "triangleDelta": 1440,
+      "textureDelta": 0
+    },
+    {
+      "id": "haze-off",
+      "particleFree": {
+        "beforeSha256": "11afbed7a39bf1c30caedaa623a3fc65c38ca53be0b08bc6416caae1b50f78e4",
+        "afterSha256": "11afbed7a39bf1c30caedaa623a3fc65c38ca53be0b08bc6416caae1b50f78e4",
+        "changedPixels": 0,
+        "maxChannelLsb": 0
+      },
+      "drawDelta": 0,
+      "triangleDelta": 0,
+      "textureDelta": 0
+    },
+    {
+      "id": "blackout",
+      "particleFree": {
+        "beforeSha256": "6f859cc55e3b0cd3d7c480b3c23a8f2262e5f5170b9da5d94ee087869e8a0b47",
+        "afterSha256": "c5ad0aa3e40104a6e5d9ab25fe2621dc3443a5cc3cb2c14bb0144672b2283356",
+        "changedPixels": 339,
+        "maxChannelLsb": 1
+      },
+      "drawDelta": 0,
+      "triangleDelta": 0,
+      "textureDelta": 0
+    }
+  ],
+  "bloomOff": [
+    {
+      "id": "foh",
+      "particleFree": {
+        "beforeSha256": "98698a5c6293fc4d4e038e50f75c976dfd01ffee2bd63a41d965fe7929d3a843",
+        "afterSha256": "bc018495fe3136a9fce53a178f2bc1badc849b6e20c119b6cf7b564fc6c0b836",
+        "changedPixels": 972221,
+        "maxChannelLsb": 124
+      }
+    },
+    {
+      "id": "front-row",
+      "particleFree": {
+        "beforeSha256": "b994f77816d6ec1386ba27c1d89bdeade8498105807a3fc9f97bdc131d7cfe23",
+        "afterSha256": "531de5cdf12ba9b2fa9982117e8d92de9876c71f84bcf3225d2889eb6caaf379",
+        "changedPixels": 1882301,
+        "maxChannelLsb": 103
+      }
+    },
+    {
+      "id": "stage-side",
+      "particleFree": {
+        "beforeSha256": "137df1c21dc8b65832d84741b0774aed8a2129b26af3f4e0df6254917e0e4133",
+        "afterSha256": "9d1dd67bba41c7559d441f4dd64e63c3a02108ea2dcf16fc1c765c8a9462c853",
+        "changedPixels": 1684713,
+        "maxChannelLsb": 129
+      }
+    },
+    {
+      "id": "pa-close-up",
+      "particleFree": {
+        "beforeSha256": "d1b38535430a0890d1939ef2930255b5e1d27e545438a34d0b8166bb072dfb8d",
+        "afterSha256": "72fead767a86759c91716fab1ab14b8f269ea781db38ba5062a5a78a3b19a621",
+        "changedPixels": 1056347,
+        "maxChannelLsb": 136
+      }
+    },
+    {
+      "id": "overhead",
+      "particleFree": {
+        "beforeSha256": "321761ced0f3fd62b37a5b561e9ecd8a8fbc60cf9a43858069257378b896ed46",
+        "afterSha256": "6bd1843056df4462d455c3ae622f3c28f491bd62cf4fced8de9537361f287c44",
+        "changedPixels": 1410087,
+        "maxChannelLsb": 112
+      }
+    },
+    {
+      "id": "wide-arena",
+      "particleFree": {
+        "beforeSha256": "ae4ef6849ecf63c9efe82de5701498e653dbb8d4f47f9728f876362f9ca39331",
+        "afterSha256": "b9171a5e0507cc2c840f89dd9749895f52cb84ef8891cb97360f7e30a91cd836",
+        "changedPixels": 802324,
+        "maxChannelLsb": 125
+      }
+    },
+    {
+      "id": "z-crowd",
+      "particleFree": {
+        "beforeSha256": "a4b55d8c9b0331a57234a535198d5e3195d24f4b4daf42a83fc74503ee46574a",
+        "afterSha256": "f2404d57554e60c23ffbf9f21d3a12e8f4805c965aedc655f2b180d1bca5813d",
+        "changedPixels": 1005283,
+        "maxChannelLsb": 63
+      }
+    },
+    {
+      "id": "z-deck",
+      "particleFree": {
+        "beforeSha256": "d865cd21648c8b4da5ac2f33c0470e207a29582bec3007fd010fcedbd5076bbb",
+        "afterSha256": "48c6764a87cbc12f668b882a8f03b907e91217c362a2147fcbb78c187bddde00",
+        "changedPixels": 783068,
+        "maxChannelLsb": 59
+      }
+    },
+    {
+      "id": "z-truss",
+      "particleFree": {
+        "beforeSha256": "e2a84e2670dd279ddd903ebd4f76efcb99a2584990c72aa7e49eba0e5b9a6fea",
+        "afterSha256": "07b876ee343f4bc64f55ef9ab3f68303e4920aa5a6b8a592cfeeba8e00257298",
+        "changedPixels": 1443636,
+        "maxChannelLsb": 136
+      }
+    },
+    {
+      "id": "dim",
+      "particleFree": {
+        "beforeSha256": "aabdc7f038bab760024bd5f1860ca46f9d27fa2d3ad23dc40da1317e967e4a9f",
+        "afterSha256": "684e7901efac01013707564f296a1cefd31ef1b0bed81e914f3026155eb7157d",
+        "changedPixels": 880636,
+        "maxChannelLsb": 86
+      }
+    },
+    {
+      "id": "detroit",
+      "particleFree": {
+        "beforeSha256": "66cba70eab0da6bc7a9887d1d83788c9576b13a9efff688f65c9e22b8c2cceef",
+        "afterSha256": "66cba70eab0da6bc7a9887d1d83788c9576b13a9efff688f65c9e22b8c2cceef",
+        "changedPixels": 0,
+        "maxChannelLsb": 0
+      }
+    },
+    {
+      "id": "festival",
+      "particleFree": {
+        "beforeSha256": "e965bd713ff44ddffe274611e355f9ab05f196d94d2451954185efd1157edd43",
+        "afterSha256": "33626183d2279de095c3b31f4674c505db0b82a15523bff93a41f0a0d647d721",
+        "changedPixels": 995321,
+        "maxChannelLsb": 98
+      }
+    },
+    {
+      "id": "haze-off",
+      "particleFree": {
+        "beforeSha256": "0510758e7a1636e750799164e257ea39312907637d356ede996e865d8bac6ebd",
+        "afterSha256": "0510758e7a1636e750799164e257ea39312907637d356ede996e865d8bac6ebd",
+        "changedPixels": 0,
+        "maxChannelLsb": 0
+      }
+    },
+    {
+      "id": "blackout",
+      "particleFree": {
+        "beforeSha256": "1726740dd04ca969cc2c5f4936c53faa98332b5dfec576f4043b90e768e0d060",
+        "afterSha256": "52bf743b28f6fdacc9b09fad8ccd28a8b28417a3a4e14f20bc5e979e2ed15548",
+        "changedPixels": 147,
+        "maxChannelLsb": 1
+      }
+    }
+  ],
+  "ordinaryStudio": [
+    {
+      "id": "foh",
+      "particleFree": {
+        "beforeSha256": "1fee91dc7bb85728d6e7406a55dc41e7a1bbc840c9fe94090176b36729aace5c",
+        "afterSha256": "1fee91dc7bb85728d6e7406a55dc41e7a1bbc840c9fe94090176b36729aace5c",
+        "changedPixels": 0,
+        "maxChannelLsb": 0
+      }
+    },
+    {
+      "id": "front-row",
+      "particleFree": {
+        "beforeSha256": "03d0a35e6992be752cf51458d7787e1c665471acd224bde34cbe7fee35b40703",
+        "afterSha256": "03d0a35e6992be752cf51458d7787e1c665471acd224bde34cbe7fee35b40703",
+        "changedPixels": 0,
+        "maxChannelLsb": 0
+      }
+    },
+    {
+      "id": "stage-side",
+      "particleFree": {
+        "beforeSha256": "2fdfd0212c473a5a779bd5026320dd9f30291cffcc14650964c8636172003568",
+        "afterSha256": "2fdfd0212c473a5a779bd5026320dd9f30291cffcc14650964c8636172003568",
+        "changedPixels": 0,
+        "maxChannelLsb": 0
+      }
+    },
+    {
+      "id": "pa-close-up",
+      "particleFree": {
+        "beforeSha256": "81e8d678589edab540dc73896fda47fc52cc6aee9c8d07c324cb70154361af3d",
+        "afterSha256": "81e8d678589edab540dc73896fda47fc52cc6aee9c8d07c324cb70154361af3d",
+        "changedPixels": 0,
+        "maxChannelLsb": 0
+      }
+    },
+    {
+      "id": "overhead",
+      "particleFree": {
+        "beforeSha256": "2095e7760a9e0f72f54074b1854f5a3d434108c76c8999ead2cfaf47d969f73a",
+        "afterSha256": "2095e7760a9e0f72f54074b1854f5a3d434108c76c8999ead2cfaf47d969f73a",
+        "changedPixels": 0,
+        "maxChannelLsb": 0
+      }
+    },
+    {
+      "id": "wide-arena",
+      "particleFree": {
+        "beforeSha256": "133c2f09ff44706fd8d5263dce474c1d8521c30d31bac891f9407335d2ba7166",
+        "afterSha256": "133c2f09ff44706fd8d5263dce474c1d8521c30d31bac891f9407335d2ba7166",
+        "changedPixels": 0,
+        "maxChannelLsb": 0
+      }
+    },
+    {
+      "id": "z-crowd",
+      "particleFree": {
+        "beforeSha256": "3f983cf74c6cfa5f26e450b4178bee8fda3392a849e118df384528fa716d4bc0",
+        "afterSha256": "3f983cf74c6cfa5f26e450b4178bee8fda3392a849e118df384528fa716d4bc0",
+        "changedPixels": 0,
+        "maxChannelLsb": 0
+      }
+    },
+    {
+      "id": "z-deck",
+      "particleFree": {
+        "beforeSha256": "d50dab339667ffe3400f91d59039b9dc799b51b615c84325f1662d5873a3c065",
+        "afterSha256": "d50dab339667ffe3400f91d59039b9dc799b51b615c84325f1662d5873a3c065",
+        "changedPixels": 0,
+        "maxChannelLsb": 0
+      }
+    },
+    {
+      "id": "z-truss",
+      "particleFree": {
+        "beforeSha256": "43fc9a71227dfd706c4d28484345249b4ced1b1e8613af292361ab6b27c460a8",
+        "afterSha256": "43fc9a71227dfd706c4d28484345249b4ced1b1e8613af292361ab6b27c460a8",
+        "changedPixels": 0,
+        "maxChannelLsb": 0
+      }
+    },
+    {
+      "id": "dim",
+      "particleFree": {
+        "beforeSha256": "bf9abd89d61dd114c36e1c826b30b4eeea238bc5e16a300587792d24a26eca85",
+        "afterSha256": "bf9abd89d61dd114c36e1c826b30b4eeea238bc5e16a300587792d24a26eca85",
+        "changedPixels": 0,
+        "maxChannelLsb": 0
+      }
+    },
+    {
+      "id": "detroit",
+      "particleFree": {
+        "beforeSha256": "b7ada04e80dfbba20085580214bb25751f25d6c5a3c17ac2f7d33e85ed896783",
+        "afterSha256": "b7ada04e80dfbba20085580214bb25751f25d6c5a3c17ac2f7d33e85ed896783",
+        "changedPixels": 0,
+        "maxChannelLsb": 0
+      }
+    },
+    {
+      "id": "festival",
+      "particleFree": {
+        "beforeSha256": "724f6f8c050f6de23552a0ecf25fd0de37a3005b427e4595fa5a97d3fc527ec3",
+        "afterSha256": "724f6f8c050f6de23552a0ecf25fd0de37a3005b427e4595fa5a97d3fc527ec3",
+        "changedPixels": 0,
+        "maxChannelLsb": 0
+      }
+    }
+  ],
+  "featureOffPerformance": [
+    {
+      "id": "foh",
+      "before": {
+        "cpuMs": [
+          1.2,
+          1.6,
+          6.3
+        ],
+        "gpuMs": [
+          1.279,
+          1.959,
+          2.186
+        ],
+        "frameIntervalMs": [
+          4.4,
+          5.1,
+          9.2
+        ],
+        "counts": {
+          "calls": 175,
+          "triangles": 926396,
+          "textures": 97
+        }
+      },
+      "after": {
+        "cpuMs": [
+          1.1,
+          2,
+          6.6
+        ],
+        "gpuMs": [
+          1.338,
+          2.08,
+          4.281
+        ],
+        "frameIntervalMs": [
+          4.3,
+          5.4,
+          10
+        ],
+        "counts": {
+          "calls": 175,
+          "triangles": 926396,
+          "textures": 97
+        }
+      },
+      "particleFree": {
+        "beforeSha256": "1fee91dc7bb85728d6e7406a55dc41e7a1bbc840c9fe94090176b36729aace5c",
+        "afterSha256": "1fee91dc7bb85728d6e7406a55dc41e7a1bbc840c9fe94090176b36729aace5c",
+        "changedPixels": 0,
+        "maxChannelLsb": 0
+      }
+    },
+    {
+      "id": "dim",
+      "before": {
+        "cpuMs": [
+          1.7,
+          3.4,
+          7.1
+        ],
+        "gpuMs": [
+          1.163,
+          2.646,
+          5.094
+        ],
+        "frameIntervalMs": [
+          4.3,
+          6,
+          10
+        ],
+        "counts": {
+          "calls": 180,
+          "triangles": 942318,
+          "textures": 96
+        }
+      },
+      "after": {
+        "cpuMs": [
+          1.3,
+          1.9,
+          6.5
+        ],
+        "gpuMs": [
+          1.281,
+          2.098,
+          4.797
+        ],
+        "frameIntervalMs": [
+          4.3,
+          5.7,
+          9
+        ],
+        "counts": {
+          "calls": 180,
+          "triangles": 942318,
+          "textures": 96
+        }
+      },
+      "particleFree": {
+        "beforeSha256": "bf9abd89d61dd114c36e1c826b30b4eeea238bc5e16a300587792d24a26eca85",
+        "afterSha256": "bf9abd89d61dd114c36e1c826b30b4eeea238bc5e16a300587792d24a26eca85",
+        "changedPixels": 0,
+        "maxChannelLsb": 0
+      }
+    }
+  ],
+  "percentileOrder": [
+    50,
+    95,
+    99
+  ],
+  "useRawCaptureReceiptsForSampleCounts": true,
+  "performanceCounterbalanced": [
+    {
+      "id": "foh",
+      "a1": {
+        "cpuMs": [
+          1.8,
+          2.7,
+          7.1
+        ],
+        "gpuMs": [
+          1.571,
+          1.951,
+          4.053
+        ],
+        "frameIntervalMs": [
+          4.3,
+          5.4,
+          9.1
+        ],
+        "counts": {
+          "calls": 232,
+          "triangles": 1098830,
+          "textures": 105
+        }
+      },
+      "b1": {
+        "cpuMs": [
+          1.8,
+          2.9,
+          8.4
+        ],
+        "gpuMs": [
+          1.881,
+          2.355,
+          4.734
+        ],
+        "frameIntervalMs": [
+          4.2,
+          5.6,
+          11.3
+        ],
+        "counts": {
+          "calls": 232,
+          "triangles": 1100342,
+          "textures": 105
+        }
+      },
+      "b2": {
+        "cpuMs": [
+          1.6,
+          2.5,
+          6.9
+        ],
+        "gpuMs": [
+          1.953,
+          2.222,
+          2.501
+        ],
+        "frameIntervalMs": [
+          4.4,
+          5.3,
+          8.9
+        ],
+        "counts": {
+          "calls": 232,
+          "triangles": 1100342,
+          "textures": 105
+        }
+      },
+      "a2": {
+        "cpuMs": [
+          1.7,
+          2.5,
+          7.1
+        ],
+        "gpuMs": [
+          1.648,
+          1.887,
+          2.172
+        ],
+        "frameIntervalMs": [
+          4.3,
+          5.4,
+          9.9
+        ],
+        "counts": {
+          "calls": 232,
+          "triangles": 1098830,
+          "textures": 105
+        }
+      }
+    },
+    {
+      "id": "dim",
+      "a1": {
+        "cpuMs": [
+          1.7,
+          2.7,
+          7
+        ],
+        "gpuMs": [
+          1.565,
+          1.96,
+          2.287
+        ],
+        "frameIntervalMs": [
+          4.4,
+          5.4,
+          9.3
+        ],
+        "counts": {
+          "calls": 232,
+          "triangles": 1098830,
+          "textures": 105
+        }
+      },
+      "b1": {
+        "cpuMs": [
+          1.7,
+          2.6,
+          7.2
+        ],
+        "gpuMs": [
+          1.962,
+          2.592,
+          3.509
+        ],
+        "frameIntervalMs": [
+          4.3,
+          5.3,
+          10.1
+        ],
+        "counts": {
+          "calls": 232,
+          "triangles": 1100342,
+          "textures": 105
+        }
+      },
+      "b2": {
+        "cpuMs": [
+          2,
+          2.8,
+          7
+        ],
+        "gpuMs": [
+          1.819,
+          2.281,
+          2.407
+        ],
+        "frameIntervalMs": [
+          4.2,
+          5.8,
+          9.7
+        ],
+        "counts": {
+          "calls": 232,
+          "triangles": 1100342,
+          "textures": 105
+        }
+      },
+      "a2": {
+        "cpuMs": [
+          1.7,
+          2.9,
+          7
+        ],
+        "gpuMs": [
+          1.595,
+          2.334,
+          2.553
+        ],
+        "frameIntervalMs": [
+          4.3,
+          5.7,
+          9.8
+        ],
+        "counts": {
+          "calls": 232,
+          "triangles": 1098830,
+          "textures": 105
+        }
+      }
+    },
+    {
+      "id": "haze-off",
+      "a1": {
+        "cpuMs": [
+          1.8,
+          2.6,
+          7.4
+        ],
+        "gpuMs": [
+          1.277,
+          1.945,
+          4.536
+        ],
+        "frameIntervalMs": [
+          4.3,
+          5.3,
+          9.9
+        ],
+        "counts": {
+          "calls": 230,
+          "triangles": 1098668,
+          "textures": 104
+        }
+      },
+      "b1": {
+        "cpuMs": [
+          1.6,
+          2.4,
+          7
+        ],
+        "gpuMs": [
+          1.353,
+          1.755,
+          2
+        ],
+        "frameIntervalMs": [
+          4.3,
+          5.4,
+          9.2
+        ],
+        "counts": {
+          "calls": 230,
+          "triangles": 1098668,
+          "textures": 104
+        }
+      },
+      "b2": {
+        "cpuMs": [
+          1.7,
+          2.5,
+          7.1
+        ],
+        "gpuMs": [
+          1.288,
+          1.712,
+          1.879
+        ],
+        "frameIntervalMs": [
+          4.3,
+          5.4,
+          8.5
+        ],
+        "counts": {
+          "calls": 230,
+          "triangles": 1098668,
+          "textures": 104
+        }
+      },
+      "a2": {
+        "cpuMs": [
+          2.1,
+          2.6,
+          6.8
+        ],
+        "gpuMs": [
+          1.265,
+          1.693,
+          1.939
+        ],
+        "frameIntervalMs": [
+          4.2,
+          5.6,
+          9.7
+        ],
+        "counts": {
+          "calls": 230,
+          "triangles": 1098668,
+          "textures": 104
+        }
+      }
+    },
+    {
+      "id": "blackout",
+      "a1": {
+        "cpuMs": [
+          0.2,
+          0.3,
+          5.4
+        ],
+        "gpuMs": null,
+        "frameIntervalMs": [
+          4.3,
+          5.5,
+          9.2
+        ],
+        "counts": {
+          "calls": 166,
+          "triangles": 923916,
+          "textures": 101
+        }
+      },
+      "b1": {
+        "cpuMs": [
+          0.1,
+          0.3,
+          5.2
+        ],
+        "gpuMs": null,
+        "frameIntervalMs": [
+          4.4,
+          5.5,
+          8.2
+        ],
+        "counts": {
+          "calls": 166,
+          "triangles": 923916,
+          "textures": 101
+        }
+      },
+      "b2": {
+        "cpuMs": [
+          0.2,
+          0.3,
+          5.4
+        ],
+        "gpuMs": null,
+        "frameIntervalMs": [
+          4.3,
+          5.5,
+          9.8
+        ],
+        "counts": {
+          "calls": 166,
+          "triangles": 923916,
+          "textures": 101
+        }
+      },
+      "a2": {
+        "cpuMs": [
+          0.1,
+          0.3,
+          5.3
+        ],
+        "gpuMs": null,
+        "frameIntervalMs": [
+          4.3,
+          5.1,
+          9.2
+        ],
+        "counts": {
+          "calls": 166,
+          "triangles": 923916,
+          "textures": 101
+        }
+      }
+    },
+    {
+      "id": "detroit",
+      "a1": {
+        "cpuMs": [
+          1,
+          1.7,
+          2.1
+        ],
+        "gpuMs": [
+          1.246,
+          4.196,
+          5.272
+        ],
+        "frameIntervalMs": [
+          4.2,
+          5.4,
+          5.9
+        ],
+        "counts": {
+          "calls": 95,
+          "triangles": 238822,
+          "textures": 44
+        }
+      },
+      "b1": {
+        "cpuMs": [
+          1,
+          1.4,
+          1.6
+        ],
+        "gpuMs": [
+          0.979,
+          4.021,
+          4.863
+        ],
+        "frameIntervalMs": [
+          4.3,
+          5.4,
+          5.9
+        ],
+        "counts": {
+          "calls": 95,
+          "triangles": 238822,
+          "textures": 44
+        }
+      },
+      "b2": {
+        "cpuMs": [
+          1,
+          1.3,
+          1.7
+        ],
+        "gpuMs": [
+          1.543,
+          2.222,
+          2.755
+        ],
+        "frameIntervalMs": [
+          4.2,
+          5,
+          6.1
+        ],
+        "counts": {
+          "calls": 95,
+          "triangles": 238822,
+          "textures": 44
+        }
+      },
+      "a2": {
+        "cpuMs": [
+          1.1,
+          1.8,
+          2.2
+        ],
+        "gpuMs": [
+          0.964,
+          4.065,
+          5.065
+        ],
+        "frameIntervalMs": [
+          4.2,
+          5.5,
+          5.8
+        ],
+        "counts": {
+          "calls": 95,
+          "triangles": 238822,
+          "textures": 44
+        }
+      }
+    }
+  ],
+  "tests": {
+    "fastGate": "gate-fast-20261213-192310.log + gate-fast-20261213-193209.log",
+    "pagesBundle": "sprint-90-final-pages-bundle.log",
+    "targetedOpticsUnits": "sprint-90-units.log",
+    "gpuAndCinematic": "sprint-90-qa-fixes-browser.json",
+    "browser": "sprint-90-focused-browser.log",
+    "serialBrowser": "sprint-90-focused-serial.log",
+    "isolatedPhoneBudgets": {
+      "affinity": "0xC03C03, repository iDream serial performance cores",
+      "atmosphere": "sprint-90-atmosphere-affinity.log",
+      "phoneCohort": "sprint-90-phone-affinity.log",
+      "atmosphereDesktopDeltaMs": 0,
+      "atmospherePhoneDeltaMs": 0,
+      "lookOutputDesktopDeltaMs": 0,
+      "lookOutputPhoneDeltaMs": 0.05,
+      "lookOutputAaMedianAbsMs": 0.1,
+      "phoneCohortPassed": 3
+    },
+    "desktopSafety": "sprint-90-desktop-safety.log",
+    "desktopFocused": "sprint-90-desktop-focused-final.log",
+    "studioXr": "Paired-eye, procedural-budget, blackout, return-to-Studio and camera/HUD checks in the production browser cohorts.",
+    "xrShow": "Standalone WebXR stereo, render counters, controller/gaze, offline and budget checks in the production browser cohorts.",
+    "priorAttempts": {
+      "sprint-90-focused-serial.log": "The first direct run omitted the established process affinity. Unpinned controls on deployed Sprint 89 also yielded inconclusive look-output results. The affinity run retained all budgets, noise limits, throttle settings and the deliberate regression control.",
+      "gate-fast-20261213-192310.log": "All 305 parallel safety cases passed. The unchanged PWA kill-switch case missed its message in the serial run, passed in isolation, and all 12 serial cases passed on the resumed gate.",
+      "gate-fast-20261213-185753.log": "The warmed Sprint 16 check compared whole-scene uploads in unrelated RAF samples. It now verifies the exact extra 32 bytes per uploaded receiver instance. Draw, memory and flash limits stayed in the test.",
+      "gate-fast-20261213-190703.log": "The mocked APC40 gridless pulse poll timed out under four workers. It passed unchanged in isolation and the traces were retained."
+    }
+  },
+  "reviews": {
+    "advisor": {
+      "model": "GPT-6.3 Astra",
+      "verdict": "APPROVE WITH CHANGES",
+      "report": "sprint-90-design-astra-reply.md",
+      "sourceVerification": "Used proxy near-plane membership and the existing depth-pass fallback. The read-only advisor sandbox could not open the checkout."
+    },
+    "sonnet": {
+      "model": "Claude Sonnet 5.5",
+      "report": "sprint-90-qa-a8e9fce.md",
+      "verdict": {
+        "critical": 0,
+        "high": 0,
+        "medium": 1,
+        "low": 3
+      },
+      "resolved": {
+        "M1": "Feather depth confidence beyond the legacy soft range and check continuity across a moving depth edge.",
+        "L1": "Explicitly zero the disabled shape and assert its state after the pass.",
+        "L2": "Exclude the pipeline-owned interval hook from proxy keys and verify key, draw and pixel parity after release.",
+        "L3": "Keep the original beam shader for an active finite scrim. This preserves its transmission across axial views with a single scattering sample in the active volume path."
+      }
+    }
+  },
+  "pendingWitnesses": [
+    "RTX 4060",
+    "physical Quest 3S",
+    "Sprint 90 deployment"
+  ]
+}
