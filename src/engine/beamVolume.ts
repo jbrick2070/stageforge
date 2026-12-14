@@ -152,7 +152,7 @@ const INTERVAL_HOOK: ShaderHookDescriptor = {
 type Coverage = {
   geometry: THREE.BufferGeometry;
   shape: THREE.Vector4;
-  release: () => void;
+  release: (sourceDisposed?: boolean) => void;
 };
 
 function makeCoverage(source: THREE.CylinderGeometry): Omit<Coverage, 'release'> | null {
@@ -213,16 +213,21 @@ export class BeamVolumeCoverage {
         if (!cover) {
           const shell = makeCoverage(source);
           if (!shell) continue;
-          const release = () => {
-            source.removeEventListener('dispose', release);
-            // Leave the instance attributes owned by RenderBatcher.
-            for (const [name, attribute] of Object.entries(shell.geometry.attributes)) {
-              if (attribute instanceof THREE.InstancedBufferAttribute) shell.geometry.deleteAttribute(name);
+          const onSourceDispose = () => release(true);
+          const release = (sourceDisposed = false) => {
+            source.removeEventListener('dispose', onSourceDispose);
+            // A live source owns shared instance buffers. If it is being
+            // disposed, the drawn shell must free them even if the source
+            // was never drawn and has no renderer disposal listener.
+            if (!sourceDisposed) {
+              for (const [name, attribute] of Object.entries(shell.geometry.attributes)) {
+                if (attribute instanceof THREE.InstancedBufferAttribute) shell.geometry.deleteAttribute(name);
+              }
             }
             shell.geometry.dispose();
             this.covers.delete(source);
           };
-          source.addEventListener('dispose', release);
+          source.addEventListener('dispose', onSourceDispose);
           cover = { ...shell, release };
           this.covers.set(source, cover);
         }

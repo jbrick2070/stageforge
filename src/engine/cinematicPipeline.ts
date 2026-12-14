@@ -1190,7 +1190,8 @@ export class CinematicPostPipeline {
           this.passTimer.begin('fx');
           try {
             // Leave room for the instancing, cell, gobo and interval varyings together.
-            if (this.effectiveDepthFx && this.linDepthRT && !isOrtho && !renderer.xr.isPresenting && renderer.capabilities.maxVaryings >= 24) {
+            if (this.effectiveDepthFx && this.linDepthRT && !isOrtho && !renderer.xr.isPresenting &&
+                renderer.clippingPlanes.length === 0 && renderer.capabilities.maxVaryings >= 24) {
               this.beamVolume.render(this.splitter.objects, () => renderer.render(this.scene, cam));
             } else {
               renderer.render(this.scene, cam);

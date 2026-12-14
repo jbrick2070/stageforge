@@ -1,11 +1,13 @@
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
 import { build } from 'vite';
+import { compactSharedShaderSources } from '../../scripts/compact-shared-shaders.mjs';
 
 let harness;
 test.beforeAll(async () => {
   const result = await build({
     configFile: false,
+    plugins: [compactSharedShaderSources()],
     logLevel: 'silent',
     build: {
       write: false,
@@ -93,4 +95,26 @@ test('head-on single scattering projects gobos in both atlas modes and through i
     expect(observed.change).toBeGreaterThan(0.005);
     expect(observed.batchError).toBeLessThan(0.00002);
   }
+});
+
+test('Cinematic section cuts keep the surviving shaft lit before and after interval rendering', async ({ page }) => {
+  await page.addScriptTag({ content: harness });
+  const observed = await page.evaluate(() => window.beamVolumeTest.renderShafts(undefined, 'section'));
+  expect(observed.firstSectionHook).toBe(false);
+  expect(observed.normalHook).toBe(true);
+  expect(observed.before).toBeGreaterThan(10);
+  expect(observed.after).toBeGreaterThan(10);
+  expect(observed.initialError).toBe(0);
+  expect(observed.returnError).toBe(0);
+  expect(observed.geometryRestored).toBe(true);
+  expect(observed.shapeDisabled).toBe(true);
+});
+
+test('coverage keeps live instance buffers on quality exit and frees them with an undrawn source', async ({ page }) => {
+  await page.addScriptTag({ content: harness });
+  const observed = await page.evaluate(() => window.beamVolumeTest.renderShafts(undefined, 'buffers'));
+  expect(observed.sharedBuffers).toBeGreaterThan(0);
+  expect(observed.deletedOnQualityExit).toBe(0);
+  expect(observed.restoredError).toBe(0);
+  expect(observed.deletedOnSourceDispose).toBe(observed.sharedBuffers);
 });

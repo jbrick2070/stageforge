@@ -4,6 +4,9 @@ import { attachBeamFieldProfileHook, volumetricBeamProxy } from '../../src/engin
 import { BeamVolumeCoverage } from '../../src/engine/beamVolume.ts';
 import { attachDepthFxHook, disableDepthFxUniforms, updateDepthFxUniforms } from '../../src/engine/depthAwareFx.ts';
 import { createGoboTextures } from '../../src/engine/goboAtlas.ts';
+import { CinematicPostPipeline } from '../../src/engine/cinematicPipeline.ts';
+import { DEFAULT_RENDER_SETTINGS } from '../../src/engine/renderSettings.ts';
+import { BEAM_VOLUME_HOOK_ID, hasShaderHook } from '../../src/engine/shaderHookRegistry.ts';
 import { VOLUMETRIC_BEAM_FRAG, VOLUMETRIC_BEAM_VERT } from '../../src/engine/shaders.ts';
 
 export function sampleShader(cases) {
@@ -63,7 +66,7 @@ export function sampleShader(cases) {
 const SIZE = 96;
 const lens = 0.25;
 
-export function renderShafts(goboMode) {
+export function renderShafts(goboMode, check = 'optics') {
   const camera = new THREE.PerspectiveCamera(48, 1, 0.18, 220);
   camera.up.set(0, 0, -1);
   const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true });
@@ -83,6 +86,7 @@ export function renderShafts(goboMode) {
     sourceGeometry.attributes.uv.setY(i, 1 - sourceGeometry.attributes.uv.getY(i));
   }
   const sourceMaterial = new THREE.ShaderMaterial({
+    clipping: true,
     vertexShader: VOLUMETRIC_BEAM_VERT,
     fragmentShader: VOLUMETRIC_BEAM_FRAG,
     blending: THREE.AdditiveBlending,
@@ -201,6 +205,68 @@ export function renderShafts(goboMode) {
     return max;
   };
   try {
+    if (check === 'section') {
+      const pipeline = new CinematicPostPipeline(renderer, scene, camera, 1);
+      pipeline.applySettings(SIZE, SIZE, 1, { ...DEFAULT_RENDER_SETTINGS, bloom: 'off', aa: 'none' },
+        'high', false, 0, { depthFx: true, contactAo: false, heroShadows: false });
+      batch.visible = false;
+      occluder.visible = false;
+      sourceMaterial.uniforms.uScrimNormalT.value.set(0, 1, 0, 0);
+      camera.position.set(0, 3, 7);
+      camera.up.set(0, 1, 0);
+      camera.lookAt(0, 3, 0);
+      const captureSection = (enabled, volume) => {
+        renderer.clippingPlanes = enabled ? [new THREE.Plane(new THREE.Vector3(0, 0, -1), 0)] : [];
+        sourceMaterial.userData.roundBeamVolume = volume;
+        pipeline.render();
+        const pixels = new Uint8Array(SIZE * SIZE * 4);
+        const gl = renderer.getContext();
+        gl.readPixels(0, 0, SIZE, SIZE, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        return { pixels, center: pixels[(SIZE * (SIZE / 2) + SIZE / 2) * 4] };
+      };
+      try {
+        const before = captureSection(true, true);
+        const firstSectionHook = hasShaderHook(sourceMaterial, BEAM_VOLUME_HOOK_ID);
+        captureSection(false, true);
+        const normalHook = hasShaderHook(sourceMaterial, BEAM_VOLUME_HOOK_ID);
+        const after = captureSection(true, true);
+        const legacy = captureSection(true, false);
+        return { firstSectionHook, normalHook, before: before.center, after: after.center,
+          initialError: redDiff(before, legacy), returnError: redDiff(after, legacy),
+          geometryRestored: beam.geometry === sourceGeometry, shapeDisabled: sourceMaterial.uniforms.uSfBeamShape.value.w === 0 };
+      } finally {
+        renderer.clippingPlanes = [];
+        pipeline.dispose();
+      }
+    }
+    if (check === 'buffers') {
+      const gl = renderer.getContext();
+      const bufferData = gl.bufferData;
+      const deleteBuffer = gl.deleteBuffer;
+      const sharedArrays = new Set(volumetricBeamProxy.attributes.map(spec => batchGeometry.attributes[spec.name].array));
+      const sharedBuffers = new Set();
+      const deletedBuffers = new Set();
+      gl.bufferData = function (type, data, ...args) {
+        if (sharedArrays.has(data)) sharedBuffers.add(gl.getParameter(gl.ARRAY_BUFFER_BINDING));
+        return bufferData.call(this, type, data, ...args);
+      };
+      gl.deleteBuffer = function (buffer) {
+        if (sharedBuffers.has(buffer)) deletedBuffers.add(buffer);
+        return deleteBuffer.call(this, buffer);
+      };
+      try {
+        const initial = capture({ instanced: 1 });
+        coverage.dispose();
+        const deletedOnQualityExit = deletedBuffers.size;
+        const restored = capture({ instanced: 1 });
+        batchGeometry.dispose();
+        return { sharedBuffers: sharedBuffers.size, deletedOnQualityExit,
+          deletedOnSourceDispose: deletedBuffers.size, restoredError: redDiff(initial, restored) };
+      } finally {
+        gl.bufferData = bufferData;
+        gl.deleteBuffer = deleteBuffer;
+      }
+    }
     if (goboTexture) {
       const pose = { position: [0, 9, 0], look: [0, 1, 0] };
       const open = capture(pose);

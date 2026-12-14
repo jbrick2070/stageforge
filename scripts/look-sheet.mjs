@@ -355,7 +355,7 @@ async function main() {
       drawingBufferSize: size, seed, showTimeMs, warmupFrames: 60, measuredFrames: 240,
       views: results,
     };
-    const output = values.neon === 'on' || values.dev || values['artifacts-only']
+    const output = values.neon === 'on' || values.dev || values['artifacts-only'] || values.views || values['bloom-off']
       ? join(directory, 'receipt.json') : `docs/receipts/look-sprint-${values.sprint}.json`;
     await writeFile(output, `${JSON.stringify(receipt, null, 2)}\n`);
     console.log(sheet);
