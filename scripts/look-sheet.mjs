@@ -1,5 +1,6 @@
 // Run from the repository root. --built uses the existing dist build.
 // --compare takes a directory produced by an earlier run. --neon on keeps the opt-in variant separately.
+// --posed-crowd warms the optional poses. Without it, keep the library crowd for stable comparisons.
 import { chromium, expect } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -323,7 +324,8 @@ async function main() {
       const context = await browser.newContext({ viewport: size, deviceScaleFactor: 1, reducedMotion: 'no-preference' });
       try {
         const page = await context.newPage();
-        await page.goto(`${baseURL}/?probe&look-sheet`);
+        const crowdQuery = values['posed-crowd'] ? '&posed-crowd' : '';
+        await page.goto(`${baseURL}/?probe&look-sheet${crowdQuery}`);
         await page.waitForFunction(() => window.stageforgeProbe?.measureFrames);
         await page.evaluate(() => document.fonts.ready.then(() => undefined));
         await page.addStyleTag({ content: '.stage-viewport { width: 1920px !important; height: 1080px !important; }' });

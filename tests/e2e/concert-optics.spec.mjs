@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { openLegacyArena } from '../support/open-legacy-arena.mjs';
 
-test('Studio draws the library crowd while the optional poses load and applies them once', async ({ page }) => {
+test('Studio draws the library crowd while poses load and applies them once after recording', async ({ page }) => {
   const crowdChunk = /\/concertCrowdArchetypes(?:-[^/]+)?\.(?:js|ts)$/;
   let releaseCrowd;
   const held = new Promise(resolve => { releaseCrowd = resolve; });
@@ -23,8 +23,20 @@ test('Studio draws the library crowd while the optional poses load and applies t
     });
     await expect.poll(async () => (await snapshot()).posed).toBe(false);
     const before = await snapshot();
+    const record = page.getByRole('button', { name: /^Record (?:new )?take$/ });
+    if (!await record.isVisible()) await page.getByRole('button', { name: 'Show cues', exact: true }).click();
+    await record.click();
+    const stop = page.getByRole('button', { name: 'Stop recording', exact: true });
+    await expect(stop).toBeVisible();
     releaseCrowd();
+    await page.waitForFunction(() =>
+      Boolean(window.stageforgeProbe.getOfflineSessionHost().opticsDirector.getConcertCrowdModuleSync()));
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    expect(await snapshot()).toEqual(before);
+    await stop.click();
     await expect.poll(snapshot).toEqual({ posed: true, rebuilds: before.rebuilds + 1 });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    expect(await snapshot()).toEqual({ posed: true, rebuilds: before.rebuilds + 1 });
   } finally {
     releaseCrowd();
   }

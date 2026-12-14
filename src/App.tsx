@@ -3478,11 +3478,12 @@ export const App: React.FC = () => {
     audioEngineRef.current = audio;
     const query = new URLSearchParams(window.location.search);
     const probe = query.has('probe');
+    const loadCrowdPoses = !probe || !query.has('look-sheet') || query.has('posed-crowd');
     let framePlaybackTime: number | null = null;
     let renderedPlaybackTime: number | null = null;
     let frameMusicBeat: number | null = null;
     let idleMetrics: AudioMetrics | undefined;
-    let crowdPoses: 'unrequested' | 'loading' | 'ready' | 'settled' = 'unrequested';
+    let crowdPoses: 'unrequested' | 'loading' | 'ready' | 'settled' = loadCrowdPoses ? 'unrequested' : 'settled';
 
     let engine: StageEngine;
     try {
@@ -3579,21 +3580,22 @@ export const App: React.FC = () => {
           },
           onScreenPlayingChange: setScreenPlaying,
           onDetailedHumanDisplay: setDetailedHumanDisplay,
-          onFrameRendered: canAddCrowdPoses => {
+          onFrameRendered: crowd => {
             // Import after the preview draws. Apply on the next eligible live frame so
             // the completed import cannot change a replacement or offline venue.
-            if (canAddCrowdPoses && crowdPoses !== 'settled' && engine.getCrowdPresentation() === 'library' &&
-              rigRef.current.venue !== 'theatre' &&
+            if (crowd && crowdPoses !== 'settled' && engine.getCrowdPresentation() === 'library' &&
+              rigRef.current.venue !== 'theatre' && timelineRef.current.mode === 'idle' &&
+              !captureRecordingActiveRef.current && !captureInterlockRef.current &&
               !liveDmxRef.current.hasOutputActivity()) {
               if (crowdPoses === 'unrequested') {
                 crowdPoses = 'loading';
-                void import('./engine/concertCrowdArchetypes').then(
-                  () => { crowdPoses = 'ready'; },
+                void crowd.preloadConcertCrowd().then(
+                  module => { crowdPoses = module ? 'ready' : 'settled'; },
                   () => { crowdPoses = 'settled'; },
                 );
               } else if (crowdPoses === 'ready') {
                 crowdPoses = 'settled';
-                void engine.setCrowdPresentation('posed', { loadPoses: true }).catch(() => {});
+                void engine.setCrowdPresentation('posed');
               }
             }
             if (probe) renderedPlaybackTime = framePlaybackTime;

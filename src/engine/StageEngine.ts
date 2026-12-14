@@ -1165,7 +1165,7 @@ export class StageEngine {
   private xrRenderBumpScratch: BumpState = createXrRenderBumpScratch();
   private audioGetter: (dt: number) => AudioMetrics;
   private onFrameTelemetry?: (metrics: AudioMetrics, fps: number) => void;
-  private onFrameRendered?: (canAddCrowdPoses: boolean) => void;
+  private onFrameRendered?: (crowd?: Pick<ConcertOpticsDirector, 'preloadConcertCrowd'>) => void;
   private frameCounter = 0;
   private fpsAccum = 0;
   private currentFps = 60;
@@ -1249,7 +1249,7 @@ export class StageEngine {
       onContextLossChange?: (lost: boolean) => void;
       onScreenPlayingChange?: (playing: boolean) => void;
       onDetailedHumanDisplay?: (state: DetailedHumanDisplay) => void;
-      onFrameRendered?: (canAddCrowdPoses: boolean) => void;
+      onFrameRendered?: (crowd?: Pick<ConcertOpticsDirector, 'preloadConcertCrowd'>) => void;
       framePacingBypass?: () => FramePacingBypass | undefined;
       measureRuntime?: StageMeasureRuntime;
       runtime?: StageEngineRuntime;
@@ -1278,7 +1278,7 @@ export class StageEngine {
     this.onScreenPlayingChange = options?.onScreenPlayingChange;
     this.renderSettings = parseRenderSettings(options?.renderSettings);
     this.xrShowLighting = options?.xrShowLighting;
-    this.crowdPresentation = options?.concertCrowd ? 'posed' : 'library';
+    this.crowdPresentation = this.xrShowLighting ? 'posed' : 'library';
     this.xrCustomAmbience = options?.xrShowLighting ? options?.xrCustomAmbience : undefined;
     this.webXrPhysicalOutputInterlock = Boolean(this.xrShowLighting);
     this.setFullRateStrobePreview(Boolean(options?.fullRateStrobePreview));
@@ -6250,12 +6250,12 @@ export class StageEngine {
 
   public async setCrowdPresentation(
     presentation: CrowdPresentation,
-    options?: { skipRebuild?: boolean; loadPoses?: boolean },
+    options?: { skipRebuild?: boolean },
   ): Promise<void> {
     // Always bump generation BEFORE any early return so a restore (e.g. leaving Detroit)
     // immediately invalidates an in-flight async `preloadConcertCrowd()` load.
     const gen = ++this.crowdPresentationGen;
-    const needsModule = (presentation === 'concert' || options?.loadPoses) && !this.opticsDirector.getConcertCrowdModuleSync();
+    const needsModule = presentation === 'concert' && !this.opticsDirector.getConcertCrowdModuleSync();
     if (this.crowdPresentation === presentation && !needsModule) return;
     if (needsModule) {
       await this.opticsDirector.preloadConcertCrowd();
@@ -8222,8 +8222,9 @@ export class StageEngine {
         prof.curUploadBytes += this.particles.getStats().uploadBytes;
       }
       if (!offline) {
-        this.onFrameRendered?.(shouldRenderScene && !this.webXrLease && !this.lastRebuildCrowd &&
-          this.preDetroitCrowdPresentation === null && !this.transformGizmo?.isDragging());
+        this.onFrameRendered?.(shouldRenderScene && !this.webXrLease && !this.currentCrowd &&
+          this.preDetroitCrowdPresentation === null && !this.fixtureDrag3D && !this.transformGizmo?.isDragging()
+          ? this.opticsDirector : undefined);
         this.captureFrameObserver?.(this.renderer.domElement);
       }
     }

@@ -1566,7 +1566,7 @@ export function XrShowApp() {
         let crowdTimeout = 0;
         const [xrAntialias, concertCrowd] = await Promise.all([
           vrReady,
-          !walk.crowd && activeRig.venue !== 'theatre'
+          !bootDetroit && !walk.crowd && activeRig.venue !== 'theatre'
             ? Promise.race([
               import('../engine/concertCrowdArchetypes').catch(() => null),
               new Promise<null>(resolve => { crowdTimeout = window.setTimeout(resolve, 3000, null); }),
