@@ -860,6 +860,7 @@ function SpectacleBuilder({ host, api }: { host: SpectaclePanelHost; api: Specta
               engine={host.engine}
               run={run}
               commitWithAssets={commitWithAssets}
+              readBundleAssets={host.readBundleAssets}
               onError={setError}
               onSelectFixture={setSelected}
             />

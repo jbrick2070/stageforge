@@ -1,9 +1,10 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 // Static (not dynamic) import: `bundleAssets` already exports this from its own chunk, so the lazy editor adds 0 B there.
-import { createBundleAsset, type BundleAssetInput } from '../../data/bundleAssets';
+import { bundleAssetPath, createBundleAsset, verifyBundleAssetInputs, type AssetBundleReference, type BundleAssetInput } from '../../data/bundleAssets';
 import type { SpectacleEditResult } from '../../data/spectacleEdit';
 import type {
   DroneFormationShape,
+  SpectacleAppHost,
   SpectacleDocument,
   SpectacleDroneGroup,
   SpectacleDroneGroupInfo,
@@ -11,6 +12,7 @@ import type {
   SpectacleFormationKey,
   SpectaclePanelEngine,
   SpectacleRgb,
+  SpectacleTrajectoryAsset,
 } from '../../types/spectacleTypes';
 import type { DroneImportResult } from '../../importers/droneImportCommon';
 import type { ClearanceQaReport } from '../../spectacle/drones/clearanceQa';
@@ -41,6 +43,7 @@ export interface DroneEditorProps {
   run(label: string, mutate: (base: SpectacleDocument) => SpectacleDocument | SpectacleEditResult): boolean;
   /** Bundle assets + document change in ONE undoable edit (`false` when rejected). */
   commitWithAssets(label: string, mutate: (base: SpectacleDocument) => SpectacleEditResult, assets: readonly BundleAssetInput[]): boolean;
+  readBundleAssets?: SpectacleAppHost['readBundleAssets'];
   onError(message: string | null): void;
   onSelectFixture?: (ref: SpectacleFixtureRef) => void;
 }
@@ -362,7 +365,28 @@ function ClearancePanel({ group, engine }: DroneEditorProps & { group: Spectacle
   );
 }
 
-function DroneImporter({ api, doc, commitWithAssets }: DroneEditorProps) {
+function findTrajectoryRepairs(
+  doc: SpectacleDocument | undefined, result: DroneImportResult,
+  bundle: Pick<AssetBundleReference, 'entries' | 'availableDigests'> | undefined,
+) {
+  const contentKey = (asset: SpectacleTrajectoryAsset) => `${asset.sha256}:${asset.bytes}`;
+  const imported = new Map(result.spectaclePatch.assets.map(asset => [contentKey(asset), asset.id]));
+  const entries = new Map(bundle?.entries.filter(entry => entry.role === 'drone-trajectory').map(entry => [entry.id, entry]));
+  const available = new Set(bundle?.availableDigests);
+  const matching = new Set<string>();
+  const repairs: { sourceId: string; asset: SpectacleTrajectoryAsset }[] = [];
+  for (const asset of doc?.assets ?? []) {
+    const sourceId = imported.get(contentKey(asset));
+    if (!sourceId) continue;
+    const entry = entries.get(asset.id);
+    if (entry?.sha256 === asset.sha256 && entry.bytes === asset.bytes && available.has(entry.sha256)) continue;
+    matching.add(contentKey(asset));
+    repairs.push({ sourceId, asset });
+  }
+  return repairs.length && matching.size === imported.size ? repairs : undefined;
+}
+
+function DroneImporter({ api, doc, commitWithAssets, readBundleAssets }: DroneEditorProps) {
   const C = useUi();
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<DroneImportResult | null>(null);
@@ -411,7 +435,8 @@ function DroneImporter({ api, doc, commitWithAssets }: DroneEditorProps) {
       const { runDroneImportAsync } = await import('../../importers/droneImportRunner');
       const res = await runDroneImportAsync(input, { signal: controller.signal, originM: [0, 0, -30] });
       if (controller.signal.aborted) return;
-      const capProblem = api.droneImportCapProblem(doc, res.report.droneCount, 1, 1);
+      const repairs = findTrajectoryRepairs(docRef.current, res, readBundleAssets?.());
+      const capProblem = repairs ? null : api.droneImportCapProblem(docRef.current, res.report.droneCount, 1, 1);
       if (capProblem) setProblem(capProblem);
       else setResult(res);
     } catch (err) {
@@ -452,18 +477,36 @@ function DroneImporter({ api, doc, commitWithAssets }: DroneEditorProps) {
     committingRef.current = true;
     setCommitting(true);
     try {
-      // Resolve final ids first (an identical asset already in the show is reused; a colliding id is renamed).
-      const preview = api.applyDroneImport(docAtStart ?? api.createEmptySpectacle(), picked.spectaclePatch);
-      const inputs: BundleAssetInput[] = [];
-      for (const [sourceId, bytes] of picked.assetBytes) {
-        const id = preview.assetIds.get(sourceId) ?? sourceId;
-        inputs.push(await createBundleAsset({
-          id, role: 'drone-trajectory', name: `${id}.sf-trajectory`, mime: 'application/octet-stream', required: true,
-          provenance: { source: `skybrush-import:${picked.report.dialect}`, importedAt: IMPORT_PROVENANCE_AT, originalName: (names[0] ?? `${id}.skyc`).slice(0, 255) },
-        }, bytes));
+      const bundleAtStart = readBundleAssets?.();
+      const repairs = findTrajectoryRepairs(docAtStart, picked, bundleAtStart);
+      const metadata = (id: string) => ({
+        id, role: 'drone-trajectory' as const, name: `${id}.sf-trajectory`, mime: 'application/octet-stream', required: true,
+        provenance: { source: `skybrush-import:${picked.report.dialect}`, importedAt: IMPORT_PROVENANCE_AT, originalName: (names[0] ?? `${id}.skyc`).slice(0, 255) },
+      });
+      let inputs: readonly BundleAssetInput[];
+      if (repairs) {
+        const sourceBytes = new Map(repairs.map(({ sourceId, asset }) => [asset.id, picked.assetBytes.get(sourceId)]));
+        const entries = repairs.map(({ asset }) => ({
+          ...metadata(asset.id), path: bundleAssetPath(asset.sha256), sha256: asset.sha256, bytes: asset.bytes,
+        }));
+        inputs = await verifyBundleAssetInputs(entries, entry => sourceBytes.get(entry.id));
+      } else {
+        const preview = api.applyDroneImport(docAtStart ?? api.createEmptySpectacle(), picked.spectaclePatch);
+        const imported: BundleAssetInput[] = [];
+        for (const [sourceId, bytes] of picked.assetBytes) {
+          imported.push(await createBundleAsset(metadata(preview.assetIds.get(sourceId) ?? sourceId), bytes));
+        }
+        inputs = imported;
       }
       if (!mountedRef.current || resultRef.current !== picked || docRef.current !== docAtStart) return;
-      if (commitRef.current('Drone show imported', (d) => api.applyDroneImport(d, picked.spectaclePatch), inputs)) {
+      if (repairs && readBundleAssets?.() !== bundleAtStart) {
+        setProblem('Show attachments changed while reading. Review the import and try again.');
+        return;
+      }
+      if (commitRef.current(
+        repairs ? 'Restored missing drone trajectories' : 'Drone show imported',
+        (d) => repairs ? { doc: d, refs: [] } : api.applyDroneImport(d, picked.spectaclePatch), inputs,
+      )) {
         qaAbort.current?.abort();
         setResult(null);
         setQa(null);
@@ -476,6 +519,7 @@ function DroneImporter({ api, doc, commitWithAssets }: DroneEditorProps) {
     }
   };
   const report = result?.report;
+  const restoresTrajectories = result && findTrajectoryRepairs(doc, result, readBundleAssets?.());
   return (
     <div className={C.card} data-testid="f4-importer">
       <div className={C.head}>Import Asset · Skybrush (.skyc / .skyb / CSV ZIP) &amp; Drone CSV (max 64 MiB)</div>
@@ -492,7 +536,9 @@ function DroneImporter({ api, doc, commitWithAssets }: DroneEditorProps) {
         />
         {busy && <span className={C.dim} data-testid="f4-import-busy">Reading…</span>}
         <button type="button" className={C.btn} disabled={!result || qaBusy} data-testid="f4-import-qa" onClick={() => void runQa()}>{qaBusy ? 'Checking…' : 'Run Clearance QA'}</button>
-        <button type="button" className={C.amber} disabled={!result || committing} data-testid="f4-import-commit" onClick={() => void commit()}>{committing ? 'Committing…' : '✓ Commit to Show'}</button>
+        <button type="button" className={C.amber} disabled={!result || committing} data-testid="f4-import-commit" onClick={() => void commit()}>
+          {committing ? 'Committing…' : restoresTrajectories ? 'Restore missing trajectories' : '✓ Commit to Show'}
+        </button>
       </div>
       {problem && <div className={C.err} role="alert" data-testid="f4-import-error">{problem}</div>}
       {report && (

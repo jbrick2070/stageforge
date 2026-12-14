@@ -284,6 +284,13 @@ test('restore reports both objects sharing an MVR UUID and avoids guessing about
   const degraded = importMvr(writeArchive(files));
   assert.ok(degraded.report.findings.some(({ code }) => code === 'payload-damaged'));
   assert.ok(degraded.report.findings.every(({ message }) => !/added in another tool/.test(message)));
+
+  const extraFixture = '<Fixture uuid="99999999-ABCD-4EAB-8ABC-999999999999" name="Guest spot">' +
+    '<Matrix>{1,0,0}{0,1,0}{0,0,1}{0,1000,8000}</Matrix></Fixture>';
+  const degradedWithGuest = importMvr(editScene(writeArchive(files), xml => xml.replace('<ChildList>', `$&${extraFixture}`)));
+  const additions = degradedWithGuest.report.findings.find(({ message }) => /added in another tool/.test(message));
+  assert.equal(additions?.count, 1);
+  assert.match(additions.fixtureIds[0], /Guest spot/);
 });
 
 test('a re-import refuses far truss moves, ignores whole turns of yaw and reports moves it does not merge', () => {

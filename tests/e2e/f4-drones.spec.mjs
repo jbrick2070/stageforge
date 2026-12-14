@@ -33,14 +33,18 @@ function syntheticSkyc(n = 12) {
   const show = {
     version: 1,
     swarm: {
-      drones: Array.from({ length: n }, (_, i) => ({
-        type: 'generic',
-        settings: {
-          name: `Drone ${i + 1}`,
-          trajectory: { version: 1, takeoffTime: 0, points: [[0, [i * 3, 0, 0], []], [5, [i * 3, 0, 20], [[i * 3, 0, 6], [i * 3, 0, 14]]]] },
-          lights: { version: 1, data: lights },
-        },
-      })),
+      drones: Array.from({ length: n }, (_, i) => {
+        const x = (i % 50) * 3;
+        const y = Math.floor(i / 50) * 3;
+        return {
+          type: 'generic',
+          settings: {
+            name: `Drone ${i + 1}`,
+            trajectory: { version: 1, takeoffTime: 0, points: [[0, [x, y, 0], []], [5, [x, y, 20], [[x, y, 6], [x, y, 14]]]] },
+            lights: { version: 1, data: lights },
+          },
+        };
+      }),
     },
     pyro: { events: [] },
   };
@@ -145,6 +149,14 @@ test('rig and reviewed MVR imports preserve drone bytes through a clean-profile 
     expect(JSON.parse(copy).spectacle.assets).toEqual(JSON.parse(plain).spectacle.assets);
     const relink = jsonFiles.getByRole('button', { name: /^Relink .*sf-trajectory/ });
     await expect(relink).toBeVisible();
+    const wrongBytes = Buffer.from(trajectoryBytes);
+    wrongBytes[wrongBytes.length - 1] ^= 1;
+    const choosingWrong = reopened.waitForEvent('filechooser');
+    await relink.click();
+    await (await choosingWrong).setFiles({ name: trajectory.name, mimeType: trajectory.mime, buffer: wrongBytes });
+    await expect(jsonFiles.getByText(/SHA-256 mismatch/)).toBeVisible();
+    expect(await droneCount(reopened)).toBe(0);
+    await expect(jsonFiles.getByText(/Missing trajectory/)).toBeVisible();
     const choosing = reopened.waitForEvent('filechooser');
     await relink.click();
     await (await choosing).setFiles({ name: trajectory.name, mimeType: trajectory.mime, buffer: Buffer.from(trajectoryBytes) });
@@ -154,12 +166,51 @@ test('rig and reviewed MVR imports preserve drone bytes through a clean-profile 
     await jsonFiles.getByLabel('Open show file').setInputFiles({ name: 'reimport.json', mimeType: 'application/json', buffer: plain });
     await expect(jsonFiles).toBeHidden();
     await reopened.getByRole('button', { name: 'Spectacle', exact: true }).click();
-    await reopened.getByTestId('f4-import-file').setInputFiles({ name: 'sprint71.skyc', mimeType: 'application/zip', buffer: syntheticSkyc() });
-    await reopened.getByTestId('f4-import-commit').click();
+    const source = { name: 'sprint71.skyc', mimeType: 'application/zip', buffer: syntheticSkyc() };
+    await reopened.getByTestId('f4-import-file').setInputFiles(source);
+    const commit = reopened.getByTestId('f4-import-commit');
+    await expect(commit).toHaveText('Restore missing trajectories');
+    await commit.click();
+    await expect.poll(() => droneCount(reopened), POLL).toBe(12);
+    const repairedFiles = await showFiles(reopened);
+    const repaired = unzipSync(await saveFromFiles(reopened, repairedFiles, 'Save show (.sfshow)'));
+    expect(JSON.parse(strFromU8(repaired['show.json'])).spectacle).toEqual(JSON.parse(plain).spectacle);
+    expect(repaired[trajectory.path]).toEqual(trajectoryBytes);
+    await repairedFiles.getByRole('button', { name: 'Close Show files' }).click();
+
+    // An ordinary second import still adds another swarm when the trajectory is already attached.
+    await reopened.getByTestId('f4-import-file').setInputFiles({ ...source, name: 'second-swarm.skyc' });
+    await expect(commit).toHaveText('✓ Commit to Show');
+    await commit.click();
     await expect.poll(() => droneCount(reopened), POLL).toBe(24);
   } finally {
     await fresh.close();
   }
+});
+
+test('restoring an original source uses no additional drone capacity', async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(window, 'showSaveFilePicker', { value: undefined, configurable: true }));
+  await openStudio(page);
+  page.on('dialog', dialog => void dialog.accept());
+  const source = { name: 'large-swarm.skyc', mimeType: 'application/zip', buffer: syntheticSkyc(1100) };
+  const commit = page.getByTestId('f4-import-commit');
+  await page.getByRole('button', { name: 'Spectacle', exact: true }).click();
+  await page.getByTestId('f4-import-file').setInputFiles(source);
+  await commit.click();
+  await expect.poll(() => droneCount(page), POLL).toBe(1100);
+  const files = await showFiles(page);
+  const plain = await saveFromFiles(page, files, 'Save show JSON');
+  await files.getByLabel('Open show file').setInputFiles({ name: 'large-swarm.json', mimeType: 'application/json', buffer: plain });
+  await expect(files).toBeHidden();
+  await expect.poll(() => droneCount(page), POLL).toBe(0);
+  await page.getByTestId('f4-import-file').setInputFiles(source);
+  await expect(commit).toHaveText('Restore missing trajectories');
+  await commit.click();
+  await expect.poll(() => droneCount(page), POLL).toBe(1100);
+  await page.getByRole('button', { name: 'Undo document edit' }).click();
+  await expect.poll(() => droneCount(page), POLL).toBe(0);
+  await page.getByRole('button', { name: 'Redo document edit' }).click();
+  await expect.poll(() => droneCount(page), POLL).toBe(1100);
 });
 
 test('session and take recovery restore drone trajectory bytes before portable save', async ({ page }) => {

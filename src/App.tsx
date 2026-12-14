@@ -11700,7 +11700,7 @@ export const App: React.FC = () => {
             onSeekTake: seekTake,
           } satisfies CameraTrackPanelProps) : undefined}
           spectacle={capabilities.edit ? {
-            fx: fxRef.current, cues, engine: engineRef, take: timelineRef, gizmo: spectacleGizmoRef, apply: applyDocumentEdit, setFx: installFx, setCues: installCues, addAssets: mergeBundleAssets, openShowFile: (input) => openFile(input).then(() => {}), seekTake,
+            fx: fxRef.current, cues, engine: engineRef, take: timelineRef, gizmo: spectacleGizmoRef, apply: applyDocumentEdit, setFx: installFx, setCues: installCues, addAssets: mergeBundleAssets, readBundleAssets: () => activeBundleAssets.current, openShowFile: (input) => openFile(input).then(() => {}), seekTake,
           } : undefined}
         />
       )}

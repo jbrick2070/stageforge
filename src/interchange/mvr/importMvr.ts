@@ -777,7 +777,8 @@ function restore(
     );
   }
   const expectedKeys = new Set(expected?.map(sceneKey));
-  const addedItems = expected && stageReadable ? items.filter(item => IMPORTED_KINDS.has(item.kind) && !expectedKeys.has(sceneKey(item))) : [];
+  const addedItems = expected ? items.filter(item => IMPORTED_KINDS.has(item.kind) &&
+    (stageReadable || item.kind === 'Fixture') && !expectedKeys.has(sceneKey(item))) : [];
   if (addedItems.length) {
     collector.add(
       'warn',
