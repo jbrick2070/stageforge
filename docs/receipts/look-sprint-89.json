@@ -613,6 +613,141 @@
       },
       "pagesLog": "pages-bundle-20261213-164338.log",
       "defaultRestored": true
+    },
+    "finalAdmissionCorrection": {
+      "codeRevision": "cd7cf7128631b663c0f1240cd93bd296ed47deb4",
+      "validationRevision": "b529164db15a28c75d01857b318bd91f49eb95ff",
+      "scope": "Measure Editor-VR admission with procedural housings and Lagoon XR venue geometry, restore Studio previews synchronously, and fit FOH to authored envelopes.",
+      "review": {
+        "integrated": {
+          "report": "look-3-final-agy-506c3be.md",
+          "resolved": [
+            "M1",
+            "L1",
+            "L2"
+          ]
+        },
+        "advisor": {
+          "model": "GPT-6.3 Astra",
+          "report": "sprint-89-design-astra-reply.md",
+          "verdict": "APPROVE WITH CHANGES",
+          "limitation": "Advised from the supplied design because the Windows sandbox blocked source reads. Recommendations were verified against source and tests."
+        },
+        "sonnet": {
+          "model": "Claude Sonnet 5.5",
+          "report": "sprint-89-qa-cd7cf71.md",
+          "verdict": "CLEAN",
+          "critical": 0,
+          "high": 0,
+          "medium": 0,
+          "low": 1,
+          "fixed": "Verify the unsigned layer-31 mask and recheck the same authored nodes after each probe.",
+          "deferredCoverage": [
+            "The Editor-VR budget path returns entryAllowed for populated candidates and substitutes placeholders; the browser test covers chooser denial.",
+            "Line array and barricade swaps use the same assembly-mask path exercised with real Lagoon stone and stock assets.",
+            "Spectacle extras still use the existing showXrBaseVenue visible-child snapshot and restore. The Lagoon test exercises its water swap and restored housing layers."
+          ]
+        }
+      },
+      "stageEngineNormalizedSha256": {
+        "before": "1043122032854adf154accc11171e813d17ca836a9a25dcfaf13779387c19558",
+        "after": "01bf8b0ab4fe4e4a5625a31215caabb5b358c03b6a35764c0f95e8c3bca862eb"
+      },
+      "wave": {
+        "initialPreflight": {
+          "log": "gate-wave-20261213-172656.log",
+          "resolution": "Restored the default build after a preliminary Pages build left dist at the deployment base."
+        },
+        "primaryLog": "gate-wave-20261213-172803.log",
+        "unitsPassed": 1259,
+        "browserPassed": 492,
+        "browserConfiguredSkips": 11,
+        "retryReason": "Sprint 23A desktop paired CPU p50 delta measured 0.20 ms against the 0.10 ms limit.",
+        "retryLog": "gate-wave-20261213-174306.log",
+        "retryFrom": "perf",
+        "serialPassed": 31,
+        "retryBloomCpuP50DeltaMs": {
+          "desktop": 0,
+          "phone": 0.05
+        },
+        "builtDesktopPassed": 42,
+        "builtDesktopConfiguredSkips": 1
+      },
+      "focused": {
+        "units": {
+          "passed": 51,
+          "log": "sprint89-admission-unit.log"
+        },
+        "productionBrowser": {
+          "passed": 8,
+          "log": "sprint89-admission-production.log"
+        },
+        "builtDesktopOfflineGear": {
+          "passed": 1,
+          "log": "sprint89-admission-desktop.log"
+        }
+      },
+      "sprint23ABloom": {
+        "darkCoreFractionWithLookOutput": 0.0006403717556386717,
+        "brightCoreFractionWithLookOutput": 0.015198911934716083
+      },
+      "startupBundle": {
+        "limitBytes": 1536,
+        "defaultDeltaBytes": {
+          "studio": 1327,
+          "xr": 1233
+        },
+        "pagesDeltaBytes": {
+          "studio": 1426,
+          "xr": 1354
+        },
+        "pagesLog": "pages-bundle-20261213-174306.log",
+        "defaultRestored": true
+      },
+      "capture": {
+        "captureId": 8945,
+        "directory": "sprint-8945",
+        "referenceCaptureId": 8940,
+        "previousCaptureId": 8944,
+        "particleFreeViewsAndSheetsMatchPreviousCapture": true,
+        "artifacts": {
+          "comparison.png": "63a8b4c5d89f73111ff602a2fcffc973e9148aad8935191b0c81db6c4d5dd983",
+          "look-sheet.png": "c6c72da21ad03be45e641707df509f11f3bf0259adf376a040938c846d892964",
+          "receipt.json": "150eb3dbf1660e0c19ebb7c1db590bf13232ceadc9dedc52b28a3c2340b5cd98"
+        },
+        "views": [
+          {
+            "id": "pa-close-up",
+            "particleFreeSha256": "81e8d678589edab540dc73896fda47fc52cc6aee9c8d07c324cb70154361af3d",
+            "meanCalls": 136,
+            "frameP95Ms": 5.399999976158142
+          },
+          {
+            "id": "foh",
+            "particleFreeSha256": "1fee91dc7bb85728d6e7406a55dc41e7a1bbc840c9fe94090176b36729aace5c",
+            "meanCalls": 175,
+            "frameP95Ms": 5.399999976158142
+          },
+          {
+            "id": "front-row",
+            "particleFreeSha256": "03d0a35e6992be752cf51458d7787e1c665471acd224bde34cbe7fee35b40703",
+            "meanCalls": 188,
+            "frameP95Ms": 5.5
+          },
+          {
+            "id": "z-deck",
+            "particleFreeSha256": "d50dab339667ffe3400f91d59039b9dc799b51b615c84325f1662d5873a3c065",
+            "meanCalls": 155,
+            "frameP95Ms": 5.400000035762787
+          },
+          {
+            "id": "rail",
+            "particleFreeSha256": "ea0d11ef252a23a075d357925b9fddcae357a80afa5a85be66b44eb2c1f79bef",
+            "meanCalls": 161,
+            "frameP95Ms": 5.399999976158142
+          }
+        ]
+      }
     }
   }
 }
