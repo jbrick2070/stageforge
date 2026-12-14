@@ -68,11 +68,21 @@ test('closed proxy covers axial, inside and clipped rays once while retaining de
   expect(observed.blocked[0]).toBeGreaterThan(0.005);
   expect(observed.blockedCenterError).toBe(0);
   expect(observed.directError).toBeLessThanOrEqual(1);
+  expect(observed.batchKeyStable).toBe(true);
+  expect(observed.scrimError).toBe(0);
+  expect(observed.rectangularError).toBe(0);
+  expect(observed.zoomChange).toBeGreaterThan(0.02);
+  expect(observed.zoomBatchError).toBeLessThan(0.00002);
   expect(observed.draws).toEqual([1, 1, 1, 1]);
+  expect(observed.disabledAfterPass).toBe(true);
   expect(observed.released).toBe(true);
+  expect(observed.reopenedError).toBe(0);
   expect(Math.min(...observed.sweep)).toBeGreaterThan(0.005);
   const steps = observed.sweep.slice(1).map((value, i) => Math.abs(value - observed.sweep[i]));
   expect(Math.max(...steps)).toBeLessThan(0.015);
+  const depthSteps = observed.depthSweep.slice(1).map((value, i) => Math.abs(value - observed.depthSweep[i]));
+  expect(Math.max(...depthSteps)).toBeLessThan(0.015);
+  expect(observed.depthSweep.at(-1)).toBeCloseTo(observed.side[0], 5);
 });
 
 test('head-on single scattering projects gobos in both atlas modes and through instancing', async ({ page }) => {

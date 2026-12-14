@@ -142,7 +142,8 @@ export function renderShafts(goboMode) {
   scene.add(beam, batch, occluder);
 
   const capture = ({ position = [0, 3, 7], look = [0, 3, 0], near = 0.18, depthZ = 220, legacy = false,
-    haze = 0.8, blocked = false, instanced = 0, direct = false, secondOnly = false, prism = 0, gobo = false } = {}) => {
+    haze = 0.8, blocked = false, instanced = 0, direct = false, secondOnly = false, prism = 0, gobo = false,
+    scrim = false, taper = 0, round = true } = {}) => {
     camera.position.fromArray(position);
     if (position[1] !== look[1]) camera.up.set(0, 0, -1);
     else camera.up.set(0, 1, 0);
@@ -158,7 +159,15 @@ export function renderShafts(goboMode) {
     sourceMaterial.uniforms.uHaze.value = haze;
     sourceMaterial.uniforms.uPrism.value = prism;
     sourceMaterial.uniforms.uGobo.value.set(gobo ? 4 : 0, 0.25, 0, gobo ? 1 : 0);
+    sourceMaterial.uniforms.uEndRadiusDelta.value = taper;
     batchMaterial.uniforms.uHaze.value = haze;
+    for (const material of [sourceMaterial, batchMaterial]) {
+      material.userData.roundBeamVolume = round;
+      material.uniforms.uScrimCenter.value.set(0, 2.75, 0);
+      material.uniforms.uScrimNormalT.value.set(0, 1, 0, scrim ? 0.35 : 0);
+      material.uniforms.uScrimRightHW.value.set(1, 0, 0, 8);
+      material.uniforms.uScrimUpHH.value.set(0, 0, 1, 8);
+    }
     for (const entry of volumetricBeamProxy.attributes) {
       const attribute = batchGeometry.attributes[entry.name];
       sourceMaterial.uniforms.uColor.value.setRGB(secondOnly ? 0 : 1, 0, 0);
@@ -199,7 +208,10 @@ export function renderShafts(goboMode) {
       const instancedGobo = capture({ ...pose, gobo: true, instanced: 1 });
       return { mode: goboTexture.mode, change: redDiff(open, projected), batchError: redDiff(projected, instancedGobo) };
     }
+    const beforeHook = volumetricBeamProxy.key(sourceMaterial, beam);
     const side = capture();
+    const afterHook = volumetricBeamProxy.key(sourceMaterial, beam);
+    const disabledAfterPass = sourceMaterial.uniforms.uSfBeamShape.value.w === 0;
     const legacySide = capture({ legacy: true });
     const instanced = capture({ instanced: 1 });
     const crossings = capture({ instanced: 2 });
@@ -216,10 +228,18 @@ export function renderShafts(goboMode) {
     const oldBlocked = capture({ depthZ: 7, blocked: true, legacy: true });
     const direct = capture({ direct: true });
     const oldDirect = capture({ direct: true, legacy: true });
+    const zoom = capture({ taper: 0.7 });
+    const zoomBatch = capture({ taper: 0.7, instanced: 1 });
+    const scrim = capture({ scrim: true });
+    const oldScrim = capture({ legacy: true, scrim: true });
+    const rectangular = capture({ round: false });
+    const depthSweep = Array.from({ length: 91 }, (_, i) => capture({ depthZ: 7.9 + i * 0.025 }).center[0]);
     const sweep = Array.from({ length: 21 }, (_, i) => capture({
       position: [0, 6.1 + i * 0.02, 0], look: [0, 1, 0],
     }).center[0]);
     coverage.dispose();
+    const released = !sourceMaterial.uniforms.uSfBeamShape && !batchMaterial.uniforms.uSfBeamShape;
+    const reopened = capture();
     return {
       side: side.center, axial: axial.center, axialLegacy: axialLegacy.center, dry: dry.center,
       inside: inside.center, clip: clip.center, blocked: blocked.center, sweep,
@@ -227,8 +247,12 @@ export function renderShafts(goboMode) {
       prismChange: redDiff(side, prism), prismBatchError: redDiff(prism, instancedPrism),
       crossingError: redDiff(instanced, crossings), crossingGreen: crossings.center[1], secondGreen: secondOnly.center[1],
       blockedCenterError: Math.abs(blocked.center[0] - oldBlocked.center[0]), directError: redDiff(direct, oldDirect),
+      batchKeyStable: beforeHook === afterHook,
+      disabledAfterPass, reopenedError: redDiff(side, reopened),
+      scrimError: redDiff(scrim, oldScrim), rectangularError: redDiff(rectangular, legacySide),
+      zoomBatchError: redDiff(zoom, zoomBatch), zoomChange: redDiff(zoom, side), depthSweep,
       draws: [side.calls, instanced.calls, crossings.calls, legacySide.calls],
-      released: !sourceMaterial.uniforms.uSfBeamShape && !batchMaterial.uniforms.uSfBeamShape,
+      released,
     };
   } finally {
     disableDepthFxUniforms();

@@ -3,6 +3,7 @@ import { CIRCULAR_PRISM, encodePrismMix, SIX_FACET_LINEAR_PRISM } from './prismP
 import type { ShaderProxy } from './renderBatcher';
 import { VOLUMETRIC_BEAM_FRAG, VOLUMETRIC_BEAM_VERT } from './shaders';
 import {
+  BEAM_VOLUME_HOOK_ID,
   applyAtomicShaderPatch,
   copyShaderHooks,
   getShaderHookSignature,
@@ -156,7 +157,7 @@ export const volumetricBeamProxy: ShaderProxy = {
     const lensOffset = Number(m.uniforms.uLensOffset?.value ?? 0);
     const goboMode = m.defines?.USE_GOBO_ARRAY ? 2 : m.defines?.USE_GOBO_PACKED ? 1 : 0;
     const goboLow = m.defines?.GOBO_LOW_TIER ? 1 : 0;
-    const hookSig = getShaderHookSignature(m);
+    const hookSig = getShaderHookSignature(m, BEAM_VOLUME_HOOK_ID);
     return `${mesh.renderOrder}|${m.transparent ? 1 : 0}|${m.blendSrc}|${m.blendDst}|${m.blendEquation}|${m.blendSrcAlpha ?? ''}|${m.blendDstAlpha ?? ''}|${m.blendEquationAlpha ?? ''}|${m.premultipliedAlpha ? 1 : 0}|${m.side}|${m.depthTest ? 1 : 0}|${m.depthFunc}|${m.colorWrite ? 1 : 0}|${m.toneMapped ? 1 : 0}|${m.fog ? 1 : 0}|${m.dithering ? 1 : 0}|${lensOffset}|${goboMode}|${goboLow}|${hookSig}|${m.userData.roundBeamVolume ? 1 : 0}`;
   },
   createMaterial(source) {
@@ -229,7 +230,7 @@ export const volumetricBeamProxy: ShaderProxy = {
     proxyMat.userData.roundBeamVolume = src.userData.roundBeamVolume;
     copyShaderHooks(src, proxyMat);
     // The Cinematic pipeline owns the interval hook and its matching shell.
-    unregisterShaderHook(proxyMat, 'sf.beamInterval');
+    unregisterShaderHook(proxyMat, BEAM_VOLUME_HOOK_ID);
     return proxyMat;
   },
   attributes: [

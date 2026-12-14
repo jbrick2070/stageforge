@@ -182,11 +182,16 @@ export function listShaderHooks(material: THREE.Material): readonly string[] {
   return record && record.hooks.length > 0 ? record.hooks.map((h) => h.id) : EMPTY_HOOK_IDS;
 }
 
+export const BEAM_VOLUME_HOOK_ID = 'sf.beamInterval';
+
 /** Stable signature of registered hook ordering + cache keys (empty string when none registered). */
-export function getShaderHookSignature(material: THREE.Material): string {
+export function getShaderHookSignature(material: THREE.Material, excludeId?: string): string {
   const record = materialRecords.get(material);
   if (!record || record.hooks.length === 0) return '';
-  return record.hooks.map((h) => `${h.order}:${h.id}:${h.cacheKey}`).join('|');
+  const hooks = excludeId && record.hooks.some(hook => hook.id === excludeId)
+    ? record.hooks.filter(hook => hook.id !== excludeId)
+    : record.hooks;
+  return hooks.map((h) => `${h.order}:${h.id}:${h.cacheKey}`).join('|');
 }
 
 /**
