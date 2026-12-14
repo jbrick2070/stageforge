@@ -8,6 +8,26 @@ const waitFrames = (page, count = 4) =>
     requestAnimationFrame(step);
   }), count);
 
+const captureOpaque = page => page.evaluate(() => {
+  const p = window.stageforgeProbe;
+  p.setPreviewFramesPaused(true);
+  try {
+    // Compare the same settled cue time in both pipelines, independent of RAF scheduling.
+    for (let time = 22_750; time < 24_000; time += 250) p.stepAndReadLuminance(250, undefined, time);
+    const { grid } = p.stepAndReadLuminance(250, undefined, 24_000);
+    const gp = p.graphicsProbe();
+    return {
+      wholeY: grid.whole.y,
+      brightCells: grid.cells.filter(cell => cell.y > 0.02).length,
+      samples: gp.composerSamplesRequested,
+      fxRTActive: gp.cinematic?.fxRTActive,
+      heroShadowsActive: gp.cinematic?.heroShadowsActive,
+    };
+  } finally {
+    p.setPreviewFramesPaused(false);
+  }
+});
+
 test.describe('Wave E1 — Cinematic Depth Core (EL2-EL5, EL11, C1/H1/R2-H1/R2-M1/R2-M2)', () => {
   test('Cinematic preserves opaque stage under MSAA 2x (with fxRT) and FXAA, survives WebGL context loss/restore, draws Pass D beams on top, keeps 0 batcher releases, and holds blackout at 0.00 @safety', async ({ page }) => {
     test.setTimeout(240_000);
@@ -24,6 +44,12 @@ test.describe('Wave E1 — Cinematic Depth Core (EL2-EL5, EL11, C1/H1/R2-H1/R2-M
     await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe), { timeout: 30_000 }).toBe('function');
     await openLegacyArena(page);
     await page.getByRole('button', { name: /Arena Rock/ }).first().click();
+    await expect.poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().deckDetailActive)).toBe(true);
+    await page.evaluate(() => {
+      const p = window.stageforgeProbe;
+      const { position, target } = p.cameraPose(true);
+      p.setCameraPose(position, target);
+    });
     await waitFrames(page, 4);
 
     // 1. Auto/Balanced must NOT activate Cinematic depth pipeline
@@ -35,7 +61,7 @@ test.describe('Wave E1 — Cinematic Depth Core (EL2-EL5, EL11, C1/H1/R2-H1/R2-M
     const baselineReleased = balancedDiag.batcher?.released ?? 0;
 
     // 2. Capture deterministic OPAQUE-ONLY lit stage reference under Balanced
-    const balancedOpaque = await page.evaluate(() => {
+    await page.evaluate(() => {
       const p = window.stageforgeProbe;
       p.patchShowState({
         autoDirector: false,
@@ -50,15 +76,8 @@ test.describe('Wave E1 — Cinematic Depth Core (EL2-EL5, EL11, C1/H1/R2-H1/R2-M
         atmo: { hazeLevel: 0, smokeOutput: 0, co2Active: false },
         led: { enabled: true, brightness: 0.95, visualMode: 'tour_text', tourText: 'STAGEFORGE // DEPTH' },
       });
-      // Warm the patched opaque scene for one simulated second before comparing quality presets.
-      for (let frame = 0; frame < 4; frame++) p.stepAndReadLuminance(250);
-      const res = p.stepAndReadLuminance(250);
-      return {
-        wholeY: res.grid.whole.y,
-        maxCellY: Math.max(...res.grid.cells.map((c) => c.y)),
-        brightCells: res.grid.cells.filter((c) => c.y > 0.02).length,
-      };
     });
+    const balancedOpaque = await captureOpaque(page);
     expect(balancedOpaque.wholeY).toBeGreaterThan(0.02);
     expect(balancedOpaque.brightCells).toBeGreaterThan(2);
 
@@ -72,18 +91,7 @@ test.describe('Wave E1 — Cinematic Depth Core (EL2-EL5, EL11, C1/H1/R2-H1/R2-M
     ).toBe(true);
     await waitFrames(page, 6);
 
-    const cinematicOpaqueMsaa = await page.evaluate(() => {
-      const p = window.stageforgeProbe;
-      const res = p.stepAndReadLuminance(50);
-      const gp = p.graphicsProbe();
-      return {
-        wholeY: res.grid.whole.y,
-        brightCells: res.grid.cells.filter((c) => c.y > 0.02).length,
-        samples: gp.composerSamplesRequested,
-        fxRTActive: gp.cinematic.fxRTActive,
-        heroShadowsActive: gp.cinematic.heroShadowsActive,
-      };
-    });
+    const cinematicOpaqueMsaa = await captureOpaque(page);
     expect(cinematicOpaqueMsaa.samples).toBe(2);
     expect(cinematicOpaqueMsaa.fxRTActive).toBe(true);
     expect(cinematicOpaqueMsaa.heroShadowsActive).toBe(true);

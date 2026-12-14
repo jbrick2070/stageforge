@@ -28,7 +28,7 @@ interface AuthoredFixturePose {
 }
 
 /** Capture geometry, materials and local poses synchronously, before the show advances. */
-export function stageSnapshot(rig: RigConfig, roots: THREE.Object3D[], mats: SharedMaterials,
+function buildStageSnapshot(rig: RigConfig, roots: THREE.Object3D[], mats: SharedMaterials,
   authoredProp?: AuthoredPropTransform, focusedFixture?: AuthoredFixturePose) {
   const scene = new THREE.Scene();
   scene.name = rig.name;
@@ -86,7 +86,7 @@ export function stageSnapshot(rig: RigConfig, roots: THREE.Object3D[], mats: Sha
 
   function copyNode(source: THREE.Object3D, index: number): THREE.Object3D | undefined {
     const role = exportRoleOf(source);
-    if (role === 'audience' || role === 'preview') return;
+    if (role === 'audience' || role === 'preview' || source.userData.kind === 'deckDetail') return;
     if (!role && requiresExportRole(source)) {
       if (import.meta.env.DEV && !warnedMissingExportRole) {
         warnedMissingExportRole = true;
@@ -172,13 +172,26 @@ export function stageSnapshot(rig: RigConfig, roots: THREE.Object3D[], mats: Sha
     const copy = copyNode(root, i);
     if (copy) scene.add(copy);
   });
-  return scene;
+  return { scene, copyNode };
+}
+
+export function stageSnapshot(rig: RigConfig, roots: THREE.Object3D[], mats: SharedMaterials,
+  authoredProp?: AuthoredPropTransform, focusedFixture?: AuthoredFixturePose) {
+  return buildStageSnapshot(rig, roots, mats, authoredProp, focusedFixture).scene;
 }
 
 export async function exportStageGlb(rig: RigConfig, roots: THREE.Object3D[], mats: SharedMaterials,
   authoredProp?: AuthoredPropTransform, focusedFixture?: AuthoredFixturePose): Promise<Blob> {
-  const scene = stageSnapshot(rig, roots, mats, authoredProp, focusedFixture);
-  const { GLTFExporter } = await import('three/examples/jsm/exporters/GLTFExporter.js');
+  const { scene, copyNode } = buildStageSnapshot(rig, roots, mats, authoredProp, focusedFixture);
+  const deck = scene.getObjectByName('Stage deck');
+  const [{ GLTFExporter }, detail] = await Promise.all([
+    import('three/examples/jsm/exporters/GLTFExporter.js'),
+    deck?.userData.kind === 'deckAssembly' ? import('./stageDetail') : undefined,
+  ]);
+  if (detail && deck) {
+    const access = copyNode(detail.buildDeckAccess(rig, mats), deck.children.length);
+    if (access) deck.add(access);
+  }
   const binary = await new GLTFExporter().parseAsync(scene, { binary: true, maxTextureSize: 512 });
   if (!(binary instanceof ArrayBuffer)) throw new Error('The stage could not be encoded as a binary glTF.');
   return new Blob(orderGlbImages(binary), { type: 'model/gltf-binary' });

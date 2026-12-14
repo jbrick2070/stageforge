@@ -148,7 +148,6 @@ export interface StageEngineRuntime {
     onBindLighting: () => void,
     crowdDance: CrowdDanceUniforms,
   ) => DetailedHumans;
-  readonly exportStageGlb?: typeof import('./stageGlb').exportStageGlb;
   readonly computeFrameLuminanceGrid?: typeof computeFrameLuminanceGrid;
   readonly surfaceLighting?: SurfaceLightingRuntime;
   /** DL13: 100% lazy capture session loader (0 B in main startup and xr-show.html). */

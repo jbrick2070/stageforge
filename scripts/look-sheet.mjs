@@ -7,6 +7,7 @@ import { access, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { build, createServer, preview } from 'vite';
+import { openLegacyArena } from '../tests/support/open-legacy-arena.mjs';
 
 const { values } = parseArgs({
   options: {
@@ -18,6 +19,8 @@ const { values } = parseArgs({
     dist: { type: 'string' },
     optics: { type: 'boolean' },
     'cameras-led': { type: 'boolean' },
+    decks: { type: 'boolean' },
+    'deck-detail': { type: 'boolean' },
     'bloom-off': { type: 'boolean' },
     views: { type: 'string' },
     'artifacts-only': { type: 'boolean' },
@@ -64,6 +67,13 @@ if (values['cameras-led']) allViews.push(
   { id: 'first-foh', label: 'Signal Tower · First front of house', scene: 'first' },
   { id: 'dim-portals', label: '01 Liquid Sky · Dim portals', camera: 'foh', scene: 'portals' },
 );
+if (values.decks) allViews.push(
+  { id: 'deck-access', label: 'Signal Tower · Apron stairs', pose: [[9.6, 2.8, 9.1], [6.3, 1.2, 5.2]], scene: 'dry' },
+  { id: 'legacy-foh', label: 'Arena World Tour Rig · Front of house', camera: 'foh', scene: 'legacy' },
+  { id: 'legacy-side', label: 'Arena World Tour Rig · Stage side', camera: 'stage_side', scene: 'legacy' },
+  { id: 'legacy-crowd', label: 'Arena World Tour Rig · z-crowd', pose: [[2, 1.9, 16], [0, 1.6, 10]], scene: 'legacy' },
+  { id: 'legacy-access', label: 'Arena World Tour Rig · Corner stairs', pose: [[15, 3.3, 8.2], [11.9, 1, 4.6]], scene: 'legacy', dry: true },
+);
 const requestedViews = values.views?.split(',');
 const views = requestedViews ? requestedViews.map(id => {
   const view = allViews.find(view => view.id === id);
@@ -82,7 +92,9 @@ async function prepareView(page, view) {
     await expect.poll(() => page.evaluate(() => window.stageforgeProbe.audioPlaybackTime()))
       .toBe(showTimeMs / 1000);
   } else if (view.scene !== 'first') {
-    if (view.scene === 'festival') {
+    if (view.scene === 'legacy') {
+      await openLegacyArena(page);
+    } else if (view.scene === 'festival') {
       await page.getByRole('button', { name: 'Rig builder', exact: true }).click();
       await page.getByRole('button', { name: 'Festival Mainstage Mega-Rig' }).click();
       await page.getByRole('button', { name: 'Close Rig Builder', exact: true }).click();
@@ -96,17 +108,17 @@ async function prepareView(page, view) {
     const portals = view.scene === 'portals' || (dim && !values.optics);
     const cue = page.getByRole('button', { name: portals ? /^Cue 1, Liquid Sky,/ : /^Cue 4, Arena Rock,/ }).first();
     if (view.scene !== 'festival' || await cue.count()) await cue.click();
-    await page.evaluate(({ dim, scene, portals }) => {
+    await page.evaluate(({ dim, scene, portals, dry }) => {
       window.stageforgeProbe.patchShowState({
         autoDirector: false,
         audioReactive: false,
         ...(dim ? { masterDimmer: 0.32 } : {}),
-        ...(portals || scene === 'dry' ? {
+        ...(portals || scene === 'dry' || dry ? {
           atmo: { hazeLevel: 0, smokeOutput: 0, co2Active: false, co2AutoOnDrop: false },
         } : {}),
         ...(scene === 'blackout' ? { blackout: true } : {}),
       });
-    }, { dim, scene: view.scene, portals });
+    }, { dim, scene: view.scene, portals, dry: Boolean(view.dry) });
   }
 
   if (view.camera) await page.getByRole('combobox', { name: 'Camera view' }).selectOption(view.camera);
@@ -160,6 +172,7 @@ async function capture(page) {
         tier: diagnostics.tier,
         quality: diagnostics.quality.effectivePreset,
         renderer: diagnostics.debugRenderer,
+        deckDetailActive: diagnostics.deckDetailActive ?? false,
         detailedHumans: {
           manifest: diagnostics.detailedHumans.manifest,
           promoted: diagnostics.detailedHumans.promoted,
@@ -313,6 +326,14 @@ async function main() {
           await expect.poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().cinematic?.depthFxActive)).toBe(true);
         }
         await prepareView(page, view);
+        if (values['deck-detail']) {
+          // The look-sheet query pauses RAF at boot. Give the lazy deck its first live draw
+          // and wait for it before freezing the scene for the deterministic capture.
+          await page.evaluate(() => window.stageforgeProbe.setPreviewFramesPaused(false));
+          await page.waitForFunction(() => window.stageforgeProbe.graphicsProbe().deckDetailActive,
+            undefined, { timeout: 15_000 });
+          await page.evaluate(() => window.stageforgeProbe.setPreviewFramesPaused(true));
+        }
         await prepareCrowd(page);
         const { image, particleFree, ...snapshot } = await capture(page);
         const expectedQuality = values['bloom-off'] ? 'custom' : quality;

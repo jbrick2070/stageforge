@@ -441,7 +441,7 @@ const VELVET_WEAVE_CACHE_KEY = '|stageforge-velvet-weave-rg8-v1';
 export function createPleatedVelvetMaterial(
   colorHex: number,
   sheenHex: number,
-  weaveTex: THREE.DataTexture,
+  weaveTex?: THREE.DataTexture,
 ): THREE.MeshPhysicalMaterial {
   const mat = new THREE.MeshPhysicalMaterial({
     name: 'pleatedVelvet',
@@ -455,6 +455,7 @@ export function createPleatedVelvetMaterial(
     side: THREE.DoubleSide,
   });
 
+  if (!weaveTex) return mat;
   const hook: ShaderHookDescriptor = {
     id: VELVET_WEAVE_HOOK_ID,
     cacheKey: VELVET_WEAVE_CACHE_KEY,

@@ -20,10 +20,18 @@ test('built Desktop loads and renders the gear housings through the app protocol
     });
     const models = ['fx-head-megapointe', 'fx-atme', 'fx-co2', 'line-array', 'subwoofer', 'dj-booth', 'barricade'].map(id =>
       page.waitForResponse(response => response.url() === `stageforge://app/models/gear/prop-${id}.glb` && response.ok()));
+    const deckChunk = page.waitForResponse(response =>
+      /^stageforge:\/\/app\/assets\/stageDetail-[^/]+\.js$/.test(response.url()) && response.ok());
     await page.goto('stageforge://app/?probe');
     expect(await page.evaluate(() => navigator.onLine)).toBe(false);
-    await Promise.all(models);
+    const cue = page.getByRole('button', { name: /Arena Rock/ }).first();
+    const desk = page.getByTitle('Show desk (H)', { exact: true });
+    await expect(cue.or(desk).filter({ visible: true }).first()).toBeVisible();
+    if (!(await cue.isVisible())) await desk.click();
+    await cue.click();
+    await Promise.all([...models, deckChunk]);
     await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.renderStats().gearMeshes)).toBeGreaterThan(0);
+    await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.graphicsProbe().deckDetailActive)).toBe(true);
     expect(errors).toEqual([]);
   } finally {
     await app?.close();

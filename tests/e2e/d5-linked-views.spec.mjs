@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
+import { openLegacyArena } from '../support/open-legacy-arena.mjs';
 
 const source = JSON.parse(await readFile(new URL('../fixtures/native-authoring-v3.stageforge.show.json', import.meta.url), 'utf8'));
 const id = n => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
@@ -109,6 +110,22 @@ async function expectSelection(page, id) {
     return [selected?.id, visibleSelected?.id];
   }).toEqual([id, id]);
 }
+
+test('deck detail preserves viewport picking on a platform fascia and the legacy deck top', async ({ page }) => {
+  await openDesk(page);
+  await enablePlan(page);
+  await page.getByRole('button', { name: /Arena Rock/ }).first().click();
+  const pick = async (id, surface, eye) => {
+    await expect.poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().deckDetailActive)).toBe(true);
+    await page.evaluate(({ eye, surface }) => window.stageforgeProbe.setCameraPose(eye, surface), { eye, surface });
+    const box = await stageCanvas(page).boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await expectSelection(page, id);
+  };
+  await pick('p-apron', [0.85, 0.9, 6], [0.85, 1.2, 9]);
+  await openLegacyArena(page);
+  await pick('main-deck', [0.2, 1.8, 3.2], [0.2, 5, 8.5]);
+});
 
 test('linked plan and real 3D picking share a durable fixture through editing, history, reopening and layers @safety', async ({ page }) => {
   await openDesk(page);

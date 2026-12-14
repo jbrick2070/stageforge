@@ -22,6 +22,7 @@ const { parseRigJson } = await compiler.ssrLoadModule('/src/data/rigImport.ts');
 const { makeShowFile, parseShowFile } = await compiler.ssrLoadModule('/src/data/showFile.ts');
 const { RIG_TEMPLATES } = await compiler.ssrLoadModule('/src/data/presets.ts');
 const { INITIAL_SHOW_STATE, SHOW_CUES } = await compiler.ssrLoadModule('/src/data/showSeed.ts');
+const { SIGNAL_TOWER } = await compiler.ssrLoadModule('/src/data/signalTower.ts');
 const { createBlankDesign, podWorldPoint, withPlatforms } = await compiler.ssrLoadModule('/src/data/stageDesign.ts');
 
 const fixtureShow = parseShowFile(await readFile(new URL('./fixtures/native-authoring-v3.stageforge.show.json', import.meta.url), 'utf8'));
@@ -51,6 +52,17 @@ function referenceRig() {
   rig.audioRig = { ...rig.audioRig, lineArrays: true, boxesPerSide: 6 };
   return parseRigJson(JSON.stringify(rig));
 }
+
+test('Signal Tower exports only the authored platform objects and round-trips their dimensions', () => {
+  const bytes = exportMvr(SIGNAL_TOWER);
+  const objects = list(scene(bytes).childList, 'SceneObject');
+  const names = objects.map(object => attr(object, 'name'));
+  for (const deck of SIGNAL_TOWER.platforms) assert.equal(names.filter(name => name === deck.name).length, 1);
+  assert.ok(!names.some(name => /stair|skirt|guard rail|deck frame/i.test(name)));
+  const imported = importMvr(bytes);
+  assert.deepEqual(imported.rig.platforms, SIGNAL_TOWER.platforms);
+  assert.deepEqual(imported.report.findings.filter(finding => /object-edit-ignored|unmatched/.test(finding.code)), []);
+});
 
 test('the export is a conforming MVR 1.6 archive with GDTF profiles and GLB geometry', () => {
   const rig = RIG_TEMPLATES.arena_mainstage;

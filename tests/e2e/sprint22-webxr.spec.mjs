@@ -133,6 +133,7 @@ test('warning-gated stereo entry restores one loop owner and every renderer leas
     releaseHousing();
   }
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe.renderStats().gearMeshes)).toBeGreaterThan(0);
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().deckDetailActive)).toBe(true);
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const baseline = await xrState(page);
   expect(baseline.phase).toBe('ready');
@@ -167,6 +168,7 @@ test('warning-gated stereo entry restores one loop owner and every renderer leas
   expect(firstSession.fake.scaleFactor).toBe(1);
   expect(firstSession.fake.foveation).toBe(0.25);
   expect(firstSession.graphics.fullRateStrobePreview).toBe(false);
+  expect(firstSession.graphics.deckDetailActive).toBe(false);
   expect(firstSession.graphics.neonFrame.active).toBe(true);
   expect(firstSession.graphics.atmosphere.active).toBe(true);
   expect(firstSession.graphics.wetDeck.active).toBe(true);
@@ -188,6 +190,7 @@ test('warning-gated stereo entry restores one loop owner and every renderer leas
   await expect(page.locator('[data-testid="dmx-output-arm"]:visible')).toBeDisabled();
   await page.getByRole('button', { name: 'Close DMX monitor' }).click();
   await exit(page);
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().deckDetailActive)).toBe(true);
   // The first lease can upload procedural geometry that remains cached for future leases.
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe.renderStats().gearMeshes)).toBeGreaterThan(0);
   await expect.poll(async () => (await xrState(page)).memory.textures).toBe(baseline.memory.textures);

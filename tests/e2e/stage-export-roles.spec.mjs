@@ -61,9 +61,11 @@ for (const [stage, rigName] of [
       const { nodes, cameras, extensions } = JSON.parse(bytes.toString('utf8', 20, 20 + bytes.readUInt32LE(12)));
       const names = nodes.map(node => node.name);
       for (const name of ['Venue', 'Stage and PA', 'Main stage deck', 'Truss structure',
-        'Optical lens', 'Subwoofer 1', 'DJ booth', 'Inflatable tentacle']) {
+        'Optical lens', 'Subwoofer 1', 'DJ booth', 'Inflatable tentacle', 'Stair treads']) {
         expect(names).toContain(name);
       }
+      expect(names.filter(name => name === 'Deck access')).toHaveLength(1);
+      expect(names.some(name => /^(Front deck trim|Stair audience|Pleated deck skirt|Aluminium deck frame)/.test(name))).toBe(false);
       expect(names.some(name => /^(Curved )?LED wall$/.test(name))).toBe(true);
       expect(names.filter(name => name === 'Truss structure')).toHaveLength(show.rig.trussPods.length);
       expect(names.filter(name => name === 'Inflatable tentacle')).toHaveLength(show.rig.props.length);
@@ -79,6 +81,10 @@ for (const [stage, rigName] of [
       expect(extensions?.KHR_lights_punctual).toBeUndefined();
     } else {
       await expect.poll(() => page.evaluate(() => window.stageforgeProbe.rig().name)).toBe(rigName);
+      if (stage === 'Signal Tower' || stage === 'Arena Rock') {
+        await page.getByRole('button', { name: /Arena Rock/ }).first().click();
+        await expect.poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().deckDetailActive)).toBe(true);
+      }
     }
     await expect.poll(() => page.evaluate(() => window.stageforgeProbe.missingExportRoles())).toEqual([]);
     expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);

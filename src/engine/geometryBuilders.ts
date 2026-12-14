@@ -15,7 +15,6 @@ import { mulberry32 } from './prng';
 import { isSteamboatModelId } from '../data/crowdFilmCast';
 import { steamboatCrowdGeometry } from './steamboatCrowdGeometry';
 import type { PlanPoint, RigConfig, TrussShape, VenueType } from '../types/show';
-import { stageSurfaceHeight } from '../data/stageDesign';
 import { AUDIENCE_FRONT_RAILS, clubStandingArea, THEATRE_STALLS, VENUE_WALL_THICKNESS } from '../data/venueBounds';
 import { SPEAKER_PROFILES, type SpeakerProfileId } from '../data/speakerProfiles';
 import type { SpeakerHang } from '../data/studioGeometry';
@@ -280,32 +279,40 @@ export function buildPlatformDeck(rig: RigConfig, mats: SharedMaterials, separat
   const coordinates = (values: number[]) => [...new Set(values)].sort((a, b) => a - b);
   const xs = coordinates(modules.flatMap(p => [p.x - p.width / 2, p.x + p.width / 2]));
   const zs = coordinates(modules.flatMap(p => [p.z - p.depth / 2, p.z + p.depth / 2]));
-  const heights = xs.slice(1).map((x, i) => zs.slice(1).map((z, j) =>
-    stageSurfaceHeight(rig, (xs[i] + x) / 2, (zs[j] + z) / 2)));
+  const depth = Math.max(0, zs.length - 1);
+  const heights = new Float64Array(Math.max(0, xs.length - 1) * depth);
+  for (const p of modules) {
+    const endX = xs.indexOf(p.x + p.width / 2), endZ = zs.indexOf(p.z + p.depth / 2);
+    const startZ = zs.indexOf(p.z - p.depth / 2);
+    for (let i = xs.indexOf(p.x - p.width / 2); i < endX; i++) {
+      for (let j = startZ; j < endZ; j++) {
+        const cell = i * depth + j;
+        heights[cell] = Math.max(heights[cell], p.height);
+      }
+    }
+  }
   // The live renderer batches the deck in two draws. Exchange files keep each
   // authored module selectable while sharing the same exposed-surface calculation.
   const surfaces = Array.from({ length: separateModules ? modules.length : 1 }, () => ({
     tops: [] as number[], sides: [] as number[],
   }));
-  const quad = (out: number[], a: number[], b: number[], c: number[], d: number[]) =>
-    out.push(...a, ...b, ...d, ...b, ...c, ...d);
-  for (let i = 0; i < heights.length; i++) {
-    for (let j = 0; j < heights[i].length; j++) {
-      const h = heights[i][j];
+  for (let i = 0; i + 1 < xs.length; i++) {
+    for (let j = 0; j < depth; j++) {
+      const cell = i * depth + j;
+      const h = heights[cell];
       if (h <= 0) continue;
-      const x = (xs[i] + xs[i + 1]) / 2, z = (zs[j] + zs[j + 1]) / 2;
+      const x0 = xs[i], x1 = xs[i + 1], z0 = zs[j], z1 = zs[j + 1];
       const owner = separateModules ? modules.findIndex(p => p.height === h &&
-        Math.abs(x - p.x) <= p.width / 2 && Math.abs(z - p.z) <= p.depth / 2) : 0;
+        x0 >= p.x - p.width / 2 && x1 <= p.x + p.width / 2 &&
+        z0 >= p.z - p.depth / 2 && z1 <= p.z + p.depth / 2) : 0;
       const { tops, sides } = surfaces[owner];
-      const corners = [[xs[i], h, zs[j]], [xs[i], h, zs[j + 1]], [xs[i + 1], h, zs[j + 1]], [xs[i + 1], h, zs[j]]];
-      quad(tops, corners[0], corners[1], corners[2], corners[3]);
-      const neighbours = [heights[i - 1]?.[j], heights[i][j + 1], heights[i + 1]?.[j], heights[i][j - 1]];
-      neighbours.forEach((height, edge) => {
-        const below = height ?? 0;
-        if (below >= h) return;
-        const a = corners[edge], b = corners[(edge + 1) % 4];
-        quad(sides, a, [a[0], below, a[2]], [b[0], below, b[2]], b);
-      });
+      tops.push(x0, x1, z0, z1, h);
+      const left = heights[cell - depth] ?? 0, right = heights[cell + depth] ?? 0;
+      const front = j + 1 < depth ? heights[cell + 1] : 0, rear = j > 0 ? heights[cell - 1] : 0;
+      if (left < h) sides.push(x0, z0, x0, z1, h, left, -1, 0);
+      if (front < h) sides.push(x0, z1, x1, z1, h, front, 0, 1);
+      if (right < h) sides.push(x1, z1, x1, z0, h, right, 1, 0);
+      if (rear < h) sides.push(x1, z0, x0, z0, h, rear, 0, -1);
     }
   }
   for (const [index, { tops, sides }] of surfaces.entries()) {
@@ -317,17 +324,50 @@ export function buildPlatformDeck(rig: RigConfig, mats: SharedMaterials, separat
       part.position.set(x, 0, z);
       group.add(part);
     }
-    for (const [faces, material] of [[tops, mats.stageDeck], [sides, mats.fixtureBody]] as const) {
+    for (const [faces, stride, material] of [[tops, 5, mats.stageDeck], [sides, 8, mats.fixtureBody]] as const) {
       if (!faces.length) continue;
       const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(faces, 3));
-      if (faces === tops) {
-        const uv: number[] = [];
-        for (let i = 0; i < faces.length; i += 3) uv.push(faces[i] / 18, faces[i + 2] / 9);
-        geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      const count = faces.length / stride * 6;
+      const positions = new Float32Array(count * 3), normals = new Float32Array(count * 3);
+      const uv = faces === tops ? new Float32Array(count * 2) : undefined;
+      let v = 0;
+      const vertex = (x: number, y: number, z: number, nx: number, ny: number, nz: number) => {
+        // Match the single-precision live positions before applying module-local offsets.
+        positions[v * 3] = Math.fround(x) - part.position.x;
+        positions[v * 3 + 1] = y;
+        positions[v * 3 + 2] = Math.fround(z) - part.position.z;
+        normals[v * 3] = nx;
+        normals[v * 3 + 1] = ny;
+        normals[v * 3 + 2] = nz;
+        if (uv) {
+          uv[v * 2] = x / 18;
+          uv[v * 2 + 1] = z / 9;
+        }
+        v++;
+      };
+      for (let i = 0; i < faces.length; i += stride) {
+        if (uv) {
+          const x0 = faces[i], x1 = faces[i + 1], z0 = faces[i + 2], z1 = faces[i + 3], y = faces[i + 4];
+          vertex(x0, y, z0, 0, 1, 0);
+          vertex(x0, y, z1, 0, 1, 0);
+          vertex(x1, y, z0, 0, 1, 0);
+          vertex(x0, y, z1, 0, 1, 0);
+          vertex(x1, y, z1, 0, 1, 0);
+          vertex(x1, y, z0, 0, 1, 0);
+        } else {
+          const ax = faces[i], az = faces[i + 1], bx = faces[i + 2], bz = faces[i + 3];
+          const top = faces[i + 4], bottom = faces[i + 5], nx = faces[i + 6], nz = faces[i + 7];
+          vertex(ax, top, az, nx, 0, nz);
+          vertex(ax, bottom, az, nx, 0, nz);
+          vertex(bx, top, bz, nx, 0, nz);
+          vertex(ax, bottom, az, nx, 0, nz);
+          vertex(bx, bottom, bz, nx, 0, nz);
+          vertex(bx, top, bz, nx, 0, nz);
+        }
       }
-      geo.computeVertexNormals();
-      if (separateModules) geo.translate(-part.position.x, 0, -part.position.z);
+      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+      if (uv) geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
       const surface = withExportRole(new THREE.Mesh(geo, material), 'stage');
       surface.name = faces === tops ? 'Deck surface' : 'Deck fascia';
       part.add(surface);

@@ -85,10 +85,10 @@ async function addActivationWitness(page) {
 test('XR2 preloads the shipped track and starts immersive VR from one trusted click @safety @serial-perf', async ({ page }) => {
   await installFakeWebXr(page);
   const errors = collectErrors(page);
-  const gearRequests = [];
+  const decorativeRequests = [];
   page.on('request', request => {
-    if (/\/models\/gear\/|\/gearModels-[^/]+\.js/.test(new URL(request.url()).pathname)) {
-      gearRequests.push(request.url());
+    if (/\/models\/gear\/|\/(?:gearModels|stageDetail)(?:-[^/]+)?\.(?:js|ts)$/.test(new URL(request.url()).pathname)) {
+      decorativeRequests.push(request.url());
     }
   });
   let releaseTrack;
@@ -144,7 +144,7 @@ test('XR2 preloads the shipped track and starts immersive VR from one trusted cl
   expect(initialHud.controllerCount).toBe(2);
   expect(initialHud.ownedTextures).toBe(1);
   const initialXrStats = (await readShow(page)).xr;
-  expect(gearRequests).toEqual([]);
+  expect(decorativeRequests).toEqual([]);
   expect(initialXrStats.lastCalls).toBeGreaterThan(0);
   expect(initialXrStats.lastCalls).toBeLessThanOrEqual(320);
   expect(Math.ceil(initialXrStats.lastCalls / Math.max(1, initialXrStats.lastViews))).toBeLessThanOrEqual(165);
@@ -162,8 +162,10 @@ test('XR2 preloads the shipped track and starts immersive VR from one trusted cl
   expect(sweepPeak.views).toBe(2);
   expect(sweepPeak.calls).toBeGreaterThanOrEqual(initialXrStats.lastCalls);
   expect(sweepPeak.perViewCalls).toBeGreaterThan(0);
+  expect(sweepPeak.perViewCalls).toBeLessThanOrEqual(165);
   expect(sweepPeak.triangles).toBeGreaterThanOrEqual(initialXrStats.lastTriangles);
   expect(sweepPeak.perViewTriangles).toBeGreaterThan(0);
+  expect(sweepPeak.perViewTriangles).toBeLessThanOrEqual(420_000);
 
   const dwell = await aimWithGaze(page, 'seat:front-row');
   expect(dwell.justBeforeThreshold).toBeCloseTo(1199 / 1200);
@@ -232,7 +234,7 @@ test('XR2 preloads the shipped track and starts immersive VR from one trusted cl
   expect(await page.evaluate(() => window.__fakeWebXr.snapshot())).toMatchObject({
     active: false, sessions: 2, pending: 0,
   });
-  expect(gearRequests).toEqual([]);
+  expect(decorativeRequests).toEqual([]);
   expect(errors).toEqual([]);
 });
 

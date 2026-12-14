@@ -823,6 +823,8 @@ export class StageEngine {
   private layerAccess = organizationView();
   private organizationRoots = new Map<THREE.Object3D, string>();
   private platformDeck?: THREE.Group;
+  private deckAssembly?: THREE.Group;
+  private stageDetail?: typeof import('./stageDetail') | null;
   private filteredDeckKey = '';
   private particleEmitters: { type: 'smoke' | 'co2'; position: THREE.Vector3; key: string }[] = [];
   private previewHasBeam = true;
@@ -1931,6 +1933,7 @@ export class StageEngine {
     // XR surface restriction (Wave D DL5/D3): release desktop deckSheen textures and disable
     // desktop presentation extras while WebXR owns the renderer.
     this.deckSheen.apply(this.mats.stageDeck, false);
+    this.syncDeckDetail();
     this.syncQualityPresentation();
     setWetDeckMaterial(this.mats.stageDeck, this.renderSettings.lookWetDeck && this.renderTier === 'high');
     const allowXrLitPuffs = this.renderSettings.litPuffs && this.renderTier === 'high';
@@ -2548,6 +2551,7 @@ export class StageEngine {
     this.syncAtmospherePolicy();
     if (!this.xrShowLighting) {
       this.deckSheen.apply(this.mats.stageDeck, this.renderSettings.deckSheen);
+      this.syncDeckDetail();
     }
     setWetDeckMaterial(this.mats.stageDeck, this.renderSettings.lookWetDeck && this.renderTier === 'high');
     if (
@@ -2911,13 +2915,18 @@ export class StageEngine {
       const keys = new Map<THREE.Mesh, string>();
       const objects = this.getLinkedObjects();
       const collect = (root: THREE.Object3D, key: string) => {
-        root.traverseVisible(node => {
+        const add = (node: THREE.Object3D) => {
           const mesh = node as THREE.Mesh;
           if (mesh.isMesh && exportRoleOf(mesh) === 'stage') keys.set(mesh, key);
-        });
+        };
+        if (root === this.platformDeck) root.traverse(add);
+        else root.traverseVisible(add);
       };
       for (const [root, key] of this.organizationRoots) {
-        if (!this.linkedLegacyRoots.has(root) && objects.has(key)) collect(root, key);
+        // Pick the authored deck box even when its fallback assembly is hidden under the skirt.
+        if (root.visible && !this.linkedLegacyRoots.has(root) && objects.has(key)) {
+          collect(root === this.deckAssembly ? this.overheadDeck! : root, key);
+        }
       }
       for (const [root, key] of this.linkedLegacyRoots) {
         if (objects.has(key)) collect(root, key);
@@ -3882,6 +3891,7 @@ export class StageEngine {
       prismPools,
       ledWalls,
       deckSheen,
+      deckDetailActive: this.deckAssembly?.getObjectByName('Deck detail')?.visible ?? false,
       wetDeck,
       neonFrame,
       glare: this.glareSystem.getStats(),
@@ -5940,10 +5950,10 @@ export class StageEngine {
 
   public async exportCurrentStageGlb(): Promise<Blob> {
     if (!this.currentRig || this.disposed) throw new Error('There is no stage to export.');
-    const exportGlb = this.runtime?.exportStageGlb ?? (await import('./stageGlb')).exportStageGlb;
+    const { exportStageGlb } = await import('./stageGlb');
     if (!this.currentRig || this.disposed) throw new Error('There is no stage to export.');
     const roots = [...this.rigGroup.children, ...Array.from(this.scenicPieces.values(), piece => piece.root)];
-    return exportGlb(this.currentRig, roots, this.mats, this.activePsnProp ?? undefined, this.spotlight?.unit);
+    return exportStageGlb(this.currentRig, roots, this.mats, this.activePsnProp ?? undefined, this.spotlight?.unit);
   }
 
   private setStageScreens(walls?: StageScreen[]) {
@@ -6384,7 +6394,20 @@ export class StageEngine {
     parent?.add(next);
     this.platformDeck = next;
     this.overheadDeck = next;
-    if (!rebuilding) this.batcher?.rebuild(this.rigGroup);
+    if (!rebuilding) {
+      this.syncDeckDetail();
+      this.batcher?.rebuild(this.rigGroup);
+    }
+  }
+
+  private syncDeckDetail() {
+    const { currentRig: rig, deckAssembly: assembly } = this;
+    if (!this.stageDetail || !rig || !assembly || this.xrShowLighting) return;
+    const filtered = this.filteredDeckKey ? {
+      ...rig, platforms: rig.platforms?.filter(p => !this.layerAccess.hidden.has('deck:' + p.id)),
+    } : rig;
+    this.stageDetail.updateDeckDetail(assembly, this.platformDeck ?? assembly.children[0], filtered,
+      this.mats, !this.webXrLease, this.renderTier === 'high');
   }
 
   private applyNeonLayout(rig: RigConfig) {
@@ -6582,25 +6605,32 @@ export class StageEngine {
     // 2. Main Concert Stage Deck + Stairs + Edge Trim
     const stageGroup = new THREE.Group();
     stageGroup.name = 'Stage and PA';
+    const deckAssembly = this.deckAssembly = new THREE.Group();
+    deckAssembly.name = 'Stage deck';
+    deckAssembly.userData.kind = 'deckAssembly';
+    stageGroup.add(deckAssembly);
     this.deckTrim = null;
     if (rig.platforms !== undefined) {
       const platforms = buildPlatformDeck(rig, this.mats);
       platforms.name = 'Platforms';
       platforms.userData.kind = 'platforms';
-      stageGroup.add(platforms);
+      deckAssembly.add(platforms);
       this.platformDeck = platforms;
       this.overheadDeck = platforms;
     } else {
       const deck = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(rig.stageWidth, rig.stageHeight, rig.stageDepth), this.mats.stageDeck), 'stage');
       deck.position.y = rig.stageHeight / 2;
       deck.name = 'Main stage deck';
-      stageGroup.add(deck);
+      const fallback = new THREE.Group();
+      deckAssembly.add(fallback);
+      fallback.add(deck);
       this.overheadDeck = deck;
 
-      const frontTrim = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(rig.stageWidth + 0.1, 0.14, 0.12), this.mats.aluminumTruss), 'stage');
+      const frontTrim = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(rig.stageWidth + 0.1, 0.14, 0.12), this.mats.aluminumTruss), 'preview');
       frontTrim.position.set(0, rig.stageHeight - 0.06, rig.stageDepth / 2 + 0.04);
       frontTrim.name = 'Front deck trim';
-      stageGroup.add(frontTrim);
+      frontTrim.userData.noBatch = !this.xrShowLighting;
+      fallback.add(frontTrim);
 
       this.deckTrim = new THREE.MeshBasicMaterial();
       const edgeGlow = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(rig.stageWidth - 0.6, 0.04, 0.04), this.deckTrim), 'stage');
@@ -6610,11 +6640,11 @@ export class StageEngine {
 
       for (const side of [-1, 1]) {
         for (let s = 0; s < 4; s++) {
-          const step = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.35, 0.45), this.mats.darkSteel), 'stage');
+          const step = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.35, 0.45), this.mats.darkSteel), 'preview');
           step.name = `Stair ${side < 0 ? 'audience left' : 'audience right'} ${s + 1}`;
           step.position.set(side * (rig.stageWidth / 2 + 0.72), 0.18 + s * (rig.stageHeight / 4),
             rig.stageDepth / 2 - 1.2 - s * 0.45);
-          stageGroup.add(step);
+          fallback.add(step);
         }
       }
     }
@@ -7113,6 +7143,7 @@ export class StageEngine {
       if (typeof unitId === 'string') this.organizationRoots.set(object, 'fixture:' + unitId);
     });
     this.applyOrganizationView(true);
+    this.syncDeckDetail();
     this.initializeFixtureFocus();
     this.boundFixtureProxies.fill(null);
     this.reconcileGdtfPreview();
@@ -8200,6 +8231,14 @@ export class StageEngine {
             this.sbsStageTarget.y = (this.currentRig?.stageHeight ?? 1.5) + 1.2;
             this.sbsStereoView.renderPair(this.renderer, this.scene, this.camera, this.sbsStageTarget);
           } else this.renderViewport();
+          if (this.stageDetail === undefined && !this.xrShowLighting && !this.webXrLease && !offline) {
+            this.stageDetail = null;
+            void import('./stageDetail').then(detail => {
+              if (this.disposed) return;
+              this.stageDetail = detail;
+              this.syncDeckDetail();
+            }).catch(console.warn);
+          }
         } else {
           // Three binds the XR layer before this callback. Keep it bound for the clear-only frame.
           if (renderMode === 'sbs' && this.sbsStereoView) {

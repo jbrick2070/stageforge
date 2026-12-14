@@ -3,7 +3,6 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { MAX_DETAILED_TEXTURE_BYTES, humanSuppression, readHumanRenderer } from '../data/detailedCrowdModels';
 import { DetailedHumans } from './detailedHumans';
 import { createEnginePostPipeline } from './enginePost';
-import { exportStageGlb } from './stageGlb';
 import { computeFrameLuminanceGrid } from './renderProbe';
 import { surfaceLightingRuntime } from './surfaceLighting';
 import type { EnginePostPipelineLike, StageEngineRuntime, ViewControlsLike } from './engineRuntime';
@@ -129,7 +128,6 @@ export function createStudioEngineRuntime(options?: StudioEngineRuntimeOptions):
     humanSuppression,
     createDetailedHumans: (onDisplay, onRestoreProcedural, onBindLighting, crowdDance) =>
       new DetailedHumans(onDisplay, onRestoreProcedural, onBindLighting, MAX_DETAILED_TEXTURE_BYTES, crowdDance),
-    exportStageGlb,
     computeFrameLuminanceGrid,
     surfaceLighting: surfaceLightingRuntime,
     loadCaptureSession: () => import('../capture/captureSession'),
