@@ -1124,7 +1124,7 @@
       "differentPixels": 0,
       "pixelsBeyondOneLsb": 0,
       "maxChannelLsb": 0,
-      "meanChannelLsb": 0.0
+      "meanChannelLsb": 0
     },
     {
       "id": "festival",
@@ -1138,14 +1138,14 @@
       "differentPixels": 0,
       "pixelsBeyondOneLsb": 0,
       "maxChannelLsb": 0,
-      "meanChannelLsb": 0.0
+      "meanChannelLsb": 0
     },
     {
       "id": "blackout",
       "differentPixels": 157,
       "pixelsBeyondOneLsb": 0,
       "maxChannelLsb": 1,
-      "meanChannelLsb": 2.5237911522633746e-05
+      "meanChannelLsb": 0.000025237911522633746
     }
   ],
   "captureDirectories": {
@@ -1393,7 +1393,7 @@
             "expectedDistance": 0.4600900752628466,
             "current": 0.18626415729522705,
             "reference": 0.18626606464385986,
-            "oldTrimFade": 2.372264862060547e-05
+            "oldTrimFade": 0.00002372264862060547
           }
         ],
         "crossing": [
@@ -1492,7 +1492,7 @@
             "expectedDistance": 0.44416406171482203,
             "current": 0.09113502502441406,
             "reference": 0.09113502502441406,
-            "oldTrimFade": 2.676248550415039e-05
+            "oldTrimFade": 0.00002676248550415039
           }
         ],
         "crossing": [
@@ -1525,7 +1525,7 @@
             "expectedDistance": 0.4600900752628466,
             "current": 0.18626415729522705,
             "reference": 0.18626606464385986,
-            "oldTrimFade": 2.372264862060547e-05
+            "oldTrimFade": 0.00002372264862060547
           }
         ],
         "crossing": [
@@ -1624,7 +1624,7 @@
             "expectedDistance": 0.44416406171482203,
             "current": 0.09113502502441406,
             "reference": 0.09113502502441406,
-            "oldTrimFade": 2.676248550415039e-05
+            "oldTrimFade": 0.00002676248550415039
           }
         ],
         "crossing": [
@@ -2579,7 +2579,7 @@
             "maxChannelLsb": 1,
             "meanChannelLsb": 0.00023276748971193416
           },
-          "linearRgbMeanAbs": 4.279711731669522e-07,
+          "linearRgbMeanAbs": 4.279711731669522e-7,
           "linearRgbMaxAbs": 0.0009765625
         },
         "parent": {
@@ -2591,7 +2591,7 @@
             "maxChannelLsb": 1,
             "meanChannelLsb": 0.0005182613168724279
           },
-          "linearRgbMeanAbs": 9.868100505627808e-07,
+          "linearRgbMeanAbs": 9.868100505627808e-7,
           "linearRgbMaxAbs": 0.001953125
         }
       },
@@ -2729,10 +2729,10 @@
             "differentPixels": 0,
             "pixelsBeyondOneLsb": 0,
             "maxChannelLsb": 0,
-            "meanChannelLsb": 0.0
+            "meanChannelLsb": 0
           },
-          "linearRgbMeanAbs": 0.0,
-          "linearRgbMaxAbs": 0.0
+          "linearRgbMeanAbs": 0,
+          "linearRgbMaxAbs": 0
         },
         "parent": {
           "rawIdentical": true,
@@ -2741,10 +2741,10 @@
             "differentPixels": 0,
             "pixelsBeyondOneLsb": 0,
             "maxChannelLsb": 0,
-            "meanChannelLsb": 0.0
+            "meanChannelLsb": 0
           },
-          "linearRgbMeanAbs": 0.0,
-          "linearRgbMaxAbs": 0.0
+          "linearRgbMeanAbs": 0,
+          "linearRgbMaxAbs": 0
         }
       },
       {
@@ -2805,10 +2805,10 @@
             "differentPixels": 0,
             "pixelsBeyondOneLsb": 0,
             "maxChannelLsb": 0,
-            "meanChannelLsb": 0.0
+            "meanChannelLsb": 0
           },
-          "linearRgbMeanAbs": 0.0,
-          "linearRgbMaxAbs": 0.0
+          "linearRgbMeanAbs": 0,
+          "linearRgbMaxAbs": 0
         },
         "parent": {
           "rawIdentical": true,
@@ -2817,10 +2817,10 @@
             "differentPixels": 0,
             "pixelsBeyondOneLsb": 0,
             "maxChannelLsb": 0,
-            "meanChannelLsb": 0.0
+            "meanChannelLsb": 0
           },
-          "linearRgbMeanAbs": 0.0,
-          "linearRgbMaxAbs": 0.0
+          "linearRgbMeanAbs": 0,
+          "linearRgbMaxAbs": 0
         }
       },
       {
@@ -2881,10 +2881,10 @@
             "differentPixels": 0,
             "pixelsBeyondOneLsb": 0,
             "maxChannelLsb": 0,
-            "meanChannelLsb": 0.0
+            "meanChannelLsb": 0
           },
-          "linearRgbMeanAbs": 0.0,
-          "linearRgbMaxAbs": 0.0
+          "linearRgbMeanAbs": 0,
+          "linearRgbMaxAbs": 0
         },
         "parent": {
           "rawIdentical": true,
@@ -2893,10 +2893,10 @@
             "differentPixels": 0,
             "pixelsBeyondOneLsb": 0,
             "maxChannelLsb": 0,
-            "meanChannelLsb": 0.0
+            "meanChannelLsb": 0
           },
-          "linearRgbMeanAbs": 0.0,
-          "linearRgbMaxAbs": 0.0
+          "linearRgbMeanAbs": 0,
+          "linearRgbMaxAbs": 0
         }
       },
       {
@@ -2957,10 +2957,10 @@
             "differentPixels": 0,
             "pixelsBeyondOneLsb": 0,
             "maxChannelLsb": 0,
-            "meanChannelLsb": 0.0
+            "meanChannelLsb": 0
           },
-          "linearRgbMeanAbs": 0.0,
-          "linearRgbMaxAbs": 0.0
+          "linearRgbMeanAbs": 0,
+          "linearRgbMaxAbs": 0
         },
         "parent": {
           "rawIdentical": true,
@@ -2969,10 +2969,10 @@
             "differentPixels": 0,
             "pixelsBeyondOneLsb": 0,
             "maxChannelLsb": 0,
-            "meanChannelLsb": 0.0
+            "meanChannelLsb": 0
           },
-          "linearRgbMeanAbs": 0.0,
-          "linearRgbMaxAbs": 0.0
+          "linearRgbMeanAbs": 0,
+          "linearRgbMaxAbs": 0
         }
       },
       {
@@ -3033,10 +3033,10 @@
             "differentPixels": 0,
             "pixelsBeyondOneLsb": 0,
             "maxChannelLsb": 0,
-            "meanChannelLsb": 0.0
+            "meanChannelLsb": 0
           },
-          "linearRgbMeanAbs": 0.0,
-          "linearRgbMaxAbs": 0.0
+          "linearRgbMeanAbs": 0,
+          "linearRgbMaxAbs": 0
         },
         "parent": {
           "rawIdentical": true,
@@ -3045,10 +3045,10 @@
             "differentPixels": 0,
             "pixelsBeyondOneLsb": 0,
             "maxChannelLsb": 0,
-            "meanChannelLsb": 0.0
+            "meanChannelLsb": 0
           },
-          "linearRgbMeanAbs": 0.0,
-          "linearRgbMaxAbs": 0.0
+          "linearRgbMeanAbs": 0,
+          "linearRgbMaxAbs": 0
         }
       },
       {
@@ -3109,10 +3109,10 @@
             "differentPixels": 0,
             "pixelsBeyondOneLsb": 0,
             "maxChannelLsb": 0,
-            "meanChannelLsb": 0.0
+            "meanChannelLsb": 0
           },
-          "linearRgbMeanAbs": 0.0,
-          "linearRgbMaxAbs": 0.0
+          "linearRgbMeanAbs": 0,
+          "linearRgbMaxAbs": 0
         },
         "parent": {
           "rawIdentical": true,
@@ -3121,10 +3121,10 @@
             "differentPixels": 0,
             "pixelsBeyondOneLsb": 0,
             "maxChannelLsb": 0,
-            "meanChannelLsb": 0.0
+            "meanChannelLsb": 0
           },
-          "linearRgbMeanAbs": 0.0,
-          "linearRgbMaxAbs": 0.0
+          "linearRgbMeanAbs": 0,
+          "linearRgbMaxAbs": 0
         }
       },
       {
@@ -3191,5 +3191,17 @@
   "pendingWitnesses": [
     "Physical Quest 3S at offset eye viewports with a dense ILDA clip. Check both eye images, near-eye energy, draw and triangle bounds, frame times and thermal endurance.",
     "RTX 4060 timing and owner release deployment."
-  ]
+  ],
+  "leadReleaseReview": {
+    "candidate": "3948f37",
+    "sonnet": "sprint-92-qa-e32951a.md",
+    "sonnetModel": "claude-sonnet-5-5",
+    "sonnetVerdict": "CLEAN",
+    "integratedReport": "optics-agy-3948f37.md",
+    "integratedRange": "a767b91..3948f37",
+    "integratedVerdict": "NO BLOCKERS",
+    "ledgerFinding": "OPT-L1 resolved by adding the Q07 paragraph and receipt link.",
+    "acceptedFutureCoverage": "OPT-L2 dedicated lazy-module sentinels remain future coverage. Actual startup, chunk and precache exclusions are verified.",
+    "limits": "Half-resolution opaque depth can leave a small fringe at very thin edges. No extra depth pass, target or copy was added."
+  }
 }

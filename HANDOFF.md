@@ -81,7 +81,7 @@ Where this section disagrees with the previous queue, wave list, test cadence or
 **Current position.**
 - Sprints 40 to 45 are done; Sprint 45 is pushed (`a522824`).
 - Wave A, Look 1 and Wave B are shipped through `ae1b784`, `183beba` and `09f32b6`, respectively.
-- Wave D shipped at `1531813`. Sprints 77 and 86 shipped at `7824070` and `63e35f3`. Sprint 89 closes Look 3. Verify its Pages deployment before starting Q05, Sprint 90.
+- Wave D shipped at `1531813` and Look 3 at `a767b91`. Optics Sprints 90 and 91 shipped at `4dd316f` and `32de685`. Q07 Sprint 92 completes the Optics wave. After verifying its Pages deployment, start Q08 Sprint 84 and use that deployed Sprint 92 SHA as the Look 2 review base.
 
 #### Waves
 
@@ -1045,4 +1045,4 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - Final startup deltas were +253 B Studio and +159 B XR by default, and +352 B Studio and +280 B XR on `/stageforge/`. The default build was restored. [Byte ledger](docs/receipts/optics-startup-ledger.json)
 - RTX 5080 frame p95 in ms was 5.6/5.3/5.2/5.5 at FOH and 5.5/5.3/5.2/5.6 on the occluded Festival rig in A/B/B/A order. Render-target and ribbon allocations matched the wave base. [Timing and image receipt](docs/receipts/look-sprint-92.json)
 - Matching motion captures reproduced all 20 line frames and all 10 haze-off and blackout beam frames in raw and final output. The first camera probe was repeated with an explicit pose and field of view.
-- The physical Quest 3S witness still needs offset eye viewports and a dense ILDA clip. RTX 4060 timing and owner deployment are pending. Local main stays ahead of deployed `32de685`.
+- The lead review `optics-agy-3948f37.md` found NO BLOCKERS across `a767b91..3948f37`. Updated the implementation ledger for Q07. Direct lazy-module sentinel additions remain future coverage. Physical Quest 3S and RTX 4060 witnesses are still pending.
