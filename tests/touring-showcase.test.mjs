@@ -488,5 +488,11 @@ describe('B5 Commit 2: Seven-act Detroit touring programs (profile beams, pixel 
     const restore = StageEngine.prototype.setDetroitActOpticalScenery.call(fakeEngine, null, { skipCrowdRebuild: true });
     assert.equal(fakeEngine.crowdPresentation, 'posed', 'the immediate venue rebuild sees the restored presentation');
     await restore;
+    fakeEngine.crowdPresentation = 'concert';
+    fakeEngine.preDetroitCrowdPresentation = 'posed';
+    fakeEngine.opticsDirector.getConcertCrowdModuleSync = () => null;
+    const fallback = StageEngine.prototype.setDetroitActOpticalScenery.call(fakeEngine, null, { skipCrowdRebuild: true });
+    assert.equal(fakeEngine.crowdPresentation, 'posed', 'restore never retries a failed optional import');
+    await fallback;
   });
 });

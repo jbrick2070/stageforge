@@ -581,6 +581,7 @@ test('Sprint 43 async schema guards: slow-boot saved-design restore preserves ta
     });
 
     await page6.goto('/?probe&no-sw');
+    await expect(page6.locator('.cue-list-row').first()).toBeAttached();
     const baseCues6 = await page6.locator('.cue-list-row').count();
 
     // 6a. Select v3 JSON in Show files -> close Show files while v3 is held -> store cue -> release v3 -> no replacement!
@@ -639,6 +640,7 @@ test('Sprint 43 async schema guards: slow-boot saved-design restore preserves ta
     });
 
     await page7.goto('/?probe&no-sw');
+    await expect(page7.locator('.cue-list-row').first()).toBeAttached();
     const baseCues7 = await page7.locator('.cue-list-row').count();
 
     // Edit A triggers 750ms session checkpoint -> pauses inside deskShowFileAsync on schema load!

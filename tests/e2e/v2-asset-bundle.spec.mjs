@@ -240,6 +240,7 @@ test('loose relink validates required assets, keeps the desk on Cancel and shows
 
 test('same-named MVR replacements survive Viewer, undo and redo before all asset handles are evicted @safety', async ({ page }) => {
   await page.goto('/?probe');
+  await page.waitForFunction(() => typeof window.stageforgeProbe?.bundleAssetsDiagnostics === 'function');
   await expect.poll(() => diagnostics(page)).toMatchObject(baseline);
   await importMvr(page, firstMesh, 'Tour asset revisions');
   let panel = await files(page);

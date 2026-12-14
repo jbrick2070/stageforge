@@ -6254,7 +6254,7 @@ export class StageEngine {
     // Always bump generation BEFORE any early return so a restore (e.g. leaving Detroit)
     // immediately invalidates an in-flight async `preloadConcertCrowd()` load.
     const gen = ++this.crowdPresentationGen;
-    const needsModule = presentation !== 'library' && !this.opticsDirector.getConcertCrowdModuleSync();
+    const needsModule = presentation === 'concert' && !this.opticsDirector.getConcertCrowdModuleSync();
     if (this.crowdPresentation === presentation && !needsModule) return;
     if (needsModule) {
       await this.opticsDirector.preloadConcertCrowd();

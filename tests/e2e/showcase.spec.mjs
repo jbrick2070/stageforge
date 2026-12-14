@@ -36,6 +36,7 @@ async function shot(page, testInfo, name) {
 test('Signal Tower plays all stage systems through the incremental rock-build arc @safety', async ({ page }, testInfo) => {
   test.setTimeout(120_000);
   await page.goto('/?probe');
+  await page.waitForFunction(() => typeof window.stageforgeProbe?.rig === 'function');
   await expect.poll(() => read(page, 'rig')).toMatchObject({ name: 'Signal Tower Broadcast Rig' });
   await expect(page.getByText(/fixtures · \d+ lasers · [1-9]\d* fps/)).toBeVisible();
   expect((await read(page, 'controlLoopHealth')).standby).toBe(true);
