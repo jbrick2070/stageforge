@@ -212,6 +212,29 @@ test('shipped poses fit a packed standing grid without shrinking sparse placemen
   }
 });
 
+test('packed eligible costumes reserve space for each other from either camera direction', async () => {
+  const url = new URL('../public/models/humans/manifest.json', import.meta.url);
+  const { variants } = JSON.parse(await readFile(url, 'utf8'));
+  const versions = new Map(variants.map(asset => [asset.id, { asset, state: 'ready' }]));
+  const sow = person('sow', 0, 3, {
+    human: false, modelId: 'stageforge-steamboat-1928-sow', proceduralRadius: 0.3,
+  });
+  const minnie = person('minnie', 0.98, 3, {
+    human: false, modelId: 'stageforge-steamboat-1928-minnie', proceduralRadius: 0.261,
+  });
+  for (const lod of ['near', 'far']) for (const x of [-4, 4]) {
+    const result = select([sow, minnie], { camera: { x, y: 1, z: lod === 'near' ? 1 : -24 }, versions });
+    assert.equal(result.promotions.get(sow.id)?.asset.lod, lod);
+    assert.equal(result.promotions.get(minnie.id)?.asset.lod, lod);
+    assert.ok(result.promotions.get(sow.id).radius + result.promotions.get(minnie.id).radius <= 0.98);
+  }
+  const moth = person('moth', 0, 3, { human: false, modelId: 'stageforge-moth-v1', proceduralRadius: 0.3 });
+  const otherMoth = { ...moth, id: 'other-moth', x: 0.75 };
+  const tooClose = select([moth, otherMoth], { versions });
+  assert.equal(tooClose.promotions.size, 0);
+  assert.deepEqual(tooClose.fallback, { clearance: 2 });
+});
+
 test('texture selection budgets unique mip chains, including resident atlases without occupants', () => {
   const versions = new Map([
     [far.id, { state: 'ready', asset: far, atlasKey: 'shared' }],

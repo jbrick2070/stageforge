@@ -198,7 +198,7 @@ export function selectDetailedHumans(params: {
   residentAtlasBytes?: ReadonlyMap<string, number>;
   textureLimit?: number;
 }) {
-  const { candidates, camera, current, variants, versions, manifest, seed, clearance, suppression } = params;
+  const { candidates, camera, current, variants, versions, manifest, seed, clearance, standingSlotRadius, suppression } = params;
   const promotions = new Map<string, HumanPromotion>();
   const reasons = new Map<string, HumanFallback>();
   const fallback: Partial<Record<HumanFallback, number>> = {};
@@ -217,13 +217,20 @@ export function selectDetailedHumans(params: {
       z - radius >= clearance.minZ && z + radius <= clearance.maxZ && y + height <= clearance.ceiling &&
       clearance.exclusions.every(rect => rectDistance(x, z, rect) >= radius);
   };
-  const clearsNeighbors = (person: HumanCandidate, radius: number) => candidates.every(other => {
-    if (other === person) return true;
-    const spacing = radius + (promotions.get(other.id)?.radius ?? other.proceduralRadius);
-    const dx = person.x - other.x;
-    const dz = person.z - other.z;
-    return Math.abs(dx) >= spacing || Math.abs(dz) >= spacing || dx * dx + dz * dz >= spacing * spacing;
-  });
+  const reservableSlots = new Set<string>();
+  const clearsNeighbors = (person: HumanCandidate, radius: number) => {
+    const wide = radius > standingSlotRadius;
+    return candidates.every(other => {
+      if (other === person) return true;
+      const dx = person.x - other.x;
+      const dz = person.z - other.z;
+      const reserved = wide && reservableSlots.has(other.id)
+        ? Math.max(standingSlotRadius, other.proceduralRadius)
+        : other.proceduralRadius;
+      const spacing = radius + (promotions.get(other.id)?.radius ?? reserved);
+      return Math.abs(dx) >= spacing || Math.abs(dz) >= spacing || dx * dx + dz * dz >= spacing * spacing;
+    });
+  };
   const admit = (id: string, promotion: HumanPromotion, atlasKey: string | undefined, ready: boolean, maxDraws: number) => {
     const asset = promotion.asset;
     const old = promotions.get(id)?.asset;
@@ -257,8 +264,9 @@ export function selectDetailedHumans(params: {
   };
   for (const { person, distance } of ranked) {
     const variant = detailedVariant(person, variants, seed) ?? '';
-    const hasCostume = variant && (manifest !== 'ready' ||
-      versions.has(`${variant}-near`) || versions.has(`${variant}-far`));
+    const nearVersion = versions.get(`${variant}-near`);
+    const farVersion = versions.get(`${variant}-far`);
+    const hasCostume = variant && (manifest !== 'ready' || nearVersion || farVersion);
     const reason = suppression ?? (person.seated ? 'seated' : !person.human && !hasCostume ? 'nonhuman' :
       person.phone ? 'phone' : !person.standing ? 'pose' : null);
     if (reason) {
@@ -266,12 +274,14 @@ export function selectDetailedHumans(params: {
       continue;
     }
     const { id } = person;
+    if ([nearVersion, farVersion].some(version => version?.asset &&
+      version.state !== 'missing' && version.state !== 'invalid')) reservableSlots.add(id);
     const incumbentNear = current.get(id)?.asset.lod === 'near';
     const preferNear = incumbentNear ? distance < DETAILED_FAR_DISTANCE_M : distance <= DETAILED_NEAR_DISTANCE_M;
     const scale = person.human ? 0.96 + 0.08 * humanRandom(seed, 'scale', id) : 1;
     const yaw = 0.28 * (humanRandom(seed, 'yaw', id) - 0.5);
     const tryLod = (lod: HumanLod, maxDraws = drawLimit): HumanFallback | null => {
-      const version = versions.get(`${variant}-${lod}`);
+      const version = lod === 'near' ? nearVersion : farVersion;
       const state = manifest === 'ready' ? version?.state ?? 'missing' : manifest;
       if (state === 'missing') return 'asset-missing';
       if (state === 'invalid') return 'asset-invalid';
@@ -282,10 +292,9 @@ export function selectDetailedHumans(params: {
       if (!clearsNeighbors(person, radius)) {
         // Keep wide costumed silhouettes at full size where there is room. In packed rows,
         // fit the model's measured horizontal radius to one standing slot at the same height.
-        const slotRadius = params.standingSlotRadius;
-        if (!asset || radius <= slotRadius || !clearsNeighbors(person, slotRadius)) return 'clearance';
-        horizontalScale = (slotRadius - DETAILED_SWAY_M) / asset.maxXzRadiusM;
-        radius = slotRadius;
+        if (!asset || radius <= standingSlotRadius || !clearsNeighbors(person, standingSlotRadius)) return 'clearance';
+        horizontalScale = (standingSlotRadius - DETAILED_SWAY_M) / asset.maxXzRadiusM;
+        radius = standingSlotRadius;
       }
       return asset ? admit(id, { asset, scale, horizontalScale, yaw, radius }, version?.atlasKey,
         state === 'ready', maxDraws) : 'loading';
