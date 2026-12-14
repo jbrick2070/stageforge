@@ -850,7 +850,7 @@ Card V5: sightlines and obstruction overlays. This sprint defines the wave's one
 
 #### Sprint 60: venue V5 slice 2
 Card V5: parametric stairs, ramps and drapes, on Sprint 59's schema.
-**Added 2026-12-12:** build authored stairs on Sprint 76's `buildDeckAccess` (in `src/engine/stageDetail.ts`) instead of a second stair builder.
+**Added 2026-12-12:** build authored stairs on Sprint 76's `buildDeckAccess` (in `src/engine/stageDetail.ts`) instead of a second stair builder. Check connected landings and useful stair widths when a booth or adjoining stairs compete for the same approach.
 
 #### Sprint 61: AV A1, pitched LED surfaces
 Card A1. This sprint defines the wave's one schema bump, with the fields Sprints 62 and 63 need (projectors, camera sensor and lens).
@@ -1054,4 +1054,5 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - Focused production passed 28 ordinary and four serial cases. Detroit and Signal Tower remained within 165 calls and 420,000 triangles per eye. Built Desktop passed 22 safety cases with one configured skip and the focused offline deck load.
 - Fixed-affinity wet-deck phone timing passed with a 0.00 ms paired median delta and 0.00 ms A/A median absolute noise in `sprint-76-release-wet-phone-fixed.log`. The original `sprint-76-wet-base-isolated.log` and `sprint-76-wet-candidate-isolated.log` remain inconclusive with 0.50 and 3.50 ms A/A noise against the unchanged 0.45 ms ceiling.
 - Startup deltas are −2,467 B Studio and +1,204 B XR on the default base, and −2,368 B Studio and +1,325 B XR on `/stageforge/`. The PowerShell Pages check passed with 211 B of XR headroom and restored the default build.
-- Normalized `StageEngine.ts` SHA-256 is `4b33a55470932fbdecdbe44c1b5a9efffa33509b67bdaef22a02fb66a92eeb48`. The show schemas remain frozen. Pending witnesses are the owner’s skirt review, physical Quest 3S, RTX 4060 and deployment after lead review.
+- Final Sonnet 5.5 at `a23b547` was CLEAN. Kept its collision-free stair layout after a wider-first prototype let nearby stairs block access. The strengthened VR test passed after a rig rebuild with real static merges. See the receipt for both QA reports and the final Pages check.
+- Normalized `StageEngine.ts` SHA-256 is `4b33a55470932fbdecdbe44c1b5a9efffa33509b67bdaef22a02fb66a92eeb48`. The show schemas remain frozen. Pending witnesses are the owner’s skirt review, physical Quest 3S and RTX 4060.
