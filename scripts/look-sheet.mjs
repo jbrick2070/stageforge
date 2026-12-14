@@ -21,6 +21,7 @@ const { values } = parseArgs({
     'cameras-led': { type: 'boolean' },
     decks: { type: 'boolean' },
     'deck-detail': { type: 'boolean' },
+    'posed-crowd': { type: 'boolean' },
     'detroit-act': { type: 'string', default: '1' },
     'procedural-crowd': { type: 'boolean' },
     'bloom-off': { type: 'boolean' },
@@ -338,12 +339,23 @@ async function main() {
         if (values['procedural-crowd']) {
           await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ detailedHumans: false }));
         }
-        if (values['deck-detail']) {
-          // The look-sheet query pauses RAF at boot. Give the lazy deck its first live draw
-          // and wait for it before freezing the scene for the deterministic capture.
+        const waitForPoses = values['posed-crowd'] && await page.evaluate(() => {
+          const probe = window.stageforgeProbe;
+          const crowd = probe.crowd();
+          return !crowd.authored && !crowd.seated && crowd.count > 0 &&
+            !crowd.transforms.some(person => person.concertTemplate);
+        });
+        if (values['deck-detail'] || waitForPoses) {
+          // Give the lazy scene details a live draw before freezing time for the capture.
           await page.evaluate(() => window.stageforgeProbe.setPreviewFramesPaused(false));
-          await page.waitForFunction(() => window.stageforgeProbe.graphicsProbe().deckDetailActive,
-            undefined, { timeout: 15_000 });
+          if (values['deck-detail']) {
+            await page.waitForFunction(() => window.stageforgeProbe.graphicsProbe().deckDetailActive,
+              undefined, { timeout: 15_000 });
+          }
+          if (waitForPoses) {
+            await page.waitForFunction(() => window.stageforgeProbe.crowd().transforms.some(person => person.concertTemplate),
+              undefined, { timeout: 15_000 });
+          }
           await page.evaluate(() => window.stageforgeProbe.setPreviewFramesPaused(true));
         }
         await prepareCrowd(page);

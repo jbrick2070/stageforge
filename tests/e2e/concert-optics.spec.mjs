@@ -1,6 +1,35 @@
 import { expect, test } from '@playwright/test';
 import { openLegacyArena } from '../support/open-legacy-arena.mjs';
 
+test('Studio draws the library crowd while the optional poses load and applies them once', async ({ page }) => {
+  const crowdChunk = /\/concertCrowdArchetypes(?:-[^/]+)?\.(?:js|ts)$/;
+  let releaseCrowd;
+  const held = new Promise(resolve => { releaseCrowd = resolve; });
+  await page.route(crowdChunk, async route => {
+    await held;
+    await route.continue();
+  });
+  const requested = page.waitForRequest(crowdChunk, { timeout: 15_000 });
+  try {
+    await page.goto('/?probe&no-sw', { waitUntil: 'domcontentloaded' });
+    await page.getByRole('button', { name: /^Cue 4, Arena Rock,/ }).first().click();
+    await requested;
+    const snapshot = () => page.evaluate(() => {
+      const probe = window.stageforgeProbe;
+      return {
+        posed: probe.crowd().transforms.some(person => person.concertTemplate),
+        rebuilds: probe.gizmoDiagnostics().rigRebuildCount,
+      };
+    });
+    await expect.poll(async () => (await snapshot()).posed).toBe(false);
+    const before = await snapshot();
+    releaseCrowd();
+    await expect.poll(snapshot).toEqual({ posed: true, rebuilds: before.rebuilds + 1 });
+  } finally {
+    releaseCrowd();
+  }
+});
+
 test('the mirror-ball capture keeps the legacy deck, its trim and stairs and restores preview visibility', async ({ page }) => {
   await page.goto('/?probe&no-sw');
   await openLegacyArena(page);

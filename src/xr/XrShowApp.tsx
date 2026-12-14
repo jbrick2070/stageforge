@@ -1563,10 +1563,14 @@ export function XrShowApp() {
         const customAmbience = !isSignalTower(activeRig)
           ? deriveXrCustomAmbience(activeRig, true)
           : undefined;
+        let crowdTimeout = 0;
         const [xrAntialias, concertCrowd] = await Promise.all([
           vrReady,
           !walk.crowd && activeRig.venue !== 'theatre'
-            ? import('../engine/concertCrowdArchetypes').catch(() => null)
+            ? Promise.race([
+              import('../engine/concertCrowdArchetypes').catch(() => null),
+              new Promise<null>(resolve => { crowdTimeout = window.setTimeout(resolve, 3000, null); }),
+            ]).finally(() => window.clearTimeout(crowdTimeout))
             : null,
         ]);
         if (abort.signal.aborted) return;

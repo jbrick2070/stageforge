@@ -640,7 +640,7 @@ function syncDesktopViewerMode(active: boolean): Promise<boolean> {
   return task;
 }
 
-export const App: React.FC<{ concertCrowd?: typeof import('./engine/concertCrowdArchetypes') }> = ({ concertCrowd }) => {
+export const App: React.FC = () => {
   const viewportRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<StageEngine | null>(null);
   const viewportNavRef = useRef<ViewportNavController | null>(null);
@@ -3482,6 +3482,7 @@ export const App: React.FC<{ concertCrowd?: typeof import('./engine/concertCrowd
     let renderedPlaybackTime: number | null = null;
     let frameMusicBeat: number | null = null;
     let idleMetrics: AudioMetrics | undefined;
+    let crowdPoses: 'unrequested' | 'loading' | 'ready' | 'settled' = 'unrequested';
 
     let engine: StageEngine;
     try {
@@ -3571,7 +3572,6 @@ export const App: React.FC<{ concertCrowd?: typeof import('./engine/concertCrowd
           operatorBlackout: capabilitiesRef.current.edit && operatorBlackoutRef.current,
           stage: studioStage,
           crowd: studioCrowd,
-          concertCrowd,
           onPreviewRig: () => setHasPreviewedRig(true),
           onManualOrbit: () => {
             demoCameraManual.current = true;
@@ -3579,7 +3579,23 @@ export const App: React.FC<{ concertCrowd?: typeof import('./engine/concertCrowd
           },
           onScreenPlayingChange: setScreenPlaying,
           onDetailedHumanDisplay: setDetailedHumanDisplay,
-          onFrameRendered: () => {
+          onFrameRendered: canAddCrowdPoses => {
+            // Import after the preview draws. Apply on the next eligible live frame so
+            // the completed import cannot change a replacement or offline venue.
+            if (canAddCrowdPoses && crowdPoses !== 'settled' && engine.getCrowdPresentation() === 'library' &&
+              rigRef.current.venue !== 'theatre' &&
+              !liveDmxRef.current.hasOutputActivity()) {
+              if (crowdPoses === 'unrequested') {
+                crowdPoses = 'loading';
+                void import('./engine/concertCrowdArchetypes').then(
+                  () => { crowdPoses = 'ready'; },
+                  () => { crowdPoses = 'settled'; },
+                );
+              } else if (crowdPoses === 'ready') {
+                crowdPoses = 'settled';
+                void engine.setCrowdPresentation('posed').catch(() => {});
+              }
+            }
             if (probe) renderedPlaybackTime = framePlaybackTime;
             if (timelineRef.current.isPlaying() || timelineRef.current.isRecording()) {
               try {

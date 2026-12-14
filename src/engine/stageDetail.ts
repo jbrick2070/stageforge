@@ -850,7 +850,8 @@ export function updateVenueLook(venue: THREE.Group, rig: RigConfig, enabled: boo
     const sky = venue.getObjectByName(HORIZON_NAME);
     if (sky) sky.visible = enabled;
     else if (enabled) {
-      const geometry = new THREE.SphereGeometry(118, 24, 12);
+      // Enclose the 95 m star field without clipping at the 220 m preview far plane.
+      const geometry = new THREE.SphereGeometry(107, 24, 12);
       const horizon = new THREE.Color(0x344765);
       const zenith = new THREE.Color(0x030408);
       const color = new THREE.Color();

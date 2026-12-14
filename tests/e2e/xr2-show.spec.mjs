@@ -396,6 +396,30 @@ test('XR2 still starts with the library crowd when the posed crowd chunk is unav
   expect(xr.maxEyeCalls).toBeLessThanOrEqual(165);
 });
 
+test('XR2 starts within the library crowd budget while the posed crowd request stalls', async ({ page }) => {
+  await installFakeWebXr(page);
+  const crowdChunk = /\/concertCrowdArchetypes(?:-[^/]+)?\.(?:js|ts)$/;
+  let releaseCrowd;
+  const held = new Promise(resolve => { releaseCrowd = resolve; });
+  await page.route(crowdChunk, async route => {
+    await held;
+    await route.abort();
+  });
+  const requested = page.waitForRequest(crowdChunk);
+  try {
+    await page.goto(showUrl, { waitUntil: 'domcontentloaded' });
+    await requested;
+    await expectShow(page, { ready: true, xrAdmission: { entryAllowed: true }, physicalOutputInterlocked: true });
+    await enterXr(page);
+    const { xr } = await readShow(page);
+    expect(xr.maxEyeTriangles).toBeGreaterThan(385_000);
+    expect(xr.maxEyeTriangles).toBeLessThanOrEqual(420_000);
+    expect(xr.maxEyeCalls).toBeLessThanOrEqual(165);
+  } finally {
+    releaseCrowd();
+  }
+});
+
 test('LDI splash Launch One-Tap XR Show opens the dedicated entry at mobile width', async ({ page }) => {
   await page.addInitScript(() => Object.defineProperty(navigator, 'xr', { value: undefined, configurable: true }));
   await page.setViewportSize({ width: 375, height: 667 });

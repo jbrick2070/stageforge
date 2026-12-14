@@ -554,6 +554,16 @@ test('check-bundle.mjs rejects index.html schema leaks, SSR auto-preload leaks, 
     res = runGuard(dir);
     assert.equal(res.ok, false);
     assert.match(res.out, /SSR schema auto-preload leaked into client showFile chunk/i);
+
+    // 4) Reject a missing public schema even if the older versions are present.
+    mkdirSync(join(dir, 'schemas'));
+    for (const version of SHOW_SCHEMA_VERSIONS.slice(0, -1)) {
+      writeFileSync(join(dir, 'schemas', `show-v${version}.schema.json`), '{}');
+    }
+    writeFileSync(join(dir, 'sw.js'), 'const STAGEFORGE_PWA = {"xrPrecache":[]};');
+    res = runGuard(dir);
+    assert.equal(res.ok, false);
+    assert.ok(res.out.includes(`Missing emitted dist/schemas/show-v${LATEST_SHOW_SCHEMA_VERSION}.schema.json.`));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

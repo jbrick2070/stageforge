@@ -48,6 +48,13 @@ describe('B1 Verified 6-Draw/Eye Draw-Call Bank', () => {
       assert.equal(sky.material.side, THREE.BackSide);
       assert.equal(sky.material.depthWrite, false);
       assert.ok(sky.renderOrder < stars.renderOrder);
+      sky.geometry.computeBoundingSphere();
+      const star = new THREE.Vector3();
+      const positions = stars.geometry.getAttribute('position');
+      for (let i = 0; i < positions.count; i++) {
+        assert.ok(star.fromBufferAttribute(positions, i).length() < sky.geometry.boundingSphere.radius);
+      }
+      assert.ok(sky.geometry.boundingSphere.radius + 105 < 220, 'the far orbit still sees the backdrop');
       const color = sky.geometry.getAttribute('color');
       assert.ok(color.getZ(color.count - 1) > color.getZ(0), 'horizon is lighter than the zenith');
       assert.deepEqual(Array.from(stars.geometry.getAttribute('position').array), before);
