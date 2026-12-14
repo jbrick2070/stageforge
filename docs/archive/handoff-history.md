@@ -3180,3 +3180,18 @@ Only if the user asks:
 - Follow-up passed five GPU regressions using production shader compaction, seven affected units, 22 Desktop safety cases with one skip and the focused Desktop beam case. Actual section rendering and GPU buffer deletion are covered. Partial and bloom-off captures preserved the tracked receipt SHA-256 and wrote artifacts locally.
 - Normalized StageEngine SHA-256 changed from `01bf8b0ab4fe4e4a5625a31215caabb5b358c03b6a35764c0f95e8c3bca862eb` to `66b402a525b0e18ab16f22967d0ffa7b35cf0eac808d98a8ac4a2915f1c9f5f8` for round-beam coverage eligibility.
 - RTX 4060 and physical Quest 3S measurements remain pending. Sprint 90 is local only. Upstream remains at `a767b91`.
+
+
+### 2026-12-13 Sprint 90 — Optics release correction (Q05)
+
+- `8e5a157..145a845` resolves M1, L1 and L2. `5a6b32b` adds visible-batch program reuse coverage.
+- Side-view rings match the two- and four-sample ray reference in both atlases. Mean transmission-ratio error fell from 0.444401–0.553550 to 0.000107–0.000236. [Matched captures and limits](docs/receipts/look-sprint-90.json)
+- All four particle-free FOH and stage-side frames matched the earlier Sprint 90 captures with bloom on and off. Draw, triangle and texture counts matched.
+- Live-scene ancestry prevents disposed batches and detached nested heads from regaining interval resources. Pruning requests a splitter refresh inside the throttle window.
+- Cinematic uses the existing offscreen async compiler and draws the original materials until the variants are ready. The isolated first submit took 1.3 ms CPU, readiness was observed at 12.1 ms, and the first interval frame took 1.9 ms CPU.
+- GPT-6.3 Astra returned APPROVE WITH CHANGES. Local Three r187 source and the GPU lifecycle probe verified the need to isolate pending programs from live legacy draws.
+- Sonnet 5.5 reported one High in `sprint-90-qa-145a845.md`. Declined H1 because Three r187 defaults both source and proxy ShaderMaterials to single-pass, and a visible batch kept its warmed program with no version drift.
+- `gate-fast-20261213-210528.log` passed 1,260 units, 305 parallel safety cases with seven configured skips and all 12 serial safety cases. The diagnosed earlier F2 failure and resumed gate logs remain available.
+- All 22 ordinary cases and seven affected serial cases passed. The isolated Sprint 23A result was +0.05 ms phone CPU p50 after a noisy combined run. Built Desktop passed 22 safety cases with one configured skip and both focused cases.
+- PowerShell verified Pages at −4,880 B Studio and −4,952 B XR. Restored-default deltas were −4,979 B Studio and −5,073 B XR. [Startup ledger](docs/receipts/optics-startup-ledger.json)
+- Final Sonnet 5.5 at `043ba51` returned CLEAN with no defects. The lead verified M1, L1 and L2 against the gobo span, actual scene ancestry and async variant code. RTX 4060, physical Quest 3S and deployment remain pending.

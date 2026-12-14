@@ -983,20 +983,6 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ## Overnight log
 
-### 2026-12-13 Sprint 90 — Optics release correction (Q05)
-
-- `8e5a157..145a845` resolves M1, L1 and L2. `5a6b32b` adds visible-batch program reuse coverage.
-- Side-view rings match the two- and four-sample ray reference in both atlases. Mean transmission-ratio error fell from 0.444401–0.553550 to 0.000107–0.000236. [Matched captures and limits](docs/receipts/look-sprint-90.json)
-- All four particle-free FOH and stage-side frames matched the earlier Sprint 90 captures with bloom on and off. Draw, triangle and texture counts matched.
-- Live-scene ancestry prevents disposed batches and detached nested heads from regaining interval resources. Pruning requests a splitter refresh inside the throttle window.
-- Cinematic uses the existing offscreen async compiler and draws the original materials until the variants are ready. The isolated first submit took 1.3 ms CPU, readiness was observed at 12.1 ms, and the first interval frame took 1.9 ms CPU.
-- GPT-6.3 Astra returned APPROVE WITH CHANGES. Local Three r187 source and the GPU lifecycle probe verified the need to isolate pending programs from live legacy draws.
-- Sonnet 5.5 reported one High in `sprint-90-qa-145a845.md`. Declined H1 because Three r187 defaults both source and proxy ShaderMaterials to single-pass, and a visible batch kept its warmed program with no version drift.
-- `gate-fast-20261213-210528.log` passed 1,260 units, 305 parallel safety cases with seven configured skips and all 12 serial safety cases. The diagnosed earlier F2 failure and resumed gate logs remain available.
-- All 22 ordinary cases and seven affected serial cases passed. The isolated Sprint 23A result was +0.05 ms phone CPU p50 after a noisy combined run. Built Desktop passed 22 safety cases with one configured skip and both focused cases.
-- PowerShell verified Pages at −4,880 B Studio and −4,952 B XR. Restored-default deltas were −4,979 B Studio and −5,073 B XR. [Startup ledger](docs/receipts/optics-startup-ledger.json)
-- Final Sonnet 5.5 at `043ba51` returned CLEAN with no defects. The lead verified M1, L1 and L2 against the gobo span, actual scene ancestry and async variant code. RTX 4060, physical Quest 3S and deployment remain pending.
-
 ### 2026-12-13 Sprint 91 — Steady simulated laser lines (Q06)
 
 - `4dd316f..8174998` trims opt-in ILDA ribbons at the eye near plane and integrates projected core, halo and end-cap coverage in the existing preview draw.
@@ -1056,3 +1042,17 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - Startup deltas are −2,467 B Studio and +1,204 B XR on the default base, and −2,368 B Studio and +1,325 B XR on `/stageforge/`. The PowerShell Pages check passed with 211 B of XR headroom and restored the default build.
 - Final Sonnet 5.5 at `a23b547` was CLEAN. Kept its collision-free stair layout after a wider-first prototype let nearby stairs block access. The strengthened VR test passed after a rig rebuild with real static merges. See the receipt for both QA reports and the final Pages check.
 - Normalized `StageEngine.ts` SHA-256 is `4b33a55470932fbdecdbe44c1b5a9efffa33509b67bdaef22a02fb66a92eeb48`. The show schemas remain frozen. Pending witnesses are the owner’s skirt review, physical Quest 3S and RTX 4060.
+
+### 2026-12-14 Sprint 85 — Touring truss and venue reflections (Q10)
+
+- `bf8f3ca..bedab05` adds spigot couplers, braced corner blocks, bolted end frames, round 76 mm Festival chords and four outrigger bases. Studio uses the existing brushed hardware atlas and one venue-shaped wet-deck PMREM.
+- All twelve matched Studio views kept their draw counts. The Festival venue gained 4,456 triangles and the Festival wide frame gained 5,008. Exact Arena consolidated geometry remains at 1,768 triangles. [Comparison and timings](docs/receipts/look-sprint-85.json)
+- Both XR paths retain the legacy truss geometry. Editor-VR admission renders that geometry and restores the Studio batches even on render failure. Mounts, hoist anchors and authored GLB geometry remain stable.
+- GPT-6.3 Astra returned APPROVE WITH CHANGES. The implementation keeps the variant builders lazy and validates geometry ownership and batching locally.
+- Sonnet 5.5 found H1 and L1 in `sprint-85-qa-bf8f3ca.md`. Both were fixed and covered by the touring-wing lease test. The single recheck found M1 with no Critical or High findings. The custom-GLB admission test passed with the M1 fix.
+- `gate-wave-20261214-052904.log` passed typecheck, 1,273 units and the default build. Browser recorded 506 passes and 11 skips. The two corrected tests passed eight flash-count runs and four durable take-promotion runs.
+- `gate-wave-20261214-054047.log` passed 27 serial cases and the phone positive control. Its original phone noise and neon failure are retained. The fixed-affinity isolated runs passed at −0.05 ms look output, +0.20 ms neon and −0.10 ms wet deck.
+- `gate-wave-20261214-054622.log` passed 44 built Desktop cases with one configured skip. The three focused Desktop cases also passed.
+- Startup deltas are −2,237 B Studio and +1,362 B XR by default, and −2,138 B Studio and +1,483 B XR on Pages. The Pages guard passed with 53 B of XR headroom and restored the default build.
+- Normalized `StageEngine.ts` digest changed from `4b33a55470932fbdecdbe44c1b5a9efffa33509b67bdaef22a02fb66a92eeb48` to `1ed933d7dfe354348ea2f79cfe02157fd660f0ece621e5d2833b67cf9e0afada` for lazy detail and XR admission. Released schemas remain frozen.
+- Owner look review, physical Quest 3S, RTX 4060 and Pages deployment remain pending. Upstream remains `bf8f3ca`.
