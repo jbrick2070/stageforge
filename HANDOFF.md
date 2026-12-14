@@ -983,19 +983,6 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ## Overnight log
 
-### 2026-12-13 Sprint 92 — Beam depth and overlapping light (Q07)
-
-- `32de685..e32951a` clips round Cinematic beam intervals to the existing resolved opaque depth in perspective, off-axis and orthographic views. Near-eye simulated ribbons retain the continuous 0.42 m fade reference.
-- The moving box preserves foreground air and hides covered interiors. The half-resolution depth fringe spans up to two pixels per row with MSAA. The individually drawn and instanced shafts match, and thin ribbons keep hardware depth testing.
-- One, two and four sources sum proportionally in linear HDR. Reverse-order error stays within the RGBA16F tolerance. Per-source saturation and the existing neutral highlight transform pass separately, and LED lettering stays legible with bloom on and off.
-- GPT-6.3 Astra returned APPROVE WITH CHANGES. Local GPU checks validated its entry-depth recommendation with the existing depth attachment and no new pass, copy or target.
-- Sonnet 5.5 returned CLEAN on `e32951a`. Gemini 4 Neon returned NO BLOCKERS for `a767b91..e32951a`. The follow-up addresses the first integrated review's fade pop and zero orthographic near plane. The receipt records the remaining Low dispositions.
-- `gate-wave-20261213-231321.log` passed 1,260 units, 504 parallel browser cases with 11 configured skips, 31 serial cases, and 44 built Desktop cases with one configured skip. The focused production browser and Desktop runs passed 18 and two cases.
-- Final startup deltas were +253 B Studio and +159 B XR by default, and +352 B Studio and +280 B XR on `/stageforge/`. The default build was restored. [Byte ledger](docs/receipts/optics-startup-ledger.json)
-- RTX 5080 frame p95 in ms was 5.6/5.3/5.2/5.5 at FOH and 5.5/5.3/5.2/5.6 on the occluded Festival rig in A/B/B/A order. Render-target and ribbon allocations matched the wave base. [Timing and image receipt](docs/receipts/look-sprint-92.json)
-- Matching motion captures reproduced all 20 line frames and all 10 haze-off and blackout beam frames in raw and final output. The first camera probe was repeated with an explicit pose and field of view.
-- The lead review `optics-agy-3948f37.md` found NO BLOCKERS across `a767b91..3948f37`. Updated the implementation ledger for Q07. Direct lazy-module sentinel additions remain future coverage. Physical Quest 3S and RTX 4060 witnesses are still pending.
-
 ### 2026-12-14 Sprint 84 — Cameras, first views and LED walls (Q08)
 
 - `c7445cf..475b8c1` fits the deck and main LED screen below the roof and above stock truss trim. Signal Tower's overhead eye is at 15.17 m.
@@ -1062,3 +1049,19 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - RTX 5080 matched FOH, z-crowd and Detroit Act 2 against the deployed base. The final capture promoted 611 Signal Tower figures and 535 Detroit figures. All three feature-off particle-free frames matched pixel for pixel. [Capture and timing receipt](docs/receipts/look-sprint-78.json)
 - `src/engine/StageEngine.ts` adds the standalone XR guard. Digest `1ed933d7dfe354348ea2f79cfe02157fd660f0ece621e5d2833b67cf9e0afada` → `a37870ee4c6a56a757c8ce406b8d150285813f406a327836f634cffd3a373282`.
 - Owner look review, physical Quest 3S and RTX 4060 remain pending. No StageForge Vite, Playwright or Electron processes remained. Upstream is `5695f39`.
+
+### 2026-12-14 Sprint 87 — Expanded detailed crowd (Q12)
+
+- `d8c1601..1502768` adds 26 figures, 104 GLBs and 26 thumbnails. It keeps the three second builds. The alternate sequins await owner selection.
+- Show v25 stores optional weights for the expanded roster. Local recovery uses v8 when needed. The cold writer and reader matrix passed v1–v25, with all v1–v24 hashes intact.
+- `verify:humans` passed 126 pose pairs and 252 GLBs at 101,056,537 bytes. Full generated crowds select all 60 rebuilt figures.
+- GPT-6.3 Astra returned APPROVE WITH CHANGES. Source review supported an additive schema. The existing weight map carries the optional keys, preserving the old required keys.
+- Sonnet 5.5 found H1 on `dfbcb4e`. `1502768` shares poses within each character when a venue has more than 64 assigned pose batches. It also fixes L1’s zero-weight round-trip and L2’s stale docs. The one recheck `sprint-87-recheck-1502768.md` was CLEAN.
+- Recheck Low 1 stays open because lowering the trigger to 48 would change legacy mixes with up to 53 pose batches.
+- Recheck Low 2 stays open because a failed shared pose already warns and falls back for its character. Switching poses during streaming needs separate lifecycle coverage.
+- Recheck Low 3 records the source-folder reference names and hashes. Owner attribution and original permissions are pending. The v25 precache count is enforced by the Vite build’s exact per-version chunk check.
+- `gate-fast-20261214-090336.log` passed typecheck, 1,279 units, 305 parallel safety cases with seven skips, and all 12 serial safety cases. The earlier unit probe caught stale AI bridge docs, which were updated.
+- Focused production passed 14 browser and three serial cases. Built Desktop passed 22 safety cases with one skip and the offline v25 near/far case.
+- Default startup deltas are −1,197 B Studio and +1,285 B XR. Pages measured −1,098 B Studio and +1,406 B XR, leaving 130 B of XR headroom. The default build was restored.
+- At Festival wide the fix restored 67 near figures from two, against 75 at baseline. RTX 5080 p95 went from 5.60 to 5.30 ms. All three feature-off frames match exactly. [Capture and timing receipt](docs/receipts/look-sprint-87.json)
+- Simulated stereo peaks were 143 calls and 390,924 triangles per eye for Signal Tower, and 148 and 406,252 for Detroit. Both requested zero crowd GLBs. RTX 4060, owner look review and physical Quest 3S are pending. Upstream remains `d8c1601`.

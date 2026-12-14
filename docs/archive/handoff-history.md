@@ -3210,3 +3210,16 @@ Only if the user asks:
 - Pages verified at +39 B Studio and −33 B XR. The restored default build measured −60 B Studio and −154 B XR. [Startup ledger](../receipts/optics-startup-ledger.json)
 - Final Sonnet 5.5 `sprint-91-qa-3ae7e32.md` was CLEAN. The lead accepted conservative extra near-eye fading for this release and queued its comparison in 92. Reference limits remain the pre-implementation values for GPU margin. Physical Quest cost is still a pending witness.
 - `git diff --check` passed and no StageForge Vite, Playwright or Electron processes remained. RTX 4060, physical Quest 3S and the lead's Pages deployment remain pending. Upstream remains `4dd316f`.
+
+### 2026-12-13 Sprint 92 — Beam depth and overlapping light (Q07)
+
+- `32de685..e32951a` clips round Cinematic beam intervals to the existing resolved opaque depth in perspective, off-axis and orthographic views. Near-eye simulated ribbons retain the continuous 0.42 m fade reference.
+- The moving box preserves foreground air and hides covered interiors. The half-resolution depth fringe spans up to two pixels per row with MSAA. The individually drawn and instanced shafts match, and thin ribbons keep hardware depth testing.
+- One, two and four sources sum proportionally in linear HDR. Reverse-order error stays within the RGBA16F tolerance. Per-source saturation and the existing neutral highlight transform pass separately, and LED lettering stays legible with bloom on and off.
+- GPT-6.3 Astra returned APPROVE WITH CHANGES. Local GPU checks validated its entry-depth recommendation with the existing depth attachment and no new pass, copy or target.
+- Sonnet 5.5 returned CLEAN on `e32951a`. Gemini 4 Neon returned NO BLOCKERS for `a767b91..e32951a`. The follow-up addresses the first integrated review's fade pop and zero orthographic near plane. The receipt records the remaining Low dispositions.
+- `gate-wave-20261213-231321.log` passed 1,260 units, 504 parallel browser cases with 11 configured skips, 31 serial cases, and 44 built Desktop cases with one configured skip. The focused production browser and Desktop runs passed 18 and two cases.
+- Final startup deltas were +253 B Studio and +159 B XR by default, and +352 B Studio and +280 B XR on `/stageforge/`. The default build was restored. [Byte ledger](docs/receipts/optics-startup-ledger.json)
+- RTX 5080 frame p95 in ms was 5.6/5.3/5.2/5.5 at FOH and 5.5/5.3/5.2/5.6 on the occluded Festival rig in A/B/B/A order. Render-target and ribbon allocations matched the wave base. [Timing and image receipt](docs/receipts/look-sprint-92.json)
+- Matching motion captures reproduced all 20 line frames and all 10 haze-off and blackout beam frames in raw and final output. The first camera probe was repeated with an explicit pose and field of view.
+- The lead review `optics-agy-3948f37.md` found NO BLOCKERS across `a767b91..3948f37`. Updated the implementation ledger for Q07. Direct lazy-module sentinel additions remain future coverage. Physical Quest 3S and RTX 4060 witnesses are still pending.
