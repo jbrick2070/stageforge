@@ -64,9 +64,12 @@ export const ILDA_SCAN_ENERGY_VERT = /* glsl */`
 attribute vec3 other;
 attribute vec3 ribbonColor;
 attribute float edge;
+uniform vec4 uViewport;
+flat varying vec4 vScreenLine;
+flat varying vec3 vScreenSize;
+flat varying float vRadialFade;
 varying vec3 vRibbonColor;
-varying float vAcross;
-varying float vNearFade;
+varying float vViewDepth;
 
 void main() {
   bool atEnd = abs(edge) > 1.5;
@@ -75,52 +78,70 @@ void main() {
   vec3 localEnd = atEnd ? position : other;
   vec3 viewStart = (modelViewMatrix * vec4(localStart, 1.0)).xyz;
   vec3 viewEnd = (modelViewMatrix * vec4(localEnd, 1.0)).xyz;
-  float startInFront = step(viewStart.z, -0.18);
-  float endInFront = step(viewEnd.z, -0.18);
-  float anyInFront = max(startInFront, endInFront);
-  if (startInFront < 0.5 && endInFront > 0.5) {
-    float clipT = clamp((-${ILDA_SCAN_ENERGY_NEAR_PLANE_FULL_M.toFixed(2)} - viewStart.z) / (viewEnd.z - viewStart.z), 0.0, 1.0);
-    viewStart = mix(viewStart, viewEnd, clipT);
-  } else if (endInFront < 0.5 && startInFront > 0.5) {
-    float clipT = clamp((-${ILDA_SCAN_ENERGY_NEAR_PLANE_FULL_M.toFixed(2)} - viewStart.z) / (viewEnd.z - viewStart.z), 0.0, 1.0);
-    viewEnd = mix(viewStart, viewEnd, clipT);
+  vec4 clipStart = projectionMatrix * vec4(viewStart, 1.0);
+  vec4 clipEnd = projectionMatrix * vec4(viewEnd, 1.0);
+  // Trim in homogeneous coordinates before dividing by w or growing the proxy.
+  const float clipInset = 1e-5;
+  float startPlane = clipStart.z + clipStart.w - clipInset;
+  float endPlane = clipEnd.z + clipEnd.w - clipInset;
+  if (max(startPlane, endPlane) < 0.0) {
+    gl_Position = vec4(0.0, 0.0, -2.0, 1.0);
+    return;
   }
+  if (min(startPlane, endPlane) < 0.0) {
+    float cut = startPlane / (startPlane - endPlane);
+    vec3 cutView = mix(viewStart, viewEnd, cut);
+    vec4 cutClip = mix(clipStart, clipEnd, cut);
+    if (startPlane < 0.0) {
+      viewStart = cutView;
+      clipStart = cutClip;
+    } else {
+      viewEnd = cutView;
+      clipEnd = cutClip;
+    }
+  }
+
+  vec2 pixelScale = uViewport.zw * 0.5;
+  vec2 ndcStart = clipStart.xy / clipStart.w;
+  vec2 ndcEnd = clipEnd.xy / clipEnd.w;
+  vec2 pixelDelta = (ndcEnd - ndcStart) * pixelScale;
+  float pixelLength = length(pixelDelta);
+  if (pixelLength < 1e-4) {
+    gl_Position = vec4(0.0, 0.0, -2.0, 1.0);
+    return;
+  }
+  vec2 tangent = pixelDelta / pixelLength;
+  vec2 normal = vec2(-tangent.y, tangent.x);
   vec3 segment = viewEnd - viewStart;
   float segmentLenSq = dot(segment, segment);
-  float segmentLen = sqrt(max(segmentLenSq, 1e-12));
-  vec3 segmentDir = segment / segmentLen;
-
   float closestT = clamp(dot(-viewStart, segment) / max(segmentLenSq, 1e-12), 0.0, 1.0);
   vec3 closest = viewStart + segment * closestT;
-  vec3 toEye = -closest;
-  float eyeDistance = length(toEye);
-  vec3 eyeDir = eyeDistance > 1e-6 ? toEye / eyeDistance : vec3(0.0, 0.0, 1.0);
-  vec3 side = cross(segmentDir, eyeDir);
-  float sideLenSq = dot(side, side);
-  if (sideLenSq < 1e-8) {
-    vec3 a = abs(segmentDir);
-    vec3 fallbackAxis = a.x <= a.y && a.x <= a.z
-      ? vec3(1.0, 0.0, 0.0)
-      : (a.y <= a.z ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0));
-    side = cross(segmentDir, fallbackAxis);
-    sideLenSq = dot(side, side);
-  }
-  side *= inversesqrt(max(sideLenSq, 1e-12));
 
   float throwDistance = max(abs(localStart.z), abs(localEnd.z));
   float halfWidth = 0.006 + min(0.044, throwDistance * 0.00062);
-  vec3 viewPosition = atEnd ? viewEnd : viewStart;
-  viewPosition += side * sideSign * halfWidth;
-
-  float radialFade = smoothstep(${ILDA_SCAN_ENERGY_NEAR_FADE_START_M.toFixed(2)}, ${ILDA_SCAN_ENERGY_NEAR_FADE_END_M.toFixed(2)}, eyeDistance);
-  float nearestFrontDepth = min(-viewStart.z, -viewEnd.z);
-  float planeFade = smoothstep(0.18, ${ILDA_SCAN_ENERGY_NEAR_PLANE_FULL_M.toFixed(2)}, nearestFrontDepth);
-  float validSegment = step(1e-6, segmentLen) * anyInFront;
-  vNearFade = radialFade * planeFade * validSegment;
+  // Project the ribbon's world-space width perpendicular to its pixel-space axis.
+  vec3 side = cross(segment, projectionMatrix[2][3] == 0.0 ? vec3(0.0, 0.0, 1.0) : -closest);
+  side *= inversesqrt(max(dot(side, side), 1e-24));
+  vec4 offset = projectionMatrix * vec4(side * halfWidth, 0.0);
+  float projectedStartWidth = dot((offset.xy - ndcStart * offset.w) * pixelScale, normal);
+  side *= projectedStartWidth < 0.0 ? -1.0 : 1.0;
+  float startWidth = abs(projectedStartWidth) / clipStart.w;
+  float endWidth = abs(dot((offset.xy - ndcEnd * offset.w) * pixelScale, normal)) / clipEnd.w;
+  vScreenLine = vec4(uViewport.xy + (ndcStart + 1.0) * pixelScale, tangent);
+  vScreenSize = vec3(pixelLength, startWidth, endWidth);
+  vRadialFade = smoothstep(${ILDA_SCAN_ENERGY_NEAR_FADE_START_M.toFixed(2)}, ${ILDA_SCAN_ENERGY_NEAR_FADE_END_M.toFixed(2)}, length(closest));
   vRibbonColor = ribbonColor;
-  vAcross = sideSign;
-  vec4 mvPosition = vec4(viewPosition, 1.0);
-  gl_Position = projectionMatrix * mvPosition;
+  vec3 viewPosition = atEnd ? viewEnd : viewStart;
+  vViewDepth = -viewPosition.z;
+  vec4 mvPosition = vec4(viewPosition + side * sideSign * halfWidth, 1.0);
+  vec4 clip = atEnd ? clipEnd : clipStart;
+  // Include the filter support and keep MSAA sample positions inside the proxy.
+  // Use the larger end width in the guard band outside each tapered cap.
+  const float guard = 1.5;
+  float widthGuard = abs(endWidth - startWidth) * guard / max(guard, pixelLength);
+  vec2 grow = normal * sideSign * ((atEnd ? endWidth : startWidth) + guard + widthGuard);
+  grow += tangent * (atEnd ? guard : -guard);
+  gl_Position = vec4(clip.xy + grow / pixelScale * clip.w, clip.zw);
   #include <clipping_planes_vertex>
 }
 `;
@@ -131,21 +152,125 @@ uniform float uGain;
 uniform float uHaze;
 uniform float uMonochrome;
 uniform vec3 uTint;
+flat varying vec4 vScreenLine;
+flat varying vec3 vScreenSize;
+flat varying float vRadialFade;
 varying vec3 vRibbonColor;
-varying float vAcross;
-varying float vNearFade;
+varying float vViewDepth;
+
+// First and second antiderivatives of the original smoothstep lobes. A square
+// pixel projected onto the line normal is the convolution of two 1D boxes.
+vec2 profileIntegrals(float x, vec2 radii, bool halo) {
+  float distanceFromCenter = abs(x);
+  float inner = radii.x;
+  float ramp = radii.y - inner;
+  float d = max(0.0, distanceFromCenter - inner);
+  float flatPart = min(distanceFromCenter, inner);
+  float u = min(1.0, d / ramp);
+  float u2 = u * u;
+  float u3 = u2 * u;
+  float first = halo
+    ? u + u3 * (-2.0 + u * (1.0 + u * (1.8 + u * (-2.0 + u * (4.0 / 7.0)))))
+    : u + u3 * (-1.0 + 0.5 * u);
+  float second = halo
+    ? u2 * (0.5 + u2 * (-0.5 + u * (0.2 + u * (0.3 + u * (-2.0 / 7.0 + u / 14.0)))))
+    : u2 * (0.5 + u2 * (-0.25 + 0.10 * u));
+  return vec2(sign(x) * (flatPart + first * ramp),
+    0.5 * flatPart * flatPart + inner * d + (second * ramp + first * max(0.0, d - ramp)) * ramp);
+}
+
+float boxProfile(float x, vec2 radii, float a, float b, bool halo) {
+  float lo = x - 0.5 * a;
+  float hi = x + 0.5 * a;
+  float coverage;
+  if (b < 0.01) {
+    coverage = (profileIntegrals(hi, radii, halo).x - profileIntegrals(lo, radii, halo).x) / a;
+  } else {
+    float halfMinor = 0.5 * b;
+    coverage = (profileIntegrals(hi + halfMinor, radii, halo).y
+      - profileIntegrals(hi - halfMinor, radii, halo).y
+      - profileIntegrals(lo + halfMinor, radii, halo).y
+      + profileIntegrals(lo - halfMinor, radii, halo).y) / (a * b);
+  }
+  return coverage;
+}
+
+// Integrate the same profile over the part of the pixel inside the butt caps.
+// Green's theorem reduces the area integral to the four clipped pixel sides.
+// The two new cap edges have zero longitudinal displacement and add nothing.
+float cappedProfile(vec2 center, vec2 tangent, vec2 radii, bool halo) {
+  vec2 edge = vec2(tangent.x, -tangent.y);
+  vec2 corner = center - 0.5 * (edge + tangent.yx);
+  float coverage = 0.0;
+  for (int i = 0; i < 4; i++) {
+    if (abs(edge.x) > 1e-6) {
+      vec2 cuts = (vec2(0.0, vScreenSize.x) - corner.x) / edge.x;
+      float begin = clamp(min(cuts.x, cuts.y), 0.0, 1.0);
+      float end = clamp(max(cuts.x, cuts.y), 0.0, 1.0);
+      if (end > begin) {
+        float a = corner.y + edge.y * begin;
+        float b = corner.y + edge.y * end;
+        float average = abs(b - a) < 1e-4
+          ? profileIntegrals(0.5 * (a + b), radii, halo).x
+          : (profileIntegrals(b, radii, halo).y - profileIntegrals(a, radii, halo).y) / (b - a);
+        coverage -= (end - begin) * edge.x * average;
+      }
+    }
+    corner += edge;
+    edge = vec2(-edge.y, edge.x);
+  }
+  return coverage;
+}
+
+float filteredProfile(vec2 center, vec2 tangent, vec2 radii, vec2 footprint, float ends, bool halo) {
+  float across = abs(center.y);
+  float value = 1.0 - smoothstep(radii.x, radii.y, across);
+  if (halo) value *= value;
+  if (radii.y >= 2.0) return value * ends;
+  if (across >= radii.y + 0.5 * (footprint.x + footprint.y)) return 0.0;
+  float coverage = 0.0;
+  if (ends < 1.0) {
+    coverage = cappedProfile(center, tangent, radii, halo);
+  } else {
+    coverage = boxProfile(across, radii, footprint.x, footprint.y, halo);
+  }
+  return mix(clamp(coverage, 0.0, 1.0), value * ends, smoothstep(1.0, 2.0, radii.y));
+}
+
+// Integral of the projected square pixel's trapezoidal footprint.
+float capIntegral(float x, float major, float minor) {
+  float halfFootprint = 0.5 * (major + minor);
+  float y = clamp(x + halfFootprint, 0.0, major + minor);
+  float edge = min(y, major + minor - y);
+  float ramp = min(edge, minor);
+  float area = (edge - ramp + 0.5 * ramp * ramp / max(minor, 1e-6)) / major;
+  return y < halfFootprint ? area : 1.0 - area;
+}
 
 void main() {
   #include <clipping_planes_fragment>
-  float across = abs(vAcross);
-  float core = 1.0 - smoothstep(0.0, 0.22, across);
-  float halo = 1.0 - smoothstep(0.18, 1.0, across);
-  halo *= halo;
+  vec2 tangent = vScreenLine.zw;
+  vec2 offset = gl_FragCoord.xy - vScreenLine.xy;
+  float along = dot(offset, tangent);
+  float across = dot(offset, vec2(-tangent.y, tangent.x));
+  float t = clamp(along / vScreenSize.x, 0.0, 1.0);
+  float width = max(1e-6, mix(vScreenSize.y, vScreenSize.z, t));
+  vec2 footprint = abs(tangent);
+  // Integrate the butt caps without adding light past joins or dropping short segments.
+  float major = max(footprint.x, footprint.y);
+  float minor = min(footprint.x, footprint.y);
+  float ends = capIntegral(along, major, minor) - capIntegral(along - vScreenSize.x, major, minor);
+  if (ends <= 0.0 || abs(across) >= width + 0.71) discard;
+  vec2 axes = vec2(major, minor);
+  vec2 center = vec2(along, across);
+  float core = filteredProfile(center, tangent, vec2(0.0, 0.22 * width), axes, ends, false);
+  float halo = filteredProfile(center, tangent, vec2(0.18, 1.0) * width, axes, ends, true);
   float haloGain = mix(0.10, 0.38, clamp(uHaze, 0.0, 1.0));
   float profile = core * 1.45 + halo * haloGain;
+  float nearFade = vRadialFade * smoothstep(0.18, ${ILDA_SCAN_ENERGY_NEAR_PLANE_FULL_M.toFixed(2)}, vViewDepth);
   float luminance = dot(vRibbonColor, vec3(0.299, 0.587, 0.114));
   vec3 source = mix(vRibbonColor, vec3(luminance) * uTint, uMonochrome);
-  gl_FragColor = vec4(source * uGain * profile * vNearFade, vNearFade);
+  gl_FragColor = vec4(source * uGain * profile * nearFade, nearFade);
   ${DIRECT_OUTPUT_ADDITIVE_TAIL_GLSL}
 }
 `;
@@ -218,6 +343,7 @@ export class IldaScanEnergyProjector {
         uHaze: { value: 0 },
         uMonochrome: { value: singleColor ? 1 : 0 },
         uTint: { value: new THREE.Color(0xffffff) },
+        uViewport: { value: new THREE.Vector4() },
       },
       transparent: true,
       depthWrite: false,
@@ -226,6 +352,10 @@ export class IldaScanEnergyProjector {
       side: THREE.DoubleSide,
     });
     this.mesh = withExportRole(new THREE.Mesh(this.geometry, this.material), 'preview');
+    this.mesh.onBeforeRender = renderer => {
+      renderer.getCurrentViewport(this.material.uniforms.uViewport.value);
+      this.material.uniformsNeedUpdate = true;
+    };
     this.mesh.name = 'ILDA scan-energy ribbon';
     this.mesh.frustumCulled = false;
     this.mesh.visible = false;

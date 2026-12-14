@@ -170,17 +170,17 @@ describe('Sprint 21: dwell, corner, blanking and draw-range processing', () => {
 });
 
 describe('Sprint 21: per-eye shader, monochrome and lifecycle contracts', () => {
-  it('uses per-eye modelViewMatrix, deterministic parallel fallback, near-eye and near-plane fades', () => {
+  it('trims to the eye projection before perspective division and preserves near-eye and depth fades', () => {
     const vert = scanMod.ILDA_SCAN_ENERGY_VERT;
+    const frag = scanMod.ILDA_SCAN_ENERGY_FRAG;
     assert.match(vert, /modelViewMatrix \* vec4\(localStart/);
     assert.match(vert, /closestT = clamp/);
-    assert.match(vert, /sideLenSq < 1e-8/);
-    assert.match(vert, /fallbackAxis/);
-    assert.match(vert, /nearestFrontDepth/);
-    assert.match(vert, /smoothstep\(0\.18, 0\.42, nearestFrontDepth\)/);
+    assert.ok(vert.indexOf('clipStart = cutClip') < vert.indexOf('clipStart.xy / clipStart.w'));
+    assert.match(vert, /float startPlane = clipStart\.z \+ clipStart\.w/);
+    assert.match(frag, /smoothstep\(0\.18, 0\.42, vViewDepth\)/);
     assert.doesNotMatch(vert, /uniform\s+vec3\s+cameraPosition/);
-    assert.match(scanMod.ILDA_SCAN_ENERGY_FRAG, /core \* 1\.45 \+ halo/);
-    assert.match(scanMod.ILDA_SCAN_ENERGY_FRAG, /mix\(0\.10, 0\.38, clamp\(uHaze/);
+    assert.match(frag, /core \* 1\.45 \+ halo/);
+    assert.match(frag, /mix\(0\.10, 0\.38, clamp\(uHaze/);
   });
 
   it('uses shader luminance for monochrome projectors and restores/disposes owned resources', () => {
