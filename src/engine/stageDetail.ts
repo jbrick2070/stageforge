@@ -240,19 +240,22 @@ export function layoutDeckAccess(rig: RigConfig, authoredRig = rig) {
     if (placed) break;
   }
 
+  const connected = new Set<string>();
   const transitions = edges.filter(edge => edge.bottom > 0 && edge.top - edge.bottom > 0.4 + EPSILON);
   transitions.sort((a, b) => (b.end - b.start) - (a.end - a.start));
-  type StairApproach = { edge: Edge; start: number; end: number; width: number };
-  const approaches = new Map<string, StairApproach[]>();
-  function addApproach(choices: StairApproach[], edge: Edge, start: number, end: number) {
-    const width = Math.min(1.2, end - start - 0.05);
-    if (width >= 0.42) choices.push({ edge, start, end, width });
+  function placeAlong(edge: Edge, start: number, end: number) {
+    const stairWidth = Math.min(1.2, end - start - 0.05);
+    if (stairWidth < 0.42) return false;
+    const inset = stairWidth / 2 + 0.02;
+    return [(start + end) / 2, start + inset, end - inset].some(center => place(edge, center, stairWidth));
   }
   for (const edge of transitions) {
     const key = `${edge.upper}:${edge.lower}`;
-    let choices = approaches.get(key);
-    if (!choices) approaches.set(key, choices = []);
-    addApproach(choices, edge, edge.start, edge.end);
+    if (connected.has(key)) continue;
+    if (placeAlong(edge, edge.start, edge.end)) {
+      connected.add(key);
+      continue;
+    }
     if (!booth || !boothAtFlight(edge)) continue;
     const foot = approachEnd(edge, (stepCount(edge) - 1) * GOING);
     const crossStart = edge.alongX ? booth.back : booth.left;
@@ -260,16 +263,8 @@ export function layoutDeckAccess(rig: RigConfig, authoredRig = rig) {
     if (Math.max(edge.fixed, foot) <= crossStart || Math.min(edge.fixed, foot) >= crossEnd) continue;
     const blockedStart = edge.alongX ? booth.left : booth.back;
     const blockedEnd = edge.alongX ? booth.right : booth.front;
-    addApproach(choices, edge, edge.start, Math.min(edge.end, blockedStart));
-    addApproach(choices, edge, Math.max(edge.start, blockedEnd), edge.end);
-  }
-  // Finish one landing before nearby stairs can take its only clear approach.
-  for (const choices of approaches.values()) {
-    choices.sort((a, b) => b.width - a.width);
-    for (const { edge, start, end, width } of choices) {
-      const inset = width / 2 + 0.02;
-      if ([(start + end) / 2, start + inset, end - inset].some(center => place(edge, center, width))) break;
-    }
+    if (placeAlong(edge, edge.start, Math.min(edge.end, blockedStart)) ||
+        placeAlong(edge, Math.max(edge.start, blockedEnd), edge.end)) connected.add(key);
   }
   return { edges, flights };
 }

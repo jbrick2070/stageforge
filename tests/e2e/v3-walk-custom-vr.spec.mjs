@@ -157,6 +157,7 @@ test('Editor-VR admits a custom GLB against the procedural deck and gear and res
   });
   expect(probeResults.failure).toBe('Admission render failed');
   expect(probeResults.hiddenOriginals).toBeGreaterThan(0);
+  expect(probeResults.before.staticMerges.sources).toBeGreaterThan(0);
   expect(probeResults.afterFailure).toEqual(probeResults.before);
   expect(probeResults.afterSuccess).toEqual(probeResults.before);
   expect(probeResults.before.deck.shader).toContain('stageforge-deck-panels');
