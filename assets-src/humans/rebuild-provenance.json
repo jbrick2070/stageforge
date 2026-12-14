@@ -1,0 +1,587 @@
+{
+  "dedication": {
+    "date": "2026-12-11",
+    "words": "CC0 like today",
+    "license": "CC0-1.0"
+  },
+  "characters": {
+    "button-up": {
+      "figure": "w-button-up",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "2f8ca826acbadfc5e2a16048a24a523bba8ac836af17cf2d99025df854602c13",
+        "genTaskId": "01a268ec-f210-725a-9d14-a27012d4f3a2",
+        "remeshTaskId": "01a268ed-afba-766c-90cd-ec45d3d6e855",
+        "rigTaskId": "01a268ee-0ab9-7331-b8e8-23989a4f3007",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A young man, about 1.78 m, light skin, a short beard, an obvious fancy-dress novelty wig: a knitted red, gold and green striped slouch cap with fake dreadlocks attached, a swirly tie-dye t-shirt, baggy khaki shorts and sandals. Dressed up to the nines for a wild summer music festival, like a backstage line-up of would-be pop stars: bold saturated colour and big clear shapes that still read from far away, lots of personality in the face. Original person, not a likeness of any real celebrity. No feathers or thin trailing streamers. A believable real person at an outdoor music festival: natural face, real fabric folds, not a mannequin. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "fcf8db814c82a279e64cb301acf5a432461834451b948fc1cc494375e1100a80",
+        "relaxed-far": "e5553e4da5f2690502ce700dba55f79c93689f802d3b8fb6d5bd9666e64aefaf",
+        "attentive-near": "835ffd902b156bbea1d9b55b206bc2a16519971bb5866e2b696c6fa320d7f23a",
+        "attentive-far": "b83e26234b3a6943673387ade29072ba19344196c3c67e8c3dcbf24cd14d1ff2"
+      }
+    },
+    "cargo": {
+      "figure": "w-cargo",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "4e28b03e6c653f154ce45926716f52d3528525277cac9cbcf26d824438153616",
+        "genTaskId": "01a268e0-c21c-76f3-8db6-65e2b8c78241",
+        "remeshTaskId": "01a268e1-9879-7040-afcd-96da1580b804",
+        "rigTaskId": "01a268e1-d3d1-711e-9b0a-ff0a9128cc9d",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A tall athletic young man, about 1.95 m, deep brown skin, short hair, big white-framed sunglasses, an open gold sequin bomber jacket over a bare chest, wide leopard-print trousers and chunky white boots. Dressed up to the nines for a wild summer music festival, like a backstage line-up of would-be pop stars: bold saturated colour and big clear shapes that still read from far away, lots of personality in the face. Original person, not a likeness of any real celebrity. No feathers or thin trailing streamers. A believable real person at an outdoor music festival: natural face, real fabric folds, not a mannequin. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "79fa9abaf578f0581a09bc87db6ea0fc30fda6a7e90ee6ed30d4c096d304281e",
+        "relaxed-far": "6c067077175c1ad52a0f72f2a5edffb585275bd4f571573675e27a484ce0c9fe",
+        "attentive-near": "772905cc61e384072ab3c3005579bc5ccc84422ba4728f00ce559ae7a811d02d",
+        "attentive-far": "8419eaf9989c572ff7b4a4e1617d8e67bd177bf2d92856201de255d1f37a9878"
+      }
+    },
+    "dastar": {
+      "figure": "w-dastar",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "66d09996e9726941bd8fba643eec5cd87a0da0a93a09e04f55270c3d5af029c4",
+        "genTaskId": "01a268e0-c1ea-709d-8c14-ed603f7d7ba9",
+        "remeshTaskId": "01a268e1-8e77-7625-ae63-2ee4c6a01337",
+        "rigTaskId": "01a268e1-c1c1-7374-b24e-85bc21f3d395",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A tall middle-aged man, about 1.91 m, light brown skin, a full neat beard, a properly and neatly tied saffron orange dastar (Sikh turban) covering his hair and the tops of his ears, a royal blue velvet tailored jacket with gold buttons, white trousers and tan boots. Dressed up to the nines for a wild summer music festival, like a backstage line-up of would-be pop stars: bold saturated colour and big clear shapes that still read from far away, lots of personality in the face. Original person, not a likeness of any real celebrity. No feathers or thin trailing streamers. A believable real person at an outdoor music festival: natural face, real fabric folds, not a mannequin. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "241fdb2e9428adf4f8de110ba0ae63d76a806578d783ff66d070a555485e8b90",
+        "relaxed-far": "22b9e4ce015fc023c50308424ad1aec569c13ae43876d3825571eb671affcd01",
+        "attentive-near": "9f5f14e73c154cf4d994c97dec7ea34d8afd3bea0943e6abda1657cb3a1beda0",
+        "attentive-far": "262615d2b4ac65159e267f021d481b8ca73f464ba30674e2b4a2df8a3d761466"
+      }
+    },
+    "flannel": {
+      "figure": "w-flannel",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "7c352eea61b96d0ab14994c457a60108f6f153f86de934b9082b0ca429317d4c",
+        "genTaskId": "01a268ee-4278-71f8-9701-8d8e29e3067c",
+        "remeshTaskId": "01a268ef-4b90-7138-8858-1c6ffed7f483",
+        "rigTaskId": "01a268ef-8687-74cf-bfc0-843970cd3b4f",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A tall young man, about 1.89 m, brown skin, short curly hair, red-framed sunglasses, a bright red leather jacket with shoulder zips, black sequin knee-length shorts, a red high-top sneaker on his right foot and a carbon-fibre running blade prosthetic below his left knee, standing confidently. Dressed up to the nines for a wild summer music festival, like a backstage line-up of would-be pop stars: bold saturated colour and big clear shapes that still read from far away, lots of personality in the face. Original person, not a likeness of any real celebrity. No feathers or thin trailing streamers. A believable real person at an outdoor music festival: natural face, real fabric folds, not a mannequin. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "0b965f220434a565e23d674522687550b66c023187c8844c3c43f344c6a35180",
+        "relaxed-far": "8d2521b0040fb4f9b723735c4466cde1d6ead6ae1e8c9ed7704fde48cf88344b",
+        "attentive-near": "931408a98c9993e46082f1c9c7b3a6a122eaba3037f26935686a3260366cc3e0",
+        "attentive-far": "7a1efdecf63791f4c953939a10543cd3fe995b2afd4adcea77bd5488582826a9"
+      }
+    },
+    "grey-bob": {
+      "figure": "w-grey-bob",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "45df9670d63fddf95bad63c45b6b20a2b141bae2c70d57995466abee06fdfab1",
+        "genTaskId": "01a268e0-c203-709a-9024-e326abf9b24f",
+        "remeshTaskId": "01a268e1-8362-7525-9e02-05f4a969c09a",
+        "rigTaskId": "01a268e1-c31a-7043-933f-6b5fbf0dad72",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. An older woman, about 1.53 m, East Asian features, a fuller figure, a silver bob with one purple streak, big round red sunglasses, a shiny emerald green sequin coat to the knees, black and white striped tights and chunky yellow trainers. Dressed up to the nines for a wild summer music festival, like a backstage line-up of would-be pop stars: bold saturated colour and big clear shapes that still read from far away, lots of personality in the face. Original person, not a likeness of any real celebrity. No feathers or thin trailing streamers. A believable real person at an outdoor music festival: natural face, real fabric folds, not a mannequin. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "be57857173ad02addf7e2ae1eec2f3bf41b0593c54c21f1b052b432cad997fd3",
+        "relaxed-far": "c083ce005d4eac29e9791b12e2cf2bbfce2036485fc174246895051cae69b8f2",
+        "attentive-near": "5aa3a964a634fcc9508b9578fbe52ab21c1ac4733c815cb7f6999dc0094e7256",
+        "attentive-far": "567e28444ecadea49fea765765a2ebd22937a20ff534f9d8b6662e6762ae8a59"
+      }
+    },
+    "head-wrap": {
+      "figure": "w-head-wrap",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "acd11d0ea342ec9ac29e57dec8b737b38669ee302b299ef6692ca0b927b48447",
+        "genTaskId": "01a268e2-09ed-7470-ba49-83c8ed5187a4",
+        "remeshTaskId": "01a268e2-cc53-7752-81d3-dd8e9387c3ae",
+        "rigTaskId": "01a268e2-ff92-77cc-aa38-1ee36dec9220",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A middle-aged woman, about 1.69 m, deep brown skin, wearing her elegant tall folded head wrap in a vivid yellow and blue print that covers all her hair, big gold hoop earrings, a bright fuchsia jumpsuit with a wide belt and white platform sandals. Dressed up to the nines for a wild summer music festival, like a backstage line-up of would-be pop stars: bold saturated colour and big clear shapes that still read from far away, lots of personality in the face. Original person, not a likeness of any real celebrity. No feathers or thin trailing streamers. A believable real person at an outdoor music festival: natural face, real fabric folds, not a mannequin. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "d78d0a6beda88eaf40dc421346f1aad163604ab7f0ff62b06f8eaf9efc2c7568",
+        "relaxed-far": "4e3b95eb5a3d831e833bff48320ac1f7e2b4832be68cfbcd364005b8aecbe3dc",
+        "attentive-near": "8a376539dd64b4d145bc403fcaa43548a231c5dbbcee84c54dc901e8a508f167",
+        "attentive-far": "7035e350096593936486b15d3d3431084e34d42f42da5cbc05c280bb9ef06df7"
+      }
+    },
+    "hijab": {
+      "figure": "w-hijab",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "a0c6c77d2d5f5adaec76f1ee57374d751b01b7e71c0c4804fdbcb0418e892ef1",
+        "genTaskId": "01a268ee-4b84-7651-b4d0-fa4c5e6d8915",
+        "remeshTaskId": "01a268ef-5ce1-72c6-8c23-0b7b50d16ab9",
+        "rigTaskId": "01a268ef-99bd-71e1-a980-55c89713f1c2",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A young woman, about 1.66 m, light olive skin, wearing a neatly draped shiny lilac hijab covering hair, ears and neck, round mirrored sunglasses, an oversized silver holographic bomber jacket with full sleeves, wide black trousers and chunky neon green trainers. Dressed up to the nines for a wild summer music festival, like a backstage line-up of would-be pop stars: bold saturated colour and big clear shapes that still read from far away, lots of personality in the face. Original person, not a likeness of any real celebrity. No feathers or thin trailing streamers. A believable real person at an outdoor music festival: natural face, real fabric folds, not a mannequin. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "c2a7fe89464718a44c3e12c46528e14cdeb46e7be58ee9eab32ac19f0430ed72",
+        "relaxed-far": "7a78e7350e37dd6d71e518247313b3b94135a1aac2390c8ad87b281627e7f036",
+        "attentive-near": "f2bf6e700cf0e090157d82079cd8a0c11a775e23dc15890d365e9de9567d42ea",
+        "attentive-far": "afa0a5e2728fc279e5ce6692dff02fcceb3be03accb915610c6aef85b0f7f3c5"
+      }
+    },
+    "kippah": {
+      "figure": "w-kippah",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "9a6ae12074cc93c50dc9d698cb6effeec551e85546a885437341cf8308fd742a",
+        "genTaskId": "01a268f0-c480-7493-86de-de1587996147",
+        "remeshTaskId": "01a268f1-c0d4-71ce-95d6-d327b91ebfbe",
+        "rigTaskId": "01a268f1-ffa0-77ee-ae04-531332cda9b0",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A young man, about 1.76 m, light olive skin, short dark hair with a colourful knitted kippah on the back of the crown, big white shield sunglasses, a 1990s colour-block windbreaker in teal, purple and yellow, rolled-up jeans and high-top sneakers. Dressed up to the nines for a wild summer music festival, like a backstage line-up of would-be pop stars: bold saturated colour and big clear shapes that still read from far away, lots of personality in the face. Original person, not a likeness of any real celebrity. No feathers or thin trailing streamers. A believable real person at an outdoor music festival: natural face, real fabric folds, not a mannequin. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "9a73d6d08406b2d2f5c999b0da9fbcf369159861658ace30e99deb416c27a865",
+        "relaxed-far": "95e6f717c6ba74201bbda2642bb851872361b068628436a5d503818effaaabc4",
+        "attentive-near": "7e13ce3b61e27b37055bc3d2bbe83948cf7bfd8def4c64787813da98d235e287",
+        "attentive-far": "1a7091402d2cf0a9660edfd011db0be1f1ef8736cd38a7b02cd3abcccd86c52e"
+      }
+    },
+    "kurta": {
+      "figure": "w-kurta",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "731980845983b211f2accad985ffbe83d17270510005ef96ad3dd2db5d22d302",
+        "genTaskId": "01a268ee-5fa9-7572-b827-693d10a247f3",
+        "remeshTaskId": "01a268ef-987a-7772-b6ab-f165d4a427e0",
+        "rigTaskId": "01a268ef-efab-77b9-9485-151486c3997d",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A short young woman, about 1.54 m, South Asian features, a long dark braid woven with marigold flowers, heart-shaped sunglasses, small face jewels, a short jacket covered in colourful mirror embroidery, hot pink trousers and white trainers. Dressed up to the nines for a wild summer music festival, like a backstage line-up of would-be pop stars: bold saturated colour and big clear shapes that still read from far away, lots of personality in the face. Original person, not a likeness of any real celebrity. No feathers or thin trailing streamers. A believable real person at an outdoor music festival: natural face, real fabric folds, not a mannequin. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "ae8f7ee8b297bf986b1d49103a551f80d34f63f32d0e0490a77585a22b73b864",
+        "relaxed-far": "2d572e062ab4c09476c84bfeab602bed8e0fd11f80adf20fad29df82d0ab7af5",
+        "attentive-near": "eb2fbd0afe12106fc007767867a6411b634c88c9a4e66b53fec5d60d02e54e11",
+        "attentive-far": "c4d57f38310b750c61174955cc8fb028421bb2434c451a31b0eab728bebd7af5"
+      }
+    },
+    "sweater": {
+      "figure": "w-sweater",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "2c28557583a1ee6abddadad216b33ee88ddb63d73a553368a9d2b2151ec0b313",
+        "genTaskId": "01a268ee-66a9-75f9-9d4b-46675bdefe02",
+        "remeshTaskId": "01a268ef-8b4a-72b7-ab11-a990f7c3a849",
+        "rigTaskId": "01a268ef-c665-70db-b427-55218325fbc3",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A middle-aged man, about 1.74 m, light brown skin, a big round belly and fuller build, glasses, a straw pork-pie hat, a loud tropical flamingo print shirt, bright orange shorts, long white socks and sandals. Dressed up to the nines for a wild summer music festival, like a backstage line-up of would-be pop stars: bold saturated colour and big clear shapes that still read from far away, lots of personality in the face. Original person, not a likeness of any real celebrity. No feathers or thin trailing streamers. A believable real person at an outdoor music festival: natural face, real fabric folds, not a mannequin. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "27525bf93fad456324c67dd555f1a94e68eec4992a1bb3ab40852a288f80e01a",
+        "relaxed-far": "e4756f4e9765c07127a3dd1d6e09e25a6551ed53775ccd2ae5f5aa6dc3bf752b",
+        "attentive-near": "4d436e4cfe5e693ce7cb09c737f4d74ef48039abec7a66f47763ea39f44c0a60",
+        "attentive-far": "d29bb6e6e0d95d5b333e111a231aac0c003ea5775d212042a2e2bf80e0e08780"
+      }
+    },
+    "undercut": {
+      "figure": "w-undercut",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "6bcff45d8d417ac6e0040ec3fd04afb4fa14d0f97fa26878a2198f9e11ef157d",
+        "genTaskId": "01a268f0-e23d-7171-849d-4e4dfd337c08",
+        "remeshTaskId": "01a268f1-cfdf-750d-ae21-4e079851615d",
+        "rigTaskId": "01a268f2-16c3-75e6-af9c-7d8885d27fc4",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A young adult of androgynous appearance, about 1.72 m, light skin, a bright teal undercut swept to one side, a bold red and blue lightning bolt painted across the face, a silver metallic jumpsuit with big shoulder pads and purple platform boots. Dressed up to the nines for a wild summer music festival, like a backstage line-up of would-be pop stars: bold saturated colour and big clear shapes that still read from far away, lots of personality in the face. Original person, not a likeness of any real celebrity. No feathers or thin trailing streamers. A believable real person at an outdoor music festival: natural face, real fabric folds, not a mannequin. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "f026eb2f94763f7ee947e90bbfeb5fdbab0915a8cda5fe97cfbd1d716b55b7f2",
+        "relaxed-far": "8686d5bf44a59faaa8ac895a8662810b220099785fcd6342046e7cf7a4112084",
+        "attentive-near": "6c30bce2b223e7467081afb7cb5bb0c7aade94a9a369aa0186f0fb409acce51a",
+        "attentive-far": "d9a14f25e904a9bfdefaba586da760b111713f86d041805ae367ef1fe5e481f7"
+      }
+    },
+    "wide-leg": {
+      "figure": "w-wide-leg",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "575e1259e89292d1190984fe6bbb5253ca033e3aff69137e2035a3b535675a4d",
+        "genTaskId": "01a268e2-1762-7348-90a7-944122cc4ef2",
+        "remeshTaskId": "01a268e2-ff26-70c1-89bf-4adbdc7d749e",
+        "rigTaskId": "01a268e3-5630-759f-ba19-59fad2ed6b10",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A short young woman, about 1.50 m, East Asian features, long black hair with two high space buns, glitter on the cheeks, a huge iridescent holographic puffer jacket, neon pink flared trousers and tall platform boots. Dressed up to the nines for a wild summer music festival, like a backstage line-up of would-be pop stars: bold saturated colour and big clear shapes that still read from far away, lots of personality in the face. Original person, not a likeness of any real celebrity. No feathers or thin trailing streamers. A believable real person at an outdoor music festival: natural face, real fabric folds, not a mannequin. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "8a1784063b719518a97db7534a2dcac7c105ea1bd8cffa864716ff1a0aac3ccd",
+        "relaxed-far": "2b4c4b2098e7aaa84624d3b53e60672b5ebb134a07f9b2deb67996d8f1afc62d",
+        "attentive-near": "cbb053323135caae78958bd11bdaf478b341a96ae7538ffb978d00c30ac75dee",
+        "attentive-far": "fcbab955e8c6a93e9bba5727469bcb86bb33d2b5104c0aab33e0a0ca84ac00d9"
+      }
+    },
+    "windbreaker": {
+      "figure": "windbreaker",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "0aea6ac8411c2b2943fe3a6c63b0dad0b506b45e4833649f712960beb5bef8c4",
+        "genTaskId": "01a268d3-f465-7392-b9e3-6619241d93b4",
+        "remeshTaskId": "01a268d4-d13e-7241-adbd-8815255f9140",
+        "rigTaskId": "01a268d5-1cbe-745a-888d-a7c97828de8a",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A young man, about 1.75 m, East Asian features, short dark hair, thin-framed glasses, a dark zipped windbreaker jacket, dark trousers and sneakers. A believable real person at an outdoor music festival: natural face, real fabric folds, not a mannequin. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "1e8d19ba743f1c3ff061ed79328d0c72e415ae52eb6f063fef0e16f818e5140d",
+        "relaxed-far": "0201b6ccac06863cc2eabba4eca9de32a44b4b0721a49a5b16471469022f6692",
+        "attentive-near": "71ad22ca8c3c90dff14ab82947cf6e6de0a125d780a1ee07d14d7ab6f8279568",
+        "attentive-far": "62d41cfdb92291c0b01662eccbe1f6737a4ca7c27b7bd8a86fa3630c9c64e203"
+      }
+    },
+    "costume-stageforge-alien-v1": {
+      "figure": "m-alien",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "31b259eb0d980af2e010e7951cf431e88bbecb75e7dbaa6e76a4af3b033ae6dd",
+        "genTaskId": "01a268fc-7b97-76fa-a630-8b633bb07866",
+        "remeshTaskId": "01a268fd-7c94-71ac-a266-eb4c13db4cd5",
+        "rigTaskId": "01a268fd-bb49-77e2-9246-11573e03b3e9",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A friendly alien mascot costume: a smooth lime green oversized head with huge glossy black almond eyes, a shiny green body suit with a silver padded chest, big three-toed boots. Full of character and clearly readable from far away. An original costume design, not a copy of any studio character art. A high-quality theme-park mascot costume worn by a person: plush fabric, stitched seams, a big expressive foam head. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "e716255d0dd8a74362510c0fd870e7d11b6e2db3041931dc5301de6550a8b0d4",
+        "relaxed-far": "e76ffcac5e676a2e8fb60af613a5a18105db012f3b5967ee1ae441a07079a448",
+        "attentive-near": "bad7b0926fec0d2af967b9455b6c0bda7edfbe0c26dae4a43963f21a7adbf553",
+        "attentive-far": "0e3a467105bcec649177bcc9025f494a43ead002b5fc46e5ff71aee2e8b4fbb6"
+      }
+    },
+    "costume-stageforge-fox-v1": {
+      "figure": "m-fox",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "ef9d4a051430aab6d0c9983c1fc5cb325d88194994308473c5aa419e266398bb",
+        "genTaskId": "01a268fa-a83e-73da-b6a4-c75901112e35",
+        "remeshTaskId": "01a268fb-ebd5-75c1-91aa-e0aa141d9dbc",
+        "rigTaskId": "01a268fc-271a-70e5-b917-63526a0db3dd",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A fox mascot costume: plush bright orange fur, a big grinning fox head with cream muzzle and large pointed ears, cream belly, fluffy tail, a purple festival waistcoat. Full of character and clearly readable from far away. An original costume design, not a copy of any studio character art. A high-quality theme-park mascot costume worn by a person: plush fabric, stitched seams, a big expressive foam head. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "bf1a1d5706ad8af53838d264b662c9367747ce40905f703a3de36ffa0c2e0996",
+        "relaxed-far": "c5f3cd05562476ee5bb222e13392e9671db1247b1837d0b83f0f728309bda42c",
+        "attentive-near": "9352713eb177c6e71f1ea8820874fe57a2e43ccd1bda16866cf80330fddc7221",
+        "attentive-far": "a66eed63c12ae022b0f8ad0ef509739313c1da1c1ba935d8e94989476a45c036"
+      }
+    },
+    "costume-stageforge-moth-v1": {
+      "figure": "m-moth",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "03866d5ac4eec1eff6f2e7b101d516766048aca724a6b2aae0e55a8fc02fc469",
+        "genTaskId": "01a268fa-a890-7093-8291-3ef4b8bb1d97",
+        "remeshTaskId": "01a268fc-1d53-7044-a3e9-b173d0073ef4",
+        "rigTaskId": "01a268fc-6ffd-73ac-81c3-6b2c77103738",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A moth mascot costume: fuzzy cream body with a thick neck ruff, a big-eyed moth head with two broad feathery antennae, large folded wings in iridescent purple and teal patterns hanging down the back. Full of character and clearly readable from far away. An original costume design, not a copy of any studio character art. A high-quality theme-park mascot costume worn by a person: plush fabric, stitched seams, a big expressive foam head. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "64a42d50a56783430adeebf7ddd7e6daedce6a5aa71d8b9e1a69229b063b1628",
+        "relaxed-far": "dbbc44fe30faea54f0d717ae9681726f7614cda0d37467844ed49e3e9edd8786",
+        "attentive-near": "8ac530d1258ef2f54fa8cf8893ff3b6c7f89e3c431c2b5b666f1b307f612f98c",
+        "attentive-far": "3731683d16204cb4813f06c66e889b0809f3ea7c7c836eaa42c9119cff00d619"
+      }
+    },
+    "costume-stageforge-robot-v1": {
+      "figure": "m-robot",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "23464679ffa0426d680f3f871781b6f2a98c55a8e4a10602f01ccdaa724f441f",
+        "genTaskId": "01a268fa-a87e-717c-8b1b-8cd686d636fb",
+        "remeshTaskId": "01a268fc-300b-7002-bde6-1ef5bda89ae1",
+        "rigTaskId": "01a268fc-6f18-77de-ba9e-1e96b96e5cb6",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A home-built robot costume: a chunky silver box helmet with a glowing blue visor, boxy chrome chest plate with coloured buttons, segmented silver arms and legs with electric blue accents, big square boots. Full of character and clearly readable from far away. An original costume design, not a copy of any studio character art. A high-quality theme-park mascot costume worn by a person: plush fabric, stitched seams, a big expressive foam head. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "4b70984d2809c2ac53808a55ad69634a1715075cb6e2ef120b01551834c01d27",
+        "relaxed-far": "b659b9e435124a9ebad019a97b16dbc0761edc1cee85fc3d9bddf962365c2f2f",
+        "attentive-near": "a3d9f9a0ad3ba6cd68f0a21bec546487b1953d2f790be1f42acc9ea4753dbf8a",
+        "attentive-far": "79cb029e030cef17f3bd8c4592abcd63e7e75967b975979188e7326f94d4852b"
+      }
+    },
+    "costume-stageforge-ticket-taker-v1": {
+      "figure": "m-ticket-taker",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "af6ed9445e31b535cbe4264737301fe701eb073e881d1508e3ef11384bc2ef0b",
+        "genTaskId": "01a268fc-b7b0-758a-a90b-cb89f7b441cd",
+        "remeshTaskId": "01a268fd-e6e2-77a6-bc13-b887facb224d",
+        "rigTaskId": "01a268fe-25a9-764e-a643-45369ae7b2d8",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A theatrical ticket-taker festival character: a smart bright red uniform jacket with gold buttons and lapels, a matching pillbox cap with a visor, black trousers with a gold stripe, a big waxed moustache. Full of character and clearly readable from far away. An original costume design, not a copy of any studio character art. A high-quality theme-park mascot costume worn by a person: plush fabric, stitched seams, a big expressive foam head. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "0db42863c1d01eb693e630a69891df334b5e68c5f28c7b4f5077af2fdeb2010d",
+        "relaxed-far": "f4e5a64d19e10ed463d63591517162f6ee319f3b325a6fe01da223f093c1491c",
+        "attentive-near": "3b1af5c687d95ee55f415190af243a7ceaa75b8f74d86627dc6b976b0281dc8a",
+        "attentive-far": "3be1939f849bfb98d753d9bbc8c3464ab05c5a38df937fd3356ea02604b6a9fe"
+      }
+    },
+    "costume-stageforge-steamboat-1928-galley-cat": {
+      "figure": "m-cat",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "d0dfcf6018153944081ff1b9f107f6ebcc2c34f523469ec81496fe0f21dd36ff",
+        "drawTaskId": "01a268f9-5c1e-72f4-b240-246b53d16b60",
+        "genTaskId": "01a268fe-7a39-77e6-8a7f-1462140dd138",
+        "remeshTaskId": "01a268ff-9fc3-726b-a1b1-57bd54182f11",
+        "rigTaskId": "01a268ff-decc-747f-9cb9-26d0456032ce",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A scruffy ship's galley cat mascot costume in the style of a 1928 black-and-white rubber-hose cartoon, monochrome only in black, white and grey: a big round cat head with pointed ears and whiskers, a long curled tail. Full of character and clearly readable from far away. An original costume design, not a copy of any studio character art. A high-quality theme-park mascot costume worn by a person: plush fabric, stitched seams, a big expressive foam head. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "5e15b644fcd1aaa10ba5c59e437cfab4110d3fb925b5a12a8f45cff88d5e9392",
+        "relaxed-far": "9669d9469c56c3798913170c20acc2aa6993f8b2d8f2d38f2b39efa53953d5b9",
+        "attentive-near": "3f4f2357d8caf5d9bdbbef7a4245a94713c96c89d6e869a08c7f91d365b805b8",
+        "attentive-far": "43bdd4590d200be504fe8c9460fe98be27cc1cdf55da4d661cfbb380f48c692e"
+      }
+    },
+    "costume-stageforge-steamboat-1928-cow-thin": {
+      "figure": "m-cow",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "91f2d4880bc4d9b94934f6381712a18a2d769bcb2d4edd5943c993504771d240",
+        "drawTaskId": "01a268f9-5c0a-77ad-9de6-bc3f31c743ff",
+        "genTaskId": "01a268fc-b869-7107-8349-65ae22cb141f",
+        "remeshTaskId": "01a268fe-0794-7223-916a-07dca66530ea",
+        "rigTaskId": "01a268fe-4646-7145-aa83-f55867d68544",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A skinny farm cow mascot costume in the style of a 1928 black-and-white rubber-hose cartoon, monochrome only in black, white and grey: a big cow head with a wide muzzle and short horns, patched hide, a tail with a tuft. Full of character and clearly readable from far away. An original costume design, not a copy of any studio character art. A high-quality theme-park mascot costume worn by a person: plush fabric, stitched seams, a big expressive foam head. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "a56cd295b460667673f43d909060c2db23edd9ae454e01818976b62530e64a73",
+        "relaxed-far": "95e987232e1e3fd5c814ec9e066a4de77d1e4a1124231b28fc05972e4e3c64cf",
+        "attentive-near": "44469e84a5d093350273cd55070c16b666cd32435fa64fb8d1d56c6f9c80a7ca",
+        "attentive-far": "209265ac945b04c4fce07aec3ba0db0237e08e40cc482494b98a9183de95d95a"
+      }
+    },
+    "costume-stageforge-steamboat-1928-cow-round": {
+      "figure": "m-cow-round",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "a018d1ddc4790241ebbaa8616f2e28df35d4156f1fe44404db11a2239edaef3e",
+        "drawTaskId": "01a268fc-cbf5-777e-b1fa-350fb330b2ce",
+        "genTaskId": "01a268fd-4f37-728b-945d-4b129ec9ed7a",
+        "remeshTaskId": "01a268fe-d65d-7226-9614-14bdd63d5ba2",
+        "rigTaskId": "01a268ff-1646-739b-bcc8-0da8305681b8",
+        "prompt": "The cow has just eaten a whole bale of hay: make its belly and middle very big, round and bulging. Keep everything else exactly the same: same character, same costume, same pose, same framing, same plain grey background, black, white and grey only."
+      },
+      "exports": {
+        "relaxed-near": "01dd2735f1a3dc32bc7fb67276aeba7cd3078a6708806bb7a5bf27f2bc9706e1",
+        "relaxed-far": "7260a523dc817644a4a611c9cf1e9b58219d0f60f7b88642467feacd7653c6c4",
+        "attentive-near": "b19753c90276f0cc8a0673757b34cf8a6c96d77a6c4707505ca9cb9c0167cadc",
+        "attentive-far": "31002a9c76bbdf4af34be43153e3f421b1ff7a9306f2fa7473cb5f27077587bb"
+      }
+    },
+    "costume-stageforge-steamboat-1928-dock-bird-upright": {
+      "figure": "m-dock-bird",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "c575f2af93a28db76009dbea55df5f53f4df0068839227c24b3871f30653920f",
+        "drawTaskId": "01a268f9-f085-7508-979c-9c19580321b1",
+        "genTaskId": "01a26900-276d-726e-8af6-ce7b50e27541",
+        "remeshTaskId": "01a26901-3981-7407-bf80-8f7c93f7be54",
+        "rigTaskId": "01a26901-7868-7208-b5a9-a0a7ac0de28f",
+        "prompt": "A quirky dock seabird mascot costume in the style of a 1928 black-and-white rubber-hose cartoon, monochrome only in black, white and grey: a big bird head with a long bill and round eyes, folded wings as arms, tail feathers, big webbed feet."
+      },
+      "exports": {
+        "relaxed-near": "0262f6df4e03e365c439384a539c81189f6fbef4d7cd18e8920ba2c271408e1c",
+        "relaxed-far": "e06c4cad5cc4f0629b2b4eb1e79a5d56f831dbb195943e4d059d742b5446c983",
+        "attentive-near": "7be66589543de8d7cc217cede00a087fb5ea721221159fbb41e7d6be8660c963",
+        "attentive-far": "a6a23cb26dd9005f939edc8736a63634b50f7a6a8a704a9088c202f8052b1e7a"
+      }
+    },
+    "costume-stageforge-steamboat-1928-dock-bird-leaning": {
+      "figure": "m-dock-bird-leaning",
+      "source": {
+        "type": "derived",
+        "base": "costume-stageforge-steamboat-1928-dock-bird-upright",
+        "description": "Dock bird with an eight-degree spine lean."
+      },
+      "exports": {
+        "relaxed-near": "2b7ae779ef394c0cbf184640e250e7c0de2b464513be37c2314fa22dcc2c4827",
+        "relaxed-far": "591e68828f4d75e5704a894363017facf9f3d1ee8a3f8a55ec3251d78b86495a",
+        "attentive-near": "e138e7778680bbb4db8bd29725a7d321e776f4d1e616cee748600d5943a93598",
+        "attentive-far": "2583627d2c500ca50e423d85a63aabd503865b4c6640485839f5bdf6cb090fe1"
+      }
+    },
+    "costume-stageforge-steamboat-1928-waterfowl": {
+      "figure": "m-duck",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "1551fcca8f16810a83e98e77fca38f17744ee563d6e6616ed86d99c31c1b09f6",
+        "drawTaskId": "01a268fa-aee7-7697-9571-5d3a63568841",
+        "genTaskId": "01a268fb-4b32-70eb-abed-ec53e8a97747",
+        "remeshTaskId": "01a268fc-b6e5-75b1-afd7-1ecd9ba3a0c6",
+        "rigTaskId": "01a268fe-20aa-7239-b37e-f6eb9309f240",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A duck mascot costume in the style of a 1928 black-and-white rubber-hose cartoon, monochrome only in black, white and grey: a big round duck head with a broad flat bill, folded wings as arms, tail feathers, wide webbed feet. Full of character and clearly readable from far away. An original costume design, not a copy of any studio character art. A high-quality theme-park mascot costume worn by a person: plush fabric, stitched seams, a big expressive foam head. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "27d878141ae2e902fe6247739736b461e05cde9aa238bc134814864947306d82",
+        "relaxed-far": "3b8618753969048976e29e172ea48cb53094ed3eeb93acfcecb0c6ba903125e2",
+        "attentive-near": "ba34a1ff8b7a57aaec5d25c9f4de385287304cda0047bb471334377fd77d2280",
+        "attentive-far": "33bf75b5852117ace21b2a364af00e5c25f6d8ba366485e11d0cd14a29f6652e"
+      }
+    },
+    "costume-stageforge-steamboat-1928-goat": {
+      "figure": "m-goat",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "71b0c4aa4499bdc260d049afccc71afbc5bb663e937431f19373db7fb38c70b9",
+        "genTaskId": "01a268fd-fb6f-703e-8442-e636dff525fc",
+        "remeshTaskId": "01a268ff-46e5-77b9-896a-a91aefb67871",
+        "rigTaskId": "01a268ff-7a43-7764-979c-9c34c4a12229",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A goat mascot costume in the style of a 1928 black-and-white rubber-hose cartoon, monochrome only in black, white and grey: a big goat head with curved horns, long ears and a chin beard, short tail. Full of character and clearly readable from far away. An original costume design, not a copy of any studio character art. A high-quality theme-park mascot costume worn by a person: plush fabric, stitched seams, a big expressive foam head. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "edacfca666036cc632cedea96436fd549b7072581883537ba41512cb8b39b2a7",
+        "relaxed-far": "4ef84a63c6a573d6ecb973a6e579ef0687f2c63cbb6c38bbf269e8cf12ab8e79",
+        "attentive-near": "16f535f3cd9d595268a02d551958b2647fdc3a113adde6f919113357d13c664a",
+        "attentive-far": "3139a76122729b6c5b9030a4b4e01449387933ea0de5d46c1fbb1ef3fe23ce36"
+      }
+    },
+    "costume-stageforge-steamboat-1928-minnie": {
+      "figure": "m-minnie",
+      "source": {
+        "type": "meshy",
+        "pilot": "minnie01-75",
+        "genTaskId": "01a268cf-4133-7207-92a5-c18a7f2cb302",
+        "drawTaskId": "01a268cd-c8a0-71c6-9ed4-ffd1a4147235",
+        "remeshTaskId": "01a268d1-a4be-7537-8020-aa2bd1ed4956",
+        "rigTaskId": "01a268d1-d72a-737d-a8b8-32a20421ce29",
+        "prompt": "a clean still of a person in a high-quality physical mascot costume of exactly this 1928 character, full body, standing, arms away from the body, strictly black, white and grey, 1928 design only (no white gloves, no red), for a one-picture 2D-to-3D engine; best angle and background chosen by agy.",
+        "sourcePictureSha256": "7b6c56741ace10ddff8e8eb95b3bcb332a055ca83b0e3ed2fd79d5ecc28132bb"
+      },
+      "exports": {
+        "relaxed-near": "f75e8661bfa207964a37f8722771588c7f2643084e7ec5193b0a0cfdc6e5f3a5",
+        "relaxed-far": "ebf235574a9f6d601f941ebaa7d290caa4d9a17424193cbd5a01bfb84754b0d6",
+        "attentive-near": "ab1cf03ef2e646ca3b0b5319effd6dfb4fb400865c47ea702d536f2b523d1a75",
+        "attentive-far": "6ea5b7b123f24d0920985a12bf22848feddee82436aa494b418313d07d5a51f7"
+      }
+    },
+    "costume-stageforge-steamboat-1928-minnie-with-ukulele": {
+      "figure": "m-minnie-ukulele",
+      "source": {
+        "type": "derived",
+        "base": "costume-stageforge-steamboat-1928-minnie",
+        "description": "Minnie with a hand-modelled ukulele."
+      },
+      "exports": {
+        "relaxed-near": "2777d2c28183def201a8ba831ae979a03c5eb764c432ec10d743b152a4ccfc03",
+        "relaxed-far": "3db76f588f8d5088e6489142de551e8ff2dfb4a0345fcf44efffb4c3f5b64698",
+        "attentive-near": "d6eecd3bf60aadef524234c69617fb5614dfb407dbe336726b2094fa6b153ec2",
+        "attentive-far": "c89caf747afc4e7cced403c2167b8ce8bbb466a48d9e530242699eaa53732423"
+      }
+    },
+    "costume-stageforge-steamboat-1928-mickey-bare": {
+      "figure": "m-mouse-bare",
+      "source": {
+        "type": "modelled",
+        "script": "mouse.py",
+        "scriptSha256": "06ba62f1572d20d477590aa917efef7506985dccdf01a8b1a3d1d60ca0a3d538",
+        "drawTaskId": "01a268fc-8cce-73d5-b1bf-f975986b0997",
+        "prompt": "Remove the hat completely, showing the smooth black top of the head between the two round ears. Keep everything else exactly the same: same character, same costume, same pose, same framing, same plain grey background, black, white and grey only."
+      },
+      "exports": {
+        "relaxed-near": "8e397fc6a3004f25068a7076f03ede978ead9972b8b60788002129ebab670c34",
+        "relaxed-far": "bdf5ed03697ec6e5c9118869dfe28913b13aa9b54031c2a812af098c6bf78c79",
+        "attentive-near": "758bad5ffb07e474e391c002c76fe12954c55b1d385f012d195538d57ba86ae0",
+        "attentive-far": "34a0a52c03817cad6e3d81ba1f9150a6dca77c7472b587945de67d00a2189c33"
+      }
+    },
+    "costume-stageforge-steamboat-1928-mickey-capped": {
+      "figure": "m-mouse-capped",
+      "source": {
+        "type": "modelled",
+        "script": "mouse.py",
+        "scriptSha256": "06ba62f1572d20d477590aa917efef7506985dccdf01a8b1a3d1d60ca0a3d538",
+        "drawTaskId": "01a268fb-f246-75e3-a3cb-0002deb36cf5",
+        "sourcePictureSha256": "41ee58799208265638f8df73cf7a5993ea963e8034b8db0959e92edd54a119c1",
+        "prompt": "A costume of the public-domain 1928 Steamboat Willie mouse, exactly as in that film, in black, white and grey only: black head with two big round black ears, white face with tall oval eyes and a round black nose, black body and thin black arms, bare black hands with no gloves, light grey shorts with two large oval buttons, big rounded light shoes, a thin black tail, and a small tall boat-hand cap on the head."
+      },
+      "exports": {
+        "relaxed-near": "291ef4c9632c87062a52534b8687d0485c8e93c5922dbcd51817a0ba38f5f1fc",
+        "relaxed-far": "32552ca69c85b553ce68ee5f32378f02d71d23c855a31b139fa91364f3514e53",
+        "attentive-near": "9a6af6814ff6e7a39484d96fa5b27e48a7ce35c07fa3dd95185bc1621e52d04e",
+        "attentive-far": "7728e13a7df529aed2047b843c594af5e7ebf152da01e044e919c3d28807440d"
+      }
+    },
+    "costume-stageforge-steamboat-1928-parrot": {
+      "figure": "m-parrot",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "f693510cae72e1195a195b50824c5de688a2099c75897546d70fae8aebebbd47",
+        "drawTaskId": "01a268fa-aeea-76a9-bc82-4cebe9d4eb3e",
+        "genTaskId": "01a268fb-4929-7117-910c-d3a62020ddf8",
+        "remeshTaskId": "01a268fc-a016-74ab-9fa8-f8c9a917c907",
+        "rigTaskId": "01a268fc-e6db-761e-9b69-784944d71c84",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A ship's parrot mascot costume in the style of a 1928 black-and-white rubber-hose cartoon, monochrome only in black, white and grey: a big round parrot head with a hooked beak, feathered body, folded wings as arms, tail feathers. Full of character and clearly readable from far away. An original costume design, not a copy of any studio character art. A high-quality theme-park mascot costume worn by a person: plush fabric, stitched seams, a big expressive foam head. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "f620f756b014fa887568e887df9e2b608125e994bade644e0654f291e0c3f0e0",
+        "relaxed-far": "29f691b80876732f9d65f445e8f308adf95984408c7cee4ba5ad9ce5c9e4e4b7",
+        "attentive-near": "9df8ac80d285606ac8a5635a9da6ae9af2d6282093cd8bab6e852e1ba22d0afe",
+        "attentive-far": "641ad5e113eee63f1c39dc4f4ade97c30843e111116b39e0c20881fb9c5f3a24"
+      }
+    },
+    "costume-stageforge-steamboat-1928-pete": {
+      "figure": "m-pete",
+      "source": {
+        "type": "meshy",
+        "pilot": "pete01-t25",
+        "genTaskId": "01a268cc-184e-7388-8ffb-ab9b816e2ac7",
+        "rigTaskId": "01a268cd-1afc-71cf-8b3a-23aa79292c79",
+        "prompt": "a clean still of a person in a high-quality physical mascot costume of exactly this 1928 character, full body, standing, arms away from the body, strictly black, white and grey, 1928 design only (no white gloves, no red), for a one-picture 2D-to-3D engine; best angle and background chosen by agy.",
+        "sourcePictureSha256": "557feb4e8bf55948ff93cf3d63444492e8512aa57e4d8cd44dfd64e83130454a"
+      },
+      "exports": {
+        "relaxed-near": "b9029a483780b2b8a1a9f21af2e705661e3e2c349caf8c21e2e5f7c89cd521e8",
+        "relaxed-far": "77bbac818cec26443c14a63cd50c199ab93689201489e4615f293dbae126991b",
+        "attentive-near": "19c8aeb534887915d20d35a82abdccde20cac4b3ecf2b01a3c0e497b39733789",
+        "attentive-far": "47688170723f44f56c4093ad2aa8e80aeae9244ab24e9e146dcdfbf9ee4d47a0"
+      }
+    },
+    "costume-stageforge-steamboat-1928-piglet-light": {
+      "figure": "m-piglet",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "aa15e00400ce5a78bb8c536fc57bacc11431cd4fc6929df5cda5fa816ad31057",
+        "drawTaskId": "01a268f9-ba5c-70ac-bfec-9a393daba7ca",
+        "genTaskId": "01a268ff-c265-77b1-8276-e01fc9705b48",
+        "remeshTaskId": "01a26900-d8ed-72ff-8885-3c821ff6ba97",
+        "rigTaskId": "01a26901-17f8-7338-b18f-9b6bd2a4fc54",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A small piglet mascot costume in the style of a 1928 black-and-white rubber-hose cartoon, monochrome only in black, white and light grey: a big cute piglet head with a round snout disk, small pointed ears, a curly tail. Full of character and clearly readable from far away. An original costume design, not a copy of any studio character art. A high-quality theme-park mascot costume worn by a person: plush fabric, stitched seams, a big expressive foam head. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "3345c515e9d8e719404b1c34771a22207485297ab51edc7399bd39868c106481",
+        "relaxed-far": "e8dc6acc55886ede1b7789bcca5c15cc549d15f07da4e526eefd887a1cd65e4a",
+        "attentive-near": "13af7efa533aff5e1404871cb82d2a0b0ee6c077d542004ee1cb924b5daa0166",
+        "attentive-far": "ba1660f737b0da4661346e0aa77334ac48a31aace8de4ad57c52be9db101aa8c"
+      }
+    },
+    "costume-stageforge-steamboat-1928-piglet-dark": {
+      "figure": "m-piglet-dark",
+      "source": {
+        "type": "derived",
+        "base": "costume-stageforge-steamboat-1928-piglet-light",
+        "description": "Piglet recoloured dark grey."
+      },
+      "exports": {
+        "relaxed-near": "50c8ffa859dbcf8b08ddad27c38ff7b7fd6dc5970a1203d98fe4f007a01eef9e",
+        "relaxed-far": "8a088f1bef470a8244506a9b1c5e5b85533a4d27673e4a70cad3770a59bc8e76",
+        "attentive-near": "798871873126fe063bb1a0b38949741934683cc296a019fcf25a595895625012",
+        "attentive-far": "5546c2e4b497505a0b2828fa7626f6ce4cf66d082e2fe9195f5bb59db882516f"
+      }
+    },
+    "costume-stageforge-steamboat-1928-sow": {
+      "figure": "m-sow",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "7e201a0422c64e3946eb1ab904335874db298e7cc350dc8b075b9af97864feb9",
+        "drawTaskId": "01a268f9-b00b-74f3-bfa6-7d98b420b30c",
+        "genTaskId": "01a268fe-8ec0-7082-aa5c-900dcf4f30a1",
+        "remeshTaskId": "01a268ff-c7d6-7414-8b91-5ad7cbc7c074",
+        "rigTaskId": "01a26900-0696-7666-a848-dccf02c602b4",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A large mother pig mascot costume in the style of a 1928 black-and-white rubber-hose cartoon, monochrome only in black, white and grey: a big pig head with a round snout disk and floppy ears, a very round body, a curly tail. Full of character and clearly readable from far away. An original costume design, not a copy of any studio character art. A high-quality theme-park mascot costume worn by a person: plush fabric, stitched seams, a big expressive foam head. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "cee272c1659372ff8abde67f989fa17086822861ee4fe75eff62fd2d70345bed",
+        "relaxed-far": "5131d442f692a8a92ba3f806a0a2e2452574a0563944bf9d3d24f129654f745d",
+        "attentive-near": "f6e49b39204ff166ed0455b81053d84442979e03d6cd8698e073a6880c88c1a6",
+        "attentive-far": "250fe392ac4818cc09809c430ff0e50df101e201a9090f1720d33994b8966eaf"
+      }
+    }
+  }
+}

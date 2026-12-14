@@ -1325,12 +1325,12 @@ export class StageEngine {
         this.webXrFrameSharedTris += dTris;
       }
     };
-    if (this.renderTier === 'high' && this.runtime?.readHumanRenderer) {
+    if (!this.xrShowLighting && this.renderTier === 'high' && this.runtime?.readHumanRenderer) {
       this.detailedRenderer = this.runtime.readHumanRenderer(this.renderer.getContext());
     }
     this.detailedCrowdLighting = new CrowdLightingController(this.renderTier);
     this.detailedCrowdLighting.setEnabled(true);
-    this.detailedHumans = this.runtime?.createDetailedHumans
+    this.detailedHumans = !this.xrShowLighting && this.runtime?.createDetailedHumans
       ? this.runtime.createDetailedHumans(
           options?.onDetailedHumanDisplay ?? (() => {}),
           () => this.restoreProceduralCrowd(),

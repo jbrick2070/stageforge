@@ -21,12 +21,15 @@ const { values } = parseArgs({
     'cameras-led': { type: 'boolean' },
     decks: { type: 'boolean' },
     'deck-detail': { type: 'boolean' },
+    'detroit-act': { type: 'string', default: '1' },
+    'procedural-crowd': { type: 'boolean' },
     'bloom-off': { type: 'boolean' },
     views: { type: 'string' },
     'artifacts-only': { type: 'boolean' },
   },
 });
 if (!/^\d+$/.test(values.sprint)) throw new Error('--sprint must be a sprint number');
+if (!/^[1-7]$/.test(values['detroit-act'])) throw new Error('--detroit-act must be between 1 and 7');
 if (values.neon !== undefined && !['on', 'off'].includes(values.neon)) {
   throw new Error('--neon must be on or off');
 }
@@ -38,6 +41,7 @@ if (!process.env.LOCALAPPDATA) throw new Error('LOCALAPPDATA is required for loo
 const size = { width: 1920, height: 1080 };
 const seed = 0x23d0cafe;
 const showTimeMs = 24_000;
+const detroitAct = Number(values['detroit-act']);
 const lookRoot = join(process.env.LOCALAPPDATA, 'stageforge-overnight', 'look');
 const directory = join(lookRoot, `sprint-${values.sprint}`, values.neon === 'on' ? 'neon-on' : '');
 const captureFile = id => `${id}.png`;
@@ -56,7 +60,7 @@ const allViews = [
   { id: 'z-deck', label: 'z-deck', pose: [[5, 2.7, 8], [0, 2.1, 1]] },
   { id: 'z-truss', label: 'z-truss', pose: [[-10, 10, 7], [-6, 11, 0]] },
   { id: 'dim', label: values.optics ? '04 Arena Rock · Dim' : '01 Liquid Sky · dim · haze 0', camera: 'foh', scene: 'dim' },
-  { id: 'detroit', label: 'Detroit Act 1 · Grand Fox Theatre', scene: 'detroit' },
+  { id: 'detroit', label: detroitAct === 1 ? 'Detroit Act 1 · Grand Fox Theatre' : `Detroit Act ${detroitAct}`, scene: 'detroit' },
   { id: 'festival', label: 'Festival Mainstage · Wide arena', camera: 'wide_arena', scene: 'festival' },
 ];
 if (values.optics) allViews.push(
@@ -83,9 +87,9 @@ const views = requestedViews ? requestedViews.map(id => {
 
 async function prepareView(page, view) {
   if (view.scene === 'detroit') {
-    await page.evaluate(() => window.stageforgeProbe.startConcertAct(0));
+    await page.evaluate(act => window.stageforgeProbe.startConcertAct(act - 1), detroitAct);
     await expect.poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().detroitActId))
-      .toBe('detroit-act-1');
+      .toBe(`detroit-act-${detroitAct}`);
     const pause = page.getByRole('button', { name: 'Pause', exact: true });
     if (await pause.isVisible()) await pause.click();
     await page.evaluate(ms => window.stageforgeProbe.seekConcertTrack(ms / 1000), showTimeMs);
@@ -326,6 +330,9 @@ async function main() {
           await expect.poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().cinematic?.depthFxActive)).toBe(true);
         }
         await prepareView(page, view);
+        if (values['procedural-crowd']) {
+          await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ detailedHumans: false }));
+        }
         if (values['deck-detail']) {
           // The look-sheet query pauses RAF at boot. Give the lazy deck its first live draw
           // and wait for it before freezing the scene for the deterministic capture.

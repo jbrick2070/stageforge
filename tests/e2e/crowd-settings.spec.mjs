@@ -62,7 +62,7 @@ test('crowd controls save, reopen and restore the same crowd without changing th
   await expect(dastar).toHaveValue('1');
   await dastar.scrollIntoViewIfNeeded();
   await expect.poll(() => dastar.locator('xpath=ancestor::div[contains(@class,"sd-crowd-character")]//img')
-    .evaluate(img => img.naturalWidth)).toBe(112);
+    .evaluate(img => [img.naturalWidth, img.naturalHeight])).toEqual([112, 144]);
   await changeField(settings, 'Dastar, beard and padded jacket', 15);
   await settings.getByRole('button', { name: 'Worldwide mix' }).click();
   await expect(dastar).toHaveValue('1');
@@ -104,8 +104,17 @@ test('crowd controls save, reopen and restore the same crowd without changing th
     probe.setRenderSettings({ detailedHumans: true });
     probe.setPreviewFramesPaused(false);
   }, character);
-  await expect.poll(async () => (await crowd(page)).detailedHumans.promotions.some(person =>
-    person.variant.startsWith('dastar-')), { timeout: 20_000 }).toBe(true);
+  const rendersRebuilds = lod => expect.poll(async () => {
+    const { promotions, warning } = (await crowd(page)).detailedHumans;
+    return {
+      dastar: promotions.some(person => person.lod === lod && person.variant.startsWith('dastar-')),
+      costume: promotions.some(person => person.lod === lod && person.variant.startsWith('costume-')),
+      warning,
+    };
+  }, { timeout: 20_000 }).toEqual({ dastar: true, costume: true, warning: false });
+  await rendersRebuilds('near');
+  await page.evaluate(({ x, z }) => window.stageforgeProbe.setCameraPose([x, 3, z + 35], [x, 1, z]), character);
+  await rendersRebuilds('far');
   await page.evaluate(() => window.stageforgeProbe.setPreviewFramesPaused(true));
   const detailed = await downloadFile(page, '3D scene GLB');
   await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ detailedHumans: false }));

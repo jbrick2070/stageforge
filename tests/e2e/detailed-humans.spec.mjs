@@ -274,7 +274,37 @@ test('a missing or corrupt GLB warns once and the other variants still render', 
   await expect(warning).toBeVisible();
 });
 
+test('Detroit standing audiences render rebuilt ordinary people and costumes at both levels of detail', async ({ page }) => {
+  await page.goto('/?probe&no-sw');
+  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.crowd)).toBe('function');
+  await page.evaluate(async () => {
+    const probe = window.stageforgeProbe;
+    probe.allowDetailedHumansOnSoftware(true);
+    await probe.startConcertAct(1);
+  });
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().detroitActId))
+    .toBe('detroit-act-2');
+  const hasBoth = lod => expect.poll(async () => {
+    const state = await detail(page);
+    const variants = state.promotions.filter(person => person.lod === lod).map(person => person.variant);
+    return {
+      warning: state.warning,
+      costume: variants.some(id => id.startsWith('costume-')),
+      rebuiltPerson: variants.some(id => !/^(?:costume-|cropped-jacket-|denim-|hearing-aid-)/.test(id)),
+    };
+  }, { timeout: 20_000 }).toEqual({ warning: false, costume: true, rebuiltPerson: true });
+
+  await page.evaluate(() => window.stageforgeProbe.setCameraPose([0, 3, 18], [0, 1, 12]));
+  await hasBoth('near');
+  await page.evaluate(() => window.stageforgeProbe.setCameraPose([0, 4, 64], [0, 1, 12]));
+  await hasBoth('far');
+});
+
 test('an XR lease releases detailed batches and restores the saved desktop preference @safety', async ({ page }) => {
+  const humanRequests = [];
+  page.on('request', request => {
+    if (new URL(request.url()).pathname.includes('/models/humans/')) humanRequests.push(request.url());
+  });
   await installFakeWebXr(page);
   await openFixture(page);
   await page.evaluate(() => window.stageforgeProbe.allowDetailedHumansOnSoftware(true));
@@ -284,6 +314,11 @@ test('an XR lease releases detailed batches and restores the saved desktop prefe
   await expect.poll(async () => (await detail(page)).suppression).toBe('xr');
   expect(await detail(page)).toMatchObject({ requested: true, promoted: 0, fallback: { xr: 16 }, textureBytes: 0 });
   expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
+  const beforeRebuild = humanRequests.length;
+  await page.evaluate(() => window.stageforgeProbe.rebuildRig());
+  await frames(page);
+  expect(await detail(page)).toMatchObject({ suppression: 'xr', promoted: 0, textureBytes: 0 });
+  expect(humanRequests.length).toBe(beforeRebuild);
   await page.getByTestId('webxr-exit').click();
   await settled(page);
   await page.getByTestId('display-settings-toggle').click();

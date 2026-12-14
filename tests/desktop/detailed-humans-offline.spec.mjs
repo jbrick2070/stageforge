@@ -56,10 +56,18 @@ test('the desktop loads real detailed humans under its offline protocol and CSP'
       probe.setCameraPose([0, 2.5, 11.4], [0, 1, 16]);
       probe.allowDetailedHumansOnSoftware(true);
     });
-    await expect.poll(() => page.evaluate(() => {
+    const rendersRebuilds = lod => expect.poll(() => page.evaluate(lod => {
       const detailed = window.stageforgeProbe.crowd().detailedHumans;
-      return detailed.promoted > 0 && !detailed.fallback.loading && detailed.textureBytes > 0;
-    })).toBe(true);
+      const variants = detailed.promotions.filter(person => person.lod === lod).map(person => person.variant);
+      return {
+        robot: variants.includes(`costume-stageforge-robot-v1-relaxed-${lod}`),
+        ordinary: variants.some(id => !/^(?:costume-|cropped-jacket-|denim-|hearing-aid-)/.test(id)),
+        warning: detailed.warning,
+      };
+    }, lod)).toEqual({ robot: true, ordinary: true, warning: false });
+    await rendersRebuilds('near');
+    await page.evaluate(() => window.stageforgeProbe.setCameraPose([0, 3, -17], [0, 1, 16]));
+    await rendersRebuilds('far');
     expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
     expect(humanRequests.length).toBeGreaterThan(1);
     expect(humanRequests.every(url => url.startsWith('stageforge://app/models/humans/'))).toBe(true);

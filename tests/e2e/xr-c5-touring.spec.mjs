@@ -11,7 +11,11 @@ async function tapXr(page, control) {
 test('C5 headset visibility pause/resume, zero-draw HUD controls (ownedTextures=1), and Detroit Act 1-7 headset controls', async ({ page }) => {
   test.setTimeout(120_000);
   const errors = [];
+  const humanRequests = [];
   page.on('pageerror', err => errors.push(err.message));
+  page.on('request', request => {
+    if (new URL(request.url()).pathname.includes('/models/humans/')) humanRequests.push(request.url());
+  });
   await installFakeWebXr(page);
   await page.setViewportSize({ width: 1280, height: 800 });
 
@@ -82,6 +86,13 @@ test('C5 headset visibility pause/resume, zero-draw HUD controls (ownedTextures=
     intermissionActive: false,
     xr: { audience: { ownedTextures: 1 } },
   });
+  const budget = await page.evaluate(() => window.stageforgeXrShowProbe.xrBudgetPeak());
+  expect(budget.views).toBe(2);
+  expect(budget.maxEyeCalls).toBeGreaterThan(0);
+  expect(budget.maxEyeCalls).toBeLessThanOrEqual(165);
+  expect(budget.maxEyeTriangles).toBeGreaterThan(0);
+  expect(budget.maxEyeTriangles).toBeLessThanOrEqual(420_000);
+  expect(humanRequests).toEqual([]);
   expect(errors).toEqual([]);
 });
 

@@ -64,6 +64,7 @@ test('production builds emit a relative manifest and scoped precache under /stag
     assert.match(settings.cacheName, /^stageforge-pwa-[0-9a-f]{64}$/);
     const paths = [...settings.xrPrecache, ...settings.editorPrecache];
     assert.ok(!settings.xrPrecache.some(path => /(?:^|\/)(?:models\/gear\/|gearModels-[^/]+\.js)/.test(path)));
+    assert.ok(!settings.xrPrecache.some(path => /(?:^|\/)models\/humans\//.test(path)));
     assert.equal(new Set(paths).size, paths.length);
     assert.ok(paths.every((path) => !/^\/|^[\w-]+:/.test(path)));
     assert.ok(settings.editorPrecache.some((path) => /\/StageDesigner-/.test(path)), 'Studio-only authoring panel belongs in the editor precache');

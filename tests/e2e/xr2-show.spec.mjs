@@ -87,7 +87,7 @@ test('XR2 preloads the shipped track and starts immersive VR from one trusted cl
   const errors = collectErrors(page);
   const decorativeRequests = [];
   page.on('request', request => {
-    if (/\/models\/gear\/|\/(?:gearModels|stageDetail)(?:-[^/]+)?\.(?:js|ts)$/.test(new URL(request.url()).pathname)) {
+    if (/\/models\/(?:gear|humans)\/|\/(?:gearModels|stageDetail)(?:-[^/]+)?\.(?:js|ts)$/.test(new URL(request.url()).pathname)) {
       decorativeRequests.push(request.url());
     }
   });
@@ -166,6 +166,10 @@ test('XR2 preloads the shipped track and starts immersive VR from one trusted cl
   expect(sweepPeak.triangles).toBeGreaterThanOrEqual(initialXrStats.lastTriangles);
   expect(sweepPeak.perViewTriangles).toBeGreaterThan(0);
   expect(sweepPeak.perViewTriangles).toBeLessThanOrEqual(420_000);
+  expect(sweepPeak.maxEyeCalls).toBeGreaterThan(0);
+  expect(sweepPeak.maxEyeCalls).toBeLessThanOrEqual(165);
+  expect(sweepPeak.maxEyeTriangles).toBeGreaterThan(0);
+  expect(sweepPeak.maxEyeTriangles).toBeLessThanOrEqual(420_000);
 
   const dwell = await aimWithGaze(page, 'seat:front-row');
   expect(dwell.justBeforeThreshold).toBeCloseTo(1199 / 1200);
@@ -215,6 +219,7 @@ test('XR2 preloads the shipped track and starts immersive VR from one trusted cl
   await expectShow(page, { phase: 'ready', mode: 'landing', physicalOutputInterlocked: true, audioState: 'ready' });
   await enterXr(page);
   await expectShow(page, { phase: 'running', audioState: 'playing', sectionIndex: 0, orientationFadeComplete: true });
+  expect(decorativeRequests).toEqual([]);
   await page.evaluate(() => window.__fakeWebXr.systemExit());
   await expectShow(page, { phase: 'ready', mode: 'landing', physicalOutputInterlocked: true, xr: { active: false } });
   const fake = await page.evaluate(() => window.__fakeWebXr.snapshot());

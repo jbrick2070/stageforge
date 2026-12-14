@@ -7,11 +7,12 @@ export const DETAILED_EVAL_INTERVAL_MS = 250;
 export const MAX_DETAILED_TRIANGLES = 1_200_000;
 export const MAX_DETAILED_DRAW_CALLS = 96;
 export const MAX_DETAILED_TEXTURE_BYTES = 384 * 1024 * 1024;
-export const MAX_HUMAN_MANIFEST_ENTRIES = 106;
-export const MAX_HUMAN_MANIFEST_BYTES = 128 * 1024;
+export const MAX_HUMAN_MANIFEST_ENTRIES = 256;
+export const MAX_HUMAN_MANIFEST_BYTES = 224 * 1024;
 export const MAX_HUMAN_GLB_BYTES = 3 * 1024 * 1024;
-export const MAX_HUMAN_DIRECTORY_BYTES = 45 * 1024 * 1024;
+export const MAX_HUMAN_DIRECTORY_BYTES = 100 * 1024 * 1024;
 export const DETAILED_SWAY_M = 0.025;
+const MAX_HUMAN_HEIGHT_M = 2.6;
 
 export type HumanLod = 'near' | 'far';
 export type HumanAssetState = 'unrequested' | 'loading' | 'ready' | 'missing' | 'invalid';
@@ -47,7 +48,8 @@ const integer = (value: unknown, min: number, max: number): value is number =>
 const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 const point = (value: unknown): value is Point => Array.isArray(value) && value.length === 3 &&
-  value.every(number => typeof number === 'number' && Number.isFinite(number) && Math.abs(number) <= 2);
+  value.every((number, axis) => typeof number === 'number' && Number.isFinite(number) &&
+    number >= -2 && number <= (axis === 1 ? MAX_HUMAN_HEIGHT_M : 2));
 
 export function humanAssetIdentity(value: unknown) {
   if (!record(value)) return null;
@@ -70,8 +72,9 @@ export function parseHumanAsset(value: unknown): HumanAsset | null {
     primitiveCount !== 1 || alphaMode !== 'OPAQUE' || normalSize !== null ||
     !Array.isArray(baseColorSize) || baseColorSize.length !== 2 || baseColorSize[0] !== baseColorSize[1] ||
     baseColorSize[0] !== (near ? 1024 : 256) ||
-    !record(aabb) || !point(aabb.min) || !point(aabb.max) || Math.abs(aabb.min[1]) > 1e-4 ||
-    aabb.max[1] - aabb.min[1] < 1.48 || aabb.max[1] - aabb.min[1] > 1.98 ||
+    // Far decimation can shift the lowest vertex by a few millimetres.
+    !record(aabb) || !point(aabb.min) || !point(aabb.max) || Math.abs(aabb.min[1]) > (near ? 1e-4 : 0.01) ||
+    aabb.max[1] - aabb.min[1] < 1.48 || aabb.max[1] - aabb.min[1] > MAX_HUMAN_HEIGHT_M ||
     aabb.min.some((min, axis) => min >= (aabb.max as Point)[axis]) ||
     typeof maxXzRadiusM !== 'number' || !Number.isFinite(maxXzRadiusM) || maxXzRadiusM < 0.12 ||
     maxXzRadiusM > 1) return null;

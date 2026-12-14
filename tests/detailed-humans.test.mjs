@@ -7,6 +7,7 @@ import path from 'node:path';
 import * as THREE from 'three';
 import { createServer } from 'vite';
 import {
+  MAX_HUMAN_DIRECTORY_BYTES, MAX_HUMAN_GLB_BYTES, MAX_HUMAN_MANIFEST_ENTRIES,
   humanAssetUrl, humanMipBytes, humanRandom, humanSuppression, parseHumanAsset, readHumanRenderer, selectDetailedHumans,
 } from '../src/data/detailedCrowdModels.ts';
 import { humanSha256, inspectHumanGlb } from '../src/data/detailedHumanGlb.ts';
@@ -248,6 +249,18 @@ test('manifest and GLB validation reject untrusted resources, geometry and measu
   assert.notEqual(await humanSha256(badDigest), sha256);
 });
 
+test('manifest bounds admit tall figures and centimetre-scale far decimation only', () => {
+  const bounds = (floor, top = 2.6, x = 0.25) => ({ min: [-0.25, floor, -0.1], max: [x, top, 0.15] });
+  assert.ok(parseHumanAsset(asset('near', { aabb: bounds(0) })));
+  assert.ok(parseHumanAsset(asset('far', { aabb: bounds(0.01) })));
+  assert.ok(parseHumanAsset(asset('far', { aabb: bounds(-0.01, 2.59) })));
+  assert.equal(parseHumanAsset(asset('near', { aabb: bounds(0, 2.6001) })), null);
+  assert.equal(parseHumanAsset(asset('near', { aabb: bounds(0, 2.6, 2.01) })), null);
+  assert.equal(parseHumanAsset(asset('near', { aabb: bounds(0.001) })), null);
+  assert.equal(parseHumanAsset(asset('far', { aabb: bounds(0.0101) })), null);
+  assert.equal(parseHumanAsset(asset('far', { aabb: bounds(-0.0101, 2.58) })), null);
+});
+
 test('GLB binary validation rejects malformed headers and truncated chunks', () => {
   const { bytes, measured } = humanFixture();
   const changedWord = (offset, word) => {
@@ -409,8 +422,10 @@ test('standby diagnostics classify eligibility and an oversized manifest publish
   assert.deepEqual(controller.diagnostics().fallback, { ...excluded, 'asset-missing': 1 });
   controller.clearVenue();
   controller.setVenue(group, mixed, 0, clearance);
-  finish(new Response(JSON.stringify({ variants: Array.from({ length: 19 }, (_, index) =>
-    asset('far', { id: `one-p${index}-far`, file: `one-p${index}-far.glb`, poseId: `p${index}`, byteLength: 2_500_000 })) })));
+  finish(new Response(JSON.stringify({ variants: Array.from({ length: Math.ceil(MAX_HUMAN_DIRECTORY_BYTES / MAX_HUMAN_GLB_BYTES) },
+    (_, index) => asset('far', {
+      id: `one-p${index}-far`, file: `one-p${index}-far.glb`, poseId: `p${index}`, byteLength: MAX_HUMAN_GLB_BYTES,
+    })) })));
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(controller.diagnostics().fallback, { ...excluded, 'asset-invalid': 1 });
   assert.deepEqual(controller.diagnostics().versions, {});
@@ -532,7 +547,8 @@ test('verify:humans reports missing manifests and incomplete pairs and rejects s
     }
     for (const file of ['scripts/verify-humans.mjs', 'src/data/detailedCrowdModels.ts',
       'src/data/detailedHumanGlb.ts', 'assets-src/humans/modelled_parts.py', 'assets-src/humans/provenance.json',
-      'assets-src/humans/variants.json', 'assets-src/humans/costumes.json', 'assets-src/humans/costume_parts.py']) {
+      'assets-src/humans/variants.json', 'assets-src/humans/costumes.json', 'assets-src/humans/costume_parts.py',
+      'assets-src/humans/rebuild-provenance.json']) {
       await cp(new URL(`../${file}`, import.meta.url), path.join(root, file));
     }
     const verify = message => assert.throws(
@@ -553,9 +569,10 @@ test('verify:humans reports missing manifests and incomplete pairs and rejects s
     }))]);
     verify('');
     const provenance = JSON.parse(await readFile(path.join(root, 'assets-src/humans/provenance.json'), 'utf8'));
+    const shipped = new URL('../public/models/humans/', import.meta.url);
+    const released = JSON.parse(await readFile(new URL('manifest.json', shipped), 'utf8')).variants;
     const synthetic = [];
-    for (const id of Object.keys(provenance.exports)) {
-      const [, characterId, poseId, lod] = id.match(/^(.+)-([^-]+)-(near|far)$/);
+    for (const { id, characterId, poseId, lod } of released) {
       const { bytes, measured } = humanFixture(undefined, lod === 'near' ? 1500 : 300);
       const entry = asset(lod, { ...measured, id, characterId, poseId, file: id + '.glb', sha256: await humanSha256(bytes) });
       assert.ok(inspectHumanGlb(bytes, entry));
@@ -567,7 +584,7 @@ test('verify:humans reports missing manifests and incomplete pairs and rejects s
     await writeFile(configPath, JSON.stringify({ ...config, poses: [...config.poses, config.poses[0]] }));
     verify('Duplicate configured detailed human variant');
     await writeFile(configPath, JSON.stringify(config));
-    await manifest(Array(107).fill(synthetic[0]));
+    await manifest(Array(MAX_HUMAN_MANIFEST_ENTRIES + 1).fill(synthetic[0]));
     verify('Detailed human manifest exceeds the runtime entry cap');
     await manifest(synthetic);
     const evidencePath = path.join(root, 'assets-src/humans/provenance.json');
@@ -577,6 +594,7 @@ test('verify:humans reports missing manifests and incomplete pairs and rejects s
     verify('StageForge-modelled provenance is incomplete');
     await writeFile(evidencePath, JSON.stringify(provenance));
     verify('GLB lacks matching MPFB export provenance');
+    verify('GLB lacks matching rebuild export provenance');
     const farWithNearAtlas = synthetic.find(entry => entry.lod === 'far');
     provenance.exports[farWithNearAtlas.id] = farWithNearAtlas.sha256;
     await writeFile(evidencePath, JSON.stringify(provenance));
@@ -584,7 +602,6 @@ test('verify:humans reports missing manifests and incomplete pairs and rejects s
     await manifest(synthetic);
     verify('Invalid or repeated detailed human manifest entry');
 
-    const shipped = new URL('../public/models/humans/', import.meta.url);
     await cp(shipped, dir, { recursive: true });
     await cp(new URL('../assets-src/humans/provenance.json', import.meta.url), evidencePath);
     const rosterPath = path.join(root, 'assets-src/humans/costumes.json');
@@ -595,8 +612,25 @@ test('verify:humans reports missing manifests and incomplete pairs and rejects s
     await writeFile(rosterPath, JSON.stringify(roster));
     const constants = path.join(root, 'src/data/detailedCrowdModels.ts');
     const source = await readFile(constants, 'utf8');
-    await writeFile(constants, source.replace('MAX_HUMAN_DIRECTORY_BYTES = 45', 'MAX_HUMAN_DIRECTORY_BYTES = 1'));
+    await writeFile(constants, source.replace(/MAX_HUMAN_DIRECTORY_BYTES = \d+/, 'MAX_HUMAN_DIRECTORY_BYTES = 1'));
     verify('Detailed human directory exceeds 1 MiB');
+    await writeFile(constants, source);
+
+    // Changing both output hashes still fails if a derived texture loses its original Meshy label.
+    const derived = released.find(entry => entry.id === 'costume-stageforge-steamboat-1928-piglet-dark-relaxed-far');
+    const glb = await readFile(new URL(derived.file, shipped));
+    const label = Buffer.from('meshy:AIGenerated="true"');
+    const labelAt = glb.indexOf(label);
+    assert.ok(labelAt >= 0);
+    glb[labelAt] = 'M'.charCodeAt(0);
+    derived.sha256 = await humanSha256(glb);
+    await manifest(released);
+    await writeFile(path.join(dir, derived.file), glb);
+    const rebuildPath = path.join(root, 'assets-src/humans/rebuild-provenance.json');
+    const rebuild = JSON.parse(await readFile(rebuildPath, 'utf8'));
+    rebuild.characters[derived.characterId].exports['relaxed-far'] = derived.sha256;
+    await writeFile(rebuildPath, JSON.stringify(rebuild));
+    verify(`Missing or mismatched Meshy texture label in ${derived.file}`);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -852,7 +886,14 @@ test('the worldwide crowd ships 16 characters in two poses at both levels of det
     ['beard', 'blade', 'cardigan-hem', 'dastar', 'glasses', 'head-wrap', 'hearing-aid', 'hijab', 'kippah', 'tunic']);
   assert.equal(pieces.filter(piece => piece === 'glasses').length, 2);
   assert.match(execFileSync(process.execPath, ['scripts/verify-humans.mjs'], { encoding: 'utf8' }),
-    /Verified 53 MPFB variants, 106 GLBs/);
+    /Verified 74 pose pairs, 148 GLBs/);
+  const rebuild = await read('assets-src/humans/rebuild-provenance.json');
+  const mpfb = await read('assets-src/humans/provenance.json');
+  assert.equal(Object.keys(rebuild.characters).length, 34);
+  const retained = manifest.variants.filter(entry => !Object.hasOwn(rebuild.characters, entry.characterId));
+  assert.deepEqual([...new Set(retained.map(entry => entry.characterId))], ['cropped-jacket', 'denim', 'hearing-aid']);
+  assert.equal(retained.length, 12);
+  assert.ok(retained.every(entry => mpfb.exports[entry.id] === entry.sha256));
 });
 
 
@@ -868,8 +909,9 @@ test('every procedural nonhuman maps to its own verified standing costume pair',
     const { role, appearance, scene } = model.filmReference ?? {};
     assert.deepEqual(costume.sourceReference, role ? { role, appearance, scene } : { proceduralModelId: model.id });
     const key = `costume-${model.id}-relaxed`;
-    const entries = manifest.variants.filter(asset => asset.id.startsWith(key + '-'));
-    assert.deepEqual(entries.map(asset => asset.lod).sort(), ['far', 'near']);
+    const entries = manifest.variants.filter(asset => asset.characterId === `costume-${model.id}`);
+    assert.deepEqual(entries.map(asset => `${asset.poseId}-${asset.lod}`).sort(),
+      ['attentive-far', 'attentive-near', 'relaxed-far', 'relaxed-near']);
     if (/piglet|dock-bird/.test(model.id)) {
       assert.ok(entries.every(asset => asset.aabb.max[1] >= 1.50 && asset.aabb.max[1] <= 1.60));
     }
