@@ -167,7 +167,7 @@ New saved crowd mixes offer equal weights for all 42 detailed characters. Show v
 
 The rebuild provenance records the shipped GLB hashes and the Meshy generation, remesh and rig task IDs where applicable. The pose pass runs `blender --background --factory-startup --disable-autoexec --python finish.py -- --input rigged.glb --out out --name <figure> --height <metres>`. The texture pass runs `python -I shrink.py <posed.glb> <small.glb> rigged.glb`. The `pete01-t25` pilot used Meshy T2.5 with its N1 texture model. The `minnie01-75` pilot used Meshy 7.5 with a 2K Meshy 7 texture. [Rebuild provenance](../assets-src/humans/rebuild-provenance.json) · [Pose tool](../assets-src/humans/finish.py) · [Texture tool](../assets-src/humans/shrink.py)
 
-The six `v-*` figures use wardrobe references from the owner's rebuild folders. The provenance records each reference filename and SHA-256. The reference images stay in the source folders. Their original attribution and permissions await owner confirmation.
+The six `v-*` figures use wardrobe references from the owner's rebuild folders. The rebuild plan identifies them as the owner's Snagit captures from the “Starz in Their Eyes” video. The provenance records each reference filename and SHA-256. The reference images stay in the source folders. The original video credit and reference permissions await owner confirmation.
 
 | Character slot and build | Meshy task ID | Source-picture SHA-256 | Prompt and source notes |
 |---|---|---|---|

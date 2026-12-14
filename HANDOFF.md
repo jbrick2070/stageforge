@@ -1059,9 +1059,10 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - Sonnet 5.5 found H1 on `dfbcb4e`. `1502768` shares poses within each character when a venue has more than 64 assigned pose batches. It also fixes L1’s zero-weight round-trip and L2’s stale docs. The one recheck `sprint-87-recheck-1502768.md` was CLEAN.
 - Recheck Low 1 stays open because lowering the trigger to 48 would change legacy mixes with up to 53 pose batches.
 - Recheck Low 2 stays open because a failed shared pose already warns and falls back for its character. Switching poses during streaming needs separate lifecycle coverage.
-- Recheck Low 3 records the source-folder reference names and hashes. Owner attribution and original permissions are pending. The v25 precache count is enforced by the Vite build’s exact per-version chunk check.
+- Recheck Low 3 records the source-folder reference names, hashes and the video named in the owner’s rebuild plan. The original video credit and reference permissions are pending. The v25 precache count is enforced by the Vite build’s exact per-version chunk check.
 - `gate-fast-20261214-090336.log` passed typecheck, 1,279 units, 305 parallel safety cases with seven skips, and all 12 serial safety cases. The earlier unit probe caught stale AI bridge docs, which were updated.
 - Focused production passed 14 browser and three serial cases. Built Desktop passed 22 safety cases with one skip and the offline v25 near/far case.
 - Default startup deltas are −1,197 B Studio and +1,285 B XR. Pages measured −1,098 B Studio and +1,406 B XR, leaving 130 B of XR headroom. The default build was restored.
 - At Festival wide the fix restored 67 near figures from two, against 75 at baseline. RTX 5080 p95 went from 5.60 to 5.30 ms. All three feature-off frames match exactly. [Capture and timing receipt](docs/receipts/look-sprint-87.json)
-- Simulated stereo peaks were 143 calls and 390,924 triangles per eye for Signal Tower, and 148 and 406,252 for Detroit. Both requested zero crowd GLBs. RTX 4060, owner look review and physical Quest 3S are pending. Upstream remains `d8c1601`.
+- Simulated stereo peaks were 143 calls and 390,924 triangles per eye for Signal Tower, and 148 and 406,252 for Detroit. Both requested zero crowd GLBs. Owner look review and physical Quest 3S are pending. Upstream remains `d8c1601`.
+- The RTX 4060 is reachable. Its lab bridge supports enrolled ComfyUI recipes, and the StageForge timing run is waiting for approved access to the signed-in Windows session.
