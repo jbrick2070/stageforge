@@ -1045,4 +1045,4 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - `gate-fast-20261213-210528.log` passed 1,260 units, 305 parallel safety cases with seven configured skips and all 12 serial safety cases. The diagnosed earlier F2 failure and resumed gate logs remain available.
 - All 22 ordinary cases and seven affected serial cases passed. The isolated Sprint 23A result was +0.05 ms phone CPU p50 after a noisy combined run. Built Desktop passed 22 safety cases with one configured skip and both focused cases.
 - PowerShell verified Pages at −4,880 B Studio and −4,952 B XR. Restored-default deltas were −4,979 B Studio and −5,073 B XR. [Startup ledger](docs/receipts/optics-startup-ledger.json)
-- RTX 4060, physical Quest 3S and deployment remain pending. Sprint 90 is local on `main` and upstream remains at `a767b91`.
+- Final Sonnet 5.5 at `043ba51` returned CLEAN with no defects. The lead verified M1, L1 and L2 against the gobo span, actual scene ancestry and async variant code. RTX 4060, physical Quest 3S and deployment remain pending.

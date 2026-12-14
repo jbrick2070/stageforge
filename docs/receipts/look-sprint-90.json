@@ -1096,7 +1096,12 @@
       "model": "Claude Sonnet 5.5",
       "readOnly": true,
       "report": "sprint-90-qa-96f9bcc.md",
-      "findings": { "critical": 0, "high": 0, "medium": 1, "low": 3 },
+      "findings": {
+        "critical": 0,
+        "high": 0,
+        "medium": 1,
+        "low": 3
+      },
       "verifiedFindings": {
         "M1": "Confirmed and fixed. Global section cuts bypass interval coverage so the surviving face keeps its legacy contribution. The GPU regression uses the real Cinematic pipeline before and after an unclipped draw.",
         "L1": "Confirmed and fixed. Source disposal frees shared instance buffers through the drawn shell. Quality exit preserves live source buffers. A GPU regression observes deleteBuffer and verifies both paths.",
@@ -1111,7 +1116,12 @@
       "report": "sprint-90-follow-up-qa-e92b511.md",
       "durationSeconds": 549.9,
       "verdict": "CLEAN",
-      "findings": { "critical": 0, "high": 0, "medium": 0, "low": 2 },
+      "findings": {
+        "critical": 0,
+        "high": 0,
+        "medium": 0,
+        "low": 2
+      },
       "verifiedLowFollowUps": {
         "L1": "A same-size batch rebuild may leave a removed mesh in the splitter list until its next refresh. Coverage can retain the disposed object's resources until pipeline disposal. Membership invalidation remains follow-up work.",
         "L2": "The known cold shader-compilation hitch remains follow-up work."
@@ -1160,7 +1170,12 @@
     "sonnet": {
       "model": "Claude Sonnet 5.5",
       "report": "sprint-90-qa-145a845.md",
-      "findings": { "critical": 0, "high": 1, "medium": 0, "low": 0 },
+      "findings": {
+        "critical": 0,
+        "high": 1,
+        "medium": 0,
+        "low": 0
+      },
       "declinedH1": "Three r187 ShaderMaterial defaults forceSinglePass to true for both the source and beam proxy, and the visible-batch regression confirms no version drift or compile loop."
     },
     "goboCapture": {
@@ -1171,9 +1186,24 @@
       "candidateLog": "sprint-90-release-batch.log",
       "sampleCountPerAtlasTier": 36,
       "meanAbsoluteTransmissionRatioErrorVsInterval": {
-        "order": ["array-2", "array-4", "packed-2", "packed-4"],
-        "prior": [0.542588, 0.445532, 0.553550, 0.444401],
-        "candidate": [0.000166, 0.000118, 0.000236, 0.000107]
+        "order": [
+          "array-2",
+          "array-4",
+          "packed-2",
+          "packed-4"
+        ],
+        "prior": [
+          0.542588,
+          0.445532,
+          0.55355,
+          0.444401
+        ],
+        "candidate": [
+          0.000166,
+          0.000118,
+          0.000236,
+          0.000107
+        ]
       },
       "limits": "Fixed 96 x 96 linear WebGL2 cylinder rendered with the production shader compaction and displayed with the same grayscale curve in all frames. This exposes static gobo sampling grain. The reference covers a clear side view, both atlas and sample tiers, and individual/instanced parity. It does not measure a live show, taper-specific gobo error or floor-pool luminance."
     },
@@ -1186,12 +1216,27 @@
       "limits": "One individual and one instanced beam on the local RTX 5080 laptop. CPU wall times and readiness polling include timer scheduling. These figures do not measure GPU compilation latency or a full-rig distribution."
     },
     "applicationCapture": {
-      "normal": { "prior": 9021, "candidate": 9090, "log": "sprint-90-release-look-9090.log" },
-      "bloomOff": { "prior": 9025, "candidate": 9091, "log": "sprint-90-release-look-9091.log" },
-      "views": ["foh", "stage-side"],
+      "normal": {
+        "prior": 9021,
+        "candidate": 9090,
+        "log": "sprint-90-release-look-9090.log"
+      },
+      "bloomOff": {
+        "prior": 9025,
+        "candidate": 9091,
+        "log": "sprint-90-release-look-9091.log"
+      },
+      "views": [
+        "foh",
+        "stage-side"
+      ],
       "matchedParticleFreeFrames": 4,
       "changedPixelsWithoutParticles": 0,
-      "matchingCounts": ["calls", "triangles", "textures"],
+      "matchingCounts": [
+        "calls",
+        "triangles",
+        "textures"
+      ],
       "limits": "One matched leg per bloom state. The view receipts retain the 240-frame CPU and GPU measurements. The prior counterbalanced comparisons remain in the original receipt."
     },
     "checks": {
@@ -1211,7 +1256,7 @@
         "passed": 1,
         "affinity": "0xC03C03",
         "phonePairedDeltaMs": 0.05,
-        "phoneAaMedianAbsMs": 0.20,
+        "phoneAaMedianAbsMs": 0.2,
         "desktopDeltaMs": 0
       },
       "desktopSafety": "sprint-90-release-desktop-safety.log",
@@ -1229,5 +1274,21 @@
     "RTX 4060",
     "physical Quest 3S",
     "Sprint 90 deployment"
-  ]
+  ],
+  "finalLeadReview": {
+    "candidate": "043ba51",
+    "sonnetModel": "claude-sonnet-5-5",
+    "sonnetReport": "sprint-90-qa-043ba51.md",
+    "sonnetVerdict": "CLEAN",
+    "verifiedCorrections": [
+      "M1 visible-ray multi-sample gobo projection",
+      "L1 actual scene ancestry and stale membership pruning",
+      "L2 isolated variants prepared through existing async compilation"
+    ],
+    "remainingWitnesses": [
+      "RTX 4060",
+      "physical Quest 3S"
+    ],
+    "scope": "Finite-volume beam shading in Cinematic. Existing shading remains on direct, phone and XR paths and where depth is uncertain."
+  }
 }
