@@ -50,6 +50,8 @@ The block permits up to 128 layers, 128 classes, 4,096 members and 512 KiB of UT
 
 Per-projector settings and audio mappings use `unit:<UUID>` when a laser fixture has a durable `unitId`. Older files can still use the scoped ordinal key `[podId, groupId, oneBasedUnit]`, with `null` as the floor scope. Saving promotes matching ordinal references to UUIDs where available. Removing a projector retires its settings and audio targets from the desk, cues and recorded take. A replacement starts with the all-projector defaults. Show JSON and bundles choose v19 when they contain a layout ID or UUID projector reference. Files using only earlier fields retain their previous minimum writer versions.
 
+Version 25 adds 26 optional keys to `crowd.settings.characterWeights`. The 16 original weights are still required. Each weight is an integer from 0 to 100, missing optional keys count as zero, and the sum must be positive. Stage Designer's **Worldwide mix** sets all 42 weights to 1. Show JSON and bundles use v25 when an expanded weight is present, and local design recovery uses version 8. Shows with only the original weights retain their previous minimum writer version. [Version 25 schema](../src/schemas/show-v25.schema.json)
+
 ## Opening the examples
 
 Choose **Files → Open Amber Walk-on example**, then **Show cues → Replay take**. The example starts a club rig in blackout. Its first cue follows after 2.5 seconds and brings four moving heads up in amber. The second cue holds until the operator advances. The six-second recording starts the built-in score, starts the main-wall video at the reveal, pauses the wall at five seconds and pauses the score at six seconds. The app bundles the [amber screen clip](../public/examples/amber-clouds.mp4). When opening the JSON directly on another machine, select the matching clip in **Files → Relink media files**.
@@ -62,8 +64,8 @@ Choose **Files → Open Amber Walk-on example**, then **Show cues → Replay tak
 
 | Field | Meaning |
 | --- | --- |
-| `$schema` | The public schema URL ending in `show-v1.schema.json` through `show-v20.schema.json`, matching the version. |
-| `format`, `version` | The string `"stageforge-show"` and an integer from `1` through `20`. |
+| `$schema` | The public schema URL ending in `show-v1.schema.json` through `show-v25.schema.json`, matching the version. |
+| `format`, `version` | The string `"stageforge-show"` and an integer from `1` through `25`. |
 | `stage` | Required in v3, optional in v4–v20. Wall IDs connect the native stage geometry to its timed secondary-screen media events. Local media references contain filenames. |
 | `interchange` | Required in v4, optional in v5–v20. Stores persistent MVR object UUIDs (`mvr.uuids`), importer-synthesized position-bar IDs (`mvr.synthetic`), imported GDTF spec/mode references (`mvr.fixtureSpecs`) and bounded unrecognised MVR XML passthrough fragments (`mvr.passthrough`: `userData`, `auxData`, `sceneNodes`, `objectExtras`, capped at 8 MiB UTF-8 total with DTDs and processing instructions rejected). |
 | `rig` | Stage dimensions and venue, optional platforms and scenic props, trusses with their fixtures, floor effects, sound system and LED wall (in v6: `catalogId`/`dmxMode`/`dmxChannels`, `cabinetId`; in v7: `trussProfileId`/`hoistId`/`hoistCount`, `circuitGroup`/`phase`, and `rig.power`). Positions and lengths use metres. |

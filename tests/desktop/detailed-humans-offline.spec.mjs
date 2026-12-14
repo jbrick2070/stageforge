@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { LEGACY_CROWD_CHARACTER_IDS } from '../../src/data/crowdCharacterIds.ts';
 import { detailedHumanShow } from '../fixtures/detailed-human-show.mjs';
 
 const preparedApp = fileURLToPath(new URL('../../desktop/build/app', import.meta.url));
@@ -45,10 +46,17 @@ test('the desktop loads real detailed humans under its offline protocol and CSP'
       probe: await page.evaluate(() => typeof window.stageforgeProbe?.crowd),
       errors: [...errors],
     })).toEqual({ probe: 'function', errors: [] });
+    const show = await detailedHumanShow();
+    show.version = 25;
+    show.$schema = show.$schema.replace(/show-v\d+/, 'show-v25');
+    show.crowd.settings = {
+      totalCount: 16, seatedPercent: 0, phonePercent: 0, costumePercent: 0,
+      characterWeights: { ...Object.fromEntries(LEGACY_CROWD_CHARACTER_IDS.map(id => [id, 0])), 'p-cactus': 1 },
+    };
     await page.getByRole('button', { name: 'Show files', exact: true }).click();
     await page.getByLabel('Open show file').setInputFiles({
       name: 'detailed-human.stageforge.show.json', mimeType: 'application/json',
-      buffer: Buffer.from(JSON.stringify(await detailedHumanShow())),
+      buffer: Buffer.from(JSON.stringify(show)),
     });
     await expect.poll(() => page.evaluate(() => window.stageforgeProbe.crowd().count)).toBe(16);
     await page.evaluate(() => {
@@ -61,10 +69,10 @@ test('the desktop loads real detailed humans under its offline protocol and CSP'
       const variants = detailed.promotions.filter(person => person.lod === lod).map(person => person.variant);
       return {
         robot: variants.includes(`costume-stageforge-robot-v1-relaxed-${lod}`),
-        ordinary: variants.some(id => !/^(?:costume-|cropped-jacket-|denim-|hearing-aid-)/.test(id)),
+        cactus: variants.some(id => id.startsWith('p-cactus-')),
         warning: detailed.warning,
       };
-    }, lod)).toEqual({ robot: true, ordinary: true, warning: false });
+    }, lod)).toEqual({ robot: true, cactus: true, warning: false });
     await rendersRebuilds('near');
     await page.evaluate(() => window.stageforgeProbe.setCameraPose([0, 3, -17], [0, 1, 16]));
     await rendersRebuilds('far');

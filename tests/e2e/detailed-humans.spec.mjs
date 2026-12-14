@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
+import { ADDITIONAL_CROWD_CHARACTER_IDS } from '../../src/data/crowdCharacterIds.ts';
 import { detailedHumanShow } from '../fixtures/detailed-human-show.mjs';
 import { installFakeWebXr } from '../support/fake-webxr.mjs';
 
@@ -322,6 +323,32 @@ test('Detroit standing audiences render rebuilt ordinary people and costumes at 
   await hasBoth('near');
   await page.evaluate(() => window.stageforgeProbe.setCameraPose([0, 4, 64], [0, 1, 12]));
   await hasBoth('far');
+});
+
+test('Festival Mainstage includes the expanded roster in its default full crowd', async ({ page }, info) => {
+  await page.goto('/?probe&no-sw');
+  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.crowd)).toBe('function');
+  await page.evaluate(() => window.stageforgeProbe.allowDetailedHumansOnSoftware(true));
+  await page.getByRole('button', { name: 'Rig builder', exact: true }).click();
+  await page.getByRole('button', { name: 'Festival Mainstage Mega-Rig' }).click();
+  await page.getByRole('button', { name: 'Close Rig Builder', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Camera view' }).selectOption('wide_arena');
+  const additional = new Set(ADDITIONAL_CROWD_CHARACTER_IDS);
+  const newCharacters = state => new Set(state.promotions.map(({ variant }) =>
+    variant.replace(/-(relaxed|attentive)-(near|far)$/, '')).filter(id => additional.has(id)));
+  await expect.poll(async () => newCharacters(await detail(page)).size, { timeout: 30_000 }).toBe(26);
+  const { authored, count, detailedHumans: state } = await readCrowd(page);
+  expect(authored).toBe(false);
+  expect(count).toBe(680);
+  expect(state.warning).toBe(false);
+  expect(state.draws).toBeLessThanOrEqual(96);
+  expect(state.triangles).toBeLessThanOrEqual(1_200_000);
+  expect(state.textureBytes).toBeLessThanOrEqual(384 * 1024 * 1024);
+  await info.attach('festival-crowd', {
+    body: JSON.stringify({ count, promoted: state.promoted, near: state.promotions.filter(item => item.lod === 'near').length,
+      draws: state.draws, triangles: state.triangles, textureBytes: state.textureBytes, additionalCharacters: [...newCharacters(state)].sort() }),
+    contentType: 'application/json',
+  });
 });
 
 test('an XR lease releases detailed batches and restores the saved desktop preference @safety', async ({ page }) => {

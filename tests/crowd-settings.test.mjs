@@ -14,7 +14,8 @@ const { makeShowFile, parseShowFile, parseDesignContent } = await load('showFile
 const { createShowBundle, openShowBundle } = await load('showBundle');
 const { makeDefaultCrowd, defaultAudienceCrowd, enableCrowdSettings, resolveCrowdLayout, planCrowdPlacement } = await load('crowdPlacement');
 const { STEAMBOAT_DEFAULT_PLACEMENT_MODEL_IDS } = await load('crowdFilmCast');
-const { CROWD_COSTUME_MODELS, CROWD_CHARACTER_IDS, worldwideCrowdWeights } = await load('crowdSettings');
+const { CROWD_COSTUME_MODELS, worldwideCrowdWeights } = await load('crowdSettings');
+const { CROWD_CHARACTER_IDS, LEGACY_CROWD_CHARACTER_IDS } = await load('crowdCharacterIds');
 const { crowdResourceAdmission, crowdModel, CROWD_PLACEMENT_ENVELOPE } = await load('crowdModels');
 const { AUDIENCE_FRONT_RAILS, THEATRE_STALLS, clubStandingArea, computeVenueBounds } = await load('venueBounds');
 const { detailedVariant } = await load('detailedCrowdModels');
@@ -27,7 +28,7 @@ const { rig } = p2Rehearsal();
 test('v16 crowd settings and a U3 patch round-trip through show, bundle and local design readers', async () => {
   const rehearsal = p2Rehearsal();
   const crowd = enableCrowdSettings(rehearsal.rig);
-  crowd.settings.characterWeights.dastar = 7;
+  crowd.settings.characterWeights = Object.fromEntries(LEGACY_CROWD_CHARACTER_IDS.map(id => [id, id === 'dastar' ? 7 : 1]));
   crowd.settings.phonePercent = 20;
   crowd.settings.costumePercent = 10;
   const show = write({ ...rehearsal, crowd });
@@ -156,7 +157,10 @@ test('early v16 saves with a v1 header can place a cast character without upgrad
   layout.placements.push({ id: 'guest', modelId: 'stageforge-human-v1', yaw: 20,
     pose: 'standing', position: { ...anchor, y: 0 } });
   layout.settings = { ...enableCrowdSettings(rig, layout).settings, totalCount: 0 };
-  const stored = parse(write({ ...p2Rehearsal(), crowd: layout })).crowd;
+  layout.settings.characterWeights = Object.fromEntries(LEGACY_CROWD_CHARACTER_IDS.map(id => [id, 1]));
+  const show = write({ ...p2Rehearsal(), crowd: layout });
+  assert.equal(show.version, 16);
+  const stored = parse(show).crowd;
   assert.equal(stored.generatorVersion, 1);
   const result = planCrowdPlacement(rig, stored, {
     kind: 'single', modelId: STEAMBOAT_DEFAULT_PLACEMENT_MODEL_IDS[0],
@@ -275,7 +279,11 @@ test('the mascot pool and character thumbnails track the shipped GLB roster', as
   assert.deepEqual(near.filter(asset => !asset.characterId.startsWith('costume-')).map(asset => asset.characterId).sort(),
     [...CROWD_CHARACTER_IDS].sort());
   const schemaV16 = JSON.parse(await readFile(new URL('../src/schemas/show-v16.schema.json', import.meta.url)));
-  assert.deepEqual(schemaV16.$defs.crowdSettings.properties.characterWeights.required, CROWD_CHARACTER_IDS);
+  assert.deepEqual(schemaV16.$defs.crowdSettings.properties.characterWeights.required, LEGACY_CROWD_CHARACTER_IDS);
+  const schemaV25 = JSON.parse(await readFile(new URL('../src/schemas/show-v25.schema.json', import.meta.url)));
+  const weights = schemaV25.$defs.crowdSettings.properties.characterWeights;
+  assert.deepEqual(weights.required, LEGACY_CROWD_CHARACTER_IDS);
+  assert.deepEqual(Object.keys(weights.properties), CROWD_CHARACTER_IDS);
   for (const id of CROWD_CHARACTER_IDS) {
     const bytes = await readFile(new URL(`../public/models/crowd-thumbnails/${id}.webp`, import.meta.url));
     assert.equal(bytes.toString('ascii', 8, 12), 'WEBP');

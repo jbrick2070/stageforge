@@ -1,0 +1,414 @@
+{
+  "sprint": 87,
+  "baseRevision": "d8c1601",
+  "candidateManifestSha256Lf": "bd189fe054f000a4876215f7c502072f8fa5f5817724b1d27417548095cfbd84",
+  "hardware": {
+    "gpu": "NVIDIA GeForce RTX 5080 Laptop GPU",
+    "driver": "621.47",
+    "renderer": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)"
+  },
+  "capture": {
+    "drawingBufferSize": {
+      "width": 1920,
+      "height": 1080
+    },
+    "seed": 600886014,
+    "showTimeMs": 24000,
+    "warmupFrames": 60,
+    "measuredFrames": 240
+  },
+  "method": "Production builds served over loopback. Balanced preset, high render tier, Vulkan, fixed cameras and seed. Festival Mainstage Mega-Rig at stock 100% crowd density. The p95 decision averages the two p95 frame intervals per build.",
+  "artifactDirectory": "%LOCALAPPDATA%/stageforge-overnight/look/sprint-87",
+  "sheets": {
+    "comparison.png": "b3fb23a35e7248b361fda18c66ffe30eed718b0e4692afa0fefa2f91d1c1c123",
+    "look-sheet.png": "438cecbadd5900edb5d7720c3d5d2bf7f7cfa92a9c41ede70b4f18cd133374f5"
+  },
+  "views": [
+    {
+      "id": "foh",
+      "label": "04 Arena Rock · Front of house",
+      "camera": {
+        "position": [
+          0,
+          15.046236,
+          35.758693
+        ],
+        "target": [
+          0,
+          7.9,
+          0.4195
+        ],
+        "fov": 42
+      },
+      "counts": {
+        "calls": 207,
+        "triangles": 826410,
+        "textures": 128
+      },
+      "tier": "high",
+      "quality": "balanced",
+      "renderer": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+      "deckDetailActive": false,
+      "detailedHumans": {
+        "manifest": "ready",
+        "promoted": 603,
+        "triangles": 314413
+      },
+      "neon": {
+        "requested": false,
+        "allocated": false,
+        "active": false,
+        "suppressedReason": "disabled",
+        "instanceCount": 0,
+        "capacity": 512,
+        "deckInstances": 20,
+        "wingInstances": 4,
+        "screenInstances": 40,
+        "addedDraws": 0,
+        "geometryBufferBytes": 0,
+        "instanceBufferBytes": 0,
+        "extraBufferBytes": 0
+      },
+      "mainWall": {
+        "mode": 6,
+        "brightness": 0.5795
+      },
+      "particleFreeSha256": "6cc20bc77862672f98c55d4455fb5be24184e419eab0854926a71167637fd51a",
+      "referenceParticleFreeSha256": "016d8cbd2a91b9de97861a60e3aa46a2efdbca2d88b1de36da65784e29fb1c62",
+      "changedPixelsWithoutParticles": 89267,
+      "maxChannelDeltaWithoutParticles": 216,
+      "cpuMs": {
+        "p50": 1.4,
+        "p95": 2.3,
+        "p99": 9.7,
+        "samples": 240
+      },
+      "gpuMs": {
+        "p50": 1.402976,
+        "p95": 1.995392,
+        "p99": 2.255392,
+        "samples": 237
+      },
+      "gpuTimerStatus": "ok",
+      "frameIntervalMs": {
+        "p50": 4.3,
+        "p95": 5.5,
+        "p99": 13.1,
+        "samples": 240
+      },
+      "medianFps": 232.558139,
+      "meanCalls": 211,
+      "meanTriangles": 853296.566667
+    },
+    {
+      "id": "z-crowd",
+      "label": "04 Arena Rock · z-crowd",
+      "camera": {
+        "position": [
+          2,
+          1.9,
+          16
+        ],
+        "target": [
+          0,
+          1.6,
+          10
+        ],
+        "fov": 42
+      },
+      "counts": {
+        "calls": 185,
+        "triangles": 1331195,
+        "textures": 113
+      },
+      "tier": "high",
+      "quality": "balanced",
+      "renderer": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+      "deckDetailActive": false,
+      "detailedHumans": {
+        "manifest": "ready",
+        "promoted": 607,
+        "triangles": 934546
+      },
+      "neon": {
+        "requested": false,
+        "allocated": false,
+        "active": false,
+        "suppressedReason": "disabled",
+        "instanceCount": 0,
+        "capacity": 512,
+        "deckInstances": 20,
+        "wingInstances": 4,
+        "screenInstances": 40,
+        "addedDraws": 0,
+        "geometryBufferBytes": 0,
+        "instanceBufferBytes": 0,
+        "extraBufferBytes": 0
+      },
+      "mainWall": {
+        "mode": 6,
+        "brightness": 0.5795
+      },
+      "particleFreeSha256": "a587f878b1c3e0148d875b93f286f7e0a5982da5e715614f29bdab9b0ad8bb3a",
+      "referenceParticleFreeSha256": "33e6e59daebd470ad568709a5b5ed23350a0a502e6972127359da2fa9cb33a0f",
+      "changedPixelsWithoutParticles": 931688,
+      "maxChannelDeltaWithoutParticles": 243,
+      "cpuMs": {
+        "p50": 1.3,
+        "p95": 1.9,
+        "p99": 16.7,
+        "samples": 240
+      },
+      "gpuMs": {
+        "p50": 1.768896,
+        "p95": 2.29568,
+        "p99": 2.43824,
+        "samples": 238
+      },
+      "gpuTimerStatus": "ok",
+      "frameIntervalMs": {
+        "p50": 4.4,
+        "p95": 5.3,
+        "p99": 19.2,
+        "samples": 240
+      },
+      "medianFps": 227.272729,
+      "meanCalls": 189,
+      "meanTriangles": 1356736.733333
+    },
+    {
+      "id": "festival",
+      "label": "Festival Mainstage · Wide arena",
+      "camera": {
+        "position": [
+          22.0,
+          12.8,
+          30.5
+        ],
+        "target": [
+          0,
+          5.2,
+          0
+        ],
+        "fov": 42
+      },
+      "counts": {
+        "calls": 186,
+        "triangles": 796742,
+        "textures": 129
+      },
+      "tier": "high",
+      "quality": "balanced",
+      "renderer": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+      "deckDetailActive": false,
+      "detailedHumans": {
+        "manifest": "ready",
+        "promoted": 673,
+        "triangles": 356035
+      },
+      "neon": {
+        "requested": false,
+        "allocated": false,
+        "active": false,
+        "suppressedReason": "disabled",
+        "instanceCount": 0,
+        "capacity": 512,
+        "deckInstances": 1,
+        "wingInstances": 4,
+        "screenInstances": 12,
+        "addedDraws": 0,
+        "geometryBufferBytes": 0,
+        "instanceBufferBytes": 0,
+        "extraBufferBytes": 0
+      },
+      "mainWall": {
+        "mode": 6,
+        "brightness": 0.5795
+      },
+      "particleFreeSha256": "037e71950f16afe46ddce98337f1b3fd39a071a017394d751c12232cecc0b51e",
+      "referenceParticleFreeSha256": "b2b5bc126e9b309ffef8eb61c64b85bb13ee77b71aa170d2d2fe284c0c1ab013",
+      "changedPixelsWithoutParticles": 178137,
+      "maxChannelDeltaWithoutParticles": 198,
+      "cpuMs": {
+        "p50": 1.4,
+        "p95": 2.3,
+        "p99": 12.3,
+        "samples": 240
+      },
+      "gpuMs": {
+        "p50": 1.265344,
+        "p95": 1.870208,
+        "p99": 3.072256,
+        "samples": 238
+      },
+      "gpuTimerStatus": "ok",
+      "frameIntervalMs": {
+        "p50": 4.3,
+        "p95": 5.6,
+        "p99": 15.5,
+        "samples": 240
+      },
+      "medianFps": 232.558142,
+      "meanCalls": 189,
+      "meanTriangles": 810385.466667
+    }
+  ],
+  "festivalFrameTime": {
+    "order": "A/B/B/A",
+    "legs": [
+      {
+        "build": "d8c1601",
+        "artifact": "sprint-8701/receipt.json",
+        "frameIntervalMs": {
+          "p50": 4.3,
+          "p95": 5.4,
+          "p99": 12.5,
+          "samples": 240
+        },
+        "cpuMs": {
+          "p50": 1.3,
+          "p95": 2.2,
+          "p99": 8.8,
+          "samples": 240
+        },
+        "gpuMs": {
+          "p50": 1.291648,
+          "p95": 2.007008,
+          "p99": 3.440736,
+          "samples": 238
+        },
+        "medianFps": 232.558139,
+        "gpuTimerStatus": "ok",
+        "counts": {
+          "calls": 153,
+          "triangles": 859601,
+          "textures": 96
+        },
+        "meanCalls": 156,
+        "meanTriangles": 873244.85,
+        "detailedHumans": {
+          "manifest": "ready",
+          "promoted": 679,
+          "triangles": 561286
+        }
+      },
+      {
+        "build": "sprint-87",
+        "artifact": "sprint-8702/receipt.json",
+        "frameIntervalMs": {
+          "p50": 4.3,
+          "p95": 5.6,
+          "p99": 15.5,
+          "samples": 240
+        },
+        "cpuMs": {
+          "p50": 1.4,
+          "p95": 2.3,
+          "p99": 12.3,
+          "samples": 240
+        },
+        "gpuMs": {
+          "p50": 1.265344,
+          "p95": 1.870208,
+          "p99": 3.072256,
+          "samples": 238
+        },
+        "medianFps": 232.558142,
+        "gpuTimerStatus": "ok",
+        "counts": {
+          "calls": 186,
+          "triangles": 796742,
+          "textures": 129
+        },
+        "meanCalls": 189,
+        "meanTriangles": 810385.466667,
+        "detailedHumans": {
+          "manifest": "ready",
+          "promoted": 673,
+          "triangles": 356035
+        }
+      },
+      {
+        "build": "sprint-87",
+        "artifact": "sprint-8703/receipt.json",
+        "frameIntervalMs": {
+          "p50": 4.3,
+          "p95": 5.6,
+          "p99": 15.1,
+          "samples": 240
+        },
+        "cpuMs": {
+          "p50": 1.4,
+          "p95": 2.3,
+          "p99": 11.6,
+          "samples": 240
+        },
+        "gpuMs": {
+          "p50": 1.407424,
+          "p95": 1.854528,
+          "p99": 2.024384,
+          "samples": 238
+        },
+        "medianFps": 232.558139,
+        "gpuTimerStatus": "ok",
+        "counts": {
+          "calls": 186,
+          "triangles": 796742,
+          "textures": 129
+        },
+        "meanCalls": 189,
+        "meanTriangles": 810385.575,
+        "detailedHumans": {
+          "manifest": "ready",
+          "promoted": 673,
+          "triangles": 356035
+        }
+      },
+      {
+        "build": "d8c1601",
+        "artifact": "sprint-8704/receipt.json",
+        "frameIntervalMs": {
+          "p50": 4.4,
+          "p95": 5.4,
+          "p99": 10.7,
+          "samples": 240
+        },
+        "cpuMs": {
+          "p50": 1.1,
+          "p95": 1.6,
+          "p99": 8.6,
+          "samples": 240
+        },
+        "gpuMs": {
+          "p50": 1.221536,
+          "p95": 1.892576,
+          "p99": 4.77152,
+          "samples": 238
+        },
+        "medianFps": 227.272729,
+        "gpuTimerStatus": "ok",
+        "counts": {
+          "calls": 153,
+          "triangles": 859601,
+          "textures": 96
+        },
+        "meanCalls": 156,
+        "meanTriangles": 873244.891667,
+        "detailedHumans": {
+          "manifest": "ready",
+          "promoted": 679,
+          "triangles": 561286
+        }
+      }
+    ],
+    "meanP95BeforeMs": 5.4,
+    "meanP95AfterMs": 5.6,
+    "p95ChangePercent": 3.703703,
+    "nearDetailChange": "none"
+  },
+  "pendingWitnesses": [
+    "Lead RTX 4060 timing",
+    "Owner visual review",
+    "Physical Quest 3S"
+  ]
+}

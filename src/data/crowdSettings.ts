@@ -1,28 +1,17 @@
 import { STEAMBOAT_MODEL_IDS } from './crowdFilmCast';
 import { CROWD_MAX_AUTHORED_OCCUPANTS, type CrowdModelId } from './crowdModels';
 
-export const CROWD_CHARACTERS = {
-  'button-up': 'Button-front shirt, short curls and beard',
-  cargo: 'Short hair, crewneck and olive trousers',
-  'cropped-jacket': 'Wavy bob, layered jacket and jeans',
-  dastar: 'Dastar, beard and padded jacket',
-  denim: 'Braid and denim jacket',
-  flannel: 'Short-sleeved top, shorts and curved running blade',
-  'grey-bob': 'Grey bob and crewneck',
-  'head-wrap': 'Folded head wrap, plain top and jeans',
-  'hearing-aid': 'White hair, hearing aid and padded jacket',
-  hijab: 'Draped hijab, long sleeves and trousers',
-  kippah: 'Kippah, short hair and casual separates',
-  kurta: 'Kurta, long braid and trousers',
-  sweater: 'Grey hair, glasses and crewneck',
-  undercut: 'Side-swept hair and dark jacket',
-  'wide-leg': 'Long straight hair, wide-leg trousers and sneakers',
-  windbreaker: 'Short hair, glasses and dark padded jacket',
-} as const;
+import {
+  CROWD_CHARACTER_IDS, LEGACY_CROWD_CHARACTER_IDS, type CrowdCharacter,
+} from './crowdCharacterIds';
 
-export type CrowdCharacter = keyof typeof CROWD_CHARACTERS;
-export type CrowdCharacterWeights = Record<CrowdCharacter, number>;
-export const CROWD_CHARACTER_IDS = Object.keys(CROWD_CHARACTERS) as CrowdCharacter[];
+export type CrowdCharacterWeights = Record<(typeof LEGACY_CROWD_CHARACTER_IDS)[number], number> &
+  Partial<Record<CrowdCharacter, number>>;
+
+export function hasAdditionalCrowdCharacters(settings?: CrowdSettings): boolean {
+  return !!settings && Object.keys(settings.characterWeights).length > LEGACY_CROWD_CHARACTER_IDS.length;
+}
+
 // The shipped mascot suits have a relaxed standing GLB for each of these model IDs.
 export const CROWD_COSTUME_MODELS = ([
   'stageforge-alien-v1', 'stageforge-fox-v1', 'stageforge-moth-v1', 'stageforge-robot-v1',
@@ -51,18 +40,24 @@ export function validateCrowdSettings(settings: CrowdSettings) {
     throw new Error('Crowd shares must be whole percentages with a combined maximum of 100%.');
   }
   const weights = settings.characterWeights;
-  if (!weights || Object.keys(weights).length !== CROWD_CHARACTER_IDS.length ||
-      !CROWD_CHARACTER_IDS.every(id => Object.hasOwn(weights, id) && boundedInteger(weights[id], 100)) ||
-      !CROWD_CHARACTER_IDS.some(id => weights[id] > 0)) {
+  if (!weights || !LEGACY_CROWD_CHARACTER_IDS.every(id => Object.hasOwn(weights, id)) ||
+      Object.entries(weights).some(([id, weight]) => !CROWD_CHARACTER_IDS.includes(id as CrowdCharacter) || !boundedInteger(weight, 100)) ||
+      !Object.values(weights).some(weight => weight > 0)) {
     throw new Error('Crowd character weights must each be from 0 to 100 and at least one must be positive.');
   }
 }
 
-export function weightedCrowdCharacter(weights: CrowdCharacterWeights, draw: number) {
-  let remaining = draw * CROWD_CHARACTER_IDS.reduce((sum, id) => sum + weights[id], 0);
-  for (const id of CROWD_CHARACTER_IDS) {
-    if (remaining < weights[id]) return id;
-    remaining -= weights[id];
-  }
-  throw new Error('Crowd character selection needs a positive weight and a draw below one.');
+export function crowdCharacterPicker(weights: CrowdCharacterWeights) {
+  let total = 0;
+  const weighted = CROWD_CHARACTER_IDS.flatMap(id => {
+    const weight = weights[id] ?? 0;
+    if (!weight) return [];
+    total += weight;
+    return [{ id, upper: total }];
+  });
+  return (draw: number) => {
+    const selected = weighted.find(({ upper }) => draw * total < upper);
+    if (!selected) throw new Error('Crowd character selection needs a positive weight and a draw below one.');
+    return selected.id;
+  };
 }

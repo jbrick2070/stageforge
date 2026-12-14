@@ -73,6 +73,12 @@ test('crowd controls save, reopen and restore the same crowd without changing th
   await expect(dastar).toHaveValue('1');
   await expect(dastar).toHaveAttribute('aria-invalid', 'false');
   await changeField(settings, 'Dastar, beard and padded jacket', 100);
+  const flamingoLabel = 'Flamingo head and white jumpsuit';
+  await changeField(settings, flamingoLabel, 100);
+  const flamingo = settings.getByLabel(flamingoLabel, { exact: true });
+  await flamingo.scrollIntoViewIfNeeded();
+  await expect.poll(() => flamingo.locator('xpath=ancestor::div[contains(@class,"sd-crowd-character")]//img')
+    .evaluate(img => [img.naturalWidth, img.naturalHeight])).toEqual([112, 144]);
   await designer.getByRole('button', { name: 'Apply design' }).click();
   await expect(designer).toBeHidden();
   await expect.poll(async () => (await crowd(page)).count).toBe(40);
@@ -81,12 +87,13 @@ test('crowd controls save, reopen and restore the same crowd without changing th
   expect(before.filter(person => person.detailedVariant)).toHaveLength(28);
   const character = before.find(person => person.detailedVariant?.startsWith('dastar-'));
   expect(character).toBeDefined();
+  expect(before.some(person => person.detailedVariant?.startsWith('f-bird-flamingo-'))).toBe(true);
 
   const saved = JSON.parse((await downloadFile(page, 'Save show JSON')).toString('utf8'));
-  expect(saved.version).toBe(16);
+  expect(saved.version).toBe(25);
   expect(saved.crowd.settings).toMatchObject({
     totalCount: 40, seatedPercent: 0, phonePercent: 10, costumePercent: 20,
-    characterWeights: { dastar: 100, cargo: 1 },
+    characterWeights: { dastar: 100, cargo: 1, 'f-bird-flamingo': 100 },
   });
   expect(saved.crowd.settings.detailedHumans).toBeUndefined();
   await openShow(page, show);
@@ -148,6 +155,8 @@ test('an arena show with an old seated share can edit shares and place character
   const designer = page.getByRole('dialog', { name: 'Stage designer' });
   const settings = designer.getByRole('region', { name: 'Saved crowd settings' });
   await expect(settings.getByLabel('Seated share')).toHaveCount(0);
+  await settings.getByText('Detailed character weights', { exact: true }).click();
+  await expect(settings.getByLabel('Flamingo head and white jumpsuit', { exact: true })).toHaveValue('0');
   await changeField(settings, 'Phone holder share', 60);
   await designer.getByLabel('Crowd floor X').fill('0');
   await designer.getByLabel('Crowd floor Z').fill(String(front + 1));
@@ -157,6 +166,7 @@ test('an arena show with an old seated share can edit shares and place character
   await expect(designer).toBeHidden();
   const saved = JSON.parse((await downloadFile(page, 'Save show JSON')).toString('utf8'));
   expect(saved.crowd.settings).toMatchObject({ seatedPercent: 0, phonePercent: 60, totalCount: 40 });
+  expect(saved.version).toBe(16);
   expect(saved.crowd.placements).toHaveLength(1);
   expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
 });

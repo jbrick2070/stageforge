@@ -18,6 +18,7 @@ const { INITIAL_SHOW_STATE, SHOW_CUES } = await compiler.ssrLoadModule('/src/dat
 const { cueLook, differsFromCue } = await compiler.ssrLoadModule('/src/data/cueLook.ts');
 const { frameDelta } = await compiler.ssrLoadModule('/src/input/useShowTimeline.ts');
 const { laserProjectors } = await compiler.ssrLoadModule('/src/data/laserProjectors.ts');
+const { LEGACY_CROWD_CHARACTER_IDS } = await compiler.ssrLoadModule('/src/data/crowdCharacterIds.ts');
 const { makeDefaultCrowd, enableCrowdSettings } = await compiler.ssrLoadModule('/src/data/crowdPlacement.ts');
 const { placeFixtures } = await compiler.ssrLoadModule('/src/data/fixturePlacement.ts');
 const example = JSON.parse(await readFile(new URL('../public/examples/amber-walk-on.stageforge.show.json', import.meta.url), 'utf8'));
@@ -298,6 +299,7 @@ test('legacy fixtures load cleanly and published show schema hashes stay pinned'
     22: 'ca6248c3c37f78cc6a5ea3628ccd5a2ddd2a412dbd3c6099256e4ab4d202ab87',
     23: '2ed571cd9b924a8550b8c9b622fcaf6e0cbbaf06427316a4e93a205540fd5bf5',
     24: '1afc3979e8abf8232c3c3226f6b6ec2c5251a11cc6f890342d0c41a33cbbb1e8',
+    25: '6a6e2508504ed59c42d3ee5093e9151f813a57b2823badf259015e48b3a7486f',
   };
   assert.deepEqual(Object.keys(expectedHashes).map(Number), SHOW_SCHEMA_VERSIONS);
   for (const [ver, hash] of Object.entries(expectedHashes)) {
@@ -356,6 +358,7 @@ test('D1 preserves minimum writer versions and mixes prior fields with sparse fl
   floor.dmxUniverse = 16;
   expectVersion(15);
   draft.crowd = enableCrowdSettings(draft.rig);
+  draft.crowd.settings.characterWeights = Object.fromEntries(LEGACY_CROWD_CHARACTER_IDS.map(id => [id, 1]));
   const prior = expectVersion(16);
   const pose = { x: 0.3, y: 0.6, z: 0.23, yaw: -0.4 };
   floor.unitOverrides = [{ index: 0, fixtureId: 'Deck-A', pose }];

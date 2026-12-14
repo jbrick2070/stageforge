@@ -73,7 +73,9 @@ import {
   type CrowdPlacementRequest,
   type CrowdV1UpgradePreview,
 } from '../data/crowdPlacement';
-import { CROWD_CHARACTERS, CROWD_CHARACTER_IDS, worldwideCrowdWeights, type CrowdSettings } from '../data/crowdSettings';
+import { CROWD_CHARACTER_IDS } from '../data/crowdCharacterIds';
+import { worldwideCrowdWeights, type CrowdSettings } from '../data/crowdSettings';
+import { CROWD_CHARACTER_LABELS } from './crowdCharacterLabels';
 import { STEAMBOAT_MODEL_IDS } from '../data/crowdFilmCast';
 import { CROWD_MAX_AUTHORED_OCCUPANTS, CROWD_MODEL_REGISTRY, crowdModel, type CrowdModelId, type CrowdPose } from '../data/crowdModels';
 import { GRID_HEIGHT } from '../data/stageEquipment';
@@ -496,9 +498,9 @@ function SavedCrowdControls({ settings, venue, placed, onChange }: {
           <div className="sd-crowd-character" key={id}>
             <img src={`${import.meta.env.BASE_URL}models/crowd-thumbnails/${id}.webp`}
               width="56" height="72" alt="" loading="lazy" />
-            <Field key={weightReset} label={CROWD_CHARACTERS[id]} unit="" integer
-              min={CROWD_CHARACTER_IDS.some(other => other !== id && settings.characterWeights[other] > 0) ? 0 : 1}
-              max={100} value={settings.characterWeights[id]}
+            <Field key={weightReset} label={CROWD_CHARACTER_LABELS[id]} unit="" integer
+              min={CROWD_CHARACTER_IDS.some(other => other !== id && (settings.characterWeights[other] ?? 0) > 0) ? 0 : 1}
+              max={100} value={settings.characterWeights[id] ?? 0}
               onChange={value => change({ ...settings, characterWeights: { ...settings.characterWeights, [id]: value } })} />
           </div>
         ))}

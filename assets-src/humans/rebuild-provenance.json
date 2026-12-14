@@ -582,6 +582,448 @@
         "attentive-near": "f6e49b39204ff166ed0455b81053d84442979e03d6cd8698e073a6880c88c1a6",
         "attentive-far": "250fe392ac4818cc09809c430ff0e50df101e201a9090f1720d33994b8966eaf"
       }
+    },
+    "f-bird-flamingo": {
+      "figure": "f-bird-flamingo",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "3e0bd9a16d5bf4362b947c4be65bf49431e7d7c3e70db8fb7eaaa55ae524352d",
+        "genTaskId": "01a268ef-2214-757b-8b8e-35f6d495d127",
+        "remeshTaskId": "01a268f0-5117-7699-9914-2b77df664047",
+        "rigTaskId": "01a268f0-8430-7373-93ae-23e73728c9e6",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A tall person wearing an oversized hot pink flamingo head with a black-tipped beak, a white disco jumpsuit with a gold belt and pink platform boots, human hands. Dressed up for a wild summer music festival: bold saturated colour and big clear shapes that still read from far away. Original person, not a likeness of any real celebrity. No thin trailing streamers. A real festival-goer having the time of their life: real fabric folds and a natural body, not a mannequin. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "1fd39066cb4337101d6f751f1029b3924a519ecbc4a1e95dacddae9f80b75454",
+        "relaxed-far": "fdce5b6ca67a50523fa4a9cc63a176b66052174aa7b6cb40b3d6ef7edf568034",
+        "attentive-near": "ce20da8437b92c622d54837b882f854d77a7b34b1916477d24f429be457d6305",
+        "attentive-far": "4b7734dbc5e5394c909b1232f9ea99633d40d230a56cabecf43878453d16bcf2"
+      }
+    },
+    "f-bird-toucan": {
+      "figure": "f-bird-toucan",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "f4415880edbe3fcf50dc046800d8b07b15c47692dcaec31060644d3e03b5b4f2",
+        "genTaskId": "01a268ef-5fe9-76e6-a849-902bca4af8a6",
+        "remeshTaskId": "01a268f0-a03b-7642-bad4-4c70da1bb3b7",
+        "rigTaskId": "01a268f0-db5d-7510-a2d2-12ca8927d421",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A person wearing an oversized toucan head with a huge orange, yellow and green bill, a black dinner jacket, a yellow waistcoat, black shorts and striped knee socks, human hands. Dressed up for a wild summer music festival: bold saturated colour and big clear shapes that still read from far away. Original person, not a likeness of any real celebrity. No thin trailing streamers. A real festival-goer having the time of their life: real fabric folds and a natural body, not a mannequin. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "9e14f7522e524a5e56f432256803a76b3e6e565977cd857489db1541b3fa9f6f",
+        "relaxed-far": "b37378b7c699aefc314cb796e1f4e5cc6a3fffc1f268e6d5e8f1b967b46b2a7a",
+        "attentive-near": "9236da88c7e95862c6e6ca8aeb47f030e3c190bece30d72cc303f2cbcb7dc9d1",
+        "attentive-far": "968cd0b8352c245541ec4aa305a3514b71cf8431379be922cd614400d335b030"
+      }
+    },
+    "f-dino-green": {
+      "figure": "f-dino-green",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "f0f787b2399ee5873b039752ed76b0065dc2e6edf24ebf3a00a0e19fbaaeffb9",
+        "genTaskId": "01a268ec-f221-76eb-a098-6d8708cfeba8",
+        "remeshTaskId": "01a268ed-bbaa-7089-83b2-672111cccacf",
+        "rigTaskId": "01a268ee-16b3-7743-ad88-8701170f9a83",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A person wearing an oversized bright green tyrannosaurus head with a toothy grin, a shiny silver tracksuit and white trainers, human hands. Dressed up for a wild summer music festival: bold saturated colour and big clear shapes that still read from far away. Original person, not a likeness of any real celebrity. No thin trailing streamers. A real festival-goer having the time of their life: real fabric folds and a natural body, not a mannequin. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "899881a68f942bbde794ea952cc116f2799d36574a415938451347be1d178667",
+        "relaxed-far": "67c2e2d6f8a86ae3d5986b7dc61c0155918bfc855e989bbddb13cb4b1ff50afb",
+        "attentive-near": "fac5ed00bf63cd15328d288a20a19ceb2295edebd3d2658330263e811ba14756",
+        "attentive-far": "69f2047d976f903e79caf4502e7101872437f393830aaa6db5fad42343b2fef0"
+      }
+    },
+    "f-dino-purple": {
+      "figure": "f-dino-purple",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "6356e2fccecd0c10a84a7cce81f829e854e221a324a12d3d390c9904ae3c11be",
+        "genTaskId": "01a268ef-2222-73d9-95a3-e2ac2bbe0ff9",
+        "remeshTaskId": "01a268f0-65ac-778d-92a5-fa11c0a3da21",
+        "rigTaskId": "01a268f0-a0f5-7140-9b17-bb69a6c5c5a4",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A short person wearing an oversized purple triceratops head with three orange horns and a big frill, an orange boiler suit and chunky blue boots, human hands. Dressed up for a wild summer music festival: bold saturated colour and big clear shapes that still read from far away. Original person, not a likeness of any real celebrity. No thin trailing streamers. A real festival-goer having the time of their life: real fabric folds and a natural body, not a mannequin. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "cdb09a6556f34482fbe1e9805e0dc27bf971ee736f95f86715f4dc05fb2af455",
+        "relaxed-far": "d5a74f1aab7c1d479465c8e95e3070546b43b93de6ba607be48962b5f0eb97b7",
+        "attentive-near": "a0d67adb5cde2c88882599ff4ca09c4f87051438d6a531513c87b207d79e02c5",
+        "attentive-far": "c64f1b04ddeb4ae2dfd5d91ddb4050bcb550bf6114c1f4fd841ce782daff4715"
+      }
+    },
+    "f-mushroom-blue": {
+      "figure": "f-mushroom-blue",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "f0403b2b898aad98870375f73aa5a862fbcbfa84658161056961d383147a0892",
+        "genTaskId": "01a268ec-f26d-7415-9ee5-10f6d13a607e",
+        "remeshTaskId": "01a268ed-d3e6-7022-81f5-e4b42d86a25c",
+        "rigTaskId": "01a268ee-26c0-77ee-a6f7-156980e0c718",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A tall person wearing an enormous glowing turquoise and purple mushroom-cap head with a sleepy happy face, a purple velvet flared suit and silver platform boots. Dressed up for a wild summer music festival: bold saturated colour and big clear shapes that still read from far away. Original person, not a likeness of any real celebrity. No thin trailing streamers. A real festival-goer having the time of their life: real fabric folds and a natural body, not a mannequin. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "33f9c54e7a9c87b984752b6c2a62f8034f7d85a3dbe5046de4a04a3c9de0b2f5",
+        "relaxed-far": "d60f91fe7639c0d6b5a563ae5ddbbd74d8c83a235080baf48869fa7229e5bd10",
+        "attentive-near": "835589ff4c467e5c1e6cf9f18d0ac9abe03da59a67752605bceb860bd25ed7d6",
+        "attentive-far": "ab223ffb8c4039123eb9145544aea5b5a10b80400553830b8f3ce8ae8e05d139"
+      }
+    },
+    "f-mushroom-red": {
+      "figure": "f-mushroom-red",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "91b3669a95a2ab32525935e66326e20e3001e5c25da3d8c04f6ac8253ae8aaee",
+        "genTaskId": "01a268ec-f20c-7731-b0e2-11c603dd1891",
+        "remeshTaskId": "01a268ed-aaa9-7201-95de-b1d382257047",
+        "rigTaskId": "01a268ed-f96e-77ad-9b61-e98e0d02963d",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A person wearing an enormous red mushroom-cap head with big white spots and a friendly face on the stalk below the cap, a bright yellow raincoat, green trousers and red boots. Dressed up for a wild summer music festival: bold saturated colour and big clear shapes that still read from far away. Original person, not a likeness of any real celebrity. No thin trailing streamers. A real festival-goer having the time of their life: real fabric folds and a natural body, not a mannequin. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "2b4fe26898c001a56448c417d06f0d53b445f43286b8bcf7c0d253e3a36afdc8",
+        "relaxed-far": "815bbe2df98b6df13bf7c457de00c1d31649f0d5378ba6653ee148b8340ec74d",
+        "attentive-near": "f8a92e8dcab0d45620dc439f2d49e457eb31e00411a08e82b79888652433f3a4",
+        "attentive-far": "bb53fa929991ebb63828e9689eddbd877982ef50280920da283b7f4a22fd20eb"
+      }
+    },
+    "f-wig-dad": {
+      "figure": "f-wig-dad",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "05351ce520bb16e337592c63a18b941f935fda480a7ba96b9c29f238b3610a42",
+        "genTaskId": "01a268e7-4426-7595-a89a-6729c34b0ea2",
+        "remeshTaskId": "01a268e8-125a-77d8-a014-86d7e504ed8e",
+        "rigTaskId": "01a268e8-6d20-772c-83d8-a263f1e74019",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A short stout older man, about 1.65 m, light olive skin, grey moustache, wearing a novelty fancy-dress wig (a knitted red, gold and green striped slouch cap with long fake dreadlocks attached), a pink polo shirt stretched over his belly, cargo shorts, long socks and sandals. Dressed up for a wild summer music festival: bold saturated colour and big clear shapes that still read from far away. Original person, not a likeness of any real celebrity. No thin trailing streamers. A real festival-goer having the time of their life: real fabric folds and a natural body, not a mannequin. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "f5d0f504700785fceb7be41193fbc0260da1213f0b8af3ef0989154c08dfa83b",
+        "relaxed-far": "f0057cda96e5e320a0d9aa9b70f0d7f00c202c2c093b7abc0c14b3941e78fcf0",
+        "attentive-near": "d81f431d4c916771b9615f69cdaf0d41b58c3dbda53940d3d58405ac616c9cef",
+        "attentive-far": "0a31f48ab9b7c9669427b5bc49f83de693e2d188b6267f02ccb93b92f323ab86"
+      }
+    },
+    "f-wig-mid": {
+      "figure": "f-wig-mid",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "cbb0dd994eba87cdb51660cd562428790c5ebee8cf4967b6953e06dffe88bc27",
+        "genTaskId": "01a268e5-c468-72a8-acf3-8a5e09ebf140",
+        "remeshTaskId": "01a268e6-aac9-75fb-b49f-8d21b9818c08",
+        "rigTaskId": "01a268e6-f2a8-7306-a13a-5045e9970a68",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A young man of medium height, about 1.75 m, East Asian features, wearing a novelty fancy-dress wig (a knitted red, gold and green striped slouch cap with long fake dreadlocks attached), a loud turquoise Hawaiian shirt, white shorts and sandals, big grin. Dressed up for a wild summer music festival: bold saturated colour and big clear shapes that still read from far away. Original person, not a likeness of any real celebrity. No thin trailing streamers. A real festival-goer having the time of their life: real fabric folds and a natural body, not a mannequin. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "422124ee54cb3ca8c3500acc8a9799f5dc568e554fc93203031161dcc084de1a",
+        "relaxed-far": "d14f99a70f038935605755b0760637c68f0316593acc531e78b59f05bc4c652d",
+        "attentive-near": "2d4c6b9f7105a087bb5ff786454c26239d305704db31116649e8eee38d6979ff",
+        "attentive-far": "5b3dd8eab8fd0aefd0ff63678cd7331d6237524d3b06dccd105b2f58f163a640"
+      }
+    },
+    "f-wig-short": {
+      "figure": "f-wig-short",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "2c04292e0d36715c2a5923fbf64f0911ff46f348cde851d5141bf136955ccdaf",
+        "genTaskId": "01a268e5-bf67-73ab-a91f-2b467ff2c314",
+        "remeshTaskId": "01a268e6-896e-7206-a8fe-a5a0a67a0c89",
+        "rigTaskId": "01a268e6-d88d-734e-b937-f5d57012d033",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A short adult woman, about 1.55 m, light skin, wearing a novelty fancy-dress wig (a knitted red, gold and green striped slouch cap with long fake dreadlocks attached), round sunglasses, a bright tie-dye t-shirt knotted at the waist, denim shorts and yellow trainers, laughing. Dressed up for a wild summer music festival: bold saturated colour and big clear shapes that still read from far away. Original person, not a likeness of any real celebrity. No thin trailing streamers. A real festival-goer having the time of their life: real fabric folds and a natural body, not a mannequin. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "305a269206f917889fd9131142c383864491a213c12f18e6c88cc59d22ce59a7",
+        "relaxed-far": "fa113c912cf205c4083f3c13a8efc719022eb4fc942b9bcd5df34103ba7323b3",
+        "attentive-near": "e90107bf5d6166f6d1dd78fa9c5b564b88794b4ed67cc689fa37d8ef2a8c7aee",
+        "attentive-far": "1f8953d11c9428dd9f620ee19cf037c41afaa9319015e157149656668a609c75"
+      }
+    },
+    "f-wig-tall": {
+      "figure": "f-wig-tall",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "8654936ea2ece589b22595cf08a490ee82a44164132c9c41427c6813258eda25",
+        "genTaskId": "01a268e7-4429-7557-980e-119b63348699",
+        "remeshTaskId": "01a268e8-13d6-7246-9fd1-9f7e1e806da4",
+        "rigTaskId": "01a268e8-f5b2-7251-ba28-6ba8234d7970",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A very tall skinny young man, about 1.94 m, light skin, wearing a novelty fancy-dress wig (a knitted red, gold and green striped slouch cap with long fake dreadlocks attached), a yellow basketball vest, baggy purple shorts, striped socks and high-top sneakers. Dressed up for a wild summer music festival: bold saturated colour and big clear shapes that still read from far away. Original person, not a likeness of any real celebrity. No thin trailing streamers. A real festival-goer having the time of their life: real fabric folds and a natural body, not a mannequin. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "7317af27edc0527d9b0e98f8123f2d87f253c75adbb7b89ab84391db65c43099",
+        "relaxed-far": "b5751d8b36dc129705ecc990772179a1c07365f21f06ba766e5ebf8cea93852c",
+        "attentive-near": "3127c1f010bab0c5c297a4967d4dd74fc8376fc5292555d94efa283474fa954d",
+        "attentive-far": "158c582a4bad5cd783ff5e2909f9903b65ff5dfc7e141983865de6df69f73dc1"
+      }
+    },
+    "f-wig-tall-woman": {
+      "figure": "f-wig-tall-woman",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "8354d2b047cc54daed3c1c150dbc69caa98ce188423c74457dffd6b6a20b9e63",
+        "genTaskId": "01a268e7-71d7-74a1-9c8c-472538e9e7be",
+        "remeshTaskId": "01a268e8-495c-77ce-b58c-55b64dfc83f5",
+        "rigTaskId": "01a268e8-9093-72a3-bc2b-c03955b29472",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A tall adult woman, about 1.82 m, brown skin, wearing a novelty fancy-dress wig (a knitted red, gold and green striped slouch cap with long fake dreadlocks attached), heart-shaped sunglasses, an orange jumpsuit and a rainbow knitted cardigan. Dressed up for a wild summer music festival: bold saturated colour and big clear shapes that still read from far away. Original person, not a likeness of any real celebrity. No thin trailing streamers. A real festival-goer having the time of their life: real fabric folds and a natural body, not a mannequin. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "601c3077c27aed01e479ed85a1817dee94214551a3102eb5c82e0677efa04692",
+        "relaxed-far": "f750e2605cf04de1bf9c61ed2abc5ac89e37861dff41bda9f4390880b027a7ef",
+        "attentive-near": "d26747f7aa635f7896b6b30402cdfa7d8efbf19882d5800a9b708dbb781e9f28",
+        "attentive-far": "8387b2e5e0b8ca7b0672972b1d75c737abcaa60fd4e17726b6ce4668cf8c4970"
+      }
+    },
+    "mime-short": {
+      "figure": "mime-short",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "90a944f707ad4c3e8a8b94c6dd50b73d38155d96a367b6366776ab58ff5d779a",
+        "genTaskId": "01a268e5-e448-7280-9312-a63337eb627d",
+        "remeshTaskId": "01a268e6-8ac9-70c5-b408-201eaff8a1a9",
+        "rigTaskId": "01a268e7-5c63-745b-a183-57d20f4624b7",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A short adult woman mime, about 1.56 m, classic white face paint with a black teardrop and red lips, a black beret, black bob hair, a black and white horizontal striped top, red braces, black cropped trousers, white gloves, black ballet shoes, a surprised open-mouthed expression. Original person, not a likeness of any real performer. A street-theatre performer enjoying a summer music festival: real fabric folds and a natural body, not a mannequin. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "e485fca4c97af8337dde1fcc728c668b38ee72923d9a5d311b51465fce4f8858",
+        "relaxed-far": "0e0385dc5ee1c6fbf21103c7759ab54b07559e997284e98ab3693b1a732f196e",
+        "attentive-near": "94ecbf08db83bd288ed4fdbdb3cc351fee4ffd305bf1ee60d559ddf8ddaba363",
+        "attentive-far": "7bc5f4b5c3224252b271cb5c25546cf9c67ec869b1cc3be3f6a7ea74a3b1d692"
+      }
+    },
+    "mime-stout": {
+      "figure": "mime-stout",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "1aa90e9c56c7dcad53f0065b732b91c18377979a024ae15f0917d732305f697b",
+        "genTaskId": "01a268e8-c255-754e-9858-7dc67b7d5b32",
+        "remeshTaskId": "01a268e9-84a7-7653-8585-469b415fbabc",
+        "rigTaskId": "01a268ea-06e7-71f8-b572-3580430dcc85",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A stout middle-aged man mime, about 1.70 m, classic white face paint with diamond eye makeup, a red beret, a black and white horizontal striped shirt stretched over a round belly, a red neckerchief, black trousers with red braces, white gloves, black shoes, a cheeky grin. Original person, not a likeness of any real performer. A street-theatre performer enjoying a summer music festival: real fabric folds and a natural body, not a mannequin. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "2a890d1a9696e6e24b475789f9b49487e3599491f9f6663e560019118e1066cd",
+        "relaxed-far": "4b0046fdd429c9d0f36439e037e0d72831808e0a5cc9b2bda1a6004c1c1a357f",
+        "attentive-near": "89b9a6d5c03198dc7294502b2996f61ec24bdef99fae834271efb5ce63d77657",
+        "attentive-far": "acdd6cb8362ad85d0c094f77b5e88f3129fc0bde2cc0d61c525afda2dd00befe"
+      }
+    },
+    "mime-tall": {
+      "figure": "mime-tall",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "75ae0ce7f4a1120ac8d69aebb2f14185025635e97d608d88694558cea27571f3",
+        "genTaskId": "01a268e8-d9b6-733e-b042-d21c436cf7c7",
+        "remeshTaskId": "01a268e9-9297-7253-878e-d2a2aea7a6d2",
+        "rigTaskId": "01a268ea-00f1-7118-86ae-65d4c62c6a4a",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A very tall thin man mime, about 1.95 m, classic white face paint with arched black eyebrows, a small black bowler hat with a red flower, a black and white horizontal striped shirt, black braces, high-waisted black trousers, white gloves, black shoes, a mournful expression. Original person, not a likeness of any real performer. A street-theatre performer enjoying a summer music festival: real fabric folds and a natural body, not a mannequin. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "324942d0c6fd2092f88f456bb0f3539987e6513372a6a51df44a279cbf2c0f69",
+        "relaxed-far": "8de6ad3efd50d940e45b48c820a1352fa2597429fba7f57f7f810e9856f9f288",
+        "attentive-near": "e096a377b60c1d56e96fecc60dedb02d8944c1c3cd24ccf94fc7383643976452",
+        "attentive-far": "2e54bc0376dceb1f6402b9f360b18c711227fb015cc39e4f62beb9ca29ab9b73"
+      }
+    },
+    "p-cactus": {
+      "figure": "p-cactus",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "f728fe85e3af1387369c840cf0473b9d662a866ca723b0489d35f7aa5380ea29",
+        "genTaskId": "01a268f1-bad4-7259-be30-5782abaf8e72",
+        "remeshTaskId": "01a268f2-93b1-74ba-a231-80d263f1397c",
+        "rigTaskId": "01a268f2-d2b3-7642-97b6-8a9902e29021",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A tall man wearing on top of his head, like a giant hat, a very big heavy-looking glossy turquoise glazed CERAMIC pot, clearly wider than his shoulders are deep and at least as tall as his face, with a chunky two-armed green cactus and one pink flower growing out of it; his face fully visible below the pot; a sand-coloured linen suit, an orange shirt and tan boots; deadpan expression. The huge glazed ceramic pot with its living plant is the star of the costume: solid, shiny, sitting firmly upright on the head, nothing held. Bold saturated colour that reads from far away. Original person, not a likeness of any real celebrity. A real festival-goer having the time of their life: real fabric folds and a natural body, not a mannequin. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "74b88fc02a1d5caffe8886f431bc1e5ac97a0488ef0ee7205dd46b9613f13f9a",
+        "relaxed-far": "9e68f0c3d2d611461f1392e45616539e6add35c7322702134b38cc0f9c64d394",
+        "attentive-near": "f32ae4fbdcbf41659258cd36ff3a63acac69f47f05d8e8eb21edfc53cb160c7e",
+        "attentive-far": "cf7f949251825b1ebd600b51864adf909ea3229a776684adfac14d0d7e65ebbc"
+      }
+    },
+    "p-monstera": {
+      "figure": "p-monstera",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "3b93a8453853bc30d2192c852b6281df4a913589db0050829ec1d912a30cae27",
+        "genTaskId": "01a268f1-baa4-74e2-9a2e-3f0bc393f7a3",
+        "remeshTaskId": "01a268f2-a358-75fe-9c08-6eaa13df0586",
+        "rigTaskId": "01a268f2-e255-7172-a717-bb4720ddf78f",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A short woman wearing on top of her head, like a giant hat, a very big glossy cobalt blue glazed CERAMIC pot with a white painted pattern, at least as tall as her face, with big glossy monstera leaves growing out of it; her face fully visible below the pot; a leaf-green jumpsuit, coral earrings and white trainers; delighted grin. The huge glazed ceramic pot with its living plant is the star of the costume: solid, shiny, sitting firmly upright on the head, nothing held. Bold saturated colour that reads from far away. Original person, not a likeness of any real celebrity. A real festival-goer having the time of their life: real fabric folds and a natural body, not a mannequin. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "60478a693cb17863a56456dea6b170675cde13dedbf6f1eb5c2d0f0928304f53",
+        "relaxed-far": "7b352dcaa4b9e901d8900b24c84f11c868a20e99fdc991ffc7b94af6a3be3d87",
+        "attentive-near": "e3b2aea1af1d05a20c1cb97463243debaf55a63018dfff8a0282e8ef3978047d",
+        "attentive-far": "9373c860da1b4f751699e781c13224d75e8ab8c04f49fb018fc43df9a3d3344f"
+      }
+    },
+    "p-sunflower": {
+      "figure": "p-sunflower",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "771e9abf4da8106694cd328ca1e1404072e13b7a28a2e400e3e397186f31753e",
+        "genTaskId": "01a268f1-bab2-76d4-93c1-9fdf80634912",
+        "remeshTaskId": "01a268f2-a6e1-728d-b8c2-b6c707ae814a",
+        "rigTaskId": "01a268f2-f6a2-754d-8cda-300b87152015",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A stout older man wearing on top of his head, like a giant hat, a very big glossy bright red glazed CERAMIC pot, at least as tall as his face, with three tall bright sunflowers growing out of it; his face fully visible below the pot; a white beard, denim dungarees over a yellow striped shirt and green wellington boots. The huge glazed ceramic pot with its living plant is the star of the costume: solid, shiny, sitting firmly upright on the head, nothing held. Bold saturated colour that reads from far away. Original person, not a likeness of any real celebrity. A real festival-goer having the time of their life: real fabric folds and a natural body, not a mannequin. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "9f3d6a9cbc4733771f941ac297fb0c44c4f5823f82ba728dc2c120ae1b97fd69",
+        "relaxed-far": "8fe77882f49f3ec7ba0558c3f7ae384ed6af83db3cb311c845e5aac1eb126c6a",
+        "attentive-near": "dd7ac5430a79aa8e658c0c78a2b38b51e532a7d6c7f37cc0fea21ed3c1424e85",
+        "attentive-far": "9edde9b6fa04a832e10a5cb7bcb6317e00819d8c7d2dd4b57ed95804bcc89a28"
+      }
+    },
+    "v-cream": {
+      "figure": "v-cream",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "fb29e608f5cfd608ce4316b79b45779bce5308cb2a633fed6d8ab2fce48d305d",
+        "genTaskId": "01a268e4-9a85-70b1-b64e-34953ad3e3de",
+        "remeshTaskId": "01a268e5-4bf5-72a3-bb28-3c791dbfd8c9",
+        "rigTaskId": "01a268e5-7f2f-731f-bcc6-6d333741ac68",
+        "prompt": "Look at the reference picture files ref*.png in this folder. Then use your image generation tool (Nano Banana) to make ONE still that a 2D-to-3D converter will turn into a crowd figure. Subject: Only the older man with swept-back white hair in the long cream suit; ignore everyone else. Copy the outfit, hairstyle, accessories, body build and attitude from the reference. Invent a completely new face: it must not resemble the performer in the reference or any real person. Ignore the backdrop, stage lighting and colour cast and show true clothing colours in neutral soft light. Straight front view, A-pose with arms held slightly out from the body and open empty hands, full body from head to shoes with feet fully visible, one person only, nothing cropped, nothing held, flat plain mid-grey background, no shadows, no text, no logos. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "80f3ad186b9e38f3374f6d057bcc81dde1f750fbc9e0d98f13a7ccfd736b6611",
+        "relaxed-far": "4abb8206625ee57afbdad31471a11cc25e0a2458d0c989037485a70b821cf9e2",
+        "attentive-near": "1d0eeddb998013505c1c97a9fc3847e6b7192718d1a8f2c00e6ec971068b694a",
+        "attentive-far": "01d5675944b4a06c8c6e4ffe7f9528e07a63ab98edfae93fb7caa79946e5ca74"
+      }
+    },
+    "v-drama": {
+      "figure": "v-drama",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "623aeed477eefad09c14b710b840a63e7d9c2c49a9e1554532a2bea05b3afc86",
+        "genTaskId": "01a268e6-3cd7-7061-9068-75e9e180014d",
+        "remeshTaskId": "01a268e7-599f-764c-befd-cbd178e8e978",
+        "rigTaskId": "01a268e9-04e8-7545-9a89-d0786a788eb2",
+        "prompt": "Look at the reference picture files ref*.png in this folder. Then use your image generation tool (Nano Banana) to make ONE still that a 2D-to-3D converter will turn into a crowd figure. Subject: An adult woman with a wild tousled blonde mane, smudged mascara, a chunky statement necklace and a sparkly top; give her a short sequin skirt and boots. Copy the outfit, hairstyle, accessories, body build and attitude from the reference. Invent a completely new face: it must not resemble the performer in the reference or any real person. Ignore the backdrop, stage lighting and colour cast and show true clothing colours in neutral soft light. Straight front view, A-pose with arms held slightly out from the body and open empty hands, full body from head to shoes with feet fully visible, one person only, nothing cropped, nothing held, flat plain mid-grey background, no shadows, no text, no logos. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "2f18480d580ee00fecae484a5f45808b6c33d1bd4c8bafb6975166fe07c1e2ab",
+        "relaxed-far": "8663fdc997c268f90d22ad773a265042f2e5d87d03249e87c1ca43bceb90dfdd",
+        "attentive-near": "f58cbd5b02eff1628b14ff3036a497ca53478ea12d393b3970e6ca4fcc2c004e",
+        "attentive-far": "8945511fb5f7cd8b4796516a7d04dcab26cc61b8116847e1f9db4fdc68f5f6e0"
+      }
+    },
+    "v-hearts": {
+      "figure": "v-hearts",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "13c73f476e2b6b8e751bbe9711404c43748a7f6c8b810041d6e33af6d8c53ad8",
+        "genTaskId": "01a268e4-9b34-70a3-b013-f69941d449e7",
+        "remeshTaskId": "01a268e5-ed94-75bc-bf82-8db8eab5f104",
+        "rigTaskId": "01a268e6-7fe1-7324-81b0-5be4c3398062",
+        "prompt": "Look at the reference picture files ref*.png in this folder. Then use your image generation tool (Nano Banana) to make ONE still that a 2D-to-3D converter will turn into a crowd figure. Subject: An adult woman in her mid twenties: big curly strawberry-blonde pigtails, giant heart-shaped sunglasses, rainbow-striped top, denim shorts, striped knee socks, roller skates. No lollipop. Copy the outfit, hairstyle, accessories, body build and attitude from the reference. Invent a completely new face: it must not resemble the performer in the reference or any real person. Ignore the backdrop, stage lighting and colour cast and show true clothing colours in neutral soft light. Straight front view, A-pose with arms held slightly out from the body and open empty hands, full body from head to shoes with feet fully visible, one person only, nothing cropped, nothing held, flat plain mid-grey background, no shadows, no text, no logos. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "16d87a011d3c4bf964a9cb6e1db174e238fec257447cf197d75babe922e82764",
+        "relaxed-far": "1a198dc758ab015a0fa51771b5ede663efd63449611e754c80516d6d349ecafa",
+        "attentive-near": "709c8d46393378cc405d1dc4ff4a9ec32b33e3ce7b8c2af9a40dbf2b8e8e9c62",
+        "attentive-far": "aa578483214452c492c3983ff269f1ead8d1b88af1bcec7378511feaf6f26ffd"
+      }
+    },
+    "v-sax": {
+      "figure": "v-sax",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "c6ce38438d500dbbd858f053f9b619ff3279e8bf1f928fa43179100c997509d3",
+        "genTaskId": "01a268e4-9aa3-710c-825c-2190718738e6",
+        "remeshTaskId": "01a268e5-544c-7552-955b-ee0ffe6a2489",
+        "rigTaskId": "01a268e5-9b01-7536-b414-1b59112861eb",
+        "prompt": "Look at the reference picture files ref*.png in this folder. Then use your image generation tool (Nano Banana) to make ONE still that a 2D-to-3D converter will turn into a crowd figure. Subject: A hugely muscular male bodybuilder: shiny gold athletic trunks, leather goggle half-mask, striped knee socks, tall brown lace-up boots. No saxophone. Copy the outfit, hairstyle, accessories, body build and attitude from the reference. Invent a completely new face: it must not resemble the performer in the reference or any real person. Ignore the backdrop, stage lighting and colour cast and show true clothing colours in neutral soft light. Straight front view, A-pose with arms held slightly out from the body and open empty hands, full body from head to shoes with feet fully visible, one person only, nothing cropped, nothing held, flat plain mid-grey background, no shadows, no text, no logos. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "a347823a558d131a17a125aa4f3a890afbdc2cb8c312f05f064405065e5500c4",
+        "relaxed-far": "8f34d250aee3027d3addfddb06803338800edb53b1111af896800d61be778c9a",
+        "attentive-near": "02ab1f3fa6e8e73a343abe73cbf5b4ae773e022100c8f0e9728dbc0afa49a155",
+        "attentive-far": "194e0c6984ece21676c20d648a0f1937d8a9b87015a9b5ae8810b74274ee8e1c"
+      }
+    },
+    "v-tank": {
+      "figure": "v-tank",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "80930dbdb05b0c5b68184f3a2d2d5281ad93e3b76d9cf4ad409cdc3ac6a0110f",
+        "genTaskId": "01a268e4-9ac4-71f3-b937-eeed0642eef4",
+        "remeshTaskId": "01a268e5-3f8a-7396-bebf-6862dde03407",
+        "rigTaskId": "01a268e5-82e4-71df-ac1c-b6cb03e2d1c9",
+        "prompt": "Look at the reference picture files ref*.png in this folder. Then use your image generation tool (Nano Banana) to make ONE still that a 2D-to-3D converter will turn into a crowd figure. Subject: Only the tall slim young man in the red and white striped tank top and baggy low jeans; ignore everyone else. Copy the outfit, hairstyle, accessories, body build and attitude from the reference. Invent a completely new face: it must not resemble the performer in the reference or any real person. Ignore the backdrop, stage lighting and colour cast and show true clothing colours in neutral soft light. Straight front view, A-pose with arms held slightly out from the body and open empty hands, full body from head to shoes with feet fully visible, one person only, nothing cropped, nothing held, flat plain mid-grey background, no shadows, no text, no logos. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "e8711adf61b1184704a8670dba6cf14632720b96fdc6270f819f30675bc65d0d",
+        "relaxed-far": "e6e9d1d3d9a7750faafdb87e0b4181c5c36a5f4eabd1a91860dc75fda7b070ad",
+        "attentive-near": "a8233650fa7d90e359e7e75873173f2bc1b7a97a9d32a830c37fc48dc8582321",
+        "attentive-far": "b74a2a536ebe9500b2fedf8119b8da0769e3d347379b73f126f9738758d858a2"
+      }
+    },
+    "v-vamp": {
+      "figure": "v-vamp",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "213aafae7a03e5becf12a882450303536a564c8fc3f4073ca58bb2eff6ace5ef",
+        "genTaskId": "01a268e6-3cd0-71be-8c45-782b1abbd1c4",
+        "remeshTaskId": "01a268e6-f5fd-7449-827d-7504a2c497b1",
+        "rigTaskId": "01a268e7-312c-7457-9760-0902f20da369",
+        "prompt": "Look at the reference picture files ref*.png in this folder. Then use your image generation tool (Nano Banana) to make ONE still that a 2D-to-3D converter will turn into a crowd figure. Subject: An adult woman: long sleek black hair, small black peaked cap, long grey evening gloves, black corset belt, grey patterned knee-length pencil skirt, black heels. Ignore the other person. No riding crop. Copy the outfit, hairstyle, accessories, body build and attitude from the reference. Invent a completely new face: it must not resemble the performer in the reference or any real person. Ignore the backdrop, stage lighting and colour cast and show true clothing colours in neutral soft light. Straight front view, A-pose with arms held slightly out from the body and open empty hands, full body from head to shoes with feet fully visible, one person only, nothing cropped, nothing held, flat plain mid-grey background, no shadows, no text, no logos. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "6ed192b027ee879e4beb7568694d57eb3f407b345b4a701e375f446c6b129148",
+        "relaxed-far": "f422b6a3aa1559b309f919b21146f89d5e25bfc189e1476f3993ec64aeb6f95a",
+        "attentive-near": "50b582183c8046999f0761a38a0229796addb1012d46b7291f9681713e6f5802",
+        "attentive-far": "21d07462c157298949c86797f49b83e85d38104d3acded1ea0a8c9db9d86d34d"
+      }
+    },
+    "grey-bob-2": {
+      "figure": "grey-bob",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "6f8f8121a22317b7c7f11d33e37e63131266d9d0227aece4b19fb32797a15af9",
+        "genTaskId": "01a268d3-f472-72c6-bfcf-a859e6d0030b",
+        "remeshTaskId": "01a268d4-a4e4-73e2-9a1b-817e17e2d21b",
+        "rigTaskId": "01a268d4-e2d4-7422-9247-6797b1503ea0",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. An older woman, about 1.53 m, East Asian features, a neat grey bob, a fuller figure, a soft muted-colour knit top, full-length trousers and comfortable shoes. A believable real person at an outdoor music festival: natural face, real fabric folds, not a mannequin. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "4f6677326fca9af7c8e0fa41c9555acb2842ca8ef46eb31adb8fcbb7ae590770",
+        "relaxed-far": "a31667dd490296665f9ca98e8a14a259358f87c4093b321d345aa2dac503826c",
+        "attentive-near": "7920ceff4b635012190527be76d4b41fee78d501908406e04c911561a73e4eab",
+        "attentive-far": "ef85c04465b8db3868ac62d5e76cbc372492138b3269c438407751c3de26f3c3"
+      }
+    },
+    "head-wrap-2": {
+      "figure": "head-wrap",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "d25efa933f0ea8fedee79541e6f7766887497431e9e947920abba3d19a9690c2",
+        "genTaskId": "01a268d6-45b4-7474-b2e5-2abe5a1b4083",
+        "remeshTaskId": "01a268d6-eaa2-72f8-bf12-281b006e7ded",
+        "rigTaskId": "01a268d7-2624-7661-a2a8-c5d30968d3bb",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A middle-aged woman, about 1.69 m, deep brown skin, wearing an elegant folded fabric head wrap that covers all her hair with an asymmetric tuck, a plain top, jeans and flat shoes. A believable real person at an outdoor music festival: natural face, real fabric folds, not a mannequin. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "ee80eca961e9e01f005f029321cb96759f8105aaed5ba31d93e06ef70a1de7dd",
+        "relaxed-far": "aa7c8a44d8e893a0cb10c4b1d1181d84d61fd3154b35bc0eaa7e9801f5c9f1ba",
+        "attentive-near": "505bb25f4ba7cec662dc79732f37bd650bbbc2862828eb73cd758c0de181b095",
+        "attentive-far": "263aafb94229b33864e81f455d62db48ca16d35f43b13d3fd4f4619d8423f67e"
+      }
+    },
+    "wide-leg-2": {
+      "figure": "wide-leg",
+      "source": {
+        "type": "meshy",
+        "sourcePictureSha256": "9191389110cb36d48b07b768f4ee216e4859fa793d79ebac90d193d0e39194c7",
+        "genTaskId": "01a268d3-f46e-7214-89c7-1988a675c6ca",
+        "remeshTaskId": "01a268d4-a9c4-702c-958a-f5db87bbe076",
+        "rigTaskId": "01a268d4-f078-7743-93d5-76179d89d423",
+        "prompt": "Use your image generation tool (Nano Banana). Draw from this description only; there is no reference picture. A short young woman, about 1.50 m, East Asian features, long straight dark hair, a plain fitted long-sleeved top, wide-leg trousers and sneakers. A believable real person at an outdoor music festival: natural face, real fabric folds, not a mannequin. This one picture will be turned into a 3D crowd figure, so: straight front view, standing in an A-pose with arms held slightly out from the body and open relaxed hands, full body from head to shoes, nothing cropped, flat mid-grey background, soft shadowless light, no text, no logos, no emblems, nothing held. Save the image as still.png in this folder. Reply with one line: done, or the exact reason it failed."
+      },
+      "exports": {
+        "relaxed-near": "85c9f93266123d5d6c6aa8cfabfc8c69290fcd3d20cd2f222e9a935d16800506",
+        "relaxed-far": "4ae2a481cf1418d20150af0093cdd44b863687586a8885b865c9266a5d17e79c",
+        "attentive-near": "a65c88bdb9356c666566fc4f945139f50238372684ecb32924f6cea3e8003f2a",
+        "attentive-far": "b4aaee42de0e3087b101ba913d39cae1860ee36f7fb60cde95797bcabab12231"
+      }
     }
   }
 }

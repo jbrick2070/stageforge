@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { after, test } from 'node:test';
 import * as THREE from 'three';
 import { createServer } from 'vite';
@@ -19,6 +20,8 @@ const { RIG_TEMPLATES } = await compiler.ssrLoadModule('/src/data/presets.ts');
 const { INITIAL_SHOW_STATE } = await compiler.ssrLoadModule('/src/data/showSeed.ts');
 const geometry = await compiler.ssrLoadModule('/src/engine/geometryBuilders.ts');
 const lighting = await compiler.ssrLoadModule('/src/engine/crowdLighting.ts');
+const { CROWD_CHARACTER_IDS, LEGACY_CROWD_CHARACTER_IDS } = await compiler.ssrLoadModule('/src/data/crowdCharacterIds.ts');
+const { detailedVariant } = await compiler.ssrLoadModule('/src/data/detailedCrowdModels.ts');
 
 const arena = structuredClone(RIG_TEMPLATES.arena_mainstage);
 const theatre = structuredClone(RIG_TEMPLATES.small_theatre);
@@ -27,6 +30,66 @@ function write(rig, layout) {
   return showFiles.makeShowFile(rig, [], structuredClone(INITIAL_SHOW_STATE), null,
     undefined, undefined, undefined, undefined, undefined, layout);
 }
+
+test('full generated crowds can select all 60 rebuilt figures', async () => {
+  const rig = RIG_TEMPLATES.festival_mega;
+  const manifestURL = new URL('../public/models/humans/manifest.json', import.meta.url);
+  const { variants } = JSON.parse(await readFile(manifestURL, 'utf8'));
+  const rebuildsURL = new URL('../assets-src/humans/rebuild-provenance.json', import.meta.url);
+  const { characters: rebuilds } = JSON.parse(await readFile(rebuildsURL, 'utf8'));
+  const ordinaryPool = [...new Set(variants.filter(asset => !asset.characterId.startsWith('costume-'))
+    .map(asset => `${asset.characterId}-${asset.poseId}`))].sort();
+  const defaultLayout = crowd.defaultAudienceCrowd(rig, 'concert', 'humans-only');
+  const defaultCrowd = crowd.resolveCrowdLayout(rig, defaultLayout);
+  assert.ok(defaultCrowd.placed >= 670);
+  const defaultCharacters = new Set(defaultCrowd.placements.map(person =>
+    detailedVariant({ ...person, human: true }, ordinaryPool, defaultLayout.seed).replace(/-(relaxed|attentive)$/, '')));
+  assert.deepEqual([...defaultCharacters].sort(), [...CROWD_CHARACTER_IDS].sort());
+
+  const configured = crowd.enableCrowdSettings(rig);
+  configured.settings.costumePercent = 25;
+  const authoredCharacters = new Set(crowd.resolveCrowdLayout(rig, configured).placements.map(person =>
+    (person.detailedVariant ?? `costume-${person.modelId}-relaxed`).replace(/-(relaxed|attentive)$/, '')));
+  assert.equal(Object.keys(rebuilds).length, 60);
+  for (const id of Object.keys(rebuilds)) {
+    assert.ok(authoredCharacters.has(id), `${id} appears in a generated crowd`);
+    assert.equal(variants.filter(asset => asset.characterId === id).length, 4);
+  }
+});
+
+test('v25 preserves a sparse expanded mix through shows and local design recovery', async () => {
+  const rig = RIG_TEMPLATES.festival_mega;
+  const layout = crowd.enableCrowdSettings(rig);
+  const weights = Object.fromEntries(LEGACY_CROWD_CHARACTER_IDS.map(id => [id, 0]));
+  layout.settings.characterWeights = { ...weights, 'p-cactus': 1 };
+  const show = write(rig, layout);
+  assert.equal(show.version, 25);
+  assert.deepEqual(showFiles.parseShowFile(JSON.stringify(show)).crowd, layout);
+  assert.throws(() => showFiles.parseShowFile(JSON.stringify({
+    ...show, version: 24, $schema: showFiles.V24_SCHEMA_URL,
+  })), /p-cactus/);
+  const people = crowd.resolveCrowdLayout(rig, layout).placements;
+  assert.ok(people.length > 0 && people.every(person => /^p-cactus-(relaxed|attentive)$/.test(person.detailedVariant)));
+  const bundle = await compiler.ssrLoadModule('/src/data/showBundle.ts');
+  const bytes = await (await bundle.createShowBundle(show, new Map())).arrayBuffer();
+  assert.deepEqual((await bundle.openShowBundle(new Uint8Array(bytes))).show.crowd, layout);
+
+  const previous = structuredClone(layout);
+  previous.settings.characterWeights = { ...weights, cargo: 1 };
+  const oldShow = write(rig, previous);
+  assert.ok(oldShow.version < 25);
+  assert.deepEqual(showFiles.parseShowFile(JSON.stringify(oldShow)).crowd, previous);
+  let saved;
+  showFiles.writeSavedDesign({ current: { rig, crowd: previous }, previous: { rig, crowd: layout } }, {
+    setItem(_key, json) { saved = json; },
+  });
+  assert.equal(JSON.parse(saved).version, 8);
+  assert.deepEqual(showFiles.peekSavedDesignJsonSchemaVersions(saved), [25]);
+  const recovered = showFiles.readSavedDesign({ getItem: () => saved });
+  assert.equal(recovered.status, 'ready');
+  assert.deepEqual(recovered.record.current.crowd, previous);
+  assert.deepEqual(recovered.record.previous.crowd, layout);
+});
 
 test('authored crowd generation is reproducible, bounded, and uses independent selection domains', () => {
   const layout = crowd.makeDefaultCrowd(arena);

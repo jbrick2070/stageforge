@@ -35,6 +35,7 @@ import {
   HAZE_MIN_RELEASE_MS,
   isValidAudioTargetParam,
 } from '../engine/audioModulation';
+import { hasAdditionalCrowdCharacters } from './crowdSettings';
 import { crowdShowVersion, resolveCrowdLayout, type CrowdLayout } from './crowdPlacement';
 
 export type { MusicRef, ScreenRef } from '../types/show';
@@ -62,6 +63,7 @@ export const V21_SCHEMA_URL = showSchemaUrl(21);
 export const V22_SCHEMA_URL = showSchemaUrl(22);
 export const V23_SCHEMA_URL = showSchemaUrl(23);
 export const V24_SCHEMA_URL = showSchemaUrl(24);
+export const V25_SCHEMA_URL = showSchemaUrl(25);
 
 export type SmpteFrameRate = 24 | 25 | 29.97 | 30;
 
@@ -244,10 +246,10 @@ export function isShowSchemaVersion(value: unknown): value is ShowSchemaVersion 
 export const STAGE_DESIGNER_SCHEMA_VERSIONS: readonly ShowSchemaVersion[] = [3, 6, 7, 15, 17, 18, 19, 20, 21];
 export const MVR_IMPORT_SCHEMA_VERSIONS: readonly ShowSchemaVersion[] = [3, 4, 6, 7, 15, 17, 18, 19, 20, 21];
 export const MVR_XCHANGE_SCHEMA_VERSIONS: readonly ShowSchemaVersion[] = MVR_IMPORT_SCHEMA_VERSIONS;
-export const SAVED_DESIGN_SCHEMA_VERSIONS: readonly ShowSchemaVersion[] = [18, 19, 20, 21, 22];
+export const SAVED_DESIGN_SCHEMA_VERSIONS: readonly ShowSchemaVersion[] = [18, 19, 20, 21, 22, 25];
 
-export function savedDesignFormatSchemaVersion(formatVersion: number): 18 | 19 | 20 | 21 | 22 {
-  return formatVersion >= 7 ? 22 : formatVersion >= 6 ? 21 : formatVersion >= 5 ? 20 : formatVersion >= 4 ? 19 : 18;
+export function savedDesignFormatSchemaVersion(formatVersion: number): 18 | 19 | 20 | 21 | 22 | 25 {
+  return formatVersion >= 8 ? 25 : formatVersion >= 7 ? 22 : formatVersion >= 6 ? 21 : formatVersion >= 5 ? 20 : formatVersion >= 4 ? 19 : 18;
 }
 
 export function canonicalSavedDesignContent(design: DesignContent): DesignContent {
@@ -268,7 +270,8 @@ export function canonicalSavedDesignContent(design: DesignContent): DesignConten
 }
 
 export function versionForSavedDesign(design: DesignContent): number {
-  return design.look?.concertOptics !== undefined && !isDefaultConcertOptics(design.look.concertOptics) ? 7
+  return hasAdditionalCrowdCharacters(design.crowd?.settings) ? 8
+    : design.look?.concertOptics !== undefined && !isDefaultConcertOptics(design.look.concertOptics) ? 7
     : design.stage?.layout?.models?.length ? 6
     : design.stage?.organization ? 5
     : layoutObjects(design.stage?.layout).some(item => item.id !== undefined) ? 4
@@ -277,7 +280,7 @@ export function versionForSavedDesign(design: DesignContent): number {
 
 export const SAVED_DESIGN_KEY = 'stageforge.design.v1';
 const SAVED_DESIGN_FORMAT = 'stageforge-local-design';
-const SAVED_DESIGN_VERSION = 7;
+const SAVED_DESIGN_VERSION = 8;
 const MAX_SAVED_DESIGN_LENGTH = 64 * 1024 * 1024;
 
 export interface SavedDesignRecord {
@@ -293,7 +296,7 @@ export function peekSavedDesignJsonSchemaVersions(raw: string | null, maxLen = M
   if (raw === null || raw.length > maxLen) return [];
   try {
     const value = JSON.parse(raw);
-    if (value?.format !== SAVED_DESIGN_FORMAT || ![1, 2, 3, 4, 5, 6, 7].includes(value.version)) return [];
+    if (value?.format !== SAVED_DESIGN_FORMAT || ![1, 2, 3, 4, 5, 6, 7, SAVED_DESIGN_VERSION].includes(value.version)) return [];
     return [savedDesignFormatSchemaVersion(value.version)];
   } catch {
     return [];
@@ -329,7 +332,7 @@ export function readSavedDesign(storage?: Pick<Storage, 'getItem'>): SavedDesign
       return { status: 'ready', record: { current: { rig: parseRigJson(raw) } } };
     }
     if (Number.isSafeInteger(value.version) && value.version > SAVED_DESIGN_VERSION) return { status: 'newer' };
-    if ((![1, 2, 3, 4, 5, 6, SAVED_DESIGN_VERSION].includes(value.version)) ||
+    if ((![1, 2, 3, 4, 5, 6, 7, SAVED_DESIGN_VERSION].includes(value.version)) ||
         Object.keys(value).some(key => !['format', 'version', 'current', 'previous'].includes(key))) {
       return { status: 'corrupt' };
     }
@@ -916,7 +919,7 @@ export interface DesignContent {
 }
 
 export function parseDesignContent(value: unknown, { schemaVersion, unitOverrideLevel }: {
-  schemaVersion: 18 | 19 | 20 | 21 | 22 | 23 | 24;
+  schemaVersion: 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25;
   unitOverrideLevel: number;
 }): DesignContent {
   const allowedKeys = schemaVersion >= 22 ? ['rig', 'stage', 'crowd', 'look'] : ['rig', 'stage', 'crowd'];
@@ -1056,6 +1059,7 @@ function requiredShowVersions(features: {
   if (features.concertOptics) required.push(22);
   if (features.cameraTrack) required.push(23);
   if (features.spectacle) required.push(24);
+  if (hasAdditionalCrowdCharacters(features.crowd?.settings)) required.push(25);
   return required;
 }
 

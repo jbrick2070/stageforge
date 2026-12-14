@@ -1,5 +1,6 @@
 import { readFile, readdir, stat } from 'node:fs/promises';
 import { MAX_HUMAN_DIRECTORY_BYTES, MAX_HUMAN_MANIFEST_BYTES, MAX_HUMAN_MANIFEST_ENTRIES, humanAssetIdentity, parseHumanAsset } from '../src/data/detailedCrowdModels.ts';
+import { ADDITIONAL_CROWD_CHARACTER_IDS } from '../src/data/crowdCharacterIds.ts';
 import { humanSha256, inspectHumanGlb } from '../src/data/detailedHumanGlb.ts';
 
 const folder = new URL('../public/models/humans/', import.meta.url);
@@ -73,7 +74,7 @@ try {
   requireAsset(rebuilds.dedication?.date === '2026-12-11' && rebuilds.dedication?.words === 'CC0 like today' &&
     rebuilds.dedication?.license === 'CC0-1.0', 'Crowd rebuild CC0 dedication is incomplete');
   const configuredPairs = [
-    ...config.characters.flatMap(character => config.poses.map(pose => `${character.id}-${pose.id}`)),
+    ...[...bases.keys(), ...ADDITIONAL_CROWD_CHARACTER_IDS].flatMap(id => config.poses.map(pose => `${id}-${pose.id}`)),
     ...[...costumes.keys()].flatMap(id => Object.hasOwn(rebuilt, id)
       ? config.poses.map(pose => `${id}-${pose.id}`)
       : [`${id}-relaxed`]),
@@ -87,7 +88,7 @@ try {
   const mouseSource = await readFile(new URL('mouse.py', configFile), 'utf8');
   const mouseScriptSha = await humanSha256(new TextEncoder().encode(mouseSource.replaceAll('\r\n', '\n')));
   requireAsset(new Set(rebuildRecords.map(([, record]) => record?.figure)).size === rebuildRecords.length &&
-    rebuildRecords.every(([id, record]) => (bases.has(id) || costumes.has(id)) &&
+    rebuildRecords.every(([id, record]) => (bases.has(id) || costumes.has(id) || ADDITIONAL_CROWD_CHARACTER_IDS.includes(id)) &&
       nonempty(record?.figure) && validRebuildSource(record.source, rebuilt, mouseScriptSha) &&
       Object.keys(record.exports ?? {}).length === config.poses.length * 2 &&
       config.poses.every(({ id }) => ['near', 'far'].every(lod => hashPattern.test(record.exports?.[`${id}-${lod}`])))),

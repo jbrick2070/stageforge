@@ -605,6 +605,7 @@ test('verify:humans reports missing manifests and incomplete pairs and rejects s
       await mkdir(path.join(root, dir), { recursive: true });
     }
     for (const file of ['scripts/verify-humans.mjs', 'src/data/detailedCrowdModels.ts',
+      'src/data/crowdCharacterIds.ts',
       'src/data/detailedHumanGlb.ts', 'assets-src/humans/modelled_parts.py', 'assets-src/humans/provenance.json',
       'assets-src/humans/variants.json', 'assets-src/humans/costumes.json', 'assets-src/humans/costume_parts.py',
       'assets-src/humans/rebuild-provenance.json', 'assets-src/humans/mouse.py']) {
@@ -957,14 +958,14 @@ test('discarded atlas payloads are fetched again only when rank changes', async 
   assert.equal(prepare.mock.calls[0].arguments[2], 1);
 });
 
-test('the worldwide crowd ships 16 characters in two poses at both levels of detail', async () => {
+test('the worldwide crowd ships 42 characters in two poses at both levels of detail', async () => {
   const read = async file => JSON.parse(await readFile(new URL(`../${file}`, import.meta.url), 'utf8'));
   const config = await read('assets-src/humans/variants.json');
   const manifest = await read('public/models/humans/manifest.json');
   assert.equal(config.characters.length, 16);
   assert.equal(new Set(config.characters.map(character => character.id)).size, 16);
   assert.deepEqual(config.poses.map(pose => pose.id), ['relaxed', 'attentive']);
-  assert.equal(manifest.variants.filter(asset => !asset.characterId.startsWith('costume-')).length, 64);
+  assert.equal(manifest.variants.filter(asset => !asset.characterId.startsWith('costume-')).length, 168);
   assert.equal(Math.min(...config.characters.map(character => character.height)), 1.50);
   assert.equal(Math.max(...config.characters.map(character => character.height)), 1.97);
   assert.ok(config.characters.filter(character => character.macro.weight >= 0.65).length >= 4);
@@ -973,10 +974,10 @@ test('the worldwide crowd ships 16 characters in two poses at both levels of det
     ['beard', 'blade', 'cardigan-hem', 'dastar', 'glasses', 'head-wrap', 'hearing-aid', 'hijab', 'kippah', 'tunic']);
   assert.equal(pieces.filter(piece => piece === 'glasses').length, 2);
   assert.match(execFileSync(process.execPath, ['scripts/verify-humans.mjs'], { encoding: 'utf8' }),
-    /Verified 74 pose pairs, 148 GLBs/);
+    /Verified 126 pose pairs, 252 GLBs/);
   const rebuild = await read('assets-src/humans/rebuild-provenance.json');
   const mpfb = await read('assets-src/humans/provenance.json');
-  assert.equal(Object.keys(rebuild.characters).length, 34);
+  assert.equal(Object.keys(rebuild.characters).length, 60);
   const retained = manifest.variants.filter(entry => !Object.hasOwn(rebuild.characters, entry.characterId));
   assert.deepEqual([...new Set(retained.map(entry => entry.characterId))], ['cropped-jacket', 'denim', 'hearing-aid']);
   assert.equal(retained.length, 12);

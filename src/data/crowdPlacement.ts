@@ -1,7 +1,7 @@
 import type { RigConfig } from '../types/show';
 import { AUDIENCE_FRONT_RAILS, AUDIENCE_LANDING_RADIUS_M, THEATRE_STALLS, VENUE_WALL_THICKNESS, audienceFloorLandings, clubStandingArea, computeVenueBounds } from './venueBounds';
 import {
-  CROWD_COSTUME_MODELS, validateCrowdSettings, weightedCrowdCharacter, worldwideCrowdWeights, type CrowdSettings,
+  CROWD_COSTUME_MODELS, crowdCharacterPicker, validateCrowdSettings, worldwideCrowdWeights, type CrowdSettings,
 } from './crowdSettings';
 import { STEAMBOAT_DEFAULT_PLACEMENT_MODEL_IDS, STEAMBOAT_MODEL_IDS } from './crowdFilmCast';
 import {
@@ -394,9 +394,10 @@ function addConfiguredCrowd(
 }
 
 function assignConfiguredCharacters(layout: CrowdLayout, settings: CrowdSettings, placements: ResolvedCrowdPlacement[]) {
+  const pickCharacter = crowdCharacterPicker(settings.characterWeights);
   for (const person of placements) {
     if (person.pose !== 'standing' || person.phone || crowdModel(person.modelId).family !== 'human') continue;
-    const character = weightedCrowdCharacter(settings.characterWeights, crowdSelection(layout.seed, 'character', person.id));
+    const character = pickCharacter(crowdSelection(layout.seed, 'character', person.id));
     const pose = crowdSelection(layout.seed, 'detailed-pose', person.id) < 0.5 ? 'relaxed' : 'attentive';
     person.detailedVariant = `${character}-${pose}`;
   }

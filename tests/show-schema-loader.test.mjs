@@ -26,6 +26,7 @@ const parseViewerMod = await compiler.ssrLoadModule('/src/viewer/parseViewer.ts'
 const xrVerifyMod = await compiler.ssrLoadModule('/src/xr/xrHandoffVerify.ts');
 const { RIG_TEMPLATES } = await compiler.ssrLoadModule('/src/data/presets.ts');
 const { INITIAL_SHOW_STATE, SHOW_CUES } = await compiler.ssrLoadModule('/src/data/showSeed.ts');
+const { LEGACY_CROWD_CHARACTER_IDS } = await compiler.ssrLoadModule('/src/data/crowdCharacterIds.ts');
 const { makeDefaultCrowd, enableCrowdSettings } = await compiler.ssrLoadModule('/src/data/crowdPlacement.ts');
 const { cloneConcertOptics } = await compiler.ssrLoadModule('/src/data/concertOptics.ts');
 const lagoonShowMod = await compiler.ssrLoadModule('/src/spectacle/shows/lagoonNocturne/lagoonShow.ts');
@@ -60,7 +61,7 @@ const exampleV1 = JSON.parse(
   readFileSync(new URL('../public/examples/amber-walk-on.stageforge.show.json', import.meta.url), 'utf8'),
 );
 
-/** Build one canonical valid show document for every released schema version v1..v24. */
+/** Build one canonical valid show document for every released schema version v1..v25. */
 async function buildAllVersionFixtures() {
   __resetShowSchemaStoreForTests(null);
   await preloadAllShowSchemas();
@@ -162,6 +163,7 @@ async function buildAllVersionFixtures() {
   recordVersion(draft, 15);
   // v16
   draft.crowd = enableCrowdSettings(draft.rig);
+  draft.crowd.settings.characterWeights = Object.fromEntries(LEGACY_CROWD_CHARACTER_IDS.map(id => [id, 1]));
   recordVersion(draft, 16);
   // v17
   hung.unitOverrides = [{ index: 0, fixtureId: 'Spot-7' }];
@@ -230,6 +232,10 @@ async function buildAllVersionFixtures() {
     show: lagoon,
     json: JSON.stringify(lagoon),
   });
+
+  // v25 adds optional weights for the expanded detailed roster.
+  draft.crowd.settings.characterWeights['f-bird-flamingo'] = 10;
+  recordVersion(draft, 25);
 
   assert.deepEqual([...byVersion.keys()].sort((a, b) => a - b), [...SHOW_SCHEMA_VERSIONS]);
   return byVersion;
