@@ -219,12 +219,12 @@ export function selectDetailedHumans(params: {
   };
   const reservableSlots = new Set<string>();
   const clearsNeighbors = (person: HumanCandidate, radius: number) => {
-    const wide = radius > standingSlotRadius;
+    const reserveSlots = radius >= standingSlotRadius;
     return candidates.every(other => {
       if (other === person) return true;
       const dx = person.x - other.x;
       const dz = person.z - other.z;
-      const reserved = wide && reservableSlots.has(other.id)
+      const reserved = reserveSlots && reservableSlots.has(other.id)
         ? Math.max(standingSlotRadius, other.proceduralRadius)
         : other.proceduralRadius;
       const spacing = radius + (promotions.get(other.id)?.radius ?? reserved);

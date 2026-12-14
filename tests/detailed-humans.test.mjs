@@ -228,6 +228,12 @@ test('packed eligible costumes reserve space for each other from either camera d
     assert.equal(result.promotions.get(minnie.id)?.asset.lod, lod);
     assert.ok(result.promotions.get(sow.id).radius + result.promotions.get(minnie.id).radius <= 0.98);
   }
+  const closeMinnie = { ...minnie, x: 0.85, proceduralRadius: 0.3 };
+  for (const x of [-4, 4]) {
+    const tooClose = select([sow, closeMinnie], { camera: { x, y: 1, z: 1 }, versions });
+    assert.equal(tooClose.promotions.size, 0);
+    assert.deepEqual(tooClose.fallback, { clearance: 2 });
+  }
   const moth = person('moth', 0, 3, { human: false, modelId: 'stageforge-moth-v1', proceduralRadius: 0.3 });
   const otherMoth = { ...moth, id: 'other-moth', x: 0.75 };
   const tooClose = select([moth, otherMoth], { versions });

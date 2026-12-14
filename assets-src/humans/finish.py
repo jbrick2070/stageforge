@@ -29,6 +29,8 @@ parser.add_argument("--static", action="store_true", help="input is a folder of 
 parser.add_argument("--lean", type=float, default=0.0, help="degrees the upper body tips sideways")
 parser.add_argument("--ukulele", action="store_true", help="bend the arms and put a ukulele in them")
 args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
+if args.static and (args.lean or args.ukulele):
+    parser.error("--lean and --ukulele require a rigged input and cannot be used with --static")
 args.out.mkdir(parents=True, exist_ok=True)
 
 X, Y, Z = Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))
