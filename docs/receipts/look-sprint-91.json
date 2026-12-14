@@ -871,5 +871,33 @@
         "sprint-91-final-browser-phone.log"
       ]
     }
+  },
+  "leadReleaseReview": {
+    "candidate": "3ae7e32",
+    "sonnetModel": "claude-sonnet-5-5",
+    "sonnetReport": "sprint-91-qa-3ae7e32.md",
+    "verdict": "CLEAN",
+    "critical": 0,
+    "high": 0,
+    "medium": 0,
+    "acceptedLowFindings": [
+      {
+        "id": "L1",
+        "decision": "Conservative additional whole-segment fading near the eye is accepted for this release. Sprint 92 explicitly compares the old 0.42 m fade reference and adds rendered coverage."
+      },
+      {
+        "id": "L2",
+        "decision": "Keep the fixed pre-implementation GPU tolerances. The original shader fails the complete subpixel and short-cap regression. Partial oblique and wide cases have margin for other GPUs, and tightening them after measurements is deferred."
+      },
+      {
+        "id": "L3",
+        "decision": "Physical Quest timing is pending. Feature remains capped and opt-in. Test a dense clip under its existing segment limit on the headset."
+      }
+    ],
+    "remainingWitnesses": [
+      "RTX 4060",
+      "physical Quest 3S"
+    ],
+    "scope": "Opt-in simulated ILDA ribbons. Existing procedural sheet/cone filters already conserve energy and are preserved."
   }
 }
