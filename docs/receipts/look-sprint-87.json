@@ -455,8 +455,201 @@
     "p95ChangePercent": -5.357143,
     "nearDetailPolicy": "Crowds with more than 64 assigned pose batches share a stable pose per character. The roster and triangle, draw and atlas limits are unchanged."
   },
+  "rtx4060FestivalFrameTime": {
+    "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU",
+    "driver": "621.47",
+    "renderer": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 4060 Laptop GPU (0x000028A0)), NVIDIA)",
+    "date": "2026-12-14",
+    "session": "Signed-in Windows desktop session",
+    "artifactDirectory": "%LOCALAPPDATA%/stageforge-overnight/look/sprint-87/rtx4060",
+    "method": "Festival Mainstage wide with the stock full crowd, high tier, Balanced, loopback production builds, fixed camera, seed and scene time. Each leg used 60 warmup and 240 measured frames. The existing look script used standalone Vite preview. Its scene and timing code stayed intact.",
+    "order": "A/B/B/A",
+    "camera": {
+      "position": [
+        21.999999999999993,
+        12.800000000000002,
+        30.499999999999996
+      ],
+      "target": [
+        0,
+        5.2,
+        0
+      ],
+      "fov": 42
+    },
+    "meanP95BeforeMs": 11.65,
+    "meanP95AfterMs": 11.8,
+    "p95ChangePercent": 1.288,
+    "p95RegressionLimitPercent": 10,
+    "nearDetailLimitChange": "none",
+    "legs": [
+      {
+        "revision": "d8c1601e439d5668708b9af6f00b40f38688cb6e",
+        "evidence": "receipt-874061.json",
+        "frameIntervalMs": {
+          "p50": 8.2,
+          "p95": 11.1,
+          "p99": 24,
+          "samples": 240
+        },
+        "cpuMs": {
+          "p50": 2,
+          "p95": 4.7,
+          "p99": 17.7,
+          "samples": 240
+        },
+        "gpuMs": {
+          "p50": 2.618,
+          "p95": 4.802,
+          "p99": 9.265,
+          "samples": 238
+        },
+        "meanCalls": 156,
+        "meanTriangles": 873245.3,
+        "counts": {
+          "calls": 153,
+          "triangles": 859601,
+          "textures": 96
+        },
+        "detailedHumans": {
+          "manifest": "ready",
+          "occupants": 680,
+          "promoted": 679,
+          "near": 75,
+          "triangles": 561286,
+          "draws": 89,
+          "textureBytes": 179655916,
+          "fallback": {
+            "clearance": 1
+          }
+        }
+      },
+      {
+        "revision": "15027688ec646187c23aa8f7f878f1dc12d2c875",
+        "evidence": "receipt-874062.json",
+        "frameIntervalMs": {
+          "p50": 8.2,
+          "p95": 12.4,
+          "p99": 32.9,
+          "samples": 240
+        },
+        "cpuMs": {
+          "p50": 2.4,
+          "p95": 6.4,
+          "p99": 27.3,
+          "samples": 240
+        },
+        "gpuMs": {
+          "p50": 2.598,
+          "p95": 4.433,
+          "p99": 8.1,
+          "samples": 238
+        },
+        "meanCalls": 165,
+        "meanTriangles": 865906.592,
+        "counts": {
+          "calls": 162,
+          "triangles": 852262,
+          "textures": 105
+        },
+        "detailedHumans": {
+          "manifest": "ready",
+          "occupants": 680,
+          "promoted": 679,
+          "near": 67,
+          "triangles": 534089,
+          "draws": 96,
+          "textureBytes": 250260004,
+          "fallback": {
+            "clearance": 1
+          }
+        }
+      },
+      {
+        "revision": "15027688ec646187c23aa8f7f878f1dc12d2c875",
+        "evidence": "receipt-874063.json",
+        "frameIntervalMs": {
+          "p50": 8.2,
+          "p95": 11.2,
+          "p99": 32.1,
+          "samples": 240
+        },
+        "cpuMs": {
+          "p50": 2.2,
+          "p95": 5.5,
+          "p99": 26,
+          "samples": 240
+        },
+        "gpuMs": {
+          "p50": 2.591,
+          "p95": 5.861,
+          "p99": 8.378,
+          "samples": 238
+        },
+        "meanCalls": 165,
+        "meanTriangles": 865906.258,
+        "counts": {
+          "calls": 162,
+          "triangles": 852262,
+          "textures": 105
+        },
+        "detailedHumans": {
+          "manifest": "ready",
+          "occupants": 680,
+          "promoted": 679,
+          "near": 67,
+          "triangles": 534089,
+          "draws": 96,
+          "textureBytes": 250260004,
+          "fallback": {
+            "clearance": 1
+          }
+        }
+      },
+      {
+        "revision": "d8c1601e439d5668708b9af6f00b40f38688cb6e",
+        "evidence": "receipt-874064.json",
+        "frameIntervalMs": {
+          "p50": 8.3,
+          "p95": 12.2,
+          "p99": 31.1,
+          "samples": 240
+        },
+        "cpuMs": {
+          "p50": 2.1,
+          "p95": 5.8,
+          "p99": 24.1,
+          "samples": 240
+        },
+        "gpuMs": {
+          "p50": 2.618,
+          "p95": 6.646,
+          "p99": 9.5,
+          "samples": 238
+        },
+        "meanCalls": 156,
+        "meanTriangles": 873245.667,
+        "counts": {
+          "calls": 153,
+          "triangles": 859601,
+          "textures": 96
+        },
+        "detailedHumans": {
+          "manifest": "ready",
+          "occupants": 680,
+          "promoted": 679,
+          "near": 75,
+          "triangles": 561286,
+          "draws": 89,
+          "textureBytes": 179655916,
+          "fallback": {
+            "clearance": 1
+          }
+        }
+      }
+    ]
+  },
   "pendingWitnesses": [
-    "Lead RTX 4060 timing",
     "Owner visual review and wardrobe-reference attribution",
     "Physical Quest 3S"
   ],

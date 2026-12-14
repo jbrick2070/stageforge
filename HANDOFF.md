@@ -1065,4 +1065,4 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - Default startup deltas are −1,197 B Studio and +1,285 B XR. Pages measured −1,098 B Studio and +1,406 B XR, leaving 130 B of XR headroom. The default build was restored.
 - At Festival wide the fix restored 67 near figures from two, against 75 at baseline. RTX 5080 p95 went from 5.60 to 5.30 ms. All three feature-off frames match exactly. [Capture and timing receipt](docs/receipts/look-sprint-87.json)
 - Simulated stereo peaks were 143 calls and 390,924 triangles per eye for Signal Tower, and 148 and 406,252 for Detroit. Both requested zero crowd GLBs. Owner look review and physical Quest 3S are pending. Upstream remains `d8c1601`.
-- The RTX 4060 is reachable. Its lab bridge supports enrolled ComfyUI recipes, and the StageForge timing run is waiting for approved access to the signed-in Windows session.
+- The physical RTX 4060 signed-in session passed the matched Festival wide benchmark. The p95 frame interval went from 11.65 to 11.80 ms (+1.29%) against the existing 10% limit. The near-detail limit stayed at its existing value.
