@@ -2,10 +2,12 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { NativeStage, ShowMedia, ShowTimeline, TimelineEvent } from '../data/showFile';
 import { bundleAssetKey, gdtfSpecKey, isGdtfBundleAsset, type BundleAssetManifestEntry } from '../data/bundleAssets';
+import { trajectoryAttachment } from '../data/showBundle';
 import { buildDmxPatch, fixtureInterchangeKey, formatDmxLabel } from '../data/dmxPatch';
 import { BUNDLED_GDTF_PROFILES } from '../dmx/gdtfPersonality';
 import type { GdtfAttachment, GdtfPersonalityBinding } from '../dmx/gdtfPlayback';
 import type { RigConfig } from '../types/show';
+import type { SpectacleTrajectoryAsset } from '../types/spectacleTypes';
 import { timecode } from '../data/transportGlance';
 
 export type FileAction =
@@ -112,9 +114,10 @@ export function LooseAssetRelink({ name, entries, onOpen, onCancel }: {
   </DeskDialog>;
 }
 
-export function ShowFiles({ name, media, stage, timeline, missing, bundleAssets, onReplaceAsset, gdtf, cueNames, lastMvrSummary, onViewMvrReport, onOpen, onOpenInViewer, onWalkInVr, onOpenMvrXchange, onExample, onSave, onRelink, onError, onClose, rigExportIssue, localDesign, focusAction, recentFiles, onOpenRecent }: {
+export function ShowFiles({ name, media, stage, timeline, missing, bundleAssets, trajectoryAssets, onReplaceAsset, gdtf, cueNames, lastMvrSummary, onViewMvrReport, onOpen, onOpenInViewer, onWalkInVr, onOpenMvrXchange, onExample, onSave, onRelink, onError, onClose, rigExportIssue, localDesign, focusAction, recentFiles, onOpenRecent }: {
   name: string; media: ShowMedia; stage?: NativeStage; timeline?: ShowTimeline; missing: string[]; cueNames: Map<string, string>;
   bundleAssets?: { entries: readonly BundleAssetManifestEntry[]; availableDigests: readonly string[] };
+  trajectoryAssets?: readonly SpectacleTrajectoryAsset[];
   onReplaceAsset?: (entry: BundleAssetManifestEntry, file: File, relink: boolean) => Promise<void>;
   gdtf?: {
     rig: RigConfig;
@@ -194,6 +197,13 @@ export function ShowFiles({ name, media, stage, timeline, missing, bundleAssets,
   const mode = profileMode || (spec === binding?.spec && binding.mode ? binding.mode : selectableModes[0] ?? '');
   const repairEntry = binding && bundleAssets?.entries.find(entry =>
     isGdtfBundleAsset(entry) && gdtfSpecKey(entry.name) === gdtfSpecKey(binding.spec));
+  const attachedAssets = new Map(bundleAssets?.entries.map(entry => [bundleAssetKey(entry.role, entry.id), entry]));
+  const displayedAssets = new Map(attachedAssets);
+  for (const asset of trajectoryAssets ?? []) {
+    const key = bundleAssetKey(asset.role, asset.id);
+    const attached = attachedAssets.get(key);
+    if (attached?.sha256 !== asset.sha256 || attached.bytes !== asset.bytes) displayedAssets.set(key, trajectoryAttachment(asset));
+  }
   return <DeskDialog title="Show files" onClose={onClose}>
     <p className="file-show-name">{name}</p>
     <div className="file-actions">
@@ -211,6 +221,7 @@ export function ShowFiles({ name, media, stage, timeline, missing, bundleAssets,
         onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void job(async () => { if (await onOpenInViewer(f)) done(); }); }}/>}
     </div>
     <p>Portable <code>.sfshow</code> files and <code>.stageforge.zip</code> show bundles include the rig, cues, linked media and attached assets for offline use.</p>
+    {Boolean(trajectoryAssets?.length) && <p>Show JSON stores trajectory references. Save a bundle to include the drone trajectory files.</p>}
     {recentFiles && recentFiles.length > 0 && onOpenRecent && <>
       <h3>Recent shows</h3>
       <div className="file-actions">
@@ -262,13 +273,15 @@ export function ShowFiles({ name, media, stage, timeline, missing, bundleAssets,
         catch (err) { setNote(err instanceof Error ? err.message : 'Could not relink media files.'); }
         e.target.value = '';
       }}/>
-    {bundleAssets && bundleAssets.entries.length > 0 && <>
+    {displayedAssets.size > 0 && <>
       <h3>Attached assets</h3>
-      <ul>{labeledAssets(bundleAssets.entries).map(({ entry, label }) => {
-        const relinkAsset = !bundleAssets.availableDigests.includes(entry.sha256);
-        return <li key={bundleAssetKey(entry.role, entry.id)}>
-          {label} · {entry.role}{relinkAsset ? ' · Missing optional asset (placeholder)' : ''}{' '}
-          {onReplaceAsset && <button disabled={busy} onClick={() => {
+      <ul>{labeledAssets([...displayedAssets.values()]).map(({ entry, label }) => {
+        const key = bundleAssetKey(entry.role, entry.id);
+        const relinkAsset = attachedAssets.get(key) !== entry || !bundleAssets?.availableDigests.includes(entry.sha256);
+        const trajectory = entry.role === 'drone-trajectory';
+        return <li key={key}>
+          {label} · {entry.role}{relinkAsset ? (trajectory ? ' · Missing trajectory' : ' · Missing optional asset (placeholder)') : ''}{' '}
+          {onReplaceAsset && (relinkAsset || !trajectory) && <button disabled={busy} onClick={() => {
             chosenAsset.current = { entry, relink: relinkAsset };
             assetPicker.current?.click();
           }}>{relinkAsset ? 'Relink' : 'Replace'} {label}…</button>}

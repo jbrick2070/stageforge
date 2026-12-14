@@ -375,6 +375,30 @@ async function revertAi(page) {
   await button(page, 'Close show control').press('Enter');
 }
 
+test('an approved AI show keeps the attachment for its retained drone declaration', async ({ page }) => {
+  const base = p2Rehearsal();
+  await installMockAi(page, designEnvelope({ rig: base.rig }));
+  await page.addInitScript(() => Object.defineProperty(window, 'showSaveFilePicker', { value: undefined, configurable: true }));
+  await page.goto('/?probe&no-sw');
+  await button(page, 'Spectacle').click();
+  const csv = 'time_ms,id,x,y,z,r,g,b\n0,a,0,10,-40,255,0,0\n4000,a,0,30,-40,0,255,0\n';
+  await page.getByTestId('f4-import-file').setInputFiles({ name: 'retained.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+  await page.getByTestId('f4-import-commit').click();
+  const assets = () => page.evaluate(() => window.stageforgeProbe.bundleAssetsDiagnostics().activeAssets);
+  await expect.poll(assets).toEqual([expect.objectContaining({ role: 'drone-trajectory' })]);
+  const before = await assets();
+  await button(page, 'Show files').click();
+  const proposal = await exportOpenShow(page);
+  await button(files(page), 'Close Show files').click();
+  proposal.rig.name = 'AI drone rehearsal';
+  const safeProposal = JSON.parse(JSON.stringify(proposal, (key, value) => key === 'audienceScan' ? false : value));
+  await enableAi(page);
+  await acceptAiProposal(page, 'propose_show', { show: safeProposal });
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.rig().name)).toBe(proposal.rig.name);
+  expect(await assets()).toEqual(before);
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.getOfflineSessionHost().spectacle?.getSubsystem('drones')?.hydratedDroneCount)).toBe(1);
+});
+
 test('P2 AI whole-show approval rotates local designs and Revert restores the pre-AI desk @safety', async ({ page }) => {
   const baseShow = p2Rehearsal();
   baseShow.rig = { ...legacyShow().rig, name: 'Prior live design' };

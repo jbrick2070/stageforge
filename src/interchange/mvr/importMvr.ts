@@ -644,7 +644,11 @@ function restore(
   for (const item of items) {
     const key = sceneKey(item);
     if (actualKeys.has(key)) {
-      if (IMPORTED_KINDS.has(item.kind)) duplicateItems.push(item);
+      if (IMPORTED_KINDS.has(item.kind)) {
+        const first = byIdentity.get(key);
+        if (first) duplicateItems.push(first);
+        duplicateItems.push(item);
+      }
       byIdentity.delete(key);
     } else {
       actualKeys.add(key);
@@ -773,7 +777,7 @@ function restore(
     );
   }
   const expectedKeys = new Set(expected?.map(sceneKey));
-  const addedItems = expected ? items.filter(item => IMPORTED_KINDS.has(item.kind) && !expectedKeys.has(sceneKey(item))) : [];
+  const addedItems = expected && stageReadable ? items.filter(item => IMPORTED_KINDS.has(item.kind) && !expectedKeys.has(sceneKey(item))) : [];
   if (addedItems.length) {
     collector.add(
       'warn',

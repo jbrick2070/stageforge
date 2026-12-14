@@ -59,7 +59,8 @@ test('portable saves verify the trajectory ID, digest and bytes against the docu
   }
   assert.throws(() => serializeLooseShow(droneShow, [alias.entry]), missing);
   assert.throws(() => serializeLooseShow(droneShow, [{ ...exact.entry, bytes: payload.byteLength + 1 }]), missing);
-  await assert.rejects(serializeShowSave('show', droneShow, media, []), missing);
+  const plain = await serializeShowSave('show', droneShow, media, []);
+  assert.deepEqual(parseShowFile(plain.text).spectacle.assets, droneShow.spectacle.assets);
   const opened = await openShowBundle(await bytes(await createShowBundle(droneShow, media, [exact])));
   assert.deepEqual(opened.show.spectacle.assets, droneShow.spectacle.assets);
   assert.deepEqual(opened.assets[0].data, payload);

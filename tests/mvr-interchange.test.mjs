@@ -265,6 +265,27 @@ test('embedded MVR restore reports additions and deletions by object kind and UU
   assert.deepEqual(restored.stage, clean.stage);
 });
 
+test('restore reports both objects sharing an MVR UUID and avoids guessing about a damaged legacy stage', () => {
+  const rig = referenceRig();
+  const stage = { format: 'stageforge-native-stage', version: 1,
+    walls: [{ id: 'side', label: 'Side', x: 6, y: 3, z: 1, width: 2, height: 1.5, yaw: -25 }], screenEvents: [] };
+  const original = exportMvr(rig, stage);
+  const duplicate = editScene(original, xml => {
+    const uuid = xml.match(/<Truss\b[^>]* uuid="([^"]+)"/)[1];
+    return xml.replace('<ChildList>', `$&<Truss uuid="${uuid}" name="Duplicate"><Matrix>{1,0,0}{0,1,0}{0,0,1}{0,1000,8000}</Matrix></Truss>`);
+  });
+  const restored = importMvr(duplicate);
+  assert.equal(restored.report.findings.find(({ code }) => code === 'uuid-changed')?.count, 2);
+  assert.deepEqual(restored.rig.trussPods, importMvr(original).rig.trussPods);
+
+  const files = [...readArchive(original).values()];
+  const payload = files.find(({ name }) => name === 'StageForge_show.json');
+  payload.data = utf8.encode(JSON.stringify({ ...JSON.parse(utf8.decode(payload.data)), version: 3, stage: 'damaged' }));
+  const degraded = importMvr(writeArchive(files));
+  assert.ok(degraded.report.findings.some(({ code }) => code === 'payload-damaged'));
+  assert.ok(degraded.report.findings.every(({ message }) => !/added in another tool/.test(message)));
+});
+
 test('a re-import refuses far truss moves, ignores whole turns of yaw and reports moves it does not merge', () => {
   const rig = referenceRig();
   rig.trussPods[0].rotationY += 2 * Math.PI; // 390°: the same bearing, so not a move

@@ -1087,10 +1087,18 @@ export const App: React.FC = () => {
     syncSpectacle();
   };
   const mergeBundleAssets = (list: readonly BundleAssetInput[]) => {
-    const old = activeBundleAssets.current?.readAll() ?? [], key = (i: BundleAssetInput) => `${i.entry.role}:${i.entry.id}`;
-    const add = list.filter(i => !old.some(o => key(o) == key(i)));
-    if (!add.length) return;
-    const held = bundleAssetStore.retain([...old, ...add]);
+    const current = activeBundleAssets.current?.readAll() ?? [];
+    const key = ({ entry }: BundleAssetInput) => `${entry.role}:${entry.id}`;
+    const byKey = new Map(current.map(input => [key(input), input]));
+    let changed = false;
+    for (const input of list) {
+      const previous = byKey.get(key(input));
+      if (previous?.entry.sha256 === input.entry.sha256 && hasBundleAssetData(previous)) continue;
+      byKey.set(key(input), input);
+      changed = true;
+    }
+    if (!changed) return;
+    const held = bundleAssetStore.retain([...byKey.values()]);
     try { installBundleAssets(held); } finally { held.release(); }
   };
   const installInterchange = (interchange?: ShowInterchange, reference?: AssetBundleReference) => {
@@ -1099,11 +1107,13 @@ export const App: React.FC = () => {
   };
   const isShowAttachment = (entry: BundleAssetManifestEntry) =>
     entry.role !== 'mvr-resource' && entry.role !== 'gdtf-profile';
-  const retainRigReplacementAssets = (stage?: NativeStage, imported?: AssetBundleReference) => {
+  const retainRigReplacementAssets = (stage?: NativeStage, imported?: AssetBundleReference, nextShow?: SpectacleShowFields) => {
     const current = activeBundleAssets.current;
     const models = new Set(stage?.layout?.models?.map(model => model.assetSha256));
+    const trajectories = new Map(nextShow?.spectacle?.assets?.map(asset => [asset.id, asset.sha256]));
     const entries = (current?.entries ?? []).filter(entry => isShowAttachment(entry) &&
-      (entry.role !== 'venue-prop-glb' || models.has(entry.id)));
+      (entry.role !== 'venue-prop-glb' || models.has(entry.id)) &&
+      (!nextShow || entry.role !== 'drone-trajectory' || trajectories.get(entry.id) === entry.sha256));
     if (!entries.length) return imported?.retain();
     entries.push(...imported?.entries ?? []);
     const digests = new Set(entries.map(entry => entry.sha256));
@@ -7456,7 +7466,9 @@ export const App: React.FC = () => {
           const base = runIsDraft ? undefined : timelineRef.current.readTakeSnapshot().base;
           if (runIsDraft) draftSaveInFlightRef.current = true;
           try {
+            const trajectoryCache = fxRef.current.spectacle?.assets?.length ? cacheRecoverableTrajectories() : undefined;
             const showFile = await deskShowFileAsyncRef.current(rigRef.current, cuesRef.current, showStateRef.current, activeCueIdRef.current, take, { music: musicRef, screen: screenRefVal });
+            if (trajectoryCache) await trajectoryCache;
             if (epoch !== recoveryEpochRef.current) continue;
             if (runIsDraft && !timelineRef.current.isRecording()) continue;
             if (!runIsDraft && (saveSeq !== takeSaveSeqRef.current || sessionDirtyMutationRevRef.current !== snapDirtyRev || historyEditRevisionRef.current !== snapHistoryRev)) {
@@ -7569,15 +7581,34 @@ export const App: React.FC = () => {
     void saveTakeRecoveryNowRef.current(false);
   }, [pendingDraftPromote]);
 
+  const cacheRecoverableTrajectories = async () => {
+    const reference = activeBundleAssets.current;
+    if (!reference) return;
+    const lease = reference.retain();
+    try {
+      const { cacheCheckpointTrajectories } = await loadShowBundle();
+      await cacheCheckpointTrajectories(reference, lease);
+    } catch { /* Keep the local snapshot available for relinking. */ }
+    finally { lease.release(); }
+  };
+  const restoreTrajectoryLease = async (file: ReturnType<typeof parseShowFile>) => {
+    if (!file.spectacle?.assets?.length) return;
+    try {
+      const { recoverCheckpointTrajectories } = await loadShowBundle();
+      return await recoverCheckpointTrajectories(file, bundleAssetStore);
+    } catch { return undefined; }
+  };
   const handleRestoreRecoveredTake = useCallback(async () => {
     const env = recoverableTakeRef.current;
     if (!env || !capabilitiesRef.current.edit || viewerModeRef.current || designerOpenRef.current || timelineRef.current.mode !== 'idle') return;
     const consent = startReplacement('restore-take');
     if (!consent) return;
     const epoch = recoveryEpochRef.current;
+    let reference: AssetBundleReference | undefined;
     try {
       const parsed = await parseShowFileAsync(env.showJson);
       const hydrated = await defaultTakeRecoveryStore.hydrateMediaFiles(env);
+      reference = await restoreTrajectoryLease(parsed);
       if (epoch !== recoveryEpochRef.current || timelineRef.current.mode !== 'idle') return;
       if (replacementCancelled(consent)) return;
       if (recoverableTakeRef.current !== env) return;
@@ -7587,7 +7618,7 @@ export const App: React.FC = () => {
         : [];
       recoverableTakeRef.current = null;
       setRecoverableTake(null);
-      installShowDocumentRef.current(parsed, bundled, undefined, warnings, {
+      installShowDocumentRef.current(parsed, bundled, reference, warnings, {
         preserveRecovery: true,
         recoveryBase: env.base,
       });
@@ -7625,6 +7656,7 @@ export const App: React.FC = () => {
       });
       showToast('Recovered take data was invalid and could not be restored.');
     }
+    finally { reference?.release(); }
   }, [recoverableTake, showToast]);
 
   const handleDismissRecoveredTake = useCallback(() => {
@@ -7682,7 +7714,9 @@ export const App: React.FC = () => {
           }
           let showJson: string;
           try {
+            const trajectoryCache = fxRef.current.spectacle?.assets?.length ? cacheRecoverableTrajectories() : undefined;
             const showFile = await deskShowFileAsyncRef.current(rigRef.current, cuesRef.current, showStateRef.current, activeCueIdRef.current, timelineRef.current.read());
+            if (trajectoryCache) await trajectoryCache;
             if (epoch !== sessionRecoveryEpochRef.current || snapDocId !== sessionDocIdRef.current || (!runForce && (!fileDirtyRef.current || hasPendingSessionOffer()))) continue;
             if (saveSeq !== sessionSaveSeqRef.current || sessionDirtyMutationRevRef.current !== snapDirtyRev) {
               clearSessionTimer();
@@ -7958,14 +7992,16 @@ export const App: React.FC = () => {
     const consent = startReplacement('restore-session');
     if (!consent) return;
     const startRecoveryEpoch = sessionRecoveryEpochRef.current;
+    let reference: AssetBundleReference | undefined;
     try {
       const parsed = await parseShowFileAsync(env.showJson);
+      reference = await restoreTrajectoryLease(parsed);
       if (startRecoveryEpoch !== sessionRecoveryEpochRef.current || timelineRef.current.mode !== 'idle') return;
       if (replacementCancelled(consent)) return;
       if (recoverableSessionRef.current !== env) return;
       recoverableSessionRef.current = null;
       setRecoverableSession(null);
-      installShowDocumentRef.current(parsed, [], undefined, [], {
+      installShowDocumentRef.current(parsed, [], reference, [], {
         preserveRecovery: true,
         preserveSession: true,
       });
@@ -8007,6 +8043,7 @@ export const App: React.FC = () => {
       });
       showToast('Recovered session data was invalid and could not be restored.');
     }
+    finally { reference?.release(); }
   }, [showToast]);
 
   const handleDismissRecoveredSession = useCallback(() => {
@@ -8411,7 +8448,14 @@ export const App: React.FC = () => {
   const replaceAttachedAsset = async (entry: BundleAssetManifestEntry, file: File, relink: boolean) => {
     if (!capabilitiesRef.current.edit) return;
     const current = activeBundleAssets.current;
-    if (!current?.entries.some(asset => asset.role === entry.role && asset.id === entry.id)) return;
+    const matches = (asset: BundleAssetManifestEntry) => asset.role === entry.role && asset.id === entry.id;
+    const trajectory = entry.role === 'drone-trajectory';
+    if (trajectory) {
+      const sameContent = (asset: { sha256: string; bytes: number }) => asset.sha256 === entry.sha256 && asset.bytes === entry.bytes;
+      const declared = fxRef.current.spectacle?.assets?.find(asset => asset.id === entry.id);
+      if (declared ? !sameContent(declared) : !current?.entries.some(asset => matches(asset) && sameContent(asset))) return;
+      relink = true;
+    } else if (!current?.entries.some(matches)) return;
     const epoch = sessionEpochRef.current;
     let replacement: BundleAssetInput;
     let gdtf: GdtfAttachment['summary'] | undefined;
@@ -8432,8 +8476,9 @@ export const App: React.FC = () => {
       }, bytes, { checkAssetBudget: entries => bundleAssetStore.checkCapacity(entries) });
     }
     if (epoch !== sessionEpochRef.current || !capabilitiesRef.current.edit || activeBundleAssets.current !== current) return;
-    const reference = bundleAssetStore.retain(current.readAll().map(asset =>
-      asset.entry.role === entry.role && asset.entry.id === entry.id ? replacement : asset));
+    const inputs = (current?.readAll() ?? []).map(asset => matches(asset.entry) ? replacement : asset);
+    if (!current?.entries.some(matches)) inputs.push(replacement);
+    const reference = bundleAssetStore.retain(inputs);
     try {
       applyDocumentEdit(relink ? 'Relinked an attached asset' : 'Replaced an attached asset', () => {
         installBundleAssets(reference);
@@ -9381,7 +9426,9 @@ export const App: React.FC = () => {
         });
         installStage(file.stage);
         installCrowd(file.crowd);
-        installInterchange(file.interchange);
+        const reference = retainRigReplacementAssets(file.stage, undefined, file);
+        try { installInterchange(file.interchange, reference); }
+        finally { reference?.release(); }
         takeMetaExplicitRef.current = file.timeline?.frameRate !== undefined || file.timeline?.timecodeOffsetMs !== undefined;
         showControlRef.current.syncFromShowTimeline(file.timeline);
         wallClock.set(0, false);
@@ -10780,7 +10827,7 @@ export const App: React.FC = () => {
       {missing.length > 0 && <button type="button" className="media-relink-alert" onClick={() => setFilesOpen(true)}>
         {missing.length} missing media {missing.length === 1 ? 'file' : 'files'} · Relink
       </button>}
-      {filesOpen && <ErrorBoundary label="Show files" onReset={closeShowFilesModal} {...recoveryExports}><ShowFiles name={rig.name} rigExportIssue={rigExportIssue} localDesign={localDesignControls} media={media} stage={studioStage} timeline={timeline.timeline} missing={missing} bundleAssets={activeBundleAssets.current} onReplaceAsset={replaceAttachedAsset} cueNames={new Map(cues.map(c => [c.id, c.name]))}
+      {filesOpen && <ErrorBoundary label="Show files" onReset={closeShowFilesModal} {...recoveryExports}><ShowFiles name={rig.name} rigExportIssue={rigExportIssue} localDesign={localDesignControls} media={media} stage={studioStage} timeline={timeline.timeline} missing={missing} bundleAssets={activeBundleAssets.current} trajectoryAssets={fxRef.current.spectacle?.assets} onReplaceAsset={replaceAttachedAsset} cueNames={new Map(cues.map(c => [c.id, c.name]))}
         gdtf={{ rig, bindings: gdtfBindings, modes: gdtfModes, prepare: prepareGdtfAttachment, apply: applyGdtfPersonality }}
         lastMvrSummary={lastMvrReport ? {
           fileName: lastMvrReport.fileName,

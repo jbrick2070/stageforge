@@ -457,7 +457,6 @@ function DroneImporter({ api, doc, commitWithAssets }: DroneEditorProps) {
       const inputs: BundleAssetInput[] = [];
       for (const [sourceId, bytes] of picked.assetBytes) {
         const id = preview.assetIds.get(sourceId) ?? sourceId;
-        if (docAtStart?.assets?.some((a) => a.id === id)) continue;
         inputs.push(await createBundleAsset({
           id, role: 'drone-trajectory', name: `${id}.sf-trajectory`, mime: 'application/octet-stream', required: true,
           provenance: { source: `skybrush-import:${picked.report.dialect}`, importedAt: IMPORT_PROVENANCE_AT, originalName: (names[0] ?? `${id}.skyc`).slice(0, 255) },

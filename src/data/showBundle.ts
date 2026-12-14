@@ -1,12 +1,13 @@
 import { inflateSync, strFromU8, strToU8, zipSync } from 'fflate';
 import {
-  checkBundleAssetBudget, corruptBundleAssetError, gdtfSpecKey, hasBundleAssetData, isBundleDigest, isGdtfBundleAsset, MAX_BUNDLE_ENTRIES,
+  bundleAssetPath, checkBundleAssetBudget, corruptBundleAssetError, gdtfSpecKey, hasBundleAssetData, isBundleDigest, isGdtfBundleAsset, MAX_BUNDLE_ENTRIES,
   optionalBundleAssetWarning, parseBundleAssetEntries, portableBundleName, requiredBundleAssetError, sha256,
-  verifyBundleAssetInputs, type AssetBundleReference, type BundleAssetBudgetOptions, type BundleAssetInput, type BundleAssetManifestEntry,
+  verifyBundleAssetInputs, type AssetBundleReference, type BundleAssetBudgetOptions, type BundleAssetInput, type BundleAssetManifestEntry, type BundleAssetStore,
 } from './bundleAssets';
 import { MAX_SHOW_JSON_BYTES, parseShowFile, parseShowFileAsync, preloadShowSchemaForDocumentJson, referencedFiles, type StageForgeShowFile } from './showFile';
 import { parseRigJson } from './rigImport';
-import { putCachedAsset } from './assetCache';
+import { getCachedAsset, putCachedAsset } from './assetCache';
+import type { SpectacleTrajectoryAsset } from '../types/spectacleTypes';
 import type { ShowSaveArchiveFormat } from './documentReplacement';
 
 export { relinkBundleAssets, type BundleAssetManifestEntry } from './bundleAssets';
@@ -49,9 +50,7 @@ export async function serializeShowSave(
     const blob = await createShowBundle(show, media, reference);
     return { blob, bytes: new Uint8Array(await blob.arrayBuffer()) };
   }
-  if (format === 'loose-show') return { text: serializeLooseShow(show, entries) };
-  verifyDocumentAssets(show, entries);
-  return { text: serializeShowJson(show) };
+  return { text: format === 'loose-show' ? serializeLooseShow(show, entries) : serializeShowJson(show) };
 }
 
 export async function fetchShowExample(name: string) {
@@ -174,9 +173,64 @@ function verifyDocumentAssets(
   for (const asset of trajectories) {
     const entry = byId.get(asset.id);
     if (!entry || entry.sha256 !== asset.sha256 || entry.bytes !== asset.bytes || (hasData && !hasData(entry.path))) {
-      throw new Error(`Missing required drone trajectory asset "${asset.id}". Relink the original trajectory before saving.`);
+      throw new Error(`Missing required drone trajectory asset "${asset.id}". Relink the original in Show files before saving a bundle.`);
     }
   }
+}
+
+export function trajectoryAttachment(asset: SpectacleTrajectoryAsset): BundleAssetManifestEntry {
+  const name = `${asset.id}.sf-trajectory`;
+  return {
+    id: asset.id, role: asset.role, sha256: asset.sha256, bytes: asset.bytes,
+    path: bundleAssetPath(asset.sha256), name, mime: 'application/octet-stream', required: true,
+    provenance: { source: 'show', importedAt: '1970-01-01T00:00:00.000Z', originalName: name },
+  };
+}
+
+const trajectoryCheckpoints = new WeakMap<AssetBundleReference, Promise<void>>();
+
+export function cacheCheckpointTrajectories(reference: AssetBundleReference, lease: AssetBundleReference): Promise<void> {
+  const pending = trajectoryCheckpoints.get(reference);
+  if (pending) return pending;
+  const saving = (async () => {
+    const seen = new Set<string>();
+    for (const entry of lease.entries) {
+      if (entry.role !== 'drone-trajectory' || seen.has(entry.sha256)) continue;
+      const data = lease.read(entry.role, entry.id);
+      if (!data) continue;
+      seen.add(entry.sha256);
+      if (!await putCachedAsset(entry.sha256, data, entry)) trajectoryCheckpoints.delete(reference);
+    }
+  })().catch(() => { trajectoryCheckpoints.delete(reference); });
+  trajectoryCheckpoints.set(reference, saving);
+  return saving;
+}
+
+export async function recoverCheckpointTrajectories(
+  show: StageForgeShowFile, store: BundleAssetStore,
+): Promise<AssetBundleReference | undefined> {
+  const entries = (show.spectacle?.assets ?? []).map(trajectoryAttachment);
+  if (!entries.length) return;
+  const found = new Map<string, Uint8Array>();
+  const available: BundleAssetManifestEntry[] = [];
+  const attempted = new Set<string>();
+  for (const entry of entries) {
+    if (attempted.has(entry.sha256)) continue;
+    attempted.add(entry.sha256);
+    try { store.checkCapacity([...available, entry]); }
+    catch { continue; } // The user can relink the original after freeing space.
+    const record = await getCachedAsset(entry.sha256, true);
+    if (record?.bytes.byteLength !== entry.bytes) continue;
+    found.set(entry.sha256, record.bytes);
+    available.push(entry);
+  }
+  const matched = entries.filter(entry => found.get(entry.sha256)?.byteLength === entry.bytes);
+  if (!matched.length) return;
+  const assets = await verifyBundleAssetInputs(matched, entry => found.get(entry.sha256), new Set(found.keys()));
+  const usable = assets.filter(hasBundleAssetData);
+  if (!usable.length) return;
+  try { return store.retain(usable); }
+  catch { return undefined; } // A concurrent document may have reserved the remaining capacity.
 }
 
 async function writeShowBundle(

@@ -52,10 +52,14 @@ test('Desktop keeps attached drone bytes across native MVR open and Save As to a
   try {
     await makeSfshowArchive(original, fixture);
     app = await electron.launch({ executablePath: electronExe, args: [appDir, `--user-data-dir=${path.join(tmp, 'author')}`, original] });
+    await app.evaluate(({ dialog }) => {
+      dialog.showMessageBoxSync = (_win, options) => options.buttons.findIndex(button => button.startsWith('Discard &'));
+    });
     const page = await app.firstWindow();
-    await expect.poll(() => page.evaluate(async () => (await window.stageforgeDesktop.documentAction({ type: 'getState' })).displayName)).toBe('original.sfshow');
     const openFiles = page.getByRole('button', { name: 'Show files', exact: true });
     const files = page.getByRole('dialog', { name: 'Show files', exact: true });
+    await expect(openFiles).toBeVisible();
+    await expect.poll(() => page.evaluate(async () => (await window.stageforgeDesktop.documentAction({ type: 'getState' })).displayName)).toBe('original.sfshow');
     await page.getByRole('button', { name: 'Spectacle', exact: true }).click();
     const csv = 'time_ms,id,x,y,z,r,g,b\n0,a,0,10,-40,255,0,0\n4000,a,0,30,-40,0,255,0\n';
     await page.getByTestId('f4-import-file').setInputFiles({ name: 'sprint71.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
@@ -95,11 +99,12 @@ test('Desktop keeps attached drone bytes across native MVR open and Save As to a
     app = undefined;
     app = await electron.launch({ executablePath: electronExe, args: [appDir, `--user-data-dir=${path.join(tmp, 'reader')}`, saved] });
     const fresh = await app.firstWindow();
+    await expect(fresh.getByRole('button', { name: 'Show files', exact: true })).toBeVisible();
     await expect.poll(() => fresh.evaluate(async () => (await window.stageforgeDesktop.documentAction({ type: 'getState' })).displayName)).toBe('drone-show.sfshow');
     await fresh.getByRole('button', { name: 'Show files', exact: true }).click();
     const attachment = fresh.getByRole('dialog', { name: 'Show files', exact: true }).getByText(/· drone-trajectory/);
     await expect(attachment).toBeVisible();
-    await expect(attachment).not.toContainText('Missing optional asset');
+    await expect(attachment).not.toContainText('Missing trajectory');
   } finally {
     await app?.close().catch(() => {});
     await rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });

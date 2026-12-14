@@ -48,17 +48,24 @@ function syntheticSkyc(n = 12) {
 }
 
 const fixtureButtons = (page) => page.getByTestId('spectacle-fixture-list').locator('[data-testid^="spectacle-fixture-"]');
+const droneCount = desk => desk.evaluate(() => window.stageforgeProbe.getOfflineSessionHost().spectacle?.getSubsystem('drones')?.hydratedDroneCount ?? 0);
+
+async function showFiles(desk) {
+  await desk.getByRole('button', { name: 'Show files', exact: true }).click();
+  return desk.getByRole('dialog', { name: 'Show files', exact: true });
+}
+
+async function saveFromFiles(desk, files, name) {
+  const saving = desk.waitForEvent('download');
+  await files.getByRole('button', { name, exact: true }).click();
+  return readFile(await (await saving).path());
+}
 
 test('rig and reviewed MVR imports preserve drone bytes through a clean-profile bundle reopen', async ({ page, browser }) => {
   test.setTimeout(120_000);
   await page.addInitScript(() => Object.defineProperty(window, 'showSaveFilePicker', { value: undefined, configurable: true }));
   await openStudio(page);
   page.on('dialog', dialog => void dialog.accept());
-  const showFiles = async (desk) => {
-    await desk.getByRole('button', { name: 'Show files', exact: true }).click();
-    return desk.getByRole('dialog', { name: 'Show files', exact: true });
-  };
-  const droneCount = desk => desk.evaluate(() => window.stageforgeProbe.getOfflineSessionHost().spectacle?.getSubsystem('drones')?.droneCount ?? 0);
   const attachments = () => page.evaluate(() => window.stageforgeProbe.bundleAssetsDiagnostics().activeAssets);
   const rigName = () => page.evaluate(() => window.stageforgeProbe.rig().name);
 
@@ -112,21 +119,87 @@ test('rig and reviewed MVR imports preserve drone bytes through a clean-profile 
   await expect.poll(rigName).toBe(initialRig);
 
   files = await showFiles(page);
-  const saving = page.waitForEvent('download');
-  await files.getByRole('button', { name: 'Save show (.sfshow)', exact: true }).click();
-  const bundle = await readFile(await (await saving).path());
-  expect(unzipSync(bundle)[trajectory.path]).toHaveLength(trajectory.bytes);
+  const bundle = await saveFromFiles(page, files, 'Save show (.sfshow)');
+  const trajectoryBytes = unzipSync(bundle)[trajectory.path];
+  expect(trajectoryBytes).toHaveLength(trajectory.bytes);
   const fresh = await browser.newContext({ baseURL: test.info().project.use.baseURL });
   try {
     const reopened = await fresh.newPage();
+    await reopened.addInitScript(() => Object.defineProperty(window, 'showSaveFilePicker', { value: undefined, configurable: true }));
+    reopened.on('dialog', dialog => void dialog.accept());
     await openStudio(reopened);
     const freshFiles = await showFiles(reopened);
     await freshFiles.getByLabel('Open show file').setInputFiles({ name: 'reopened.sfshow', mimeType: 'application/zip', buffer: bundle });
     await expect(freshFiles).toBeHidden();
     await expect.poll(() => droneCount(reopened), POLL).toBe(12);
+
+    const jsonFiles = await showFiles(reopened);
+    const plain = await saveFromFiles(reopened, jsonFiles, 'Save show JSON');
+    await jsonFiles.getByLabel('Open show file').setInputFiles({ name: 'reopened.json', mimeType: 'application/json', buffer: plain });
+    await expect(jsonFiles).toBeHidden();
+    await expect.poll(() => droneCount(reopened)).toBe(0);
+    await showFiles(reopened);
+    await expect(jsonFiles.getByText(/Missing trajectory/)).toBeVisible();
+    const copy = await saveFromFiles(reopened, jsonFiles, 'Save show JSON');
+    expect(JSON.parse(copy).spectacle.assets).toEqual(JSON.parse(plain).spectacle.assets);
+    await jsonFiles.getByRole('button', { name: /^Relink .*sf-trajectory/ }).click();
+    await jsonFiles.getByLabel('Choose replacement asset').setInputFiles({ name: trajectory.name, mimeType: trajectory.mime, buffer: Buffer.from(trajectoryBytes) });
+    await expect.poll(() => droneCount(reopened), POLL).toBe(12);
+    await expect(jsonFiles.getByRole('button', { name: /^Replace .*sf-trajectory/ })).toHaveCount(0);
+
+    await jsonFiles.getByLabel('Open show file').setInputFiles({ name: 'reimport.json', mimeType: 'application/json', buffer: plain });
+    await expect(jsonFiles).toBeHidden();
+    await reopened.getByRole('button', { name: 'Spectacle', exact: true }).click();
+    await reopened.getByTestId('f4-import-file').setInputFiles({ name: 'sprint71.skyc', mimeType: 'application/zip', buffer: syntheticSkyc() });
+    await reopened.getByTestId('f4-import-commit').click();
+    await expect.poll(() => droneCount(reopened), POLL).toBe(24);
   } finally {
     await fresh.close();
   }
+});
+
+test('session and take recovery restore drone trajectory bytes before portable save', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.addInitScript(() => Object.defineProperty(window, 'showSaveFilePicker', { value: undefined, configurable: true }));
+  await openStudio(page);
+  page.on('dialog', dialog => void dialog.accept());
+  await page.getByRole('button', { name: 'Spectacle', exact: true }).click();
+  await page.getByTestId('f4-import-file').setInputFiles({ name: 'sprint71.skyc', mimeType: 'application/zip', buffer: syntheticSkyc() });
+  await page.getByTestId('f4-import-commit').click();
+  await expect.poll(() => droneCount(page), POLL).toBe(12);
+  await expect(page.locator('main')).toHaveAttribute('data-session-recovery', 'saved', POLL);
+  await page.reload();
+  await page.getByTestId('session-recovery-banner').getByRole('button', { name: 'Restore session', exact: true }).click();
+  await expect.poll(() => droneCount(page), POLL).toBe(12);
+  let files = await showFiles(page);
+  const before = unzipSync(await saveFromFiles(page, files, 'Save show (.sfshow)'));
+  const trajectory = JSON.parse(strFromU8(before['show.json'])).spectacle.assets[0];
+  await files.getByRole('button', { name: 'Close Show files' }).click();
+
+  await page.getByRole('button', { name: 'Show cues', exact: true }).click();
+  await page.getByRole('button', { name: 'Record take', exact: true }).click();
+  await page.getByLabel('Camera view').selectOption('overhead');
+  await page.getByRole('button', { name: 'Stop recording', exact: true }).click();
+  await expect.poll(() => page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open('stageforge-take-recovery');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      return await new Promise((resolve, reject) => {
+        const read = db.transaction('recovery', 'readonly').objectStore('recovery').get('current');
+        read.onsuccess = () => resolve(Boolean(read.result?.showJson.includes('drone-trajectory') && !read.result.isDraft));
+        read.onerror = () => reject(read.error);
+      });
+    } finally { db.close(); }
+  }), POLL).toBe(true);
+  await page.reload();
+  await page.getByTestId('take-recovery-banner').getByRole('button', { name: 'Restore take', exact: true }).click();
+  await expect.poll(() => droneCount(page), POLL).toBe(12);
+  files = await showFiles(page);
+  const after = unzipSync(await saveFromFiles(page, files, 'Save show (.sfshow)'));
+  expect(after[`assets/${trajectory.sha256}`]).toEqual(before[`assets/${trajectory.sha256}`]);
 });
 
 test('F4 render: a swarm is non-black, readPixels 0 on blackout, zero new lights @safety', async ({ page }) => {
