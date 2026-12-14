@@ -139,6 +139,12 @@ test('Cinematic draws only asynchronously prepared interval variants across rend
   }
   expect(observed.first.draws).toEqual(['legacy']);
   expect(observed.activated.draws).toEqual([true]);
+  expect(observed.first.batchDraws).toEqual(['legacy']);
+  expect(observed.batchWaiting).toEqual(['legacy']);
+  expect(observed.activated.batchDraws).toEqual([true]);
+  expect(observed.steadyBatch).toEqual(Array.from({ length: 12 }, () => [true]));
+  expect(observed.steadyCompiles).toBe(1);
+  expect(observed.batchVersionDelta).toBe(0);
   for (const key of ['wet', 'nextActive', 'reenabled']) expect(observed[key], key).toEqual([true]);
   expect(observed.restored).toBe(true);
   expect(observed.submittedTargets).toEqual([true, true, true, true]);

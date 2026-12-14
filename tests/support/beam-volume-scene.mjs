@@ -467,7 +467,12 @@ async function checkPrecompile(renderer, scene, camera, beam, batch, occluder) {
   const nextGeometry = originalGeometry.clone();
   original.uniforms.uScrimNormalT.value.w = 0;
   const replacement = cloneMaterialWithHooks(original);
-  batch.visible = occluder.visible = false;
+  occluder.visible = false;
+  batch.count = 1;
+  batch.material.uniforms.uScrimNormalT.value.w = 0;
+  for (const attribute of volumetricBeamProxy.attributes) {
+    attribute.write(original, batch.geometry.attributes[attribute.name].array, 0);
+  }
   camera.position.set(0, 3, 7);
   camera.up.set(0, 1, 0);
   camera.lookAt(0, 3, 0);
@@ -496,7 +501,10 @@ async function checkPrecompile(renderer, scene, camera, beam, batch, occluder) {
     });
   };
   let draws;
+  let batchDraws;
   let liveGeometry = originalGeometry;
+  const batchGeometry = batch.geometry;
+  const batchMaterial = batch.material;
   beam.onAfterRender = (_renderer, _scene, _camera, geometry, material) => {
     if (hasShaderHook(material, BEAM_VOLUME_HOOK_ID)) {
       draws.push(warmed.get(material) === renderer.properties.get(material).currentProgram.id && geometry !== liveGeometry);
@@ -504,11 +512,17 @@ async function checkPrecompile(renderer, scene, camera, beam, batch, occluder) {
       draws.push('legacy');
     }
   };
+  batch.onAfterRender = (_renderer, _scene, _camera, geometry, material) => {
+    batchDraws.push(hasShaderHook(material, BEAM_VOLUME_HOOK_ID)
+      ? warmed.get(material) === renderer.properties.get(material).currentProgram.id && geometry !== batchGeometry
+      : 'legacy');
+  };
   const render = () => {
     draws = [];
+    batchDraws = [];
     const start = performance.now();
     pipeline.render();
-    return { draws, cpuMs: performance.now() - start };
+    return { draws, batchDraws, cpuMs: performance.now() - start };
   };
 
   try {
@@ -527,11 +541,16 @@ async function checkPrecompile(renderer, scene, camera, beam, batch, occluder) {
     const gatedCompiles = transitions.length;
 
     pause();
+    const batchVersionBefore = batchMaterial.version;
     const first = render();
-    const waiting = render().draws;
+    const pendingFrame = render();
+    const waiting = pendingFrame.draws;
     release();
     await pipeline.beamVolume.pending;
     const activated = render();
+    const steadyBatch = Array.from({ length: 12 }, () => render().batchDraws);
+    const steadyCompiles = transitions.length;
+    const batchVersionDelta = batchMaterial.version - batchVersionBefore;
     original.uniforms.uScrimNormalT.value.w = 0.4;
     const scrim = render().draws;
     original.uniforms.uScrimNormalT.value.w = 0;
@@ -562,9 +581,11 @@ async function checkPrecompile(renderer, scene, camera, beam, batch, occluder) {
     return {
       gatedCompiles, low, ortho, xr, first, waiting, activated, scrim, dry, wet, changedGeometry, changedMaterial,
       nextPending, nextActive, restored, exited, reentered, reenabled, submittedTargets, transitions,
+      batchWaiting: pendingFrame.batchDraws, steadyBatch, steadyCompiles, batchVersionDelta,
     };
   } finally {
     beam.onAfterRender = () => {};
+    batch.onAfterRender = () => {};
     renderer.xr.isPresenting = false;
     pipeline.dispose();
     nextGeometry.dispose();
