@@ -57,11 +57,11 @@ Sprint 92 (Q07) completes the Optics wave. Cinematic beam intervals clip to exis
 
 ### Look 2 evidence (2026-12-14)
 
-Sprint 84 (Q08) puts the overhead preset between the stock truss trim and roof steel. The lens fits the built deck and main screen at both tested aspect ratios. Detroit Act 1 opens at roughly 65% stage width in Studio, with 4.4 times the projected stage area of the preceding build. The theatre opening uses a modest house fill and softer, smaller phones. Signal Tower's first rendered FOH preview shows the title. The wings show the subtitle or animated portals, and dim portals use a filled background with a soft glow.
+Sprint 84 (Q08) puts the overhead preset between the stock truss trim and roof steel. The lens frames the built deck and main screen geometry at both tested aspect ratios. The optional LED wall on Small Proscenium Theatre sits behind the cyclorama in both revisions, so its visibility requires separate scenery work. Detroit Act 1 opens at roughly 65% stage width in Studio, with 4.4 times the projected stage area of the preceding build. The theatre opening uses a modest house fill and softer, smaller phones. Signal Tower's first rendered FOH preview shows the title. The wings show the subtitle or animated portals, and dim portals use a filled background with a soft glow.
 
 Production stereo checks kept Detroit and Signal Tower within 165 calls and 420,000 triangles per eye. The desktop comparison includes crossing beams and readable lettering in the overhead and first FOH views with bloom enabled and disabled. The physical Quest 3S and RTX 4060 witnesses and the owner's lighting and framing review remain pending. [Sprint 84 capture and timing results](receipts/look-sprint-84.json)
 
-The four-worker browser safety cohort remains open after the last run hit a Help Tutorial dismissal timeout. That case passed in isolation. The serial safety cohort and Pages bundle check passed.
+The full fast gate passed with 305 parallel safety cases, seven configured skips and all 12 serial safety cases. The Pages bundle check passed at +17 B Studio and −235 B XR.
 
 ### Bundle headroom & cross-cutting constraints (`2026-12-11` on `ad54382`)
 

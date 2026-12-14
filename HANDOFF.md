@@ -1036,10 +1036,11 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - Detroit Act 1 opens at 64.8% stage width and 4.4× the previous projected stage area. The opening raises theatre house fill and softens the phones.
 - Dim portals and louvers carry filled video. Cabinets vary slightly, desktop HDR gain is 1.25, and the first FOH typography has no border and alternate wing content.
 - GPT-6.3 Astra returned APPROVE WITH CHANGES on the design. Sonnet 5.5 found 0 Critical, 0 High, 1 Medium and 4 Low in `sprint-84-qa-c7445cf.md`. Follow-ups covered the single-line wing fallback, deck layers, XR fill, LED spill and ortho landing.
-- `gate-fast-20261214-002858.log` passed typecheck, 1,261 units including packaging, production build and default bundle. `gate-fast-20261214-011258.log` passed all 12 serial safety cases and Pages.
+- Final read-only Sonnet 5.5 review of `c7445cf..6a555c3` found 0 Critical, 0 High, 1 Medium and 0 Low. The stock theatre LED sightline needs separate scenery work. Raycasts confirmed that its screen at z = −4.10 m sits behind the cyclorama at z = −4.05 m in both revisions. `sprint-84-final-qa-6a555c3.md`
+- Full `check-sprint.ps1 -Gate fast` passed in `gate-fast-20261214-012316.log` with 1,261 units including packaging, 305 parallel safety cases with seven configured skips, and all 12 serial safety cases.
 - Startup deltas are −82 B Studio and −356 B XR by default, and +17 B Studio and −235 B XR on Pages. The default build was restored and verified.
 - Focused production passed 30 ordinary and 3 serial cases, including 165/420,000 per-eye ceilings in Signal Tower and Detroit. Desktop passed 22 safety cases with one configured skip and the offline overhead/LED regression.
-- Four-worker safety remains open. `gate-fast-20261214-010520.log` passed 304 with seven skips and timed out on one Help Tutorial dismissal. The same test passed in isolation. Earlier timeout and phone noise reports remain in the local logs.
+- The full gate passed the Help Tutorial dismissal that timed out in `gate-fast-20261214-010520.log`. The receipt retains the earlier timeout and isolated-pass evidence.
 - The comparison sheet and bloom-off views show roof clearance and readable text through crossing beams. The receipt records all four RTX 5080 timing legs and the isolated phone pass. [Look receipt](docs/receipts/look-sprint-84.json)
 - Normalized StageEngine SHA-256 changed from `66b402a525b0e18ab16f22967d0ffa7b35cf0eac808d98a8ac4a2915f1c9f5f8` to `c7ea9b2073c207f7ff72e9aff1dc7b27f7e2e39fd77c138fe7f8cb85c0db8b2f` for camera and LED rendering.
-- Pending witnesses include the parallel safety cohort, owner's framing and lighting review, RTX 4060 and physical Quest 3S. Local main carries the candidate and upstream remains at `c7445cf`.
+- Pending witnesses include the owner's framing and lighting review, RTX 4060 and physical Quest 3S. Local main carries the candidate and upstream remains at `c7445cf`.

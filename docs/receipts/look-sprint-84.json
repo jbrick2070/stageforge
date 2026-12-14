@@ -2100,31 +2100,39 @@
   "sourceRevision": "475b8c12287a0f3996a5668a26415c4764ee9f6a",
   "validation": {
     "logDirectory": "%TEMP%/stageforge-overnight/",
-    "typecheckUnitsDefaultBuildAndBundle": "gate-fast-20261214-002858.log",
+    "typecheckUnitsDefaultBuildAndBundle": "gate-fast-20261214-012316.log",
     "unitCountIncludingPackaging": 1261,
     "parallelSafety": {
-      "status": "unresolved",
-      "passed": 304,
+      "status": "passed",
+      "passed": 305,
       "skipped": 7,
-      "failed": 1,
-      "log": "gate-fast-20261214-010520.log",
-      "failedCase": "Help Tutorial dismissal timed out in tests/e2e/v4-focused-ui.spec.mjs",
-      "sameBuildIsolatedCasePassed": "sprint-84-help-isolated.log",
-      "earlierTimeoutRuns": [
-        "gate-fast-20261214-003340.log",
-        "gate-fast-20261214-005203.log"
-      ],
-      "earlierTimeoutFocusRuns": [
-        "sprint-84-timeout-reproduction.log",
-        "sprint-84-timeout-reproduction2.log"
-      ]
+      "failed": 0,
+      "log": "gate-fast-20261214-012316.log",
+      "previousAttempt": {
+        "status": "unresolved",
+        "passed": 304,
+        "skipped": 7,
+        "failed": 1,
+        "log": "gate-fast-20261214-010520.log",
+        "failedCase": "Help Tutorial dismissal timed out in tests/e2e/v4-focused-ui.spec.mjs",
+        "sameBuildIsolatedCasePassed": "sprint-84-help-isolated.log",
+        "earlierTimeoutRuns": [
+          "gate-fast-20261214-003340.log",
+          "gate-fast-20261214-005203.log"
+        ],
+        "earlierTimeoutFocusRuns": [
+          "sprint-84-timeout-reproduction.log",
+          "sprint-84-timeout-reproduction2.log"
+        ]
+      }
     },
     "serialSafetyAndPages": {
       "status": "passed",
       "serialCases": 12,
-      "log": "gate-fast-20261214-011258.log",
+      "log": "gate-fast-20261214-012316.log",
       "earlierWorkerTimeout": "gate-fast-20261214-010220.log",
-      "workerIsolatedPass": "sprint-84-pwa-isolated.log"
+      "workerIsolatedPass": "sprint-84-pwa-isolated.log",
+      "previousPassLog": "gate-fast-20261214-011258.log"
     },
     "focusedProduction": {
       "ordinaryPassed": 30,
@@ -2149,6 +2157,36 @@
       "pages": {
         "studio": 17,
         "xr": -235
+      }
+    },
+    "fullFastGate": {
+      "status": "passed",
+      "log": "gate-fast-20261214-012316.log",
+      "pagesLog": "pages-bundle-20261214-012316.log",
+      "parallelSafetyPassed": 305,
+      "parallelSafetySkipped": 7,
+      "serialSafetyPassed": 12,
+      "defaultBuildRestored": true
+    },
+    "finalDiffReview": {
+      "model": "Claude Sonnet 5.5",
+      "range": "c7445cf..6a555c3",
+      "report": "sprint-84-final-qa-6a555c3.md",
+      "critical": 0,
+      "high": 0,
+      "medium": 1,
+      "low": 0,
+      "verifiedMedium": {
+        "scope": "Optional LED wall on Small Proscenium Theatre",
+        "screenZM": -4.1,
+        "cycloramaZM": -4.05,
+        "occludedSamples": {
+          "baseCamera": 441,
+          "sprint84Camera": 441,
+          "upstageCamera": 441
+        },
+        "screenSampleCount": 441,
+        "disposition": "The pre-existing screen and cyclorama placement requires a theatre scenery change."
       }
     }
   }
