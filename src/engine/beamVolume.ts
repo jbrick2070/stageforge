@@ -197,10 +197,12 @@ export class BeamVolumeCoverage {
     try {
       for (const object of objects) {
         const mesh = object as THREE.Mesh<THREE.CylinderGeometry, THREE.ShaderMaterial>;
-        if (!mesh.isMesh || (mesh.layers.mask >>> 0) === BATCH_HIDDEN_MASK || !mesh.material?.userData.roundBeamVolume) continue;
         const material = mesh.material;
+        if (!mesh.isMesh || !mesh.visible || (mesh.layers.mask >>> 0) === BATCH_HIDDEN_MASK ||
+            !(material instanceof THREE.ShaderMaterial) || !material.userData.roundBeamVolume) continue;
         const source = mesh.geometry;
-        if (!(source instanceof THREE.CylinderGeometry) || !hasShaderHook(material, DEPTH_FX_HOOK_ID)) continue;
+        if (!(source instanceof THREE.CylinderGeometry) || !hasShaderHook(material, DEPTH_FX_HOOK_ID) ||
+            !(material.uniforms.uHaze?.value > 0)) continue;
         let cover = this.covers.get(source);
         if (!cover) {
           const shell = makeCoverage(source);

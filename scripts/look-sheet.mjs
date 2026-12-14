@@ -51,7 +51,7 @@ const allViews = [
   { id: 'z-crowd', label: 'z-crowd', pose: [[2, 1.9, 16], [0, 1.6, 10]] },
   { id: 'z-deck', label: 'z-deck', pose: [[5, 2.7, 8], [0, 2.1, 1]] },
   { id: 'z-truss', label: 'z-truss', pose: [[-10, 10, 7], [-6, 11, 0]] },
-  { id: 'dim', label: '01 Liquid Sky · dim · haze 0', camera: 'foh', scene: 'dim' },
+  { id: 'dim', label: values.optics ? '04 Arena Rock · Dim' : '01 Liquid Sky · dim · haze 0', camera: 'foh', scene: 'dim' },
   { id: 'detroit', label: 'Detroit Act 1 · Grand Fox Theatre', scene: 'detroit' },
   { id: 'festival', label: 'Festival Mainstage · Wide arena', camera: 'wide_arena', scene: 'festival' },
 ];
@@ -88,7 +88,7 @@ async function prepareView(page, view) {
         .toBe('Signal Tower Broadcast Rig');
     }
     const dim = view.scene === 'dim';
-    const cue = page.getByRole('button', { name: dim ? /^Cue 1, Liquid Sky,/ : /^Cue 4, Arena Rock,/ }).first();
+    const cue = page.getByRole('button', { name: dim && !values.optics ? /^Cue 1, Liquid Sky,/ : /^Cue 4, Arena Rock,/ }).first();
     if (view.scene !== 'festival' || await cue.count()) await cue.click();
     await page.evaluate(({ dim, scene, optics }) => {
       window.stageforgeProbe.patchShowState({

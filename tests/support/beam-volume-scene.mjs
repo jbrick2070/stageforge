@@ -138,6 +138,7 @@ export function renderShafts(goboMode) {
   attachDepthFxHook(batchMaterial);
   const occluder = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 9), new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide }));
   occluder.position.set(0, 3, 0);
+  const multiMaterialFx = new THREE.Mesh(occluder.geometry, [occluder.material]);
   scene.add(beam, batch, occluder);
 
   const capture = ({ position = [0, 3, 7], look = [0, 3, 0], near = 0.18, depthZ = 220, legacy = false,
@@ -171,7 +172,7 @@ export function renderShafts(goboMode) {
     renderer.setRenderTarget(direct ? null : target);
     const render = () => renderer.render(scene, camera);
     if (legacy) render();
-    else coverage.render([instanced ? batch : beam], render);
+    else coverage.render([multiMaterialFx, instanced ? batch : beam], render);
     const pixels = direct ? new Uint8Array(SIZE * SIZE * 4) : new Float32Array(SIZE * SIZE * 4);
     if (direct) {
       const gl = renderer.getContext();
