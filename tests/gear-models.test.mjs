@@ -303,6 +303,44 @@ test('every moving fixture keeps the exact lens, aperture and pan/tilt pivots af
   assert.deepEqual(fixtures.map(opticsPose), before);
 });
 
+test('the stock loader skips offline web fetches and still attempts local Desktop fetches', async (t) => {
+  const { gear: target } = fixture('claypaky-sharpy', false);
+  let origin = 'https://stageforge.test/';
+  const globals = {
+    navigator: { value: { onLine: false } },
+    location: { get: () => new URL(origin) },
+    document: { get: () => ({ baseURI: origin }) },
+  };
+  for (const [key, descriptor] of Object.entries(globals)) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { ...descriptor, configurable: true });
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, key, previous);
+      else delete globalThis[key];
+    });
+  }
+  const fetchGear = t.mock.method(globalThis, 'fetch', async () => ({ ok: false }));
+  let updates = 0;
+  const gear = new GearModels(change => { change(); updates++; });
+  t.after(() => gear.dispose(true));
+
+  for (const url of ['https://stageforge.test/', 'http://127.0.0.1/']) {
+    origin = url;
+    gear.setTargets([target]);
+    await settle();
+    assert.equal(fetchGear.mock.callCount(), 0);
+  }
+  assert.equal(updates, 2, 'both offline web swaps settled with procedural gear');
+  assert.equal(target.head.layers.mask, 1);
+
+  origin = 'stageforge://app/';
+  gear.setTargets([target]);
+  await settle();
+  assert.equal(updates, 3);
+  assert.ok(fetchGear.mock.callCount() > 0);
+  for (const { arguments: [url] } of fetchGear.mock.calls) assert.equal(url.protocol, 'stageforge:');
+});
+
 test('missing assets preserve their originals and late canceled loads dispose their results', async () => {
   const { gear: target } = fixture('claypaky-sharpy', false);
   let finishHead;
