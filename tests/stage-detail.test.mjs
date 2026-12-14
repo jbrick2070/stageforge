@@ -181,6 +181,25 @@ test('a broad lower deck uses the full-width side stair before a narrow gap besi
   around(flights[0].width, 1.2);
 });
 
+test('nearby raisers keep separate access beside a booth', () => {
+  const [main, raiser] = boothDeck.platforms;
+  const rig = { ...boothDeck, platforms: [
+    { ...main, width: 12 }, raiser,
+    platform('left-raiser', -4.95, -1.6, 2.1, 2.8, 2.4),
+    platform('right-raiser', 4.95, -1.6, 2.1, 2.8, 2.4),
+  ] };
+  const flights = layoutDeckAccess(rig).flights.filter(flight => flight.edge.bottom === main.height);
+  assert.equal(new Set(flights.map(flight => flight.edge.upper)).size, 3);
+});
+
+test('a shallow raiser uses the wider stair beside the booth', () => {
+  const [main, raiser] = boothDeck.platforms;
+  const rig = { ...boothDeck, platforms: [{ ...main, width: 12 }, { ...raiser, width: 6.1, depth: 0.6 }] };
+  const flight = layoutDeckAccess(rig).flights.find(flight => flight.edge.bottom === main.height);
+  assert.equal(flight.edge.alongX, true);
+  around(flight.width, 1.1);
+});
+
 test('enabling detail preserves deck tops and destroys stale detail on a filtered rebuild', () => {
   const assembly = new THREE.Group();
   const rig = rigWith(platform('deck', 0, 0, 8, 6, 1.6), platform('riser', 0, -1.5, 4, 3, 2.5));
