@@ -22,6 +22,7 @@ test('ILDA ribbon coverage conserves linear energy through fractional-pixel moti
   const measured = await page.evaluate(() => ({
     ...window.laserLineTest.sampleLaserLines(),
     procedural: window.laserLineTest.sampleProceduralRays(),
+    directJoins: window.laserLineTest.sampleDirectJoins(),
   }));
   await testInfo.attach('line-energy', { body: JSON.stringify(measured, null, 2), contentType: 'application/json' });
   expect(errors).toEqual([]);
@@ -42,11 +43,17 @@ test('ILDA ribbon coverage conserves linear energy through fractional-pixel moti
     const label = `eye ${row.eye + 1}, ${row.samples}x MSAA`;
     expect(row.crossingPeak, label).toBeGreaterThan(0.02);
     expect(row.crossingError, label).toBeLessThan(0.0001);
+    expect(row.joinError, label).toBeLessThan(0.0001);
     expect(row.clippedEnergy, label).toBeGreaterThan(0.1);
     expect(row.clipDifference / row.clippedEnergy, label).toBeLessThan(0.01);
     expect(row.behindEnergy, label).toBe(0);
     expect(row.darkEnergy, label).toBe(0);
     expect(row.outsideEnergy, label).toBe(0);
+  }
+  for (const row of measured.directJoins) {
+    const label = `canvas join at ${row.angle} radians and offset ${row.phase} px`;
+    expect(row.peak, label).toBeGreaterThan(35);
+    expect(row.maxDelta, label).toBeLessThanOrEqual(2);
   }
 });
 

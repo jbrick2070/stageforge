@@ -166,6 +166,14 @@ export function sampleLaserLines(capture = false) {
     writeSegment(ribbon, 0, [-0.9, 0, -2], [0.9, 0, -2]);
     writeSegment(ribbon, 1, [0, -0.6, -2], [0, 0.6, -2]);
     const first = readChannel();
+    const split = [0.017, 0, -2];
+    writeSegment(ribbon, 0, [-0.9, 0, -2], split);
+    writeSegment(ribbon, 1, split, [0.9, 0, -2]);
+    ribbon.geometry.setDrawRange(0, 12);
+    const joined = readChannel();
+    const joinError = joined.reduce((error, value, i) => Math.max(error, Math.abs(value - first[i])), 0);
+    writeSegment(ribbon, 0, [-0.9, 0, -2], [0.9, 0, -2]);
+    writeSegment(ribbon, 1, [0, -0.6, -2], [0, 0.6, -2]);
     ribbon.geometry.setDrawRange(6, 6);
     const second = readChannel();
     ribbon.geometry.setDrawRange(0, 12);
@@ -198,7 +206,7 @@ export function sampleLaserLines(capture = false) {
       }
     }
     ribbon.setAppearance(gain, 0.5);
-    return { crossingError, crossingPeak, clipDifference, clippedEnergy: sum(clipped), behindEnergy, darkEnergy, outsideEnergy };
+    return { joinError, crossingError, crossingPeak, clipDifference, clippedEnergy: sum(clipped), behindEnergy, darkEnergy, outsideEnergy };
   }
 
   try {
@@ -263,6 +271,50 @@ export function sampleLaserLines(capture = false) {
   } finally {
     ribbon.dispose();
     target.dispose();
+    renderer.dispose();
+  }
+}
+
+export function sampleDirectJoins() {
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setSize(128, 96);
+  renderer.toneMapping = THREE.NeutralToneMapping;
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(55, 128 / 96, 0.6, 100);
+  const ribbon = new IldaScanEnergyProjector({ frames: [] }, 12, false);
+  ribbon.mesh.visible = true;
+  ribbon.setAppearance(0.8, 0.5);
+  scene.add(ribbon.mesh);
+  const gl = renderer.getContext();
+  const pixels = new Uint8Array(128 * 96 * 4);
+
+  function draw(count) {
+    ribbon.geometry.setDrawRange(0, count * 6);
+    renderer.render(scene, camera);
+    gl.readPixels(0, 0, 128, 96, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    return pixels.filter((_, i) => i % 4 === 0);
+  }
+
+  try {
+    const result = [];
+    for (const angle of [0, 0.64]) {
+      const point = x => [x * Math.cos(angle), x * Math.sin(angle), -2];
+      for (const phase of phases) {
+        camera.setViewOffset(128, 96, phase, -phase * 0.33, 128, 96);
+        writeSegment(ribbon, 0, point(-0.57), point(0.57));
+        const single = draw(1);
+        for (let i = 0; i < 12; i++) {
+          writeSegment(ribbon, i, point(-0.57 + i * 0.095), point(-0.57 + (i + 1) * 0.095));
+        }
+        const connected = draw(12);
+        const peak = single.reduce((max, value) => Math.max(max, value), 0);
+        const maxDelta = connected.reduce((max, value, i) => Math.max(max, Math.abs(value - single[i])), 0);
+        result.push({ angle, phase, peak, maxDelta });
+      }
+    }
+    return result;
+  } finally {
+    ribbon.dispose();
     renderer.dispose();
   }
 }

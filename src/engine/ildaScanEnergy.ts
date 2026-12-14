@@ -267,11 +267,24 @@ void main() {
   float halo = filteredProfile(center, tangent, vec2(0.18, 1.0) * width, axes, ends, true);
   float haloGain = mix(0.10, 0.38, clamp(uHaze, 0.0, 1.0));
   float profile = core * 1.45 + halo * haloGain;
+  float displayCoverage = 1.0;
+  #if defined( TONE_MAPPING )
+    if (ends < 1.0) {
+      // Direct output blends after encoding. A shared cap splits the pixel's
+      // display value, so two pieces of the same line add back to one.
+      float fullCore = filteredProfile(center, tangent, vec2(0.0, 0.22 * width), axes, 1.0, false);
+      float fullHalo = filteredProfile(center, tangent, vec2(0.18, 1.0) * width, axes, 1.0, true);
+      float fullProfile = fullCore * 1.45 + fullHalo * haloGain;
+      displayCoverage = clamp(profile / max(fullProfile, 1e-8), 0.0, 1.0);
+      profile = fullProfile;
+    }
+  #endif
   float nearFade = vRadialFade * smoothstep(0.18, ${ILDA_SCAN_ENERGY_NEAR_PLANE_FULL_M.toFixed(2)}, vViewDepth);
   float luminance = dot(vRibbonColor, vec3(0.299, 0.587, 0.114));
   vec3 source = mix(vRibbonColor, vec3(luminance) * uTint, uMonochrome);
   gl_FragColor = vec4(source * uGain * profile * nearFade, nearFade);
   ${DIRECT_OUTPUT_ADDITIVE_TAIL_GLSL}
+  gl_FragColor.rgb *= displayCoverage;
 }
 `;
 
