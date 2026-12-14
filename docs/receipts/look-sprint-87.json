@@ -20,8 +20,8 @@
   "method": "Production builds served over loopback. Balanced preset, high render tier, Vulkan, fixed cameras and seed. Festival Mainstage Mega-Rig at stock 100% crowd density. The p95 decision averages the two p95 frame intervals per build.",
   "artifactDirectory": "%LOCALAPPDATA%/stageforge-overnight/look/sprint-87",
   "sheets": {
-    "comparison.png": "b3fb23a35e7248b361fda18c66ffe30eed718b0e4692afa0fefa2f91d1c1c123",
-    "look-sheet.png": "438cecbadd5900edb5d7720c3d5d2bf7f7cfa92a9c41ede70b4f18cd133374f5"
+    "comparison.png": "eb5aabc2d9af79d6763caa6f8cb78f134d233ec06db451ebf49a090b91074c41",
+    "look-sheet.png": "43acbd99d3ba52c86e430dd43095df879d82b39ad94e2647959b821705dae065"
   },
   "views": [
     {
@@ -41,9 +41,9 @@
         "fov": 42
       },
       "counts": {
-        "calls": 207,
-        "triangles": 826410,
-        "textures": 128
+        "calls": 185,
+        "triangles": 873895,
+        "textures": 106
       },
       "tier": "high",
       "quality": "balanced",
@@ -51,8 +51,15 @@
       "deckDetailActive": false,
       "detailedHumans": {
         "manifest": "ready",
-        "promoted": 603,
-        "triangles": 314413
+        "occupants": 612,
+        "promoted": 611,
+        "near": 88,
+        "triangles": 555311,
+        "draws": 96,
+        "textureBytes": 211113176,
+        "fallback": {
+          "clearance": 1
+        }
       },
       "neon": {
         "requested": false,
@@ -73,32 +80,32 @@
         "mode": 6,
         "brightness": 0.5795
       },
-      "particleFreeSha256": "6cc20bc77862672f98c55d4455fb5be24184e419eab0854926a71167637fd51a",
+      "particleFreeSha256": "39ba5b8d4f55a355f6f55803d94c7f34842fe88e2ae7737e5e8d0426abc4cb25",
       "referenceParticleFreeSha256": "016d8cbd2a91b9de97861a60e3aa46a2efdbca2d88b1de36da65784e29fb1c62",
-      "changedPixelsWithoutParticles": 89267,
-      "maxChannelDeltaWithoutParticles": 216,
+      "changedPixelsWithoutParticles": 87011,
+      "maxChannelDeltaWithoutParticles": 203,
       "cpuMs": {
         "p50": 1.4,
-        "p95": 2.3,
-        "p99": 9.7,
+        "p95": 2.4,
+        "p99": 9.6,
         "samples": 240
       },
       "gpuMs": {
-        "p50": 1.402976,
-        "p95": 1.995392,
-        "p99": 2.255392,
-        "samples": 237
+        "p50": 1.347008,
+        "p95": 2.069856,
+        "p99": 2.337664,
+        "samples": 238
       },
       "gpuTimerStatus": "ok",
       "frameIntervalMs": {
         "p50": 4.3,
-        "p95": 5.5,
-        "p99": 13.1,
+        "p95": 5.6,
+        "p99": 12,
         "samples": 240
       },
       "medianFps": 232.558139,
-      "meanCalls": 211,
-      "meanTriangles": 853296.566667
+      "meanCalls": 189,
+      "meanTriangles": 900781.533333
     },
     {
       "id": "z-crowd",
@@ -117,9 +124,9 @@
         "fov": 42
       },
       "counts": {
-        "calls": 185,
-        "triangles": 1331195,
-        "textures": 113
+        "calls": 189,
+        "triangles": 1655219,
+        "textures": 123
       },
       "tier": "high",
       "quality": "balanced",
@@ -127,8 +134,15 @@
       "deckDetailActive": false,
       "detailedHumans": {
         "manifest": "ready",
-        "promoted": 607,
-        "triangles": 934546
+        "occupants": 612,
+        "promoted": 611,
+        "near": 328,
+        "triangles": 1198750,
+        "draws": 96,
+        "textureBytes": 345330872,
+        "fallback": {
+          "clearance": 1
+        }
       },
       "neon": {
         "requested": false,
@@ -149,32 +163,32 @@
         "mode": 6,
         "brightness": 0.5795
       },
-      "particleFreeSha256": "a587f878b1c3e0148d875b93f286f7e0a5982da5e715614f29bdab9b0ad8bb3a",
+      "particleFreeSha256": "e6192fc68775fe74e50200c5b8b2c90193e6b02dfc021fdebb4b265377bde9d6",
       "referenceParticleFreeSha256": "33e6e59daebd470ad568709a5b5ed23350a0a502e6972127359da2fa9cb33a0f",
-      "changedPixelsWithoutParticles": 931688,
-      "maxChannelDeltaWithoutParticles": 243,
+      "changedPixelsWithoutParticles": 661377,
+      "maxChannelDeltaWithoutParticles": 244,
       "cpuMs": {
-        "p50": 1.3,
-        "p95": 1.9,
-        "p99": 16.7,
+        "p50": 1.5,
+        "p95": 2.4,
+        "p99": 16.4,
         "samples": 240
       },
       "gpuMs": {
-        "p50": 1.768896,
-        "p95": 2.29568,
-        "p99": 2.43824,
-        "samples": 238
+        "p50": 1.877856,
+        "p95": 2.654432,
+        "p99": 4.527808,
+        "samples": 237
       },
       "gpuTimerStatus": "ok",
       "frameIntervalMs": {
         "p50": 4.4,
-        "p95": 5.3,
-        "p99": 19.2,
+        "p95": 5.7,
+        "p99": 19.1,
         "samples": 240
       },
       "medianFps": 227.272729,
-      "meanCalls": 189,
-      "meanTriangles": 1356736.733333
+      "meanCalls": 193,
+      "meanTriangles": 1680761.275
     },
     {
       "id": "festival",
@@ -193,9 +207,9 @@
         "fov": 42
       },
       "counts": {
-        "calls": 186,
-        "triangles": 796742,
-        "textures": 129
+        "calls": 162,
+        "triangles": 852262,
+        "textures": 105
       },
       "tier": "high",
       "quality": "balanced",
@@ -203,8 +217,15 @@
       "deckDetailActive": false,
       "detailedHumans": {
         "manifest": "ready",
-        "promoted": 673,
-        "triangles": 356035
+        "occupants": 680,
+        "promoted": 679,
+        "near": 67,
+        "triangles": 534089,
+        "draws": 96,
+        "textureBytes": 250260004,
+        "fallback": {
+          "clearance": 1
+        }
       },
       "neon": {
         "requested": false,
@@ -225,32 +246,32 @@
         "mode": 6,
         "brightness": 0.5795
       },
-      "particleFreeSha256": "037e71950f16afe46ddce98337f1b3fd39a071a017394d751c12232cecc0b51e",
+      "particleFreeSha256": "8c9539c3a117c2961de67dd4b881e1ffce358d17462a9ab83009f1e7568651b2",
       "referenceParticleFreeSha256": "b2b5bc126e9b309ffef8eb61c64b85bb13ee77b71aa170d2d2fe284c0c1ab013",
-      "changedPixelsWithoutParticles": 178137,
+      "changedPixelsWithoutParticles": 173337,
       "maxChannelDeltaWithoutParticles": 198,
       "cpuMs": {
-        "p50": 1.4,
-        "p95": 2.3,
-        "p99": 12.3,
+        "p50": 1.3,
+        "p95": 1.8,
+        "p99": 9.8,
         "samples": 240
       },
       "gpuMs": {
-        "p50": 1.265344,
-        "p95": 1.870208,
-        "p99": 3.072256,
+        "p50": 1.2904,
+        "p95": 1.888768,
+        "p99": 3.156864,
         "samples": 238
       },
       "gpuTimerStatus": "ok",
       "frameIntervalMs": {
-        "p50": 4.3,
-        "p95": 5.6,
-        "p99": 15.5,
+        "p50": 4.4,
+        "p95": 5.4,
+        "p99": 11.3,
         "samples": 240
       },
-      "medianFps": 232.558142,
-      "meanCalls": 189,
-      "meanTriangles": 810385.466667
+      "medianFps": 227.272729,
+      "meanCalls": 165,
+      "meanTriangles": 865905.933333
     }
   ],
   "festivalFrameTime": {
@@ -258,23 +279,23 @@
     "legs": [
       {
         "build": "d8c1601",
-        "artifact": "sprint-8701/receipt.json",
+        "artifact": "sprint-8711/receipt.json",
         "frameIntervalMs": {
           "p50": 4.3,
-          "p95": 5.4,
-          "p99": 12.5,
+          "p95": 5.6,
+          "p99": 13.1,
           "samples": 240
         },
         "cpuMs": {
-          "p50": 1.3,
-          "p95": 2.2,
-          "p99": 8.8,
+          "p50": 1.2,
+          "p95": 2.4,
+          "p99": 10.5,
           "samples": 240
         },
         "gpuMs": {
-          "p50": 1.291648,
-          "p95": 2.007008,
-          "p99": 3.440736,
+          "p50": 1.205152,
+          "p95": 2.602688,
+          "p99": 4.021856,
           "samples": 238
         },
         "medianFps": 232.558139,
@@ -285,130 +306,182 @@
           "textures": 96
         },
         "meanCalls": 156,
-        "meanTriangles": 873244.85,
+        "meanTriangles": 873244.883333,
         "detailedHumans": {
           "manifest": "ready",
+          "occupants": 680,
           "promoted": 679,
-          "triangles": 561286
+          "near": 75,
+          "triangles": 561286,
+          "draws": 89,
+          "textureBytes": 179655916,
+          "fallback": {
+            "clearance": 1
+          }
         }
       },
       {
         "build": "sprint-87",
-        "artifact": "sprint-8702/receipt.json",
-        "frameIntervalMs": {
-          "p50": 4.3,
-          "p95": 5.6,
-          "p99": 15.5,
-          "samples": 240
-        },
-        "cpuMs": {
-          "p50": 1.4,
-          "p95": 2.3,
-          "p99": 12.3,
-          "samples": 240
-        },
-        "gpuMs": {
-          "p50": 1.265344,
-          "p95": 1.870208,
-          "p99": 3.072256,
-          "samples": 238
-        },
-        "medianFps": 232.558142,
-        "gpuTimerStatus": "ok",
-        "counts": {
-          "calls": 186,
-          "triangles": 796742,
-          "textures": 129
-        },
-        "meanCalls": 189,
-        "meanTriangles": 810385.466667,
-        "detailedHumans": {
-          "manifest": "ready",
-          "promoted": 673,
-          "triangles": 356035
-        }
-      },
-      {
-        "build": "sprint-87",
-        "artifact": "sprint-8703/receipt.json",
-        "frameIntervalMs": {
-          "p50": 4.3,
-          "p95": 5.6,
-          "p99": 15.1,
-          "samples": 240
-        },
-        "cpuMs": {
-          "p50": 1.4,
-          "p95": 2.3,
-          "p99": 11.6,
-          "samples": 240
-        },
-        "gpuMs": {
-          "p50": 1.407424,
-          "p95": 1.854528,
-          "p99": 2.024384,
-          "samples": 238
-        },
-        "medianFps": 232.558139,
-        "gpuTimerStatus": "ok",
-        "counts": {
-          "calls": 186,
-          "triangles": 796742,
-          "textures": 129
-        },
-        "meanCalls": 189,
-        "meanTriangles": 810385.575,
-        "detailedHumans": {
-          "manifest": "ready",
-          "promoted": 673,
-          "triangles": 356035
-        }
-      },
-      {
-        "build": "d8c1601",
-        "artifact": "sprint-8704/receipt.json",
+        "artifact": "sprint-8712/receipt.json",
         "frameIntervalMs": {
           "p50": 4.4,
           "p95": 5.4,
-          "p99": 10.7,
+          "p99": 11.3,
           "samples": 240
         },
         "cpuMs": {
-          "p50": 1.1,
-          "p95": 1.6,
-          "p99": 8.6,
+          "p50": 1.3,
+          "p95": 1.8,
+          "p99": 9.8,
           "samples": 240
         },
         "gpuMs": {
-          "p50": 1.221536,
-          "p95": 1.892576,
-          "p99": 4.77152,
+          "p50": 1.2904,
+          "p95": 1.888768,
+          "p99": 3.156864,
           "samples": 238
         },
         "medianFps": 227.272729,
         "gpuTimerStatus": "ok",
         "counts": {
+          "calls": 162,
+          "triangles": 852262,
+          "textures": 105
+        },
+        "meanCalls": 165,
+        "meanTriangles": 865905.933333,
+        "detailedHumans": {
+          "manifest": "ready",
+          "occupants": 680,
+          "promoted": 679,
+          "near": 67,
+          "triangles": 534089,
+          "draws": 96,
+          "textureBytes": 250260004,
+          "fallback": {
+            "clearance": 1
+          }
+        }
+      },
+      {
+        "build": "sprint-87",
+        "artifact": "sprint-8713/receipt.json",
+        "frameIntervalMs": {
+          "p50": 4.4,
+          "p95": 5.2,
+          "p99": 13,
+          "samples": 240
+        },
+        "cpuMs": {
+          "p50": 1.2,
+          "p95": 1.8,
+          "p99": 9.6,
+          "samples": 240
+        },
+        "gpuMs": {
+          "p50": 1.134464,
+          "p95": 1.8776,
+          "p99": 5.029568,
+          "samples": 238
+        },
+        "medianFps": 227.272729,
+        "gpuTimerStatus": "ok",
+        "counts": {
+          "calls": 162,
+          "triangles": 852262,
+          "textures": 105
+        },
+        "meanCalls": 165,
+        "meanTriangles": 865905.925,
+        "detailedHumans": {
+          "manifest": "ready",
+          "occupants": 680,
+          "promoted": 679,
+          "near": 67,
+          "triangles": 534089,
+          "draws": 96,
+          "textureBytes": 250260004,
+          "fallback": {
+            "clearance": 1
+          }
+        }
+      },
+      {
+        "build": "d8c1601",
+        "artifact": "sprint-8714/receipt.json",
+        "frameIntervalMs": {
+          "p50": 4.3,
+          "p95": 5.6,
+          "p99": 13,
+          "samples": 240
+        },
+        "cpuMs": {
+          "p50": 1.2,
+          "p95": 1.9,
+          "p99": 10.8,
+          "samples": 240
+        },
+        "gpuMs": {
+          "p50": 1.313312,
+          "p95": 2.059104,
+          "p99": 4.822944,
+          "samples": 238
+        },
+        "medianFps": 232.558139,
+        "gpuTimerStatus": "ok",
+        "counts": {
           "calls": 153,
           "triangles": 859601,
           "textures": 96
         },
         "meanCalls": 156,
-        "meanTriangles": 873244.891667,
+        "meanTriangles": 873244.875,
         "detailedHumans": {
           "manifest": "ready",
+          "occupants": 680,
           "promoted": 679,
-          "triangles": 561286
+          "near": 75,
+          "triangles": 561286,
+          "draws": 89,
+          "textureBytes": 179655916,
+          "fallback": {
+            "clearance": 1
+          }
         }
       }
     ],
-    "meanP95BeforeMs": 5.4,
-    "meanP95AfterMs": 5.6,
-    "p95ChangePercent": 3.703703,
-    "nearDetailChange": "none"
+    "meanP95BeforeMs": 5.6,
+    "meanP95AfterMs": 5.3,
+    "p95ChangePercent": -5.357143,
+    "nearDetailPolicy": "Crowds with more than 64 assigned pose batches share a stable pose per character. The roster and triangle, draw and atlas limits are unchanged."
   },
   "pendingWitnesses": [
     "Lead RTX 4060 timing",
-    "Owner visual review",
+    "Owner visual review and wardrobe-reference attribution",
     "Physical Quest 3S"
-  ]
+  ],
+  "preReviewCrowd": {
+    "build": "dfbcb4e",
+    "artifact": "sprint-8710/receipt.json",
+    "detailedHumans": {
+      "manifest": "ready",
+      "occupants": 680,
+      "promoted": 673,
+      "near": 2,
+      "triangles": 356035,
+      "draws": 96,
+      "textureBytes": 264240964,
+      "fallback": {
+        "clearance": 1,
+        "budget": 6
+      }
+    },
+    "frameIntervalMs": {
+      "p50": 4.3,
+      "p95": 5.7,
+      "p99": 14.5,
+      "samples": 240
+    },
+    "note": "The expanded pose set exhausted the draw budget. This diagnostic is excluded from the final A/B/B/A comparison."
+  }
 }

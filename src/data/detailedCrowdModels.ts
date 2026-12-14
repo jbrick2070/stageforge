@@ -187,6 +187,7 @@ export function selectDetailedHumans(params: {
   camera: { x: number; y: number; z: number };
   current: ReadonlyMap<string, HumanPromotion>;
   variants: readonly string[];
+  sharedPoses?: ReadonlyMap<string, string>;
   versions: ReadonlyMap<string, Version>;
   manifest: HumanAssetState;
   seed: number;
@@ -263,7 +264,7 @@ export function selectDetailedHumans(params: {
     fallback[reason] = (fallback[reason] ?? 0) + 1;
   };
   for (const { person, distance } of ranked) {
-    const variant = detailedVariant(person, variants, seed) ?? '';
+    const variant = params.sharedPoses?.get(person.id) ?? detailedVariant(person, variants, seed) ?? '';
     const nearVersion = versions.get(`${variant}-near`);
     const farVersion = versions.get(`${variant}-far`);
     const hasCostume = variant && (manifest !== 'ready' || nearVersion || farVersion);

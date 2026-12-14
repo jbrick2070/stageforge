@@ -179,8 +179,13 @@ async function capture(page) {
         deckDetailActive: diagnostics.deckDetailActive ?? false,
         detailedHumans: {
           manifest: diagnostics.detailedHumans.manifest,
+          occupants: probe.crowd().count,
           promoted: diagnostics.detailedHumans.promoted,
+          near: diagnostics.detailedHumans.promotions.filter(person => person.lod === 'near').length,
           triangles: diagnostics.detailedHumans.triangles,
+          draws: diagnostics.detailedHumans.draws,
+          textureBytes: diagnostics.detailedHumans.textureBytes,
+          fallback: diagnostics.detailedHumans.fallback,
         },
         neon: diagnostics.neonFrame,
         mainWall: { mode: wallMode, brightness: wallBrightness },

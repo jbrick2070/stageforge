@@ -156,7 +156,10 @@ test('an arena show with an old seated share can edit shares and place character
   const settings = designer.getByRole('region', { name: 'Saved crowd settings' });
   await expect(settings.getByLabel('Seated share')).toHaveCount(0);
   await settings.getByText('Detailed character weights', { exact: true }).click();
-  await expect(settings.getByLabel('Flamingo head and white jumpsuit', { exact: true })).toHaveValue('0');
+  const flamingoLabel = 'Flamingo head and white jumpsuit';
+  await expect(settings.getByLabel(flamingoLabel, { exact: true })).toHaveValue('0');
+  await changeField(settings, flamingoLabel, 1);
+  await changeField(settings, flamingoLabel, 0);
   await changeField(settings, 'Phone holder share', 60);
   await designer.getByLabel('Crowd floor X').fill('0');
   await designer.getByLabel('Crowd floor Z').fill(String(front + 1));

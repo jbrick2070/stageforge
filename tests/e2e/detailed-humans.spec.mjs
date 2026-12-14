@@ -333,22 +333,48 @@ test('Festival Mainstage includes the expanded roster in its default full crowd'
   await page.getByRole('button', { name: 'Festival Mainstage Mega-Rig' }).click();
   await page.getByRole('button', { name: 'Close Rig Builder', exact: true }).click();
   await page.getByRole('combobox', { name: 'Camera view' }).selectOption('wide_arena');
+  const snapWide = () => page.evaluate(() => {
+    const probe = window.stageforgeProbe;
+    const { position, target } = probe.cameraPose(true);
+    probe.setCameraPose(position, target);
+  });
+  await snapWide();
   const additional = new Set(ADDITIONAL_CROWD_CHARACTER_IDS);
   const newCharacters = state => new Set(state.promotions.map(({ variant }) =>
     variant.replace(/-(relaxed|attentive)-(near|far)$/, '')).filter(id => additional.has(id)));
-  await expect.poll(async () => newCharacters(await detail(page)).size, { timeout: 30_000 }).toBe(26);
-  const { authored, count, detailedHumans: state } = await readCrowd(page);
-  expect(authored).toBe(false);
-  expect(count).toBe(680);
-  expect(state.warning).toBe(false);
-  expect(state.draws).toBeLessThanOrEqual(96);
-  expect(state.triangles).toBeLessThanOrEqual(1_200_000);
-  expect(state.textureBytes).toBeLessThanOrEqual(384 * 1024 * 1024);
-  await info.attach('festival-crowd', {
-    body: JSON.stringify({ count, promoted: state.promoted, near: state.promotions.filter(item => item.lod === 'near').length,
-      draws: state.draws, triangles: state.triangles, textureBytes: state.textureBytes, additionalCharacters: [...newCharacters(state)].sort() }),
-    contentType: 'application/json',
-  });
+  const checkCrowd = async expectedAuthored => {
+    const nearCount = state => state.promotions.filter(item => item.lod === 'near').length;
+    await expect.poll(async () => {
+      const state = await detail(page);
+      return {
+        characters: newCharacters(state).size, near: nearCount(state) >= 40,
+        budgetFallbacks: state.fallback.budget ?? 0, warning: state.warning,
+      };
+    }, { timeout: 30_000 }).toEqual({ characters: 26, near: true, budgetFallbacks: 0, warning: false });
+    const { authored, count, detailedHumans: state } = await readCrowd(page);
+    expect(authored).toBe(expectedAuthored);
+    expect(count).toBe(680);
+    expect(state.draws).toBeLessThanOrEqual(96);
+    expect(state.triangles).toBeLessThanOrEqual(1_200_000);
+    expect(state.textureBytes).toBeLessThanOrEqual(384 * 1024 * 1024);
+    await info.attach(expectedAuthored ? 'festival-crowd-authored' : 'festival-crowd', {
+      body: JSON.stringify({ count, promoted: state.promoted, near: nearCount(state), fallback: state.fallback,
+        draws: state.draws, triangles: state.triangles, textureBytes: state.textureBytes, additionalCharacters: [...newCharacters(state)].sort() }),
+      contentType: 'application/json',
+    });
+  };
+  await checkCrowd(false);
+
+  await page.getByRole('button', { name: 'Design stage', exact: true }).click();
+  const designer = page.getByRole('dialog', { name: 'Stage designer' });
+  await designer.getByRole('button', { name: 'Set crowd density and variety' }).click();
+  const costumes = designer.getByLabel('Mascot costume share', { exact: true });
+  await costumes.fill('25');
+  await costumes.press('Tab');
+  await designer.getByRole('button', { name: 'Apply design' }).click();
+  await expect(designer).toBeHidden();
+  await snapWide();
+  await checkCrowd(true);
 });
 
 test('an XR lease releases detailed batches and restores the saved desktop preference @safety', async ({ page }) => {

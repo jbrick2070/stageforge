@@ -4,7 +4,7 @@ import { crowdDancer } from '../data/crowdDance';
 import { CROWD_PLACEMENT_ENVELOPE } from '../data/crowdModels';
 import { CrowdDanceUniforms, crowdDanceAttribute, expandCrowdDanceBounds, writeCrowdDancer } from './crowdDanceShader';
 import {
-  DETAILED_NEAR_DISTANCE_M, DETAILED_EVAL_INTERVAL_MS, MAX_DETAILED_TEXTURE_BYTES,
+  DETAILED_NEAR_DISTANCE_M, DETAILED_EVAL_INTERVAL_MS, MAX_DETAILED_DRAW_CALLS, MAX_DETAILED_TEXTURE_BYTES,
   MAX_HUMAN_DIRECTORY_BYTES, MAX_HUMAN_MANIFEST_BYTES, MAX_HUMAN_MANIFEST_ENTRIES,
   humanAssetIdentity, humanAssetUrl, humanMipBytes, detailedVariant, isCostumeVariant, parseHumanAsset, selectDetailedHumans,
   type HumanAsset, type HumanAssetState, type HumanCandidate, type HumanClearance, type HumanDiagnosticFallback, type HumanPromotion,
@@ -95,6 +95,7 @@ export class DetailedHumans {
   private manifest: HumanAssetState = 'unrequested';
   private variants: string[] = [];
   private assignments = new Map<string, Person[]>();
+  private sharedPoses = new Map<string, string>();
   private people: readonly Person[] = [];
   private group: THREE.Group | null = null;
   private seed = 0;
@@ -169,6 +170,7 @@ export class DetailedHumans {
     this.rankedCamera = null;
     this.variants = [];
     this.assignments.clear();
+    this.sharedPoses.clear();
     this.manifest = 'unrequested';
     if (this.warning) this.onDisplay({ warning: false, suppression: this.suppression });
     this.warning = false;
@@ -270,11 +272,33 @@ export class DetailedHumans {
         members.push(person);
         this.assignments.set(id, members);
       }
+      this.sharePosesInLargeCrowds();
       this.invalidate();
     } catch {
       if (signal.aborted) return;
       this.manifest = 'invalid';
       this.failed('manifest', 'invalid');
+    }
+  }
+
+  private sharePosesInLargeCrowds() {
+    // Share poses when far variants alone would take over two thirds of the draw budget.
+    // Keep the chosen pose fixed for this venue so camera movement only changes its LOD.
+    if (this.assignments.size <= Math.floor(MAX_DETAILED_DRAW_CALLS * 2 / 3)) return;
+    const preferred = new Map<string, string>();
+    const groups = [...this.assignments].sort(([a, left], [b, right]) =>
+      right.length - left.length || a.localeCompare(b));
+    for (const [variant, people] of groups) {
+      const far = this.versions.get(`${variant}-far`)?.asset;
+      if (!far || !this.versions.get(`${variant}-near`)?.asset) continue;
+      const shared = preferred.get(far.characterId);
+      if (shared === undefined) {
+        preferred.set(far.characterId, variant);
+        continue;
+      }
+      this.assignments.get(shared)!.push(...people);
+      this.assignments.delete(variant);
+      for (const person of people) this.sharedPoses.set(person.id, shared);
     }
   }
 
@@ -447,7 +471,7 @@ export class DetailedHumans {
 
   private select(camera: Pick<THREE.Vector3, 'x' | 'y' | 'z'>, versions: ReadonlyMap<string, Version> = this.versions) {
     return selectDetailedHumans({
-      camera, candidates: this.people, current: this.promotion, variants: this.variants, versions,
+      camera, candidates: this.people, current: this.promotion, variants: this.variants, sharedPoses: this.sharedPoses, versions,
       manifest: this.manifest, seed: this.seed, clearance: this.clearance, suppression: this.suppression,
       standingSlotRadius: CROWD_PLACEMENT_ENVELOPE.standing.clearanceRadiusM,
       residentAtlasBytes: new Map([...this.atlases].map(([key, atlas]) => [key, atlas.bytes])),

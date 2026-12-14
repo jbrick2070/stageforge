@@ -73,7 +73,7 @@ import {
   type CrowdPlacementRequest,
   type CrowdV1UpgradePreview,
 } from '../data/crowdPlacement';
-import { CROWD_CHARACTER_IDS } from '../data/crowdCharacterIds';
+import { CROWD_CHARACTER_IDS, LEGACY_CROWD_CHARACTER_IDS } from '../data/crowdCharacterIds';
 import { worldwideCrowdWeights, type CrowdSettings } from '../data/crowdSettings';
 import { CROWD_CHARACTER_LABELS } from './crowdCharacterLabels';
 import { STEAMBOAT_MODEL_IDS } from '../data/crowdFilmCast';
@@ -501,7 +501,11 @@ function SavedCrowdControls({ settings, venue, placed, onChange }: {
             <Field key={weightReset} label={CROWD_CHARACTER_LABELS[id]} unit="" integer
               min={CROWD_CHARACTER_IDS.some(other => other !== id && (settings.characterWeights[other] ?? 0) > 0) ? 0 : 1}
               max={100} value={settings.characterWeights[id] ?? 0}
-              onChange={value => change({ ...settings, characterWeights: { ...settings.characterWeights, [id]: value } })} />
+              onChange={value => {
+                const characterWeights = { ...settings.characterWeights, [id]: value };
+                if (value === 0 && !LEGACY_CROWD_CHARACTER_IDS.some(legacyId => legacyId === id)) delete characterWeights[id];
+                change({ ...settings, characterWeights });
+              }} />
           </div>
         ))}
       </details>
