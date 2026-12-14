@@ -1,7 +1,6 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 // Static (not dynamic) import: `bundleAssets` already exports this from its own chunk, so the lazy editor adds 0 B there.
 import { bundleAssetPath, createBundleAsset, verifyBundleAssetInputs, type AssetBundleReference, type BundleAssetInput } from '../../data/bundleAssets';
-import { referencedDroneTrajectories } from '../../data/showBundle';
 import type { SpectacleEditResult } from '../../data/spectacleEdit';
 import type {
   DroneFormationShape,
@@ -374,7 +373,6 @@ function findTrajectoryRepairs(
   const imported = new Map(result.spectaclePatch.assets.map(asset => [contentKey(asset), asset.id]));
   const entries = new Map(bundle?.entries.filter(entry => entry.role === 'drone-trajectory').map(entry => [entry.id, entry]));
   const available = new Set(bundle?.availableDigests);
-  const referenced = referencedDroneTrajectories(doc);
   const missingReferencedContent = new Set<string>();
   const repairs: { sourceId: string; asset: SpectacleTrajectoryAsset }[] = [];
   for (const asset of doc?.assets ?? []) {
@@ -383,7 +381,10 @@ function findTrajectoryRepairs(
     if (!sourceId) continue;
     const entry = entries.get(asset.id);
     if (entry?.sha256 === asset.sha256 && entry.bytes === asset.bytes && available.has(entry.sha256)) continue;
-    if (referenced.has(asset.id)) missingReferencedContent.add(key);
+    if (doc?.droneGroups?.some(group => group.assetId === asset.id)
+      || doc?.programs?.some(program => program.droneTracks?.some(track => track.trajectoryAssetId === asset.id))) {
+      missingReferencedContent.add(key);
+    }
     repairs.push({ sourceId, asset });
   }
   return { repairs, restoreOnly: repairs.length > 0 && missingReferencedContent.size === imported.size };

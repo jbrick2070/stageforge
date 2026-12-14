@@ -163,7 +163,7 @@ export async function createShowBundle(
   return writeShowBundle(show, assets, typed ?? []);
 }
 
-export function referencedDroneTrajectories(doc: SpectacleDocument | undefined): Set<string> {
+function referencedDroneTrajectories(doc: SpectacleDocument | undefined): Set<string> {
   const ids = new Set<string>();
   for (const group of doc?.droneGroups ?? []) {
     if (group.assetId) ids.add(group.assetId);
