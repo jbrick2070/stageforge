@@ -63,6 +63,10 @@ Production stereo checks kept Detroit and Signal Tower within 165 calls and 420,
 
 The full fast gate passed with 305 parallel safety cases, seven configured skips and all 12 serial safety cases. The Pages bundle check passed at +17 B Studio and −235 B XR.
 
+Sprint 76 (Q09) adds aluminium edge frames, pleated black skirts, 1 × 2 m panels, stairs and guard rails to both Signal Tower and legacy decks. Studio loads the detail after its first draw. Both WebXR paths use the original deck presentation. Signal Tower retains six authored platforms through MVR, and the GLB reopens with generated access. The DXF audit found six closed deck outlines at their authored elevations. The same comparison sheet shows the skirt and exposed-leg treatments. [Sprint 76 capture and interchange results](receipts/look-sprint-76.json)
+
+All 900 paced rebuilds of 40-platform decks stayed under 4 ms, with a 2.0 ms maximum on this host. The focused browser and packaged Desktop checks passed. The supplementary wet-deck phone timing was inconclusive on both revisions because the A/A control exceeded its noise limit. The owner’s look review and physical Quest 3S and RTX 4060 witnesses remain pending. [Sprint 76 timing and verification results](receipts/look-sprint-76.json)
+
 ### Bundle headroom & cross-cutting constraints (`2026-12-11` on `ad54382`)
 
 Measured via `npm run build:web` + `node scripts/check-bundle.mjs` (default base) and `npm run build:web -- --base="/stageforge/"` + `node scripts/check-bundle.mjs dist --expect-base="/stageforge/"` (GitHub Pages CI deploy base, against [`docs/receipts/wave-f-bundle-baseline.json`](receipts/wave-f-bundle-baseline.json)):

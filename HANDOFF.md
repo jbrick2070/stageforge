@@ -975,21 +975,6 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ## Overnight log
 
-### 2026-12-13 Sprint 90 — Light through haze (Q05)
-
-- `a767b91..e92b511` adds a closed round-beam proxy and single scattering in the existing Cinematic FX pass. The original shader handles uncertain depth, section cuts, active scrims, phone, direct output and both XR paths.
-- Verified Sprint 89 Pages at `a767b91`. Shared shader source compaction recovered 7,358 B from each Pages entry before expansion. All 12 particle-free views matched after compaction.
-- Final startup deltas were −5,058 B Studio and −5,152 B XR by default, and −4,959 B Studio and −5,031 B XR on Pages. Verified both and restored the default build. [Optics byte ledger](docs/receipts/optics-startup-ledger.json)
-- GPU reference checks covered cylinder, taper, thin limit, caps, nonuniform scale and near cuts. The largest linear step was 0.00031 in the near-plane sweep and 0.00989 at the depth transition. Blocked foreground, dry axial air, scrim and instancing checks passed.
-- FOH Cinematic frame p95 was 5.4/5.6/5.3/5.4 ms in A/B/B/A order. All 14 Cinematic frames kept their draw and texture counts. The 12 ordinary Studio frames matched exactly, and the LED lettering stayed readable with bloom on and off. [Optics receipt](docs/receipts/look-sprint-90.json)
-- GPT-6.3 Astra returned APPROVE WITH CHANGES from the supplied design. Verified near-plane ownership against the actual polygon and kept the legacy path where the current depth is uncertain.
-- Sonnet 5.5 reviewed `a767b91..96f9bcc` read-only with 0 Critical/High, 1 Medium and 3 Low. `e92b511` fixes section clipping, shared-buffer disposal and partial receipt routing. Fresh full-diff `sprint-90-follow-up-qa-e92b511.md` returned CLEAN with 0 Critical/High/Medium and two Low follow-ups for stale splitter membership and shader preparation.
-- Final `check-sprint.ps1 -Gate fast` passed 1,259 units, 305 parallel safety cases with seven configured skips, all 12 serial safety cases, and Pages verification in `gate-fast-20261213-200338.log`. Pages and restored-default checks passed again after the focused checks.
-- Focused checks passed 16 ordinary browser cases, two XR serial cases, 22 Desktop safety cases with one skip, and both focused Desktop cases. With the repository’s performance-core affinity, Sprint 23D measured 0.00 ms phone overhead and Sprint 23A measured +0.05 ms. The three-case controlled phone cohort passed.
-- Follow-up passed five GPU regressions using production shader compaction, seven affected units, 22 Desktop safety cases with one skip and the focused Desktop beam case. Actual section rendering and GPU buffer deletion are covered. Partial and bloom-off captures preserved the tracked receipt SHA-256 and wrote artifacts locally.
-- Normalized StageEngine SHA-256 changed from `01bf8b0ab4fe4e4a5625a31215caabb5b358c03b6a35764c0f95e8c3bca862eb` to `66b402a525b0e18ab16f22967d0ffa7b35cf0eac808d98a8ac4a2915f1c9f5f8` for round-beam coverage eligibility.
-- RTX 4060 and physical Quest 3S measurements remain pending. Sprint 90 is local only. Upstream remains at `a767b91`.
-
 ### 2026-12-13 Sprint 90 — Optics release correction (Q05)
 
 - `8e5a157..145a845` resolves M1, L1 and L2. `5a6b32b` adds visible-batch program reuse coverage.
@@ -1046,3 +1031,18 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - Normalized StageEngine SHA-256 changed from `66b402a525b0e18ab16f22967d0ffa7b35cf0eac808d98a8ac4a2915f1c9f5f8` to `c7ea9b2073c207f7ff72e9aff1dc7b27f7e2e39fd77c138fe7f8cb85c0db8b2f` for camera and LED rendering.
 - The lead restored the original 1.15 D3 display-luminance ratio and passed it at the intended 1.25 HDR gain. The E1 depth comparison uses a 0.9 blinder after the planned LED dimming and keeps every original assertion. All three focused checks passed. The theatre wall sightline is queued in Sprint 57.
 - Pending witnesses include the owner's framing and lighting review, RTX 4060 and physical Quest 3S.
+
+### 2026-12-14 Sprint 76 — Procedural decks, stairs and rails (Q09)
+
+- `0997da5..805a65c` adds lazy aluminium frames, pleated velvet skirts, metre-scale panel seams and scuffs, stair flights and guard rails. Studio retains deck picking and layer visibility. The XR engines retain the original deck rendering.
+- Signal Tower and Arena World Tour Rig show the new access. Floor flights turn outward when the pit or subs block the front route. Sprint 60 can build on `buildDeckAccess`.
+- Signal Tower MVR reopened with six identical platforms and no unmatched objects. GLB reopened with authored decks and generated access. DXF AC1024 reopened with six closed deck outlines at the authored elevations and zero audit errors.
+- All 900 paced Chromium rebuild samples for three 40-platform layouts were under 4 ms. The maximum was 2.0 ms and the per-layout p95 was 1.2–1.6 ms. The receipt includes the slower outliers from the unpaced Node stress run.
+- The fixed-camera FOH, stage side, z-crowd and close-up sheets include the skirt and exposed-leg treatments. The skirt is shipped in the code. [Capture and timing receipt](docs/receipts/look-sprint-76.json)
+- GPT-6.3 Astra returned APPROVE WITH CHANGES on design. Its sandbox could not open the source. Current-rig lookup, owned-resource disposal and XR suppression were verified against the implementation.
+- Sonnet 5.5 reported 0 Critical, 0 High, 1 Medium and 5 Low in `sprint-76-qa-0997da5.md`. Fixed deck picking, shader order, the fallback trim merge, GLB material reuse and pit obstruction. L4 declined because the production closure caps and XR request check catch loading the detail chunk.
+- The fast gate passed with 1,268 units, 305 parallel safety cases, seven configured skips and 12 serial safety cases. The cinematic comparison now shares camera and cue time across passes. Original assertions passed under four workers.
+- Focused production passed 23 ordinary cases and the Detroit and Signal Tower eyes stayed within 165 calls and 420,000 triangles. Built Desktop passed 22 safety cases with one configured skip and the focused offline deck load. Isolated neon timing passed. Supplementary wet-deck phone timing was inconclusive on base and candidate because of A/A noise.
+- Startup deltas are −3,148 B Studio and +1,389 B XR on the default base, and −3,049 B Studio and +1,510 B XR on `/stageforge/`. The Pages check passed with 26 B to the XR delta cap.
+- Normalized `StageEngine.ts` SHA-256 changed from `c7ea9b2073c207f7ff72e9aff1dc7b27f7e2e39fd77c138fe7f8cb85c0db8b2f` to `92d85b000e027ecafb3b0a88b1434b2de0273ce8baff8f8c4d53165a52a90ffc` for deck lifecycle and picking.
+- Pending witnesses are the owner’s skirt review, hardware Quest 3S and RTX 4060, stable wet-deck phone timing and deployment after lead review.
