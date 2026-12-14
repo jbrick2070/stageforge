@@ -974,23 +974,6 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ## Overnight log
 
-### 2026-12-13 Sprint 89 — PA, stage gear and scenery housings
-
-- `63e35f3..37faf8e` completed the 50 stock housings with 13 GLBs, SHA-256 provenance and Meshy XMP. Release checks and fixes are in `0d054e3` and `66acbe6`.
-- Speaker profiles and splay, hoist chains and anchors, concert rail dimensions and scenic footprints are covered. GLB/MVR bytes, rig loads and plot geometry pass parity checks.
-- Original Astra returned APPROVE WITH CHANGES. Sonnet cleared both Highs in `sprint-89-recheck-eb1bd73.md` and returned CLEAN in `sprint-89-qa-0d054e3.md`. The earlier wave, development P4 and 37 post-review unit results remain recorded in the receipt and earlier commits.
-- Stock inflatable previews use the procedural fabric's roughness and metalness. The final Sprint 23A dim and bright fractions were 0.000640 and 0.015199 with the stock tentacle at the original >0.0005 limit.
-- Sprint 22 matches pre-entry textures after one and ten exits and full warmed memory after ten. Offline web and Desktop loading, initial-error preservation, Lagoon fan removal, and standalone XR request and precache exclusion remain covered.
-- `cd7cf71` closes the integrated M1, L1 and L2 findings. Editor-VR measures procedural housings and Lagoon XR water and restores the Studio gear before the probe returns. FOH framing uses authored bounds.
-- GPT-6.3 Astra returned APPROVE WITH CHANGES from the supplied design. Sonnet 5.5 returned CLEAN in `sprint-89-qa-cd7cf71.md`. `b529164` fixed its Low on unsigned layer-mask coverage. The receipt records source-verified reasons for deferred coverage.
-- The final wave passed 1,259 units and 492 production browser cases with 11 configured skips. The first preflight needed a default rebuild after a Pages probe. The Sprint 23A CPU check hit 0.20 ms on the first wave.
-- The unchanged `-From perf` rerun in `gate-wave-20261213-174306.log` passed 31 serial and 42 built Desktop cases with one installed-app skip. Sprint 23A measured 0.00 ms desktop and 0.05 ms phone. Focused checks passed 51 units, eight production browser cases and one built Desktop case.
-- Startup deltas were +1,327 B Studio and +1,233 B XR by default, and +1,426 B Studio and +1,354 B XR on PowerShell Pages. The default build was restored and verified.
-- Normalized StageEngine SHA-256 changed from `1043122032854adf154accc11171e813d17ca836a9a25dcfaf13779387c19558` to `01bf8b0ab4fe4e4a5625a31215caabb5b358c03b6a35764c0f95e8c3bca862eb`.
-- Capture 8945 reproduces all five particle-free views and both sheets from 8944 against reference 8940. RTX 5080 frame-interval p95 was 5.4–5.5 ms. FOH held 175 draws and PA held 136. [Look receipt](docs/receipts/look-sprint-89.json)
-- Final Sonnet 5.5 was CLEAN at `ac8439e`. The lead verified the integrated M1/L1/L2 corrections and the focused browser coverage. An isolated unchanged Sprint 23A check passed at 0.00 ms desktop and 0.05 ms phone. Its raw pairs and the earlier 0.20 ms failure remain recorded in the receipt.
-- The 4060 measurement, physical Quest 3S witness and Pages deployment are pending. Local main only, with upstream at `63e35f3`.
-
 ### 2026-12-13 Sprint 90 — Light through haze (Q05)
 
 - `a767b91..e92b511` adds a closed round-beam proxy and single scattering in the existing Cinematic FX pass. The original shader handles uncertain depth, section cuts, active scrims, phone, direct output and both XR paths.
@@ -1046,3 +1029,17 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - RTX 5080 frame p95 in ms was 5.6/5.3/5.2/5.5 at FOH and 5.5/5.3/5.2/5.6 on the occluded Festival rig in A/B/B/A order. Render-target and ribbon allocations matched the wave base. [Timing and image receipt](docs/receipts/look-sprint-92.json)
 - Matching motion captures reproduced all 20 line frames and all 10 haze-off and blackout beam frames in raw and final output. The first camera probe was repeated with an explicit pose and field of view.
 - The lead review `optics-agy-3948f37.md` found NO BLOCKERS across `a767b91..3948f37`. Updated the implementation ledger for Q07. Direct lazy-module sentinel additions remain future coverage. Physical Quest 3S and RTX 4060 witnesses are still pending.
+
+### 2026-12-14 Sprint 84 — Cameras, first views and LED walls (Q08)
+
+- `c7445cf..475b8c1` fits the deck and main LED screen below the roof and above stock truss trim. Signal Tower's overhead eye is at 15.17 m.
+- Detroit Act 1 opens at 64.8% stage width and 4.4× the previous projected stage area. The opening raises theatre house fill and softens the phones.
+- Dim portals and louvers carry filled video. Cabinets vary slightly, desktop HDR gain is 1.25, and the first FOH typography has no border and alternate wing content.
+- GPT-6.3 Astra returned APPROVE WITH CHANGES on the design. Sonnet 5.5 found 0 Critical, 0 High, 1 Medium and 4 Low in `sprint-84-qa-c7445cf.md`. Follow-ups covered the single-line wing fallback, deck layers, XR fill, LED spill and ortho landing.
+- `gate-fast-20261214-002858.log` passed typecheck, 1,261 units including packaging, production build and default bundle. `gate-fast-20261214-011258.log` passed all 12 serial safety cases and Pages.
+- Startup deltas are −82 B Studio and −356 B XR by default, and +17 B Studio and −235 B XR on Pages. The default build was restored and verified.
+- Focused production passed 30 ordinary and 3 serial cases, including 165/420,000 per-eye ceilings in Signal Tower and Detroit. Desktop passed 22 safety cases with one configured skip and the offline overhead/LED regression.
+- Four-worker safety remains open. `gate-fast-20261214-010520.log` passed 304 with seven skips and timed out on one Help Tutorial dismissal. The same test passed in isolation. Earlier timeout and phone noise reports remain in the local logs.
+- The comparison sheet and bloom-off views show roof clearance and readable text through crossing beams. The receipt records all four RTX 5080 timing legs and the isolated phone pass. [Look receipt](docs/receipts/look-sprint-84.json)
+- Normalized StageEngine SHA-256 changed from `66b402a525b0e18ab16f22967d0ffa7b35cf0eac808d98a8ac4a2915f1c9f5f8` to `c7ea9b2073c207f7ff72e9aff1dc7b27f7e2e39fd77c138fe7f8cb85c0db8b2f` for camera and LED rendering.
+- Pending witnesses include the parallel safety cohort, owner's framing and lighting review, RTX 4060 and physical Quest 3S. Local main carries the candidate and upstream remains at `c7445cf`.

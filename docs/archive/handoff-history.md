@@ -3146,3 +3146,21 @@ Only if the user asks:
 - Follow-up Sonnet QA of `7824070..ec2bfc4` found zero Critical or High, two Medium and one Low. Fixed floor and hung PAR support and aligned Spiider, Aura XIP and Rogue R1 lenses to the existing pixel positions, with regression assertions. Reduced the lazy gear chunk from 37.69 kB to 12.96 kB.
 - Final read-only Sonnet QA `sprint-86-follow-up-final-qa-ec2bfc4.md` was CLEAN on the full diff plus the staged fixes. Its two Low findings cover possible PAR overlap at steep tilt and future dimensions-table drift. All 18 current dimensions match their references, including the documented cradle measurement.
 - Follow-up `gate-fast-20261213-132440.log` passed 1,253 units, 305 ordinary browser safety cases with seven configured skips, and all 12 serial safety cases. Pages passed at +1,524 B Studio and +1,492 B XR. The default build was restored. Focused browser passed six ordinary, eight serial and the development-only P4 case. Built Desktop passed 22 safety cases with one installed-app skip and the gear-protocol regression.
+
+
+### 2026-12-13 Sprint 89 — PA, stage gear and scenery housings
+
+- `63e35f3..37faf8e` completed the 50 stock housings with 13 GLBs, SHA-256 provenance and Meshy XMP. Release checks and fixes are in `0d054e3` and `66acbe6`.
+- Speaker profiles and splay, hoist chains and anchors, concert rail dimensions and scenic footprints are covered. GLB/MVR bytes, rig loads and plot geometry pass parity checks.
+- Original Astra returned APPROVE WITH CHANGES. Sonnet cleared both Highs in `sprint-89-recheck-eb1bd73.md` and returned CLEAN in `sprint-89-qa-0d054e3.md`. The earlier wave, development P4 and 37 post-review unit results remain recorded in the receipt and earlier commits.
+- Stock inflatable previews use the procedural fabric's roughness and metalness. The final Sprint 23A dim and bright fractions were 0.000640 and 0.015199 with the stock tentacle at the original >0.0005 limit.
+- Sprint 22 matches pre-entry textures after one and ten exits and full warmed memory after ten. Offline web and Desktop loading, initial-error preservation, Lagoon fan removal, and standalone XR request and precache exclusion remain covered.
+- `cd7cf71` closes the integrated M1, L1 and L2 findings. Editor-VR measures procedural housings and Lagoon XR water and restores the Studio gear before the probe returns. FOH framing uses authored bounds.
+- GPT-6.3 Astra returned APPROVE WITH CHANGES from the supplied design. Sonnet 5.5 returned CLEAN in `sprint-89-qa-cd7cf71.md`. `b529164` fixed its Low on unsigned layer-mask coverage. The receipt records source-verified reasons for deferred coverage.
+- The final wave passed 1,259 units and 492 production browser cases with 11 configured skips. The first preflight needed a default rebuild after a Pages probe. The Sprint 23A CPU check hit 0.20 ms on the first wave.
+- The unchanged `-From perf` rerun in `gate-wave-20261213-174306.log` passed 31 serial and 42 built Desktop cases with one installed-app skip. Sprint 23A measured 0.00 ms desktop and 0.05 ms phone. Focused checks passed 51 units, eight production browser cases and one built Desktop case.
+- Startup deltas were +1,327 B Studio and +1,233 B XR by default, and +1,426 B Studio and +1,354 B XR on PowerShell Pages. The default build was restored and verified.
+- Normalized StageEngine SHA-256 changed from `1043122032854adf154accc11171e813d17ca836a9a25dcfaf13779387c19558` to `01bf8b0ab4fe4e4a5625a31215caabb5b358c03b6a35764c0f95e8c3bca862eb`.
+- Capture 8945 reproduces all five particle-free views and both sheets from 8944 against reference 8940. RTX 5080 frame-interval p95 was 5.4–5.5 ms. FOH held 175 draws and PA held 136. [Look receipt](docs/receipts/look-sprint-89.json)
+- Final Sonnet 5.5 was CLEAN at `ac8439e`. The lead verified the integrated M1/L1/L2 corrections and the focused browser coverage. An isolated unchanged Sprint 23A check passed at 0.00 ms desktop and 0.05 ms phone. Its raw pairs and the earlier 0.20 ms failure remain recorded in the receipt.
+- The 4060 measurement, physical Quest 3S witness and Pages deployment are pending. Local main only, with upstream at `63e35f3`.

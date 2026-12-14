@@ -55,6 +55,14 @@ Sprint 91 (Q06) integrates projected pixel coverage for the opt-in ILDA ribbons 
 
 Sprint 92 (Q07) completes the Optics wave. Cinematic beam intervals clip to existing resolved opaque depth in perspective and orthographic views. The near-eye ribbon fade is continuous, and overlapping sources accumulate proportionally in linear HDR. The full wave gate and final Sonnet 5.5 review passed. The lead integrated review found no blockers. Very thin edges retain the documented half-resolution depth fringe. Physical Quest 3S and RTX 4060 witnesses remain pending. [Sprint 92 receipt](receipts/look-sprint-92.json) · [Optics startup ledger](receipts/optics-startup-ledger.json)
 
+### Look 2 evidence (2026-12-14)
+
+Sprint 84 (Q08) puts the overhead preset between the stock truss trim and roof steel. The lens fits the built deck and main screen at both tested aspect ratios. Detroit Act 1 opens at roughly 65% stage width in Studio, with 4.4 times the projected stage area of the preceding build. The theatre opening uses a modest house fill and softer, smaller phones. Signal Tower's first rendered FOH preview shows the title. The wings show the subtitle or animated portals, and dim portals use a filled background with a soft glow.
+
+Production stereo checks kept Detroit and Signal Tower within 165 calls and 420,000 triangles per eye. The desktop comparison includes crossing beams and readable lettering in the overhead and first FOH views with bloom enabled and disabled. The physical Quest 3S and RTX 4060 witnesses and the owner's lighting and framing review remain pending. [Sprint 84 capture and timing results](receipts/look-sprint-84.json)
+
+The four-worker browser safety cohort remains open after the last run hit a Help Tutorial dismissal timeout. That case passed in isolation. The serial safety cohort and Pages bundle check passed.
+
 ### Bundle headroom & cross-cutting constraints (`2026-12-11` on `ad54382`)
 
 Measured via `npm run build:web` + `node scripts/check-bundle.mjs` (default base) and `npm run build:web -- --base="/stageforge/"` + `node scripts/check-bundle.mjs dist --expect-base="/stageforge/"` (GitHub Pages CI deploy base, against [`docs/receipts/wave-f-bundle-baseline.json`](receipts/wave-f-bundle-baseline.json)):
