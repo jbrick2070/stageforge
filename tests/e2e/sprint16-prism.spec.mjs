@@ -346,15 +346,22 @@ test('Sprint 16: warmed desktop & 390x844 phone-like probe budgets, Display UI p
   const desktopOff = await page.evaluate(() =>
     window.stageforgeProbe.measureFrames({ warmupFrames: 2, sampleFrames: 1, gpu: false })
   );
+  const desktopPoolsOff = await page.evaluate(() => window.stageforgeProbe.graphicsProbe().prismPools);
   await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ prismPools: true }));
   await waitFrames(page, 4);
   const desktopOn = await page.evaluate(() =>
     window.stageforgeProbe.measureFrames({ warmupFrames: 2, sampleFrames: 1, gpu: false })
   );
   const desktopProbeOn = await page.evaluate(() => window.stageforgeProbe.graphicsProbe());
+  const desktopPoolsOn = desktopProbeOn.prismPools;
   expect(Math.round(desktopOn.meanCalls)).toBe(Math.round(desktopOff.meanCalls));
-  expect(desktopOn.meanUploadBytes).toBeGreaterThan(desktopOff.meanUploadBytes);
-  expect(desktopProbeOn.prismPools.extraBufferBytes).toBeLessThan(100 * 1024);
+  // The playing cue changes crowd, fixture and particle uploads between RAFs.
+  // Check the prism receiver's two extra vec4s per live pool instance directly.
+  expect(desktopPoolsOff.totalInstances).toBeGreaterThan(0);
+  expect(desktopPoolsOn.activePrismInstances).toBeGreaterThan(0);
+  expect(desktopPoolsOn.uploadBytes / desktopPoolsOn.totalInstances)
+    .toBe(desktopPoolsOff.uploadBytes / desktopPoolsOff.totalInstances + 32);
+  expect(desktopPoolsOn.extraBufferBytes).toBeLessThan(100 * 1024);
 
   // 2. 10 Hz goboPrism toggling safety check on close-up stage view (must stay <= 3 flashes/s across all 64 cells)
   const prismFlashSafety = await page.evaluate(() => {

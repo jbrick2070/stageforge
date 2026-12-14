@@ -7412,6 +7412,7 @@ export class StageEngine {
       this.opticsDirector.applyGoboDefinesToBeamMaterial(beamMat);
     }
     beamMat.userData.instancedVariant = VOLUMETRIC_BEAM_VARIANT;
+    beamMat.userData.roundBeamVolume = parts.lensShape.kind === 'circle' && !isCurtainBar;
 
     const beamMesh = withExportRole(new THREE.Mesh(beamGeo, beamMat), 'preview');
     beamMesh.userData.lensOffsetY = parts.lensOffsetY;

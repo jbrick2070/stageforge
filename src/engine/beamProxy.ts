@@ -101,7 +101,7 @@ float sfSampleBeamPackedCell(highp vec4 c0, highp vec4 c1, int idx) {
             anchor: 'float profile = mix(beamCore, washProfile, wash);',
             replacement: `float profile = mix(beamCore, washProfile, wash);
     if (uOptic.w > 0.5) {
-      float rNorm = abs(across);
+      float rNorm = fieldRadius;
       float pShape = exp(-0.69314718056 * pow(rNorm / max(uOptic.x, 1e-6), uOptic.z));
       pShape *= 1.0 - smoothstep(max(0.92, uOptic.y + 0.01), 1.0, rNorm);
       profile = pShape;
@@ -157,7 +157,7 @@ export const volumetricBeamProxy: ShaderProxy = {
     const goboMode = m.defines?.USE_GOBO_ARRAY ? 2 : m.defines?.USE_GOBO_PACKED ? 1 : 0;
     const goboLow = m.defines?.GOBO_LOW_TIER ? 1 : 0;
     const hookSig = getShaderHookSignature(m);
-    return `${mesh.renderOrder}|${m.transparent ? 1 : 0}|${m.blendSrc}|${m.blendDst}|${m.blendEquation}|${m.blendSrcAlpha ?? ''}|${m.blendDstAlpha ?? ''}|${m.blendEquationAlpha ?? ''}|${m.premultipliedAlpha ? 1 : 0}|${m.side}|${m.depthTest ? 1 : 0}|${m.depthFunc}|${m.colorWrite ? 1 : 0}|${m.toneMapped ? 1 : 0}|${m.fog ? 1 : 0}|${m.dithering ? 1 : 0}|${lensOffset}|${goboMode}|${goboLow}|${hookSig}`;
+    return `${mesh.renderOrder}|${m.transparent ? 1 : 0}|${m.blendSrc}|${m.blendDst}|${m.blendEquation}|${m.blendSrcAlpha ?? ''}|${m.blendDstAlpha ?? ''}|${m.blendEquationAlpha ?? ''}|${m.premultipliedAlpha ? 1 : 0}|${m.side}|${m.depthTest ? 1 : 0}|${m.depthFunc}|${m.colorWrite ? 1 : 0}|${m.toneMapped ? 1 : 0}|${m.fog ? 1 : 0}|${m.dithering ? 1 : 0}|${lensOffset}|${goboMode}|${goboLow}|${hookSig}|${m.userData.roundBeamVolume ? 1 : 0}`;
   },
   createMaterial(source) {
     const src = source as THREE.ShaderMaterial;
@@ -226,7 +226,10 @@ export const volumetricBeamProxy: ShaderProxy = {
       dithering: src.dithering,
       uniforms,
     });
+    proxyMat.userData.roundBeamVolume = src.userData.roundBeamVolume;
     copyShaderHooks(src, proxyMat);
+    // The Cinematic pipeline owns the interval hook and its matching shell.
+    unregisterShaderHook(proxyMat, 'sf.beamInterval');
     return proxyMat;
   },
   attributes: [

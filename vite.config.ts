@@ -6,6 +6,7 @@ import tailwindcss from '@tailwindcss/vite';
 import { stageForgePwa } from './scripts/xr2-pwa.mjs';
 import { htmlAssetReferences } from './src/pwa/swLogic.ts';
 import { SHOW_SCHEMA_FILES } from './src/schemas/registry.ts';
+import { compactSharedShaderSources } from './scripts/compact-shared-shaders.mjs';
 
 const schemaDir = new URL('./src/schemas/', import.meta.url);
 
@@ -40,7 +41,7 @@ function showSchemas(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), showSchemas(), stageForgePwa(htmlAssetReferences)],
+  plugins: [compactSharedShaderSources(), react(), tailwindcss(), showSchemas(), stageForgePwa(htmlAssetReferences)],
   server: {
     port: 5173,
     host: '127.0.0.1',

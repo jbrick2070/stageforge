@@ -15,6 +15,11 @@ const { values } = parseArgs({
     neon: { type: 'string' },
     dev: { type: 'boolean' },
     built: { type: 'boolean' },
+    dist: { type: 'string' },
+    optics: { type: 'boolean' },
+    'bloom-off': { type: 'boolean' },
+    views: { type: 'string' },
+    'artifacts-only': { type: 'boolean' },
   },
 });
 if (!/^\d+$/.test(values.sprint)) throw new Error('--sprint must be a sprint number');
@@ -22,6 +27,8 @@ if (values.neon !== undefined && !['on', 'off'].includes(values.neon)) {
   throw new Error('--neon must be on or off');
 }
 if (values.dev && values.built) throw new Error('Choose at most one of --dev and --built');
+if (values.dist && !values.built) throw new Error('--dist requires --built');
+if (values['bloom-off'] && !values.optics) throw new Error('--bloom-off requires --optics');
 if (!process.env.LOCALAPPDATA) throw new Error('LOCALAPPDATA is required for look-sheet pictures');
 
 const size = { width: 1920, height: 1080 };
@@ -34,7 +41,7 @@ const particleFreeFile = id => `${id}-particle-free.png`;
 const asDataUrl = bytes => `data:image/png;base64,${bytes.toString('base64')}`;
 const fromDataUrl = url => Buffer.from(url.slice(url.indexOf(',') + 1), 'base64');
 
-const views = [
+const allViews = [
   { id: 'foh', label: 'Front of house', camera: 'foh' },
   { id: 'front-row', label: 'Front row', camera: 'front_row' },
   { id: 'stage-side', label: 'Stage side', camera: 'stage_side' },
@@ -48,6 +55,16 @@ const views = [
   { id: 'detroit', label: 'Detroit Act 1 · Grand Fox Theatre', scene: 'detroit' },
   { id: 'festival', label: 'Festival Mainstage · Wide arena', camera: 'wide_arena', scene: 'festival' },
 ];
+if (values.optics) allViews.push(
+  { id: 'haze-off', label: '04 Arena Rock · Haze off', camera: 'foh', scene: 'dry' },
+  { id: 'blackout', label: '04 Arena Rock · Blackout', camera: 'foh', scene: 'blackout' },
+);
+const requestedViews = values.views?.split(',');
+const views = requestedViews ? requestedViews.map(id => {
+  const view = allViews.find(view => view.id === id);
+  if (!view) throw new Error(`Unknown view ${id}`);
+  return view;
+}) : allViews;
 
 async function prepareView(page, view) {
   if (view.scene === 'detroit') {
@@ -73,16 +90,17 @@ async function prepareView(page, view) {
     const dim = view.scene === 'dim';
     const cue = page.getByRole('button', { name: dim ? /^Cue 1, Liquid Sky,/ : /^Cue 4, Arena Rock,/ }).first();
     if (view.scene !== 'festival' || await cue.count()) await cue.click();
-    await page.evaluate(dim => {
+    await page.evaluate(({ dim, scene, optics }) => {
       window.stageforgeProbe.patchShowState({
         autoDirector: false,
         audioReactive: false,
-        ...(dim ? {
-          masterDimmer: 0.32,
+        ...(dim ? { masterDimmer: 0.32 } : {}),
+        ...(dim && !optics || scene === 'dry' ? {
           atmo: { hazeLevel: 0, smokeOutput: 0, co2Active: false, co2AutoOnDrop: false },
         } : {}),
+        ...(scene === 'blackout' ? { blackout: true } : {}),
       });
-    }, dim);
+    }, { dim, scene: view.scene, optics: values.optics });
   }
 
   if (view.camera) await page.getByRole('combobox', { name: 'Camera view' }).selectOption(view.camera);
@@ -260,7 +278,7 @@ async function main() {
   if (!values.dev && !values.built) await build({ logLevel: 'warn' });
   const server = values.dev
     ? await createServer({ server: { host: '127.0.0.1', port: 0 } })
-    : await preview({ preview: { host: '127.0.0.1', port: 0 } });
+    : await preview({ build: { outDir: values.dist ?? 'dist' }, preview: { host: '127.0.0.1', port: 0 } });
   let browser;
   try {
     if (values.dev) await server.listen();
@@ -280,11 +298,19 @@ async function main() {
         await page.waitForFunction(() => window.stageforgeProbe?.measureFrames);
         await page.evaluate(() => document.fonts.ready.then(() => undefined));
         await page.addStyleTag({ content: '.stage-viewport { width: 1920px !important; height: 1080px !important; }' });
-        await page.evaluate(() => window.stageforgeProbe.setQualityPreset('balanced'));
+        const quality = values.optics ? 'cinematic' : 'balanced';
+        await page.evaluate(({ quality, bloomOff }) => {
+          window.stageforgeProbe.setQualityPreset(quality);
+          if (bloomOff) window.stageforgeProbe.setRenderSettings({ bloom: 'off' });
+        }, { quality, bloomOff: values['bloom-off'] });
+        if (values.optics) {
+          await expect.poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().cinematic?.depthFxActive)).toBe(true);
+        }
         await prepareView(page, view);
         await prepareCrowd(page);
         const { image, particleFree, ...snapshot } = await capture(page);
-        if (snapshot.quality !== 'balanced') throw new Error(`Expected Balanced for ${view.id}`);
+        const expectedQuality = values['bloom-off'] ? 'custom' : quality;
+        if (snapshot.quality !== expectedQuality) throw new Error(`Expected ${expectedQuality} for ${view.id}`);
         if (process.platform === 'win32' && !snapshot.renderer.includes('Vulkan')) {
           throw new Error(`Expected Vulkan for ${view.id}, got ${snapshot.renderer}`);
         }
@@ -329,7 +355,7 @@ async function main() {
       drawingBufferSize: size, seed, showTimeMs, warmupFrames: 60, measuredFrames: 240,
       views: results,
     };
-    const output = values.neon === 'on' || values.dev
+    const output = values.neon === 'on' || values.dev || values['artifacts-only']
       ? join(directory, 'receipt.json') : `docs/receipts/look-sprint-${values.sprint}.json`;
     await writeFile(output, `${JSON.stringify(receipt, null, 2)}\n`);
     console.log(sheet);

@@ -249,18 +249,13 @@ export const VOLUMETRIC_BEAM_FRAG = /* glsl */ `
     return min(BEAM_SCATTER_CAP, pMix / p90);
   }
 
-  void main() {
-    #include <clipping_planes_fragment>
-    if (uIntensity < 0.001) discard;
-    float reach = clamp(1.0 - vUv.y, 0.0, 1.0);
-    vec3 eye = normalize(cameraPosition - vWorld);
-    float across = dot(normalize(vRadial), vCrossAndAzimuth.xyz);
+  float beamProfile(float across, float fieldRadius, float reach, float wash, vec3 p, vec3 radial, float radius, bool integrated) {
     float chord = sqrt(max(0.0, 1.0 - across * across));
-    float wash = smoothstep(1.6, 2.4, uSoftness);
+    float profileChord = sqrt(max(0.0, 1.0 - fieldRadius * fieldRadius));
     // Dual-zone aerial profile: crisp central shaft + broad atmospheric sheath for beams,
     // transitioning smoothly to a soft Gaussian wash distribution as softness rises.
-    float beamCore = pow(chord, 3.2) * 0.62 + pow(chord, 1.25) * 0.48;
-    float washProfile = pow(chord, 3.6);
+    float beamCore = pow(profileChord, 3.2) * 0.62 + pow(profileChord, 1.25) * 0.48;
+    float washProfile = pow(profileChord, 3.6);
     float profile = mix(beamCore, washProfile, wash);
 
 #ifdef INSTANCED_BEAM
@@ -273,7 +268,7 @@ export const VOLUMETRIC_BEAM_FRAG = /* glsl */ `
     if (prismMix > 0.001) {
       float phase = uTime * ${PRISM_ROTATION_RATE} + uSeed - vCrossAndAzimuth.w;
       float bundle = prismAerialBundle(across, phase, reach, linearPrism);
-      float prismProfile = chord * mix(profile, 0.055 + 0.48 * bundle, smoothstep(${PRISM_MIX_REACH_START}, ${PRISM_MIX_REACH_END}, reach));
+      float prismProfile = (integrated ? 1.0 : chord) * mix(profile, 0.055 + 0.48 * bundle, smoothstep(${PRISM_MIX_REACH_START}, ${PRISM_MIX_REACH_END}, reach));
       profile = prismMix >= 0.999 ? prismProfile : mix(profile, prismProfile, clamp(prismMix, 0.0, 1.0));
     }
 
@@ -283,8 +278,8 @@ export const VOLUMETRIC_BEAM_FRAG = /* glsl */ `
       // using static seed + fragCoord jitter (never time) and analytic LOD (zero post-discard derivatives).
       vec3 chordDir = cross(vCrossAndAzimuth.xyz, vAxis);
       chordDir /= max(length(chordDir), 0.0001);
-      float coneR = max(vGoboConeRadius, 0.01);
-      float camDist = length(cameraPosition - vWorld);
+      float coneR = max(radius, 0.01);
+      float camDist = length(cameraPosition - p);
       float analyticLod = log2(max(1.0, (camDist * 0.0022) / max(coneR / 64.0, 1e-4)));
       float jitter = goboStaticJitter(gl_FragCoord.xy, uSeed);
       float goboAccum = 0.0;
@@ -294,11 +289,12 @@ export const VOLUMETRIC_BEAM_FRAG = /* glsl */ `
         const int GOBO_STEPS = 4;
       #endif
       float invSteps = 1.0 / float(GOBO_STEPS);
-      vec3 axisCenter = vWorld - vRadial * coneR;
+      vec3 axisCenter = p - radial * coneR;
       vec3 acrossVec = vCrossAndAzimuth.xyz * (across * coneR);
       for (int s = 0; s < GOBO_STEPS; s++) {
+        if (integrated && s > 0) break;
         float frac = ((float(s) + jitter) * invSteps) * 2.0 - 1.0;
-        vec3 sampleWorld = axisCenter + acrossVec + chordDir * (frac * chord * coneR);
+        vec3 sampleWorld = integrated ? p : axisCenter + acrossVec + chordDir * (frac * chord * coneR);
         vec3 deltaG = sampleWorld - vGoboLens;
         float zG = dot(deltaG, vAxis);
         vec3 radialG = deltaG - zG * vAxis;
@@ -307,25 +303,23 @@ export const VOLUMETRIC_BEAM_FRAG = /* glsl */ `
         vec2 goboUv = 0.5 + 0.5 * rotG;
         goboAccum += sampleGoboPattern(goboUv, uGobo.x, analyticLod, uGobo.z);
       }
-      float goboFactor = goboAccum * invSteps;
+      float goboFactor = integrated ? goboAccum : goboAccum * invSteps;
       profile *= mix(1.0, 0.14 + 0.96 * goboFactor, clamp(uGobo.w, 0.0, 1.0));
     }
 #endif
+    return profile;
+  }
 
-    float endFade = 1.0 - smoothstep(0.62, 1.0, reach);
-    float attenuation = endFade / (1.0 + reach * mix(4.2, 8.5, wash));
-    float mu = clamp(dot(eye, vAxis), -1.0, 1.0);
-    float scatter = 0.80 * beamHazeScatter(mu);
-    float edgeSoft = smoothstep(0.0, BEAM_EDGE_SOFTNESS, chord);
+  float beamClipFade(vec3 point) {
     // Finite analytic soft intersections against floor, bounded stage deck, and oriented back wall.
-    float floorFade = smoothstep(-0.04, 0.28, vWorld.y - uFloorY);
-    float deckY = beamDeckHeight(vWorld);
-    float deckFade = deckY > 0.0 ? smoothstep(-0.04, 0.24, vWorld.y - deckY) : 1.0;
-    float wallDist = dot(vWorld, uBackWallPlane.xyz) + uBackWallPlane.w;
+    float floorFade = smoothstep(-0.04, 0.28, point.y - uFloorY);
+    float deckY = beamDeckHeight(point);
+    float deckFade = deckY > 0.0 ? smoothstep(-0.04, 0.24, point.y - deckY) : 1.0;
+    float wallDist = dot(point, uBackWallPlane.xyz) + uBackWallPlane.w;
     float wallFade = smoothstep(-0.05, 0.36, wallDist);
     float scrimAtten = 1.0;
     if (uScrimNormalT.w > 0.001) {
-      vec3 segDir = vWorld - vBeamLens;
+      vec3 segDir = point - vBeamLens;
       float segDenom = dot(segDir, uScrimNormalT.xyz);
       if (abs(segDenom) > 1e-5) {
         float segT = dot(uScrimCenter - vBeamLens, uScrimNormalT.xyz) / segDenom;
@@ -340,6 +334,30 @@ export const VOLUMETRIC_BEAM_FRAG = /* glsl */ `
       }
     }
     float clipFade = floorFade * deckFade * wallFade * scrimAtten;
+    return clipFade;
+  }
+
+  float beamAttenuation(float reach, float wash) {
+    return (1.0 - smoothstep(0.62, 1.0, reach)) / (1.0 + reach * mix(4.2, 8.5, wash));
+  }
+
+  void main() {
+    #include <clipping_planes_fragment>
+    if (uIntensity < 0.001) discard;
+    float reach = clamp(1.0 - vUv.y, 0.0, 1.0);
+    vec3 eye = normalize(cameraPosition - vWorld);
+    float across = dot(normalize(vRadial), vCrossAndAzimuth.xyz);
+    float chord = sqrt(max(0.0, 1.0 - across * across));
+    float wash = smoothstep(1.6, 2.4, uSoftness);
+    float radius = 0.0;
+#if defined(USE_GOBO_ARRAY) || defined(USE_GOBO_PACKED)
+    radius = vGoboConeRadius;
+#endif
+    float profile = beamProfile(across, abs(across), reach, wash, vWorld, vRadial, radius, false);
+    float attenuation = beamAttenuation(reach, wash);
+    float scatter = 0.80 * beamHazeScatter(clamp(dot(eye, vAxis), -1.0, 1.0));
+    float edgeSoft = smoothstep(0.0, BEAM_EDGE_SOFTNESS, chord);
+    float clipFade = beamClipFade(vWorld);
     // Split one volume's energy between its entry and exit surfaces. The exit also renders from inside the cone.
     float faceWeight = gl_FrontFacing ? BEAM_FRONT_WEIGHT : 1.0 - BEAM_FRONT_WEIGHT;
     float density = uHaze > 0.0 ? uHaze * airDensityVariation(vWorld, uTime) : 0.0;

@@ -18,6 +18,7 @@ import type {
 } from './engineRuntime';
 import { ScaledBloomPass, STAGEFORGE_FXAA_SHADER } from './enginePost';
 import { FxLayerSplitter } from './fxLayerSplit';
+import { BeamVolumeCoverage } from './beamVolume';
 import {
   disableDepthFxUniforms,
   syncDepthFxMaterials,
@@ -555,6 +556,7 @@ export class CinematicPostPipeline {
   private readonly options: PostPipelineCreateOptions;
 
   private readonly splitter = new FxLayerSplitter();
+  private readonly beamVolume = new BeamVolumeCoverage();
   private readonly heroShadows = new HeroShadowsController();
   private readonly passTimer: CinematicPassTimer;
   private sceneRT: THREE.WebGLRenderTarget;
@@ -838,6 +840,7 @@ export class CinematicPostPipeline {
       bloomAllocated: rawBloomScale > 0,
     });
 
+    if (this.effectiveDepthFx && !plan.depthFx) this.beamVolume.dispose();
     this.effectiveDepthFx = plan.depthFx;
     this.effectiveContactAo = plan.contactAo;
     this.effectiveHeroShadows = plan.heroShadows;
@@ -1186,7 +1189,12 @@ export class CinematicPostPipeline {
           renderer.setRenderTarget(activeSceneRT);
           this.passTimer.begin('fx');
           try {
-            renderer.render(this.scene, cam);
+            // Leave room for the instancing, cell, gobo and interval varyings together.
+            if (this.effectiveDepthFx && this.linDepthRT && !isOrtho && !renderer.xr.isPresenting && renderer.capabilities.maxVaryings >= 24) {
+              this.beamVolume.render(this.splitter.objects, () => renderer.render(this.scene, cam));
+            } else {
+              renderer.render(this.scene, cam);
+            }
           } finally {
             this.passTimer.end('fx');
             this.scene.background = prevBackground;
@@ -1318,6 +1326,7 @@ export class CinematicPostPipeline {
     const bindings = this.options.getCinematicBindings?.() ?? null;
     this.heroShadows.disableAndRelease(this.renderer, this.scene, bindings?.sideFills);
     this.splitter.clear();
+    this.beamVolume.dispose();
     this.contactAoStage?.dispose();
     this.contactAoStage = null;
     this.customContactAoStage = false;

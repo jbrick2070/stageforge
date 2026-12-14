@@ -1,0 +1,34 @@
+{
+  "capDeltaBytesPerEntry": 1536,
+  "entries": [
+    {
+      "sprint": 90,
+      "base": "a767b91",
+      "pagesDeployment": "https://github.com/jbrick2070/stageforge/actions/runs/49199804359",
+      "pagesBefore": {
+        "studio": { "rawBytes": 3052709, "deltaBytes": 1426, "headroomBytes": 110 },
+        "xr": { "rawBytes": 1853526, "deltaBytes": 1354, "headroomBytes": 182 }
+      },
+      "defaultBefore": { "studioDeltaBytes": 1327, "xrDeltaBytes": 1233 },
+      "requiredPreExpansionHeadroomBytes": { "studio": 6500, "xr": 6500 },
+      "estimatedVariantBytes": { "studio": 5300, "xr": 5300 },
+      "pagesAfterShaderSourceCompaction": {
+        "studio": { "rawBytes": 3045351, "deltaBytes": -5932, "headroomBytes": 7468 },
+        "xr": { "rawBytes": 1846168, "deltaBytes": -6004, "headroomBytes": 7540 }
+      },
+      "preExpansionParity": {
+        "referenceCapture": 9000,
+        "compactedCapture": 9001,
+        "identicalParticleFreeViews": 12
+      },
+      "preImplementationBounds": {
+        "intervalAbsoluteMetres": 0.0002,
+        "grazingIntervalAbsoluteMetres": 0.001,
+        "transmissionAbsolute": 0.000001,
+        "thinScatteringRelative": 0.00002,
+        "fallbackLinearAbsolute": 0,
+        "fallbackDisplayChannelLsb": 1
+      }
+    }
+  ]
+}
