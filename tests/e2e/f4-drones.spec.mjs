@@ -56,7 +56,7 @@ async function showFiles(desk) {
 }
 
 async function saveFromFiles(desk, files, name) {
-  const saving = desk.waitForEvent('download');
+  const saving = desk.waitForEvent('download', { timeout: 15_000 });
   await files.getByRole('button', { name, exact: true }).click();
   return readFile(await (await saving).path());
 }
@@ -125,6 +125,7 @@ test('rig and reviewed MVR imports preserve drone bytes through a clean-profile 
   const fresh = await browser.newContext({ baseURL: test.info().project.use.baseURL });
   try {
     const reopened = await fresh.newPage();
+    reopened.setDefaultTimeout(15_000);
     await reopened.addInitScript(() => Object.defineProperty(window, 'showSaveFilePicker', { value: undefined, configurable: true }));
     reopened.on('dialog', dialog => void dialog.accept());
     await openStudio(reopened);
@@ -142,8 +143,11 @@ test('rig and reviewed MVR imports preserve drone bytes through a clean-profile 
     await expect(jsonFiles.getByText(/Missing trajectory/)).toBeVisible();
     const copy = await saveFromFiles(reopened, jsonFiles, 'Save show JSON');
     expect(JSON.parse(copy).spectacle.assets).toEqual(JSON.parse(plain).spectacle.assets);
-    await jsonFiles.getByRole('button', { name: /^Relink .*sf-trajectory/ }).click();
-    await jsonFiles.getByLabel('Choose replacement asset').setInputFiles({ name: trajectory.name, mimeType: trajectory.mime, buffer: Buffer.from(trajectoryBytes) });
+    const relink = jsonFiles.getByRole('button', { name: /^Relink .*sf-trajectory/ });
+    await expect(relink).toBeVisible();
+    const choosing = reopened.waitForEvent('filechooser');
+    await relink.click();
+    await (await choosing).setFiles({ name: trajectory.name, mimeType: trajectory.mime, buffer: Buffer.from(trajectoryBytes) });
     await expect.poll(() => droneCount(reopened), POLL).toBe(12);
     await expect(jsonFiles.getByRole('button', { name: /^Replace .*sf-trajectory/ })).toHaveCount(0);
 
