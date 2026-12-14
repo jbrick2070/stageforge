@@ -632,6 +632,117 @@ test('validateUserGlb accepts clean and textured GLBs and rejects every hostile 
   assert.throws(() => applyAutoPlace(nearFullRig, capReq), /1,024 fixture limit/);
 });
 
+test('GLB views must fit the declared buffer even when BIN has alignment padding', () => {
+  for (const buffers of [undefined, [], [{ byteLength: 35 }]]) {
+    assert.throws(() => validateUserGlb(makeMinimalGlb(doc => { doc.buffers = buffers; })), /out-of-range bufferView/);
+  }
+  assert.doesNotThrow(() => validateUserGlb(makeMinimalGlb()));
+});
+
+test('standalone XR budgets deferred textures before decode, sharing admission across aliases', async (t) => {
+  const png = makePngHeader(2048, 2048);
+  const makeTextured = name => makeMinimalGlb((doc, _bin, offset) => {
+    doc.nodes[0].name = name;
+    doc.bufferViews.push({ buffer: 0, byteOffset: offset, byteLength: png.length });
+    doc.images = [{ bufferView: 1, mimeType: 'image/png' }, { bufferView: 1, mimeType: 'image/png' }];
+    doc.textures = [{ source: 0 }];
+    doc.materials = [{ extras: { isTexture: true }, pbrMetallicRoughness: { baseColorTexture: { index: 0 } } }];
+    doc.meshes[0].primitives[0].material = 0;
+  }, png);
+  const inputs = new Map();
+  const model = async (name, bytes) => {
+    const digest = await sha256(bytes);
+    inputs.set(digest, bytes);
+    return createStageModel({ name, assetSha256: digest, bounds: validateUserGlb(bytes).bounds });
+  };
+  const a = await model('A', makeTextured('A'));
+  const b = await model('B', makeTextured('B'));
+  const alias = createStageModel({ name: 'Alias of A', assetSha256: a.assetSha256, bounds: a.bounds });
+  const small = await model('Small', makeMinimalGlb());
+  const rig = structuredClone(RIG_TEMPLATES.club_stage);
+  assert.ok(validateUserGlb(inputs.get(a.assetSha256)).decodedTextureBytes * 2 > MAX_TOTAL_USER_GLB_TEXTURE_BYTES);
+
+  const originalSelf = globalThis.self;
+  const originalBitmap = globalThis.createImageBitmap;
+  let decodes = 0;
+  let closedBitmaps = 0;
+  let pauseDecode;
+  globalThis.self = globalThis;
+  globalThis.createImageBitmap = async () => {
+    decodes++;
+    await pauseDecode?.();
+    return { width: 2048, height: 2048, close() { closedBitmaps++; } };
+  };
+  t.after(() => {
+    if (originalSelf === undefined) delete globalThis.self;
+    else globalThis.self = originalSelf;
+    if (originalBitmap === undefined) delete globalThis.createImageBitmap;
+    else globalThis.createImageBitmap = originalBitmap;
+  });
+
+  for (const [first, overflow] of [[a, b], [b, a]]) {
+    const manager = new UserModelManager();
+    try {
+      const reads = [];
+      const resolve = d => { reads.push(d); return inputs.get(d); };
+      decodes = 0;
+      manager.setDeferMountForXrAdmission(true);
+      manager.sync(rig, [first, overflow, alias, small], resolve);
+      const deferred = await manager.waitForModelsSettled();
+      assert.equal(deferred.loaded, 0);
+      assert.equal(manager.getCachedTemplateCount(), 2);
+      assert.deepEqual(reads, [first.assetSha256, overflow.assetSha256, small.assetSha256]);
+      assert.equal(decodes, 1, 'overflow must never reach image decode');
+      assert.match(deferred.loadErrors[overflow.assetSha256], /64 MiB/);
+
+      if (first === b) {
+        manager.sync(rig, [a, alias, small], resolve);
+        await manager.waitForModelsSettled();
+        assert.equal(decodes, 2, 'a structural removal allows the rejected digest to be reconsidered');
+        assert.deepEqual(manager.getLoadStatus().loadErrors, {});
+      }
+
+      const decision = manager.applyXrAdmission('xr-show', { calls: 0, triangles: 0 });
+      assert.deepEqual([...decision.admittedIds], [a.id, alias.id, small.id]);
+      if (first === a) {
+        const batches = manager.group.children.filter(child => child.isInstancedMesh);
+        assert.equal(batches.length, 1);
+        assert.equal(batches[0].count, 1);
+        assert.deepEqual([...decision.placeholderIds], [b.id]);
+        manager.sync(rig, [a, alias, small], resolve);
+        assert.deepEqual(manager.getLoadStatus().loadErrors, {}, 'removed digests do not leave runtime errors behind');
+      }
+    } finally {
+      manager.dispose();
+    }
+  }
+
+  const manager = new UserModelManager();
+  const started = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  try {
+    decodes = 0;
+    closedBitmaps = 0;
+    pauseDecode = () => { started.resolve(); return finish.promise; };
+    manager.setDeferMountForXrAdmission(true);
+    manager.sync(rig, [a], d => inputs.get(d));
+    await started.promise;
+    assert.equal(manager.abortPendingLoads().settled, true);
+    manager.sync(rig, [b], d => inputs.get(d));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(decodes, 1, 'aborting does not let the next decode overtake a live bitmap');
+    pauseDecode = undefined;
+    finish.resolve();
+    await manager.waitForModelsSettled();
+    assert.equal(closedBitmaps, 1, 'the invalidated bitmap was disposed before the next admission');
+    assert.equal(decodes, 2);
+    assert.deepEqual([...manager.applyXrAdmission('xr-show', { calls: 0, triangles: 0 }).admittedIds], [b.id]);
+  } finally {
+    finish.resolve();
+    manager.dispose();
+  }
+});
+
 test('validateUserGlb computes bounds from binary float32 vertices over spoofed accessor min/max and rejects non-finite vertices', () => {
   // Spoofed accessor.min/max claims tiny 0.01m box, while real binary vertices span [-1,0,-0.5]..[1,2,0.5]
   const spoofedGlb = makeMinimalGlb(doc => {
@@ -1645,5 +1756,8 @@ test('QA regressions: C1 multi-JSON chunk & URL guard, H1 prototype-key accessor
     );
     assert.equal(res, null);
   }
-  assert.equal(resolveCount, 1);
+  assert.equal(resolveCount, 50, 'every scan verifies that its bytes are still available');
+  assert.match(await summarizeStageModelsHealth(
+    [{ name: 'Dragged Prop', assetSha256: cachedDigest }], () => undefined,
+  ), /Dragged Prop \(not cached\)/);
 });

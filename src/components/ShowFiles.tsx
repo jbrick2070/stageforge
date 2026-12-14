@@ -281,7 +281,7 @@ export function ShowFiles({ name, media, stage, timeline, missing, bundleAssets,
         const trajectory = entry.role === 'drone-trajectory';
         return <li key={key}>
           {label} · {entry.role}{relinkAsset ? (trajectory ? ' · Missing trajectory' : ' · Missing optional asset (placeholder)') : ''}{' '}
-          {onReplaceAsset && (relinkAsset || !trajectory) && <button disabled={busy} onClick={() => {
+          {onReplaceAsset && (relinkAsset || (!trajectory && entry.role !== 'venue-prop-glb')) && <button disabled={busy} onClick={() => {
             chosenAsset.current = { entry, relink: relinkAsset };
             assetPicker.current?.click();
           }}>{relinkAsset ? 'Relink' : 'Replace'} {label}…</button>}

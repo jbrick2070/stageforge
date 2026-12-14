@@ -246,17 +246,6 @@ export function useGlbImportPreview({
       const rawStats = validateUserGlb(bytes, unitAtParse);
       const digest = await sha256(bytes);
       if (!mountedRef.current || validationTokenRef.current !== token) return;
-      if (!validatedGlbByDigest.has(digest)) {
-        if (validatedGlbByDigest.size >= MAX_VALIDATED_GLB_CACHE) {
-          const oldest = validatedGlbByDigest.keys().next().value;
-          if (oldest !== undefined) validatedGlbByDigest.delete(oldest);
-        }
-        validatedGlbByDigest.set(
-          digest,
-          unitAtParse === 'm' ? rawStats : { ...rawStats, bounds: scaleBoundsByUnit(rawStats.rawBounds, 'm') },
-        );
-      }
-
       const currentModels = latestRef.current.models;
       if (currentModels.length >= MAX_STAGE_MODELS) {
         throw new Error(`A stage can hold up to ${MAX_STAGE_MODELS} custom 3D models.`);
@@ -678,128 +667,67 @@ export function StageModelInspector({
 
   const selectedDigest = selectedModel?.assetSha256;
   const selectedUnit = selectedModel?.sourceUnit ?? 'm';
-  const digestListedInMemory = Boolean(selectedDigest && availableDigests?.includes(selectedDigest));
   const selectedRuntimeLoadError = selectedDigest ? modelLoadErrors?.[selectedDigest] : undefined;
   const modelsPlacementKey = models.map(m => `${m.id}:${m.assetSha256}`).join('|');
 
   useEffect(() => {
-    if (!selectedDigest) {
-      setAssetHealth({ status: 'checking' });
-      return;
-    }
+    if (!selectedDigest) return;
     let cancelled = false;
-    const buildTotalsFromCache = () => {
-      const known: Array<Pick<ValidatedUserGlb, 'drawCallsPerView' | 'trianglesPerView'>> = [];
-      let omitted = 0;
-      for (const m of models) {
-        const entry = validatedGlbByDigest.get(m.assetSha256);
-        if (entry && !(entry instanceof Error)) {
-          known.push(entry);
-        } else {
-          omitted++;
-        }
+    void (async () => {
+      let bytes = resolveAssetBytesRef.current?.(selectedDigest);
+      if (!bytes) {
+        setAssetHealth({ status: 'checking' });
+        bytes = (await getCachedAsset(selectedDigest))?.bytes;
       }
-      return { known, omitted };
-    };
-
-    const cachedSelected = validatedGlbByDigest.get(selectedDigest);
-    if (!cachedSelected) {
-      setAssetHealth({ status: 'checking' });
-    }
-    (async () => {
-      let stats: ValidatedUserGlb;
-      if (cachedSelected) {
-        if (cachedSelected instanceof Error) {
-          if (!cancelled) {
-            setAssetHealth({ status: 'invalid', error: cachedSelected.message });
-          }
-          return;
-        }
-        stats = selectedUnit === 'm'
-          ? cachedSelected
-          : { ...cachedSelected, bounds: scaleBoundsByUnit(cachedSelected.rawBounds, selectedUnit) };
-      } else {
-        let bytes = resolveAssetBytesRef.current?.(selectedDigest);
-        if (!bytes) {
-          const cached = await getCachedAsset(selectedDigest);
-          bytes = cached?.bytes;
-        }
-        if (cancelled) return;
-        if (!bytes) {
-          setAssetHealth(
-            selectedRuntimeLoadError
-              ? { status: 'load-failed', error: selectedRuntimeLoadError }
-              : { status: 'missing' },
-          );
-          return;
-        }
-        try {
-          stats = validateUserGlbCached(selectedDigest, bytes, selectedUnit);
-        } catch (err) {
-          if (!cancelled) {
-            setAssetHealth({
-              status: 'invalid',
-              error: err instanceof Error ? err.message : 'Stored GLB exceeds current validation limits.',
-            });
-          }
-          return;
-        }
-      }
-
-      if (selectedRuntimeLoadError) {
-        if (!cancelled) setAssetHealth({ status: 'load-failed', error: selectedRuntimeLoadError });
+      if (cancelled) return;
+      if (!bytes) {
+        setAssetHealth(selectedRuntimeLoadError
+          ? { status: 'load-failed', error: selectedRuntimeLoadError }
+          : { status: 'missing' });
         return;
       }
 
-      // Immediately publish the selected model's health before awaiting any uncached sibling models.
-      const initialTotals = buildTotalsFromCache();
-      const uncachedSiblings = models.filter(m => !validatedGlbByDigest.has(m.assetSha256));
-      if (!cancelled) {
+      let stats: ValidatedUserGlb;
+      try {
+        stats = validateUserGlbCached(selectedDigest, bytes, selectedUnit);
+      } catch (err) {
         setAssetHealth({
-          status: 'valid',
-          warnings: stats.warnings,
-          stats,
-          customModelsTotals: initialTotals.known.length > 0
-            ? sumCustomModelsSceneTotals(initialTotals.known, initialTotals.omitted)
-            : undefined,
+          status: 'invalid',
+          error: err instanceof Error ? err.message : 'Stored GLB exceeds current validation limits.',
         });
+        return;
       }
-      if (uncachedSiblings.length === 0) return;
+      if (selectedRuntimeLoadError) {
+        setAssetHealth({ status: 'load-failed', error: selectedRuntimeLoadError });
+        return;
+      }
 
-      let learnedSibling = false;
-      for (const m of uncachedSiblings) {
-        if (validatedGlbByDigest.has(m.assetSha256)) continue;
-        let otherBytes = resolveAssetBytesRef.current?.(m.assetSha256);
-        if (!otherBytes) {
-          const cachedOther = await getCachedAsset(m.assetSha256);
-          otherBytes = cachedOther?.bytes;
-        }
-        if (cancelled) return;
-        if (otherBytes) {
-          try {
-            validateUserGlbCached(m.assetSha256, otherBytes, m.sourceUnit ?? 'm');
-            learnedSibling = true;
-          } catch {
-            // Invalid legacy bytes remain counted as omitted placeholder models.
-          }
-        }
-      }
-      if (learnedSibling && !cancelled) {
-        const updatedTotals = buildTotalsFromCache();
+      const knownByDigest = new Map([[selectedDigest, stats]]);
+      const publish = () => {
+        const known = models.flatMap(m => knownByDigest.get(m.assetSha256) ?? []);
         setAssetHealth({
           status: 'valid',
           warnings: stats.warnings,
           stats,
-          customModelsTotals: updatedTotals.known.length > 0
-            ? sumCustomModelsSceneTotals(updatedTotals.known, updatedTotals.omitted)
-            : undefined,
+          customModelsTotals: sumCustomModelsSceneTotals(known, models.length - known.length),
         });
+      };
+      publish();
+
+      const digests = new Set(models.map(m => m.assetSha256));
+      digests.delete(selectedDigest);
+      for (const digest of digests) {
+        if (modelLoadErrors?.[digest]) continue;
+        const siblingBytes = resolveAssetBytesRef.current?.(digest) ?? (await getCachedAsset(digest))?.bytes;
+        if (cancelled) return;
+        if (!siblingBytes) continue;
+        try { knownByDigest.set(digest, validateUserGlbCached(digest, siblingBytes)); }
+        catch { /* Invalid legacy GLBs remain omitted from scene totals. */ }
       }
+      if (knownByDigest.size > 1) publish();
     })();
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedDigest, selectedUnit, digestListedInMemory, selectedRuntimeLoadError, modelsPlacementKey]);
+    return () => { cancelled = true; };
+  }, [selectedModel?.id, selectedDigest, selectedUnit, availableKey, loadErrorsKey, modelsPlacementKey]);
 
   const dims = selectedModel ? modelScaledDimensions(selectedModel) : null;
   const busy = previewController.validating || previewController.placing;

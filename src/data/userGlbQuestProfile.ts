@@ -343,11 +343,11 @@ export function evaluateQuestAssetProfile(
 
   let questHeadline: string;
   if (questOk && matchedTier) {
-    const triDesc = decidingFactor === 'triangles' && matchedTier.id !== 'background'
+    const triDesc = targetTier === 'auto' && decidingFactor === 'triangles' && matchedTier.id !== 'background'
       ? `${fmt(triangles)} tris [${matchedTier.label.toLowerCase()} tier]`
       : `${fmt(triangles)} tris`;
     const texDesc = maxTextureDim > 0
-      ? (decidingFactor === 'texture'
+      ? (targetTier === 'auto' && decidingFactor === 'texture'
           ? `${fmt(maxTextureDim)} px max texture [${matchedTier.textureLabel} tier]`
           : `${fmt(maxTextureDim)} px max texture`)
       : 'untextured';

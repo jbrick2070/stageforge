@@ -1,13 +1,56 @@
 /** Dedicated dynamic-import facade so offline XR PWA precaches userGlb validation and parser without pulling them into startup. */
 import { getCachedAsset } from './assetCache';
 import { validateUserGlb, type ModelSourceUnit } from './userGlb';
+import { collectAndCalibrateTemplate, type CachedTemplate } from '../engine/userGlbTemplate';
 import { parseUserGlbScene } from '../engine/userGlbParse';
+import type { ModelBytesResolver } from '../engine/userModels';
 export { validateUserGlb };
 
-export async function loadValidatedUserGlb(bytes: Uint8Array) {
+type TemplateLoad = {
+  priority: () => number;
+  run: () => Promise<CachedTemplate | null>;
+  resolve: (template: CachedTemplate | null) => void;
+  reject: (error: unknown) => void;
+};
+const templateQueues = new WeakMap<object, TemplateLoad[]>();
+
+/** Keep the reservation for a decode until it really finishes, even after the caller aborts. */
+export function queueUserGlbLoad(owner: object, priority: TemplateLoad['priority'], run: TemplateLoad['run']) {
+  let queue = templateQueues.get(owner);
+  if (!queue) {
+    const pending: TemplateLoad[] = [];
+    queue = pending;
+    templateQueues.set(owner, pending);
+    queueMicrotask(async () => {
+      while (pending.length) {
+        pending.sort((a, b) => a.priority() - b.priority());
+        const job = pending.shift()!;
+        try { job.resolve(await job.run()); }
+        catch (err) { job.reject(err); }
+      }
+      templateQueues.delete(owner);
+    });
+  }
+  return new Promise<CachedTemplate | null>((resolve, reject) => queue.push({ priority, run, resolve, reject }));
+}
+
+export async function loadUserGlbTemplate(
+  digest: string,
+  resolveBytes: ModelBytesResolver,
+  isCurrent: () => boolean,
+  remainingTextureBytes: () => number,
+): Promise<CachedTemplate | null> {
+  const liveBytes = await resolveBytes(digest);
+  if (!isCurrent()) return null;
+  const bytes = liveBytes ?? (await getCachedAsset(digest))?.bytes;
+  if (!bytes || !isCurrent()) return null;
   const stats = validateUserGlb(bytes, 'm');
+  // This serial job reserves its decoded bytes until the template is retained or disposed.
+  if (stats.decodedTextureBytes > remainingTextureBytes()) {
+    throw new Error('Custom 3D models exceed the 64 MiB decoded texture memory budget.');
+  }
   const scene = await parseUserGlbScene(bytes, stats);
-  return { stats, scene };
+  return collectAndCalibrateTemplate(digest, scene, stats.triangles, stats.decodedTextureBytes, stats.fallbackMaterialIndices.length);
 }
 
 const validatedDigestHealthCache = new Map<string, { fallback: boolean; invalid: boolean }>();
@@ -21,39 +64,37 @@ export async function summarizeStageModelsHealth(
     if (!models.length) return null;
     const placeholderNames: string[] = [];
     const fallbackNames: string[] = [];
+    const observed = new Map<string, { fallback: boolean; invalid: boolean } | null>();
     for (const m of models) {
       if (loadErrors?.[m.assetSha256]) {
         placeholderNames.push(`${m.name} (${loadErrors[m.assetSha256]})`);
         continue;
       }
-      const unit = m.sourceUnit ?? 'm';
-      const cacheKey = `${m.assetSha256}:${unit}`;
-      let cachedVerdict = validatedDigestHealthCache.get(cacheKey);
-      if (!cachedVerdict) {
-        let bytes = resolveBytes?.(m.assetSha256);
-        if (!bytes) {
-          const cached = await getCachedAsset(m.assetSha256);
-          bytes = cached?.bytes;
+      const digest = m.assetSha256;
+      if (!observed.has(digest)) {
+        const bytes = resolveBytes?.(digest) ?? (await getCachedAsset(digest))?.bytes;
+        let verdict = bytes ? validatedDigestHealthCache.get(digest) : undefined;
+        if (bytes && !verdict) {
+          try {
+            const stats = validateUserGlb(bytes, 'm');
+            verdict = { fallback: stats.fallbackMaterialIndices.length > 0, invalid: false };
+          } catch {
+            verdict = { fallback: false, invalid: true };
+          }
+          if (validatedDigestHealthCache.size >= 128) {
+            const oldest = validatedDigestHealthCache.keys().next().value;
+            if (oldest !== undefined) validatedDigestHealthCache.delete(oldest);
+          }
+          validatedDigestHealthCache.set(digest, verdict);
         }
-        if (!bytes) {
-          placeholderNames.push(`${m.name} (not cached)`);
-          continue;
-        }
-        try {
-          const stats = validateUserGlb(bytes, unit);
-          cachedVerdict = { fallback: stats.fallbackMaterialIndices.length > 0, invalid: false };
-        } catch {
-          cachedVerdict = { fallback: false, invalid: true };
-        }
-        if (validatedDigestHealthCache.size >= 128) {
-          const oldest = validatedDigestHealthCache.keys().next().value;
-          if (oldest !== undefined) validatedDigestHealthCache.delete(oldest);
-        }
-        validatedDigestHealthCache.set(cacheKey, cachedVerdict);
+        observed.set(digest, verdict ?? null);
       }
-      if (cachedVerdict.invalid) {
+      const verdict = observed.get(digest);
+      if (!verdict) {
+        placeholderNames.push(`${m.name} (not cached)`);
+      } else if (verdict.invalid) {
         placeholderNames.push(`${m.name} (exceeds current GLB limits)`);
-      } else if (cachedVerdict.fallback) {
+      } else if (verdict.fallback) {
         fallbackNames.push(m.name);
       }
     }

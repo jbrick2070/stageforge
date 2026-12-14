@@ -37,6 +37,7 @@ export interface AssetBundleReference {
   retain(): AssetBundleReference;
   release(): void;
   read(role: BundleAssetRole, id: string): Uint8Array<ArrayBuffer> | undefined;
+  readByDigest(role: BundleAssetRole, digest: string): Uint8Array<ArrayBuffer> | undefined;
   readAll(): readonly BundleAssetInput[];
 }
 
@@ -46,7 +47,7 @@ export interface BundleAssetBudgetOptions {
 
 type AssetMetadata = Omit<BundleAssetManifestEntry, 'bytes' | 'path' | 'sha256'>;
 type StoredDigest = { data: Uint8Array<ArrayBuffer>; refs: number };
-type AssetLookup = { available: ReadonlySet<string>; index?: Map<string, BundleAssetManifestEntry> };
+type AssetLookup = { available: ReadonlySet<string>; index?: Map<string, BundleAssetManifestEntry>; byDigest?: Set<string> };
 
 const verified = new WeakMap<BundleAssetInput, () => Uint8Array<ArrayBuffer> | undefined>();
 const CONTROL = /[\x00-\x1f\x7f]/u;
@@ -282,6 +283,12 @@ export class BundleAssetStore {
         lookup.index ??= new Map(entries.map(entry => [bundleAssetKey(entry.role, entry.id), entry]));
         const entry = lookup.index.get(bundleAssetKey(role, id));
         return entry && read(entry)?.slice();
+      },
+      readByDigest: (role: BundleAssetRole, digest: string) => {
+        checkLease();
+        if (!lookup.available.has(digest)) return;
+        lookup.byDigest ??= new Set(entries.map(entry => bundleAssetKey(entry.role, entry.sha256)));
+        if (lookup.byDigest.has(bundleAssetKey(role, digest))) return this.content.get(digest)?.data.slice();
       },
       readAll: () => {
         checkLease();

@@ -1083,7 +1083,7 @@ export const App: React.FC = () => {
     activeBundleSelection.current = next && {
       entries: next.entries, availableDigests: next.availableDigests, corruptDigests: next.corruptDigests,
     };
-    engineRef.current?.setUserModelBytesResolver(digest => activeBundleAssets.current?.read('venue-prop-glb', digest));
+    engineRef.current?.setUserModelBytesResolver(digest => activeBundleAssets.current?.readByDigest('venue-prop-glb', digest));
     syncSpectacle();
   };
   const mergeBundleAssets = (list: readonly BundleAssetInput[]) => {
@@ -1112,7 +1112,7 @@ export const App: React.FC = () => {
     const models = new Set(stage?.layout?.models?.map(model => model.assetSha256));
     const trajectories = new Map(nextShow?.spectacle?.assets?.map(asset => [asset.id, asset.sha256]));
     const entries = (current?.entries ?? []).filter(entry => isShowAttachment(entry) &&
-      (entry.role !== 'venue-prop-glb' || models.has(entry.id)) &&
+      (entry.role !== 'venue-prop-glb' || models.has(entry.sha256)) &&
       (!nextShow || entry.role !== 'drone-trajectory' || trajectories.get(entry.id) === entry.sha256));
     if (!entries.length) return imported?.retain();
     entries.push(...imported?.entries ?? []);
@@ -1557,6 +1557,13 @@ export const App: React.FC = () => {
   activeCueIdRef.current = activeCueId;
   const clockModeRef = useRef<ClockMode>('master');
   const [designerRig, setDesignerRig] = useState<RigConfig | null>(null);
+  const [modelLoadErrors, setModelLoadErrors] = useState<Readonly<Record<string, string>>>();
+  useEffect(() => {
+    if (!designerRig) return;
+    const engine = engineRef.current;
+    setModelLoadErrors(engine?.userModelLoadStatus().loadErrors);
+    return engine?.onUserModelStatusChange(status => setModelLoadErrors(status.loadErrors));
+  }, [designerRig]);
   const [designerSavedDraft, setDesignerSavedDraft] = useState<SavedDesignRecord['current'] | null>(null);
   const [designerLinkedTarget, setDesignerLinkedTarget] = useState<LinkedSelectionTarget | null>(null);
   const closeDesigner = () => { setDesignerSavedDraft(null); setDesignerRig(null); setDesignerLinkedTarget(null); };
@@ -3717,7 +3724,7 @@ export const App: React.FC = () => {
     };
     const viewportNav = createViewportNav3d(container, engine);
     viewportNavRef.current = viewportNav;
-    engine.setUserModelBytesResolver(digest => activeBundleAssets.current?.read('venue-prop-glb', digest));
+    engine.setUserModelBytesResolver(digest => activeBundleAssets.current?.readByDigest('venue-prop-glb', digest));
     engine.setGdtfPersonalities(gdtfBindings, fixtureSpecs);
     if (typeof window.stageforgeDesktop?.artNetInput === 'function') engine.setArtNetPreview(artNetInput.preview);
     engine.setPsnPreview(psnInput.preview);
@@ -6902,9 +6909,15 @@ export const App: React.FC = () => {
       const mdls = file.stage?.layout?.models;
       if (mdls?.length) {
         const ep = sessionEpochRef.current;
+        const request = openRequestRef.current;
+        const installedModels = nativeStage.current?.layout?.models;
+        const stillOpen = () => sessionEpochRef.current === ep && openRequestRef.current === request
+          && nativeStage.current?.layout?.models === installedModels;
         void import('./data/userGlbLoader').then(async m => {
-          const n = await m.summarizeStageModelsHealth(mdls, d => activeBundleAssets.current?.read('venue-prop-glb', d));
-          if (n && sessionEpochRef.current === ep) showToast(`${baseToast} ${n}`);
+          if (!stillOpen()) return;
+          const n = await m.summarizeStageModelsHealth(mdls, d => stillOpen()
+            ? activeBundleAssets.current?.readByDigest('venue-prop-glb', d) : undefined);
+          if (n && stillOpen()) showToast(`${baseToast} ${n}`);
         }).catch(() => {});
       }
     }, { mode: 'switch', preserveSession: options?.preserveSession });
@@ -8130,7 +8143,7 @@ export const App: React.FC = () => {
       const { saveCustomStageForXrWalk } = await import('./xr/xrHandoff');
       const saved = await saveCustomStageForXrWalk({
         showFile: file,
-        resolveModelBytes: digest => activeBundleAssets.current?.read('venue-prop-glb', digest),
+        resolveModelBytes: digest => activeBundleAssets.current?.readByDigest('venue-prop-glb', digest),
         resolveTrajectoryBytes: id => activeBundleAssets.current?.read('drone-trajectory', id),
         resolveAudioFile: name => assets.current.get('file:' + name)?.file,
       });
@@ -8447,6 +8460,7 @@ export const App: React.FC = () => {
   };
   const replaceAttachedAsset = async (entry: BundleAssetManifestEntry, file: File, relink: boolean) => {
     if (!capabilitiesRef.current.edit) return;
+    if (entry.role === 'venue-prop-glb' && !relink) throw new Error('Import a new model in Stage Designer to change a GLB.');
     const current = activeBundleAssets.current;
     const matches = (asset: BundleAssetManifestEntry) => asset.role === entry.role && asset.id === entry.id;
     const trajectory = entry.role === 'drone-trajectory';
@@ -8459,8 +8473,11 @@ export const App: React.FC = () => {
     const epoch = sessionEpochRef.current;
     let replacement: BundleAssetInput;
     let gdtf: GdtfAttachment['summary'] | undefined;
+    let cacheOpenedVenueProps: Awaited<ReturnType<typeof loadShowBundle>>['cacheOpenedVenueProps'] | undefined;
     if (relink) {
-      const { relinkBundleAssets } = await loadShowBundle();
+      const bundleTools = await loadShowBundle();
+      const { relinkBundleAssets } = bundleTools;
+      if (entry.role === 'venue-prop-glb') cacheOpenedVenueProps = bundleTools.cacheOpenedVenueProps;
       const linked = await relinkBundleAssets([entry], [new File([file], entry.name, { type: file.type })], {
         checkAssetBudget: entries => bundleAssetStore.checkCapacity(entries),
       });
@@ -8484,6 +8501,7 @@ export const App: React.FC = () => {
         installBundleAssets(reference);
         if (gdtf) gdtfPlayback.rememberAttachment(activeBundleAssets.current, replacement.entry.sha256, gdtf);
       });
+      void cacheOpenedVenueProps?.([replacement]);
     }
     finally { reference.release(); }
   };
@@ -11218,8 +11236,8 @@ export const App: React.FC = () => {
             legacyFixtureUuids={designerSavedDraft ? undefined : interchangeRef.current?.mvr?.uuids}
             availableAssetDigests={activeBundleAssets.current?.availableDigests}
             retainedAssetBytes={bundleAssetStore.diagnostics().retainedBytes}
-            resolveAssetBytes={digest => activeBundleAssets.current?.read('venue-prop-glb', digest)}
-            modelLoadErrors={engineRef.current?.userModelLoadStatus().loadErrors}
+            resolveAssetBytes={digest => activeBundleAssets.current?.readByDigest('venue-prop-glb', digest)}
+            modelLoadErrors={modelLoadErrors}
             crowd={designerSavedDraft ? designerSavedDraft.crowd : studioCrowd} laserState={showState.laser} ildaClip={ildaClip} onClose={closeDesigner} onChange={(next, stage, crowd, replacing, stagedAssets) => {
             if (!capabilitiesRef.current.edit || !designerOpenRef.current) return false;
             const mountedAt = designerMountEpochRef.current;
@@ -11235,18 +11253,23 @@ export const App: React.FC = () => {
             const existingAssets = activeBundleAssets.current?.readAll() ?? [];
             const keptAssets = existingAssets.filter(
               item => (!replacingDesign || isShowAttachment(item.entry)) &&
-                (item.entry.role !== 'venue-prop-glb' || activeModelDigests.has(item.entry.id)),
+                (item.entry.role !== 'venue-prop-glb' || activeModelDigests.has(item.entry.sha256)),
             );
             const prunedModelAssets = keptAssets.length !== existingAssets.length;
             const addedAssets = (stagedAssets ?? []).filter(
-              item => item.entry.role !== 'venue-prop-glb' || activeModelDigests.has(item.entry.id),
+              item => item.entry.role !== 'venue-prop-glb' || activeModelDigests.has(item.entry.sha256),
             );
             let nextAssets: AssetBundleReference | undefined;
             let updateBundleAssets = false;
             if (prunedModelAssets || addedAssets.length > 0) {
               updateBundleAssets = true;
-              const seen = new Set(keptAssets.map(item => `${item.entry.role}:${item.entry.id}`));
-              const merged = [...keptAssets, ...addedAssets.filter(item => !seen.has(`${item.entry.role}:${item.entry.id}`))];
+              const key = ({ entry }: BundleAssetInput) => `${entry.role}:${entry.id}`;
+              const mergedByKey = new Map(keptAssets.map(item => [key(item), item]));
+              for (const item of addedAssets) {
+                const previous = mergedByKey.get(key(item));
+                if (!previous || !hasBundleAssetData(previous)) mergedByKey.set(key(item), item);
+              }
+              const merged = [...mergedByKey.values()];
               if (merged.length > 0) {
                 try {
                   nextAssets = bundleAssetStore.retain(merged);

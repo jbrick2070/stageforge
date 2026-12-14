@@ -13,9 +13,9 @@ const compiler = await createServer({
 });
 after(() => compiler.close());
 
-const { createShowBundle, openShowBundle, parseLooseShow, relinkBundleAssets, serializeLooseShow,
+const { cacheOpenedVenueProps, createShowBundle, openShowBundle, parseLooseShow, relinkBundleAssets, serializeLooseShow,
   MAX_BUNDLE_BYTES } = await compiler.ssrLoadModule('/src/data/showBundle.ts');
-const { BundleAssetStore, bundleMvrResources, createBundleAsset, mvrBundleAssets } =
+const { BundleAssetStore, bundleMvrResources, createBundleAsset, mvrBundleAssets, verifyBundleAssetInputs } =
   await compiler.ssrLoadModule('/src/data/bundleAssets.ts');
 const { DocumentHistory, DOCUMENT_HISTORY_LIMITS } = await compiler.ssrLoadModule('/src/data/documentHistory.ts');
 const { createAiRevertSnapshot } = await compiler.ssrLoadModule('/src/aiBridge/aiBridgeProtocol.ts');
@@ -182,11 +182,60 @@ test('v2 deduplicates matching content and resolves identical basenames by role 
   assert.deepEqual(reference.read('venue-prop-glb', 'front'), common);
   assert.deepEqual(reference.read('equipment-pack', 'front'), common);
   assert.deepEqual(reference.read('venue-prop-glb', 'rear'), distinct);
+  assert.deepEqual(reference.readByDigest('venue-prop-glb', digest(common)), common);
+  assert.equal(reference.readByDigest('mvr-resource', digest(common)), undefined);
   assert.equal(reference.read('mvr-resource', 'front'), undefined);
   assert.equal(store.diagnostics().retainedBytes, 6);
   assert.equal(store.diagnostics().digests, 2);
   reference.release();
   assertEmpty(store);
+});
+
+test('opened GLB aliases make one byte copy and one cache write per digest with bounded concurrency', async (t) => {
+  const first = await asset('first', new Uint8Array(17).fill(1), { required: false });
+  const alias = await asset('alias', new Uint8Array(17).fill(1));
+  const second = await asset('second', new Uint8Array(23).fill(2));
+  const third = await asset('third', new Uint8Array(29).fill(3));
+  const [missing] = await verifyBundleAssetInputs([first.entry], () => undefined);
+  const slice = Uint8Array.prototype.slice;
+  const copies = [];
+  t.mock.method(Uint8Array.prototype, 'slice', function (...args) {
+    if ([17, 23, 29].includes(this.length)) copies.push(this.length);
+    return slice.apply(this, args);
+  });
+
+  const writes = [];
+  let active = 0;
+  let peak = 0;
+  const originalIdb = globalThis.indexedDB;
+  globalThis.indexedDB = {
+    open() {
+      const request = { result: {
+        close() {},
+        transaction() {
+          const tx = { objectStore: () => ({ put(record) {
+            writes.push(record.sha256);
+            peak = Math.max(peak, ++active);
+            setImmediate(() => { active--; tx.oncomplete(); });
+          } }) };
+          return tx;
+        },
+      } };
+      queueMicrotask(() => request.onsuccess());
+      return request;
+    },
+  };
+  t.after(() => {
+    if (originalIdb === undefined) delete globalThis.indexedDB;
+    else globalThis.indexedDB = originalIdb;
+  });
+  await Promise.all([
+    cacheOpenedVenueProps([missing, alias, ...Array(10).fill(first), second]),
+    cacheOpenedVenueProps([third]),
+  ]);
+  assert.deepEqual(copies, [17, 23, 29]);
+  assert.deepEqual(writes, [alias, second, third].map(input => input.entry.sha256));
+  assert.equal(peak, 1);
 });
 
 test('v2 rejects corrupt digests, traversal, duplicate paths and malformed typed records', async () => {

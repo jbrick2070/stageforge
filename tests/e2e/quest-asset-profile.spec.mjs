@@ -168,6 +168,10 @@ test('@safety Quest asset profile reports Quest OK and Over the Quest budget wit
     'Over the Quest budget: 2,400 triangles (+900 over the 1,500 background prop budget)',
   );
   await expect(dialog.getByRole('button', { name: 'Place model', exact: true })).toBeEnabled();
+  await dialog.getByTestId('glb-preview-quest-role').selectOption('hero');
+  await expect(dialog.getByTestId('glb-preview-quest-headline')).toHaveText(
+    'Quest OK · Hero model (2,400 tris, 2 px max texture, 1 material/mesh, 1 draw call/view)',
+  );
   await dialog.getByTestId('glb-preview-quest-role').selectOption('auto');
   await expect(previewReport).toHaveAttribute('data-quest-ok', 'true');
 

@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { unzipSync } from 'fflate';
+import { unzipSync, zipSync } from 'fflate';
 
 /** Build a valid binary glTF 2.0 (.glb) 1x2x1 textured box (with an embedded 2x2 PNG in the BIN chunk). */
 function buildTexturedTestGlb() {
@@ -325,6 +325,145 @@ test('custom 3D GLB drop-in survives reload, exports in Show Bundle v21, falls b
     entries: 1,
     cachedTemplates: 0,
   });
+});
+
+test('content-addressed GLB relink preserves both placements and reopens from a cold standalone XR profile', async ({ page, browser, baseURL }) => {
+  const bytes = buildTexturedTestGlb();
+  const name = 'shared-riser.glb';
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  const assetPath = `assets/${digest}`;
+  const upload = buffer => ({ name, buffer, mimeType: 'model/gltf-binary' });
+  const openFiles = async target => {
+    await target.getByRole('button', { name: 'Show files', exact: true }).click();
+    return target.getByRole('dialog', { name: 'Show files', exact: true });
+  };
+  const save = async (target, files) => {
+    const next = target.waitForEvent('download');
+    await files.getByRole('button', { name: 'Save show bundle', exact: true }).click();
+    return readFile(await (await next).path());
+  };
+  const bundle = buffer => ({ name: 'glb-show.stageforge.zip', buffer, mimeType: 'application/zip' });
+  const status = target => target.evaluate(() => window.stageforgeProbe?.bundleAssetsDiagnostics().userModelStatus);
+
+  await openDesk(page);
+  const designer = await openDesigner(page);
+  await designer.getByLabel('Design name').fill('Shared GLB show');
+  for (const x of ['-2', '2']) {
+    await designer.getByLabel('Upload custom GLB 3D model').setInputFiles(upload(bytes));
+    await designer.getByTestId('glb-import-preview').getByRole('button', { name: 'Place model', exact: true }).click();
+    await designer.getByLabel('Model X (m)').fill(x);
+  }
+  await designer.getByRole('button', { name: 'Apply design', exact: true }).click();
+  await expect.poll(() => status(page)).toMatchObject({ settled: true, loaded: 2 });
+  const authoredFiles = await openFiles(page);
+  await expect(authoredFiles.getByText(`${name} · venue-prop-glb`)).toBeVisible();
+  await expect(authoredFiles.getByRole('button', { name: `Replace ${name}…`, exact: true })).toHaveCount(0);
+  const archive = unzipSync(await save(page, authoredFiles));
+  const authoredShow = JSON.parse(Buffer.from(archive['show.json']).toString());
+  expect(authoredShow.stage.layout.models.map(m => m.assetSha256)).toEqual([digest, digest]);
+  expect(Buffer.from(archive[assetPath])).toEqual(bytes);
+  delete archive[assetPath];
+
+  const cold = await browser.newContext({ baseURL, acceptDownloads: true });
+  let restored;
+  try {
+    const studio = await cold.newPage();
+    studio.on('dialog', dialog => dialog.accept());
+    await openDesk(studio);
+    const previewOnly = await openDesigner(studio);
+    await previewOnly.getByLabel('Upload custom GLB 3D model').setInputFiles(upload(bytes));
+    await previewOnly.getByTestId('glb-import-preview').getByRole('button', { name: 'Cancel import', exact: true }).click();
+    await studio.keyboard.press('Escape');
+    await expect(previewOnly).toBeHidden();
+
+    const open = await openFiles(studio);
+    await open.getByLabel('Open show file').setInputFiles(bundle(Buffer.from(zipSync(archive))));
+    await expect(open).toBeHidden();
+    await expect.poll(() => status(studio)).toMatchObject({ settled: true, loaded: 0, placeholder: 2 });
+    const missingDesigner = await openDesigner(studio);
+    await missingDesigner.getByLabel('Plan objects').selectOption(`m:${authoredShow.stage.layout.models[0].id}`);
+    await expect(missingDesigner.getByTestId('selected-model-inspector')).toContainText('GLB bytes are not cached');
+    await expect(missingDesigner.getByTestId('stage-models-overview-notice')).toContainText('(not cached)');
+    await studio.keyboard.press('Escape');
+    await expect(missingDesigner).toBeHidden();
+
+    const repair = await openFiles(studio);
+    const relink = repair.getByRole('button', { name: `Relink ${name}…`, exact: true });
+    const chooseRelink = async buffer => {
+      const chooser = studio.waitForEvent('filechooser');
+      await relink.click();
+      await (await chooser).setFiles(upload(buffer));
+    };
+    const different = Buffer.from(bytes);
+    different[different.length - 1] ^= 1;
+    await chooseRelink(different);
+    await expect(repair).toContainText('SHA-256 mismatch');
+    await expect.poll(() => status(studio)).toMatchObject({ loaded: 0, placeholder: 2 });
+    await chooseRelink(bytes);
+    await expect(relink).toHaveCount(0);
+    await expect.poll(() => status(studio)).toMatchObject({ settled: true, loaded: 2, placeholder: 0 });
+    restored = await save(studio, repair);
+    const repaired = unzipSync(restored);
+    expect(Buffer.from(repaired[assetPath])).toEqual(bytes);
+    const savedShow = JSON.parse(Buffer.from(repaired['show.json']).toString());
+    expect(savedShow.stage.layout.models).toEqual(authoredShow.stage.layout.models);
+
+    const heldDigest = '9'.repeat(64);
+    await studio.evaluate(digestToHold => {
+      const get = IDBObjectStore.prototype.get;
+      window.heldModelReads = [];
+      IDBObjectStore.prototype.get = function (key) {
+        if (this.name !== 'assets' || key !== digestToHold) return get.call(this, key);
+        const request = { result: undefined };
+        window.heldModelReads.push(() => request.onsuccess());
+        return request;
+      };
+      window.releaseModelReads = () => {
+        IDBObjectStore.prototype.get = get;
+        for (const release of window.heldModelReads) release();
+      };
+    }, heldDigest);
+    const oldShow = structuredClone(authoredShow);
+    oldShow.rig.name = 'Old show with an uncached model';
+    for (const model of oldShow.stage.layout.models) model.assetSha256 = heldDigest;
+    const nextShow = structuredClone(authoredShow);
+    nextShow.rig.name = 'New show with no custom models';
+    delete nextShow.stage.layout.models;
+    const openJson = async (files, show) => {
+      await files.getByLabel('Open show file').setInputFiles({
+        name: 'switch.stageforge.show.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(show)),
+      });
+      await expect(files).toBeHidden();
+    };
+    await openJson(repair, oldShow);
+    // The engine and show-open notice each wait on the old show's missing digest.
+    await expect.poll(() => studio.evaluate(() => window.heldModelReads.length)).toBeGreaterThanOrEqual(2);
+    await openJson(await openFiles(studio), nextShow);
+    await studio.evaluate(async () => {
+      window.releaseModelReads();
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
+    const toasts = studio.getByTestId('toast-queue');
+    await expect(toasts).toContainText(`Opened ${nextShow.rig.name}`);
+    await expect(toasts).not.toContainText(/Opened Old show with an uncached model[^.]*\. Placeholder 3D models:/);
+  } finally {
+    await cold.close();
+  }
+
+  const xr = await browser.newContext({ baseURL });
+  try {
+    const standalone = await xr.newPage();
+    await standalone.goto('/xr-show.html?probe&no-sw');
+    await standalone.getByTestId('xr-open-bundle-input').setInputFiles(bundle(restored));
+    await expect(standalone).toHaveURL(/xr-show\.html\?walk=/);
+    await expect.poll(() => standalone.evaluate(() => window.stageforgeXrShowProbe?.read()), { timeout: 20_000 }).toMatchObject({
+      title: 'Shared GLB show',
+      userModels: { entries: 2, cachedTemplates: 1 },
+      xrAdmission: { admittedCount: 2, placeholderCount: 0 },
+    });
+  } finally {
+    await xr.close();
+  }
 });
 
 function packTestGlb(doc, bin = new Uint8Array(0)) {

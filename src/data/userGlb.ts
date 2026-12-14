@@ -677,7 +677,7 @@ export function validateUserGlb(
       throw new Error('This GLB buffer length exceeds the embedded BIN chunk.');
     }
   }
-  const binLength = binBytes?.byteLength ?? 0;
+  const binLength = buffers[0]?.byteLength ?? 0;
 
   // Validate bufferViews bounds and byteStride strictly.
   if (doc.bufferViews !== undefined && !Array.isArray(doc.bufferViews)) {
@@ -692,7 +692,7 @@ export function validateUserGlb(
     const bufIdx = bv.buffer;
     const bvOff = bv.byteOffset ?? 0;
     const bvLen = bv.byteLength ?? -1;
-    if (bufIdx !== 0 || !Number.isSafeInteger(bvOff) || !Number.isSafeInteger(bvLen)
+    if (buffers.length !== 1 || bufIdx !== 0 || !Number.isSafeInteger(bvOff) || !Number.isSafeInteger(bvLen)
       || bvOff < 0 || bvLen < 0 || bvOff + bvLen > binLength) {
       throw new Error(`This GLB has an out-of-range bufferView (${i}).`);
     }

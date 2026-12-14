@@ -121,6 +121,13 @@ test('textured custom GLB loads under Electron CSP and survives reload via Index
     await dialog.getByRole('button', { name: 'Apply design', exact: true }).click();
     await expect(dialog).toBeHidden();
 
+    await page.getByRole('button', { name: 'Show files', exact: true }).click();
+    const files = page.getByRole('dialog', { name: 'Show files', exact: true });
+    await expect(files.getByText('electron-csp-prop.glb · venue-prop-glb')).toBeVisible();
+    await expect(files.getByRole('button', { name: 'Replace electron-csp-prop.glb…' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(files).toBeHidden();
+
     // Reload under stageforge://app custom protocol -> IndexedDB asset cache must still have bytes and zero CSP errors.
     await page.reload();
     await expect(designBtn.or(splashDismiss).filter({ visible: true }).first()).toBeVisible({ timeout: 20_000 });
@@ -134,6 +141,7 @@ test('textured custom GLB loads under Electron CSP and survives reload via Index
     // Select the model and confirm no "placeholder — GLB bytes are not cached" warning appears!
     const val = await dialog2.getByLabel('Plan objects').locator('optgroup[label="Custom 3D models"] option').first().getAttribute('value');
     await dialog2.getByLabel('Plan objects').selectOption(val);
+    await expect(dialog2.getByTestId('selected-model-quest-report')).toBeVisible();
     await expect(dialog2.getByText(/Showing bounding-box placeholder/i)).toHaveCount(0);
     expect(cspOrRuntimeErrors, 'zero CSP or runtime errors loading textured GLB in Electron').toEqual([]);
   } finally {

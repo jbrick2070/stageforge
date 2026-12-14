@@ -33,19 +33,9 @@ export async function openXrShowBundleFile(
     const modelByDigest = new Map<string, Uint8Array>();
     const trajectoryByDigest = new Map<string, Uint8Array>();
     for (const asset of bundle.assets) {
-      if (!hasBundleAssetData(asset)) continue;
-      if (asset.entry.role === 'venue-prop-glb') {
-        if (!modelByDigest.has(asset.entry.sha256)) {
-          const data = asset.data;
-          if (data) modelByDigest.set(asset.entry.sha256, data);
-        }
-      } else if (asset.entry.role === 'drone-trajectory') {
-        // R4-M6: Deduplicate copying `asset.data` getter by SHA-256 digest so aliases never multiply RAM.
-        if (!trajectoryByDigest.has(asset.entry.sha256)) {
-          const data = asset.data;
-          if (data) trajectoryByDigest.set(asset.entry.sha256, data);
-        }
-      }
+      const { role, sha256 } = asset.entry;
+      const byDigest = role === 'venue-prop-glb' ? modelByDigest : role === 'drone-trajectory' ? trajectoryByDigest : undefined;
+      if (byDigest && !byDigest.has(sha256) && hasBundleAssetData(asset)) byDigest.set(sha256, asset.data!);
     }
 
     const audioByName = new Map<string, File>();

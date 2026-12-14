@@ -18,13 +18,20 @@ type ManifestBody = { format: 'stageforge-bundle'; show: { bytes: number; sha256
 type Manifest = ManifestBody & ({ version: 1 } | { version: 2; assets: readonly BundleAssetManifestEntry[] });
 export type BundleAsset = { kind: AssetKind; file: File };
 
-export function cacheOpenedVenueProps(assets: readonly BundleAssetInput[]) {
-  for (const asset of assets) {
-    const { entry } = asset;
-    if (entry.role !== 'venue-prop-glb') continue;
-    const data = asset.data;
-    if (data) void putCachedAsset(entry.sha256, data, { mime: entry.mime, name: entry.name }).catch(() => {});
-  }
+let venuePropCacheQueue = Promise.resolve();
+
+export function cacheOpenedVenueProps(assets: readonly BundleAssetInput[]): Promise<void> {
+  venuePropCacheQueue = venuePropCacheQueue.then(async () => {
+    const seen = new Set<string>();
+    for (const asset of assets) {
+      const { entry } = asset;
+      if (entry.role !== 'venue-prop-glb' || seen.has(entry.sha256) || !hasBundleAssetData(asset)) continue;
+      seen.add(entry.sha256);
+      try { await putCachedAsset(entry.sha256, asset.data!, entry); }
+      catch { /* The opened bundle still owns its bytes even when local caching fails. */ }
+    }
+  });
+  return venuePropCacheQueue;
 }
 
 export function parseImportedShowJson(rawJson: string) {

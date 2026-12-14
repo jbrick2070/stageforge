@@ -1,11 +1,9 @@
 import * as THREE from 'three';
-import { getCachedAsset } from '../data/assetCache';
 import type { StageLayoutModel } from '../data/showFile';
 import { modelScaledDimensions, modelWorldY } from '../data/stageModels';
 import {
   MAX_TOTAL_USER_GLB_TEXTURE_BYTES,
   MAX_TOTAL_USER_GLB_TRIANGLES,
-  MAX_USER_GLB_TEXTURE_DIM,
   MODEL_UNIT_SCALE,
 } from '../data/userGlbConstants';
 import {
@@ -16,6 +14,7 @@ import {
   type XrModelCandidate,
 } from '../xr/xrAssetAdmission';
 import type { RigConfig } from '../types/show';
+import type { CachedTemplate } from './userGlbTemplate';
 
 export type ModelBytesResolver = (digest: string) => Uint8Array | undefined | Promise<Uint8Array | undefined>;
 
@@ -30,21 +29,6 @@ export interface UserModelLoadStatus {
   settled: boolean;
   worldBoxes?: ReadonlyArray<readonly [number, number, number, number, number, number]>;
   loadErrors?: Readonly<Record<string, string>>;
-}
-
-interface CachedTemplate {
-  digest: string;
-  scene: THREE.Group;
-  drawCalls: number;
-  triangles: number;
-  renderedTriangles: number;
-  decodedTextureBytes: number;
-  fallbackMaterials: number;
-  geometries: Set<THREE.BufferGeometry>;
-  materials: Set<THREE.Material>;
-  textures: Set<THREE.Texture>;
-  refCount: number;
-  disposed: boolean;
 }
 
 interface ActiveModelEntry {
@@ -64,147 +48,6 @@ interface ActiveModelEntry {
 
 const DEG_TO_RAD = Math.PI / 180;
 const STATUS_BOX = new THREE.Box3();
-
-function clampTextureDimension(texture: THREE.Texture): THREE.Texture {
-  const image = texture.image as { width?: number; height?: number } | undefined;
-  if (!image || typeof document === 'undefined') return texture;
-  const w = image.width ?? 0;
-  const h = image.height ?? 0;
-  if (w <= MAX_USER_GLB_TEXTURE_DIM && h <= MAX_USER_GLB_TEXTURE_DIM) return texture;
-  if (w <= 0 || h <= 0) return texture;
-  const ratio = Math.min(MAX_USER_GLB_TEXTURE_DIM / w, MAX_USER_GLB_TEXTURE_DIM / h);
-  const nw = Math.max(1, Math.round(w * ratio));
-  const nh = Math.max(1, Math.round(h * ratio));
-  try {
-    const canvas = document.createElement('canvas');
-    canvas.width = nw;
-    canvas.height = nh;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return texture;
-    ctx.drawImage(image as CanvasImageSource, 0, 0, nw, nh);
-    texture.image = canvas;
-    texture.needsUpdate = true;
-  } catch {
-    // Keep original if canvas draw fails.
-  }
-  return texture;
-}
-
-function collectAndCalibrateTemplate(
-  digest: string,
-  root: THREE.Group,
-  triangles: number,
-  decodedTextureBytes: number,
-  fallbackMaterials = 0,
-): CachedTemplate {
-  const geometries = new Set<THREE.BufferGeometry>();
-  const materials = new Set<THREE.Material>();
-  const textures = new Set<THREE.Texture>();
-  let drawCalls = 0;
-  let renderedTriangles = 0;
-
-  // Strip embedded lights and cameras so untrusted GLBs (e.g. KHR_lights_punctual) never alter stage lighting.
-  const stripNodes: THREE.Object3D[] = [];
-  root.traverse(obj => {
-    if ((obj as THREE.Light).isLight || (obj as THREE.Camera).isCamera) {
-      stripNodes.push(obj);
-      return;
-    }
-    const renderable = obj as THREE.Object3D & {
-      geometry?: unknown;
-      material?: THREE.Material | THREE.Material[];
-    };
-    if (renderable.geometry instanceof THREE.BufferGeometry) {
-      if (renderable.geometry.getAttribute('position')) {
-        renderable.geometry.computeBoundingBox();
-        renderable.geometry.computeBoundingSphere();
-      }
-      geometries.add(renderable.geometry);
-    }
-    if (obj instanceof THREE.Mesh) {
-      obj.castShadow = false;
-      obj.receiveShadow = false;
-    }
-    if (obj instanceof THREE.Mesh || obj instanceof THREE.Line || obj instanceof THREE.Points) {
-      const mats = renderable.material
-        ? (Array.isArray(renderable.material) ? renderable.material : [renderable.material])
-        : [];
-      const groupCount = renderable.geometry instanceof THREE.BufferGeometry && renderable.geometry.groups.length > 0
-        ? renderable.geometry.groups.length
-        : 1;
-      let passMult = 1;
-      for (const m of mats) {
-        if (m && m.transparent && m.side === THREE.DoubleSide && !m.forceSinglePass) {
-          passMult = 2;
-          break;
-        }
-      }
-      drawCalls += groupCount * passMult;
-      if (obj instanceof THREE.Mesh && renderable.geometry instanceof THREE.BufferGeometry) {
-        const indexCount = renderable.geometry.index?.count ?? renderable.geometry.getAttribute('position')?.count ?? 0;
-        renderedTriangles += Math.floor(indexCount / 3) * passMult;
-      }
-    }
-    if (renderable.material) {
-      const mats = Array.isArray(renderable.material) ? renderable.material : [renderable.material];
-      for (const mat of mats) {
-        if (!mat) continue;
-        materials.add(mat);
-        // Calibrate PBR materials so models read cleanly under theatrical stage lighting without an HDR env map.
-        // Skip calibration on StageForge diagnostic fallback materials so their high-contrast amber appearance stays exact.
-        const isFallback = Boolean((mat.userData as { fallbackMaterial?: boolean } | undefined)?.fallbackMaterial);
-        if (mat instanceof THREE.MeshStandardMaterial && !isFallback) {
-          if (mat.metalness > 0.75) mat.metalness = 0.75;
-          if (mat.roughness < 0.25) mat.roughness = 0.25;
-          if (!mat.emissiveMap && mat.emissive.getHex() === 0x000000) {
-            mat.emissive.setHex(0x141a24);
-            mat.emissiveIntensity = 0.35;
-          }
-        }
-        // Walk EVERY enumerable Texture property (covers clearcoat, sheen, transmission, lightMap, displacementMap, etc.).
-        for (const value of Object.values(mat)) {
-          if (value instanceof THREE.Texture) {
-            clampTextureDimension(value);
-            textures.add(value);
-          }
-        }
-      }
-    }
-  });
-  for (const node of stripNodes) node.removeFromParent();
-
-  return {
-    digest,
-    scene: root,
-    drawCalls: Math.max(1, drawCalls),
-    triangles,
-    renderedTriangles: Math.max(triangles, renderedTriangles),
-    decodedTextureBytes,
-    fallbackMaterials,
-    geometries,
-    materials,
-    textures,
-    refCount: 0,
-    disposed: false,
-  };
-}
-
-function disposeTemplate(template: CachedTemplate) {
-  if (template.disposed) return;
-  template.disposed = true;
-  for (const tex of template.textures) {
-    const img = tex.image as { close?: () => void } | undefined;
-    if (img && typeof img.close === 'function') {
-      try { img.close(); } catch { /* ignore already-closed ImageBitmap */ }
-    }
-    tex.dispose();
-  }
-  for (const mat of template.materials) mat.dispose();
-  for (const geo of template.geometries) geo.dispose();
-  template.textures.clear();
-  template.materials.clear();
-  template.geometries.clear();
-}
 
 const PLACEHOLDER_LOCAL_POS = new THREE.Vector3();
 const PLACEHOLDER_LOCAL_SCALE = new THREE.Vector3();
@@ -260,7 +103,6 @@ export class UserModelManager {
   private readonly pendingWaiters = new Map<string, number>();
   private loadErrors: Record<string, string> = {};
   private syncGeneration = 0;
-  private minAcceptedGeneration = 0;
   private nextLoadToken = 0;
   private disposed = false;
   private deferMountForXrAdmission = false;
@@ -541,7 +383,13 @@ export class UserModelManager {
    * leaving those entries on their bounding placeholders so late decodes cannot mutate the scene.
    */
   public abortPendingLoads(): UserModelLoadStatus {
-    this.minAcceptedGeneration = this.syncGeneration + 1;
+    this.invalidateModelLoads();
+    this.emitStatus();
+    return this.getLoadStatus();
+  }
+
+  private invalidateModelLoads(): void {
+    this.inflightTemplates.clear();
     for (const entry of this.entries.values()) {
       if (entry.loading) {
         entry.loadToken = ++this.nextLoadToken;
@@ -549,8 +397,6 @@ export class UserModelManager {
         entry.failed = true;
       }
     }
-    this.emitStatus();
-    return this.getLoadStatus();
   }
 
   public getRoots(): ReadonlyMap<string, THREE.Group> {
@@ -579,16 +425,21 @@ export class UserModelManager {
     resolveBytes: ModelBytesResolver,
   ): void {
     if (this.disposed) return;
-    const generation = ++this.syncGeneration;
+    this.syncGeneration++;
     const resolverChanged = resolveBytes !== this.lastResolver;
     this.lastResolver = resolveBytes;
-    const keepIds = new Set(models.map(m => m.id));
+    if (resolverChanged) this.invalidateModelLoads();
+    const digests = new Set(models.map(m => m.assetSha256));
+    for (const digest of Object.keys(this.loadErrors)) {
+      if (!digests.has(digest)) delete this.loadErrors[digest];
+    }
+    const keepDigests = new Map(models.map(m => [m.id, m.assetSha256]));
     this.orderedIds = models.map(m => m.id);
 
     // 1. Remove deleted models and release template refcounts.
     let removedAny = false;
     for (const [id, entry] of [...this.entries]) {
-      if (!keepIds.has(id)) {
+      if (keepDigests.get(id) !== entry.digest) {
         this.detachEntry(entry);
         this.entries.delete(id);
         removedAny = true;
@@ -599,7 +450,7 @@ export class UserModelManager {
     let attachedAny = false;
     for (const model of models) {
       const existing = this.entries.get(model.id);
-      if (existing && existing.digest === model.assetSha256) {
+      if (existing) {
         existing.spec = model;
         applyModelTransform(existing.root, rig, model);
         if (!existing.placeholder) {
@@ -617,16 +468,11 @@ export class UserModelManager {
           } else {
             this.syncPlaceholderProxy(existing.root, model);
             if (!cached && !existing.loading && (resolverChanged || removedAny)) {
-              void this.loadModelAsync(existing, generation, resolveBytes);
+              void this.loadModelAsync(existing, resolveBytes);
             }
           }
         }
         continue;
-      }
-
-      if (existing) {
-        this.detachEntry(existing);
-        this.entries.delete(model.id);
       }
 
       const root = new THREE.Group();
@@ -671,7 +517,7 @@ export class UserModelManager {
         };
         this.entries.set(model.id, entry);
         if (!cached) {
-          void this.loadModelAsync(entry, generation, resolveBytes);
+          void this.loadModelAsync(entry, resolveBytes);
         } else if (allowedNow) {
           // Template is loaded, but adding another full-mesh instance would exceed aggregate scene budgets.
           entry.root.userData.budgetExceeded = true;
@@ -691,20 +537,10 @@ export class UserModelManager {
 
   private canFitSceneBudget(candidate: CachedTemplate): boolean {
     let totalTriangles = candidate.triangles;
-    const activeDigests = new Set<string>();
-    let totalTextureBytes = 0;
     for (const entry of this.entries.values()) {
-      if (entry.placeholder || !entry.template) continue;
-      totalTriangles += entry.template.triangles;
-      if (!activeDigests.has(entry.template.digest)) {
-        activeDigests.add(entry.template.digest);
-        totalTextureBytes += entry.template.decodedTextureBytes;
-      }
+      if (!entry.placeholder && entry.template) totalTriangles += entry.template.triangles;
     }
-    if (!activeDigests.has(candidate.digest)) {
-      totalTextureBytes += candidate.decodedTextureBytes;
-    }
-    return totalTriangles <= MAX_TOTAL_USER_GLB_TRIANGLES && totalTextureBytes <= MAX_TOTAL_USER_GLB_TEXTURE_BYTES;
+    return totalTriangles <= MAX_TOTAL_USER_GLB_TRIANGLES;
   }
 
   private maybeReleaseTemplate(template: CachedTemplate) {
@@ -719,7 +555,7 @@ export class UserModelManager {
     if (this.templates.get(template.digest) === template) {
       this.templates.delete(template.digest);
     }
-    disposeTemplate(template);
+    template.dispose();
   }
 
   private detachTemplateOnly(entry: ActiveModelEntry) {
@@ -757,7 +593,6 @@ export class UserModelManager {
 
   private async loadModelAsync(
     entry: ActiveModelEntry,
-    generation: number,
     resolveBytes: ModelBytesResolver,
   ): Promise<void> {
     if (entry.loading) return;
@@ -773,10 +608,6 @@ export class UserModelManager {
       if (this.disposed || entry.loadToken !== token) return;
       const current = this.entries.get(entry.id);
       if (!current || current !== entry || !current.placeholder || current.digest !== digest) {
-        return;
-      }
-      if (generation < this.minAcceptedGeneration) {
-        current.failed = true;
         return;
       }
       if (!template || template.disposed) {
@@ -822,35 +653,40 @@ export class UserModelManager {
     const inflight = this.inflightTemplates.get(digest);
     if (inflight) return inflight;
 
-    const promise = (async (): Promise<CachedTemplate | null> => {
-      try {
-        let bytes = await resolveBytes(digest);
-        if (!bytes) {
-          const cached = await getCachedAsset(digest);
-          bytes = cached?.bytes;
-        }
-        if (!bytes || this.disposed) return null;
-
-        const { loadValidatedUserGlb } = await import('../data/userGlbLoader');
-        if (this.disposed) return null;
-        const { stats, scene } = await loadValidatedUserGlb(bytes);
-        const template = collectAndCalibrateTemplate(
-          digest, scene, stats.triangles, stats.decodedTextureBytes, stats.fallbackMaterialIndices.length,
-        );
-        if (this.disposed) {
-          disposeTemplate(template);
+    const priority = () => this.orderedIds.findIndex(id => {
+      const entry = this.entries.get(id);
+      return entry?.digest === digest && entry.loading;
+    });
+    const isCurrent = () => this.inflightTemplates.get(digest) === promise && priority() >= 0;
+    const remainingTextureBytes = () => {
+      let remaining = MAX_TOTAL_USER_GLB_TEXTURE_BYTES;
+      for (const template of this.templates.values()) remaining -= template.decodedTextureBytes;
+      return remaining;
+    };
+    const promise: Promise<CachedTemplate | null> = import('../data/userGlbLoader').then(loader =>
+      loader.queueUserGlbLoad(this, priority, async () => {
+        if (!isCurrent()) return null;
+        delete this.loadErrors[digest];
+        try {
+          const template = await loader.loadUserGlbTemplate(digest, resolveBytes, isCurrent, remainingTextureBytes);
+          if (!template) return null;
+          if (!isCurrent()) {
+            template.dispose();
+            return null;
+          }
+          this.templates.set(digest, template);
+          return template;
+        } catch (err) {
+          if (isCurrent()) this.loadErrors[digest] = (err as Error)?.message || 'Load failed';
           return null;
         }
-        delete this.loadErrors[digest];
-        this.templates.set(digest, template);
-        return template;
-      } catch (err) {
-        if (!this.disposed) this.loadErrors[digest] = (err as Error)?.message || 'Load failed';
-        return null;
-      } finally {
-        this.inflightTemplates.delete(digest);
-      }
-    })();
+      }),
+    ).catch(err => {
+      if (isCurrent()) this.loadErrors[digest] = (err as Error)?.message || 'Load failed';
+      return null;
+    }).finally(() => {
+      if (this.inflightTemplates.get(digest) === promise) this.inflightTemplates.delete(digest);
+    });
 
     this.inflightTemplates.set(digest, promise);
     return promise;
@@ -902,7 +738,7 @@ export class UserModelManager {
     this.emitStatus();
     this.statusListeners.clear();
     for (const template of this.templates.values()) {
-      disposeTemplate(template);
+      template.dispose();
     }
     this.templates.clear();
     this.inflightTemplates.clear();
