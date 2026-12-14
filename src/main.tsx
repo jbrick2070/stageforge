@@ -10,12 +10,13 @@ import './index.css';
 const rootElement = document.getElementById('root')!;
 let root = ReactDOM.createRoot(rootElement);
 let mounted = false;
+let concertCrowd: typeof import('./engine/concertCrowdArchetypes') | undefined;
 
 function appTree() {
   return (
     <React.StrictMode>
       <ErrorBoundary>
-        <App />
+        <App concertCrowd={concertCrowd} />
       </ErrorBoundary>
     </React.StrictMode>
   );
@@ -30,18 +31,15 @@ function mountInitialApp() {
 void registerStageForgePwa();
 
 const bootDesignSchemas = peekSavedDesignSchemaVersions();
-if (bootDesignSchemas.length > 0) {
-  let bootTimeout = 0;
-  void Promise.race([
-    ensureShowSchemas(bootDesignSchemas).catch(() => {}),
-    new Promise<void>((resolve) => { bootTimeout = window.setTimeout(resolve, 3000); }),
-  ]).finally(() => {
-    window.clearTimeout(bootTimeout);
-    mountInitialApp();
-  });
-} else {
+const crowdReady = import('./engine/concertCrowdArchetypes').then(module => { concertCrowd = module; }, () => {});
+let bootTimeout = 0;
+void Promise.race([
+  Promise.all([bootDesignSchemas.length ? ensureShowSchemas(bootDesignSchemas).catch(() => {}) : undefined, crowdReady]),
+  new Promise<void>((resolve) => { bootTimeout = window.setTimeout(resolve, 3000); }),
+]).finally(() => {
+  window.clearTimeout(bootTimeout);
   mountInitialApp();
-}
+});
 
 if (new URLSearchParams(window.location.search).has('probe')) {
   window.stageforgeReactProbe = {

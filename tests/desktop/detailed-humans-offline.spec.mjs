@@ -46,7 +46,7 @@ test('the desktop loads real detailed humans under its offline protocol and CSP'
       probe: await page.evaluate(() => typeof window.stageforgeProbe?.crowd),
       errors: [...errors],
     })).toEqual({ probe: 'function', errors: [] });
-    await expect.poll(() => page.evaluate(() => window.stageforgeProbe.crowd().transforms
+    expect(await page.evaluate(() => window.stageforgeProbe.crowd().transforms
       .some(person => person.concertTemplate))).toBe(true);
     const show = await detailedHumanShow();
     show.version = 25;

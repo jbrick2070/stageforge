@@ -67,6 +67,7 @@ export interface OpticsCrowdAnchor {
   readonly yaw?: number;
   readonly scale?: number;
   readonly concertTemplate?: true;
+  readonly legacyPhoneEligible?: true;
   readonly embeddedPhone?: true;
   readonly packedNonPhone?: true;
 }
@@ -1460,7 +1461,7 @@ export class ConcertOpticsDirector {
     const nonPackedLegacyAnchors: OpticsCrowdAnchor[] = [];
     for (let i = 0; i < transforms.length; i++) {
       const t = transforms[i];
-      if (t.concertTemplate) {
+      if (t.concertTemplate && !t.legacyPhoneEligible) {
         hasConcertTemplate = true;
         if (t.embeddedPhone) embeddedCount++;
       } else {

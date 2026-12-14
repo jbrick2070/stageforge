@@ -861,12 +861,21 @@ export function updateVenueLook(venue: THREE.Group, rig: RigConfig, enabled: boo
         color.toArray(colors, i * 3);
       }
       geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-      const backdrop = withExportRole(new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
+      const material = new THREE.MeshBasicMaterial({
         vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false, toneMapped: false, dithering: true,
-      })), 'preview');
+      });
+      const backdrop = withExportRole(new THREE.Mesh(geometry, material), 'preview');
       backdrop.name = HORIZON_NAME;
       backdrop.renderOrder = -1;
-      venue.add(backdrop);
+      const stars = venue.children.find((child): child is THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial> =>
+        child instanceof THREE.Points && child.material instanceof THREE.PointsMaterial);
+      if (stars) {
+        // Inherit the sky mask from venue overrides and the house fade from the seeded stars.
+        backdrop.onBeforeRender = () => { material.color.setScalar(stars.material.color.b); };
+        stars.add(backdrop);
+      } else {
+        venue.add(backdrop);
+      }
     }
     return false;
   }

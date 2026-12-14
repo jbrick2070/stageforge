@@ -1572,7 +1572,6 @@ export class StageEngine {
     this.scene.add(this.particles.group);
 
     this.rebuildRig(initialRig, options?.stage, options?.crowd);
-    if (!this.xrShowLighting) void this.setCrowdPresentation('posed').catch(console.warn);
     this.syncQualityPresentation();
     if (this.renderTier !== 'low') {
       void this.preloadBeamProfileResolver();
@@ -6255,13 +6254,9 @@ export class StageEngine {
     // Always bump generation BEFORE any early return so a restore (e.g. leaving Detroit)
     // immediately invalidates an in-flight async `preloadConcertCrowd()` load.
     const gen = ++this.crowdPresentationGen;
-    if (
-      this.crowdPresentation === presentation &&
-      (presentation === 'library' || Boolean(this.opticsDirector.getConcertCrowdModuleSync()))
-    ) {
-      return;
-    }
-    if (presentation !== 'library') {
+    const needsModule = presentation !== 'library' && !this.opticsDirector.getConcertCrowdModuleSync();
+    if (this.crowdPresentation === presentation && !needsModule) return;
+    if (needsModule) {
       await this.opticsDirector.preloadConcertCrowd();
       if (this.disposed || gen !== this.crowdPresentationGen) return;
     }

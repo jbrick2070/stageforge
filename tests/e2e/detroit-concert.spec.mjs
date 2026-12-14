@@ -37,10 +37,9 @@ test('Signal Tower remains the default XR show and fetches zero Detroit audio on
 test('Detroit measures each landing venue after lazy scenery and crowd settle', async ({ page }) => {
   test.setTimeout(120_000);
   await installFakeWebXr(page);
-  await page.goto('/xr-show.html?probe&no-sw');
   const immersive = page.getByRole('button', { name: 'Enter XR Show', exact: true });
-  await expect(immersive).toBeEnabled(pollOptions);
 
+  // Signal Tower now preloads the same figure. Start Detroit directly to hold its cold import.
   let releaseCrowd;
   const crowdGate = new Promise(resolve => { releaseCrowd = resolve; });
   const crowdChunk = /\/concertCrowdArchetypes(?:-[^/]+\.js|\.ts)(?:\?.*)?$/;
@@ -50,7 +49,7 @@ test('Detroit measures each landing venue after lazy scenery and crowd settle', 
     await route.continue();
   });
   try {
-    await page.getByRole('button', { name: /Detroit · 7-Act VR Concert/i }).click();
+    await page.goto('/xr-show.html?probe&no-sw&concert=detroit&act=1');
     await crowdRequested;
     await expect.poll(() => readXrShow(page), pollOptions).toMatchObject({
       showId: 'detroit-concert', actLoading: false, xrAdmission: null,

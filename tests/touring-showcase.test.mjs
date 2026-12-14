@@ -469,4 +469,24 @@ describe('B5 Commit 2: Seven-act Detroit touring programs (profile beams, pixel 
     assert.equal(fakeEngine.crowdPresentation, 'library', 'stale preload must not overwrite restored library presentation');
     assert.equal(rebuildCount, 0, 'stale preload must not trigger a post-exit rig rebuild');
   });
+
+  it('restores the posed presentation synchronously before rebuilding Signal Tower', async () => {
+    const { StageEngine } = await vite.ssrLoadModule('/src/engine/StageEngine.ts');
+    const fakeEngine = {
+      crowdPresentation: 'concert',
+      preDetroitCrowdPresentation: 'posed',
+      crowdPresentationGen: 0,
+      lastRebuildSource: {},
+      opticsDirector: {
+        getConcertCrowdModuleSync: () => ({}),
+        preloadConcertCrowd: () => assert.fail('the loaded module requires no preload'),
+        setDetroitActOpticalScenery: () => Promise.resolve(),
+      },
+      rebuildRig: () => assert.fail('the caller owns the venue rebuild'),
+      setCrowdPresentation: StageEngine.prototype.setCrowdPresentation,
+    };
+    const restore = StageEngine.prototype.setDetroitActOpticalScenery.call(fakeEngine, null, { skipCrowdRebuild: true });
+    assert.equal(fakeEngine.crowdPresentation, 'posed', 'the immediate venue rebuild sees the restored presentation');
+    await restore;
+  });
 });

@@ -640,7 +640,7 @@ function syncDesktopViewerMode(active: boolean): Promise<boolean> {
   return task;
 }
 
-export const App: React.FC = () => {
+export const App: React.FC<{ concertCrowd?: typeof import('./engine/concertCrowdArchetypes') }> = ({ concertCrowd }) => {
   const viewportRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<StageEngine | null>(null);
   const viewportNavRef = useRef<ViewportNavController | null>(null);
@@ -3571,6 +3571,7 @@ export const App: React.FC = () => {
           operatorBlackout: capabilitiesRef.current.edit && operatorBlackoutRef.current,
           stage: studioStage,
           crowd: studioCrowd,
+          concertCrowd,
           onPreviewRig: () => setHasPreviewedRig(true),
           onManualOrbit: () => {
             demoCameraManual.current = true;

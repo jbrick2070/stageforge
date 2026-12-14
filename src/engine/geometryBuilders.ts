@@ -1257,6 +1257,7 @@ export interface CrowdBaseTransform {
   phone?: boolean;
   embeddedPhone?: true;
   concertTemplate?: true;
+  legacyPhoneEligible?: true;
   packedNonPhone?: true;
   detailedVariant?: string;
   modelId?: CrowdModelId;
@@ -1832,7 +1833,8 @@ export function buildVenueArchitecture(
             const z = 5.5 + bank * 11;
             addBox(group, seatMat, edgeX, top + 0.25, z, 0.58, 0.14, 9.55);
             addBox(group, seatMat, edgeX + side * 0.26, top + 0.44, z, 0.10, 0.4, 9.55);
-            addBox(group, houseLamp, edgeX - side * 0.74, top - 0.17, z - 5.15, 0.045, 0.09, 0.48);
+            // Keep the emitting face close to the original marker's area in dark cues.
+            addBox(group, houseLamp, edgeX - side * 0.74, top - 0.14, z - 5.15, 0.03, 0.035, 0.42);
           }
           if (tier === 4) {
             addBox(group, mats.darkSteel, edgeX + side * 0.68, top + 1.06, 22, 0.05, 0.05, 44);
@@ -2158,6 +2160,8 @@ export function buildVenueArchitecture(
           x: person.x, y: person.y, z: person.z, scaleY: person.scaleY, phase: person.phase, rotY: person.rotY,
           placementId: person.id, modelId: person.modelId, pose: person.pose, phone: person.phone,
           ...(isConcertBatch ? { concertTemplate: true as const } : {}),
+          ...(isConcertBatch && effectivePresentation === 'posed' && !hasEmbeddedPhone
+            ? { legacyPhoneEligible: true as const } : {}),
           ...(hasEmbeddedPhone ? { embeddedPhone: true as const } : {}),
           ...(packed && !isConcertBatch ? { packedNonPhone: true as const } : {}),
           ...(person.detailedVariant ? { detailedVariant: person.detailedVariant } : {}),

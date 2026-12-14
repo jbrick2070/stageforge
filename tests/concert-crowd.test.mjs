@@ -386,6 +386,15 @@ describe('B3 Commit 4: Exclusive phone ownership across concert, library, and mi
     assert.equal(director.getConcertPhoneGlowUniform().value, 0);
     assert.ok(director.getDiagnostics().balladPhones.activeCount > 0);
 
+    currentTransforms = currentTransforms.map(person => ({
+      ...person, concertTemplate: true, legacyPhoneEligible: true,
+    }));
+    await director.reconcileBalladPhoneOwnership();
+    director.updateEnvironmentAndEmitters({ dt: 0.016, timeSec: 1.05, effHaze: 0.4, previewMaster: 1.0, blackout: false, beams: [] });
+    assert.equal(director.getDiagnostics().balladPhones.owner, 'legacy');
+    assert.ok(director.getDiagnostics().balladPhones.activeCount > 0);
+    assert.equal(director.getConcertPhoneGlowUniform().value, 0);
+
     // 2. Switch to pure concert template crowd -> disables legacy BalladPhoneSystem FIRST (0 accessory draw), enables embedded screens!
     currentTransforms = [
       { x: -2, y: 0, z: 10, concertTemplate: true, embeddedPhone: true },

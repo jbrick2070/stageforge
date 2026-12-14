@@ -48,6 +48,7 @@ test('generated standing humans reuse the cheaper concert geometry and its varie
     assert.equal(models.STAGEFORGE_HUMAN_V2.budgets.xr.trianglesPerInstance, 260);
     assert.deepEqual([...new Set(humans.mesh.geometry.getAttribute('crowdArchetype').array)].sort(), [0, 1, 2]);
     assert.equal(humans.transforms.some(person => person.embeddedPhone), false, 'preserve Studio promotion eligibility');
+    assert.ok(humans.transforms.every(person => person.legacyPhoneEligible), 'posed humans keep the ballad phone path');
     assert.ok(new Set(humans.mesh.geometry.getAttribute('crowdClothingColor').array).size > 4);
     assert.ok(library.crowdBatches.every(batch => !batch.concertTemplate));
     assert.equal(library.resourceAdmission.sceneTriangles - posed.resourceAdmission.sceneTriangles,
