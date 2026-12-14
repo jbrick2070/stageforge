@@ -55,10 +55,10 @@ Historical baseline at `78ec7af` recorded 88 unit, 6 desktop and 39 browser test
 
 ## Backlog (in this order)
 
-### Current plan (owner-authorized re-baseline 2026-12-12): Sprints 40 to 89
+### Current plan (owner-authorized re-baseline 2026-12-13): Sprints 40 to 92
 
 **Source.** This plan draws on:
-- the owner's decisions of 2026-12-11 and 2026-12-12;
+- the owner's decisions from 2026-12-11 through 2026-12-13;
 - `main` at `a522824`;
 - the [implementation plan and status ledger](docs/implementation-plan.md) and the [Quest checklist](docs/quest-prep-checklist.md);
 - the 2026-12-12 repository review and graphics review (GPT-6.3-Astra, read-only);
@@ -68,7 +68,7 @@ Where this section disagrees with the previous queue, wave list, test cadence or
 
 **Objective.**
 - Protect existing work first, then land the owner's graphics upgrades as early as safety allows: "Especially, I want those graphic updates added."
-- Fix light and picture before new shapes. New shapes come before the 50 new gear housings and the 60 rebuilt crowd figures.
+- Start from the shipped beam, grounding and gear work. Improve how light travels through haze and how thin simulated lasers render in motion, then finish stage detail and crowd figures.
 - Then deliver the rest of the authorized queue with as little repeated testing as is safe.
 - Commit locally on main. Push only with explicit owner approval.
 
@@ -81,7 +81,7 @@ Where this section disagrees with the previous queue, wave list, test cadence or
 **Current position.**
 - Sprints 40 to 45 are done; Sprint 45 is pushed (`a522824`).
 - Wave A, Look 1 and Wave B are shipped through `ae1b784`, `183beba` and `09f32b6`, respectively.
-- Sprint 75 closes Wave D. Q02, Sprint 77, follows its Pages deployment. GPT-6.3 Astra approved the owner-requested reordering on 2026-12-13 in `sprint-queue-rebaseline-20261213-astra-reply.md`.
+- Wave D shipped at `1531813`. Sprints 77 and 86 shipped at `7824070` and `63e35f3`. Sprint 89 closes Look 3. Verify its Pages deployment before starting Q05, Sprint 90.
 
 #### Waves
 
@@ -95,25 +95,32 @@ Run the Q positions in order. Within each wave, positions map to the listed Spri
 | B | `67,68,70` | Native file transactions; whole-document preservation; PWA install, update and offline media | None | 70 | — |
 | D | `75` | XR budget enforcement, cue fidelity, immersive warning | None | 75 | Q01 |
 | Look 3 | `77,86,89` | Gear housings: loader and moving heads; fixtures and FX; speakers, booth, hoists, scenery | None | 89 | Q02–Q04 |
-| Look 2 | `84,76,85` | Cameras, first views, LED walls; decks, risers, stairs, rails; truss, metal, reflections | None | 85 | Q05–Q07 |
-| Look 4 | `78,87,88` | Crowd figures: contract, 21 costume slots and 13 rebuilds; 26 new characters and the frame-rate check; poses, seating, sky | None | 88 | Q08–Q10 |
-| C | `71,72,46` | Portable assets and MVR; GLB identity and Quest texture memory; compressed GLBs | None | 46 | Q11–Q13 |
-| Owner, parallel | — | Quest 3S checklist after all Look waves, 75 and 46, then packaging when eligible | None | Separate qualification | — |
-| F | `79,80,81` | Recording and export efficiency, video accuracy, OSC and controller integrity | None | 81 | Q14–Q16 |
-| G | `51,52` | Custom performers and audience members (needs 78) | 51 | 52 | Q17–Q18 |
-| H | `47,48` | D4 custom fields, filtered drawings, overlays | None, uses v20 | 48 | Q19–Q20 |
-| I | `49,50` | D6 labels and production templates | 49 only if indispensable | 50 | Q21–Q22 |
-| J | `53,54` | G1 and G2 cable graph, routes, diagnostics | 53, covering 53 to 56 | 54 | Q23–Q24 |
-| K | `55,56` | G3 schedules and diagrams | None | 56 | Q25–Q26 |
-| L | `57,58` | V4 authored venue and seating | 57 | 58 | Q27–Q28 |
-| M | `59,60` | V5 sightlines, stairs, ramps, drapes (60 reuses 76's stair builder) | 59 | 60 | Q29–Q30 |
-| N | `61,62,63` | A1 and A2: LED geometry, multi-surface projection, cameras | 61 | 63 | Q31–Q33 |
-| O | `64,65` | A3 live browser sources for projection, A4 pixel-map preview | 64 | 65 | Q34–Q35 |
-| P | `82` | A3 Desktop camera and display capture, owner-approved 2026-12-13 | None, reuses 64 | 82 | Q36 |
+| Optics | `90,91,92` | Light through haze, stable simulated laser lines, depth and overlapping light | None | 92 | Q05–Q07 |
+| Look 2 | `84,76,85` | Cameras, first views, LED walls; decks, risers, stairs, rails; truss, metal, reflections | None | 85 | Q08–Q10 |
+| Look 4 | `78,87,88` | Crowd figures: contract, 21 costume slots and 13 rebuilds; 26 new characters and the frame-rate check; poses, seating, sky | None | 88 | Q11–Q13 |
+| C | `71,72,46` | Portable assets and MVR; GLB identity and Quest texture memory; compressed GLBs | None | 46 | Q14–Q16 |
+| Owner, parallel | — | Quest 3S checklist after all Look waves, Optics, 75 and 46, then packaging when eligible | None | Separate qualification | — |
+| F | `79,80,81` | Recording and export efficiency, video accuracy, OSC and controller integrity | None | 81 | Q17–Q19 |
+| G | `51,52` | Custom performers and audience members (needs 78) | 51 | 52 | Q20–Q21 |
+| H | `47,48` | D4 custom fields, filtered drawings, overlays | None, uses v20 | 48 | Q22–Q23 |
+| I | `49,50` | D6 labels and production templates | 49 only if indispensable | 50 | Q24–Q25 |
+| J | `53,54` | G1 and G2 cable graph, routes, diagnostics | 53, covering Waves J and K | 54 | Q26–Q27 |
+| K | `55,56` | G3 schedules and diagrams | None | 56 | Q28–Q29 |
+| L | `57,58` | V4 authored venue and seating | 57 | 58 | Q30–Q31 |
+| M | `59,60` | V5 sightlines, stairs, ramps, drapes (60 reuses 76's stair builder) | 59 | 60 | Q32–Q33 |
+| N | `61,62,63` | A1 and A2: LED geometry, multi-surface projection, cameras | 61 | 63 | Q34–Q36 |
+| O | `64,65` | A3 live browser sources for projection, A4 pixel-map preview | 64 | 65 | Q37–Q38 |
+| P | `82` | A3 Desktop camera and display capture, owner-approved 2026-12-13 | None, reuses 64 | 82 | Q39 |
 
-Sprint 75 enforces the XR budget before new models land. Sprint 77 is next. Its 14 stock GLBs were inspected and use no glTF extensions, so the stock gear can ship ahead of user GLB codec work. Look 2 builds on the new gear, and 78 defines the crowd contract before 87, 88 and 51.
+Sprint 75 established the XR budget before new models. The Optics wave follows the 50 gear housings so its reference pictures include the shipped models. Look 2 then revisits cameras, LEDs and stage construction. Sprint 78 defines the crowd contract before 87, 88 and 51.
 
-Use the last deployed SHA of the preceding wave as each integrated review base. Sprint 75 starts from the signed-off Sprint 70 release. Look 3 starts from 75, Look 2 from 89, Look 4 from 85 and Wave C from 88. Recheck cumulative gear performance at the Look 2 and Look 4 closes.
+Use the last deployed SHA of the preceding wave as each integrated review base. Look 3 starts from 75, Optics from 89, Look 2 from 92, Look 4 from 85 and Wave C from 88. Recheck cumulative gear performance at the Optics, Look 2 and Look 4 closes.
+
+**Optics rules for 90, 91 and 92**
+
+- On 2026-12-13 the owner requested low-level rendering improvements for all lights and simulated lasers in 3D. Independent Astra, Fable and Neon reviews informed these sprints. Astra approved the order with corrections in `optics-queue-20261213-astra-reply.md`. Its sandbox blocked repository reads. The lead checked the shader paths, budget evidence and queue locally. Use `-ReasoningEffort high` for each Optics run.
+- Preserve the existing phone and low-tier paths, standalone XR and active Studio WebXR. Test both XR gates, both eyes and return to Studio. Add no rendering passes, full-screen volume grids, temporal history, per-light shadow maps or extra draws. Keep v1–v24, safety controls, physical outputs, export data, CI and permissions untouched. Measure the Pages base from PowerShell and restore the default build. The reviewed 89 build had just 33 B Studio and 25 B XR spare. Studio-only extraction cannot be assumed to help XR.
+- Follow rule 11 for every sprint. Keep the pre-change sheet in a separate directory for `--compare`. Also capture fixed-time matching raw and final images and motion samples across bright, dim, haze-off and blackout cues. Compare CPU and GPU p50/p95/p99, calls, triangles, textures and feature-off cost against the deployed parent. Check phone, Studio, both XR paths and deterministic offline export. Preserve all existing budgets, baselines, accessibility, flash limits and blackout tests. If a path already passes the targeted measurement, keep it and record the evidence.
 
 The owner approved Sprint 82 on 2026-12-13. Run it after 65. Approval covers the camera and display-media handlers specified below.
 
@@ -366,6 +373,34 @@ Protect old running editors’ immutable lazy assets through a controlled update
 
 **Done when** — Cold Studio and XR installations acquire their controllers without reload tricks. Injected fetch and cache failures recover or fail promptly with useful diagnostics. An old open editor can load a previously unused lazy panel offline after an update without losing work. Obsolete assets are eventually released. HTML masquerading as MP3, truncation and oversized responses never produce Offline Ready. Run the full gate.
 
+#### Sprint 90: light through haze in 3D
+
+**Q05, Optics 1 of 3.** Start at the verified Sprint 89 Pages release. Improve the shared rendering of fixtures across all rigs. Leave placement, cues, camera design, fixture output and authored colours alone. Read the Optics rules under Waves. Use simulation only.
+
+- Capture the unchanged scene and measure both startup bundles in PowerShell first. Recover bytes in the actual shared startup graph before adding shader code. Keep optional Studio work lazy and check both entry points after extraction. Confirm visual parity before changing the beam math.
+- Trace the individual and instanced paths in `shaders.ts` and `beamProxy.ts`. Keep the existing batches. For spots, washes and narrow beams, solve the eye ray's entry and exit through a finite tapered volume in fixture space. Preserve distance in world metres under nonuniform transforms. Handle cylinders, nearly linear roots, grazing rays, end caps, near-plane cuts and the eye inside the volume. The open proxy needs conservative coverage. Prove each visible segment contributes once, including end-on views. Do not discard a visible foreground segment when the far surface is behind geometry.
+- Start with one midpoint estimate of single scattering over the interval. Use fixture-specific core and edge profiles, bounded angular scattering and stable extinction near zero. Avoid applying chord length, face gain or attenuation twice. Keep existing blend, bloom, exposure and tone mapping fixed. Preserve gobo and prism projection, deck levels, wall, floor, scrim, near-eye fade, haze zero and lens glow. Keep rectangular bar curtains and their cell masks distinct. Check pools and non-volume fixtures for regressions.
+- Verify a CPU reference against the shader for the edge cases above. Test a single shaft, crossings, head-on and inside-camera sweeps with a fixed cue. Require smooth edges without visible shells, seams or flashes, zero air contribution at zero haze and readable LED text. Compare against the Sprint 89 captures with bloom off and with the normal output. Include the shared Optics evidence in the receipt.
+- Run the beam-profile, fixture-optics, gobo, prism, curtain-blade and Sprint 74 grounding units. Cover optics blackout, surface lighting, atmosphere, look output, Studio XR and XR Show in the affected tests. Keep shader hooks, both gobo modes and batching valid. Follow the fast gate and promotion rules.
+
+#### Sprint 91: steady simulated laser lines in motion
+
+**Q06, Optics 2 of 3.** Start from deployed 90. Read the Optics rules under Waves. Scope is the simulated 3D image only. Keep all projector configuration, scan data, timing, blanking, dwell, limits and hardware interfaces unchanged.
+
+- Compare sheets, fans, cones and dual cones in `shaders.ts`, optional ILDA ribbons in `ildaScanEnergy.ts` and the legacy line fallback. Preserve the existing area-filtered `rayMask` where it already conserves energy. Check ribbons first. Keep optional paths opt-in and preserve XR exclusions.
+- Measure perpendicular pixel coverage at subpixel widths. Use the projected footprint to filter the core where the sweep shows dropouts or shimmer. Expand the rasterized proxy enough to contain the filter, including at endpoints and oblique views. Compensate peak brightness for widening exactly once. Avoid double lines, brighter crossings, softened wide lines and visible blanked segments. Hold bloom, exposure and blend fixed.
+- In addition to the standard sheet, capture deterministic Laser Tunnel and isolated-line sequences at fixed times and fractional-pixel offsets. Sweep distance, zoom, resolution, camera motion, grazing angles, fan edges and the cone seam. Compare summed linear brightness across each line, width, missing segments and frame-to-frame variation with the same reference and both eyes. Show reduced variation without extra energy or dark gaps. Verify dark and blackout frames. Record the measurements in the receipt.
+- Run laser-look, laser-modules and Sprint 21 ILDA scan-energy units, then affected laser module, projector, ILDA, look-output, blackout and stereo browser tests. Include the shared Optics checks. Follow the fast gate and promotion rules.
+
+#### Sprint 92: beam depth and overlapping light
+
+**Q07, Optics 3 of 3.** Start from deployed 91. Read the Optics rules under Waves. Close the wave with the full gate and integrated review from the deployed Sprint 89 SHA.
+
+- In `cinematicPipeline.ts` and `depthAwareFx.ts`, check availability and ownership of the existing resolved opaque linear depth. Convert positive view-space Z to the same ray distance as Sprint 90, including off-axis, perspective and orthographic views. Clip the visible interval before integration. Retain foreground light and reject fully hidden segments. Verify thin simulated lines against the same occluder. Never sample an attachment being written. Keep the current fallback for unavailable depth, direct output, low tier and XR. No new depth pass, copy or target.
+- Move an opaque box in front of, through and behind the beam. Compare silhouettes and surviving foreground energy. Camera visibility cannot determine shadows cast downstream from a fixture. Preserve deck, wall and scrim behavior. Check resize, MSAA, tier changes, XR entry and exit, offline capture and resource disposal.
+- With fixed exposure compare one, two and four coincident lights, mixed colours and reversed draw order. Measure linear radiance before post-processing, then tone mapping and bloom separately. Check for double conversion, clipping, washed-out overlaps and lost text. Correct only demonstrated faults in the existing linear HDR path. Keep the direct-output fallback and accessibility settings intact.
+- Run cinematic-depth units and affected depth, atmosphere, bloom, surface lighting, stereo and offline parity tests. Repeat the beam and moving-line measurements against the wave base and provide cumulative timing, memory and image evidence. Run the full wave gate, Sonnet diff QA and integrated review before release.
+
 #### Sprint 84: cameras, first views and LED walls
 
 **Scope**
@@ -387,6 +422,7 @@ Protect old running editors’ immutable lazy assets through a controlled update
 - Detroit Act 1's stage is at least about 3x larger in frame.
 - Dim-cue portals read as filled video.
 - No double borders.
+- Repeat the Optics crossing and text-readability checks with the new LED response and overhead view.
 - A first-time visitor's Signal Tower front-of-house view (`activeCamera` `'foh'`) shows the LED text cleanly.
 - Sheet before and after.
 
@@ -702,7 +738,7 @@ Thumbnails go to `public/models/crowd-thumbnails/<characterId>.webp`, made as in
 
 #### Quest 3S owner checklist and packaging — unnumbered, never blocks the queue
 
-After Sprints 46, 75 and all graphics waves (Look 1 to Look 4: 83, 73, 74, 84, 76, 85, 77, 86, 89, 78, 87, 88) have landed, hand the owner the deployed build and [Quest preparation checklist](docs/quest-prep-checklist.md). The owner will open the Quest 3S at this point.
+After Sprints 46, 75 and all graphics waves (Look 1, Look 3, Optics, Look 2 and Look 4) have landed, hand the owner the deployed build and [Quest preparation checklist](docs/quest-prep-checklist.md). The owner will open the Quest 3S at this point.
 
 Complete all six checklist sections on real hardware. Record the exact build, headset and browser versions, online and offline startup, warning and gesture behavior, standalone rendering, Studio entry and exit over five cycles, camera isolation, navigation, audio, flash limiter, blackout and a ten-minute endurance run. Attach actual headset frame-time and thermal evidence under `docs/receipts/`. Record owner approval.
 
