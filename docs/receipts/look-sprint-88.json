@@ -755,7 +755,7 @@
         "fov": 42
       },
       "changedPixelsWithoutParticles": 838404,
-      "frameP50DeltaMs": 0.0,
+      "frameP50DeltaMs": 0,
       "legs": [
         {
           "cpuMs": {
@@ -1133,7 +1133,7 @@
         "fov": 42
       },
       "changedPixelsWithoutParticles": 803151,
-      "frameP50DeltaMs": 0.0,
+      "frameP50DeltaMs": 0,
       "legs": [
         {
           "cpuMs": {
@@ -1700,7 +1700,7 @@
         "fov": 42
       },
       "changedPixelsWithoutParticles": 2033156,
-      "frameP50DeltaMs": 0.0,
+      "frameP50DeltaMs": 0,
       "legs": [
         {
           "cpuMs": {
@@ -2439,5 +2439,1011 @@
         }
       ]
     }
-  ]
+  ],
+  "leadReleaseVerification": {
+    "sourceRevision": "507c9a4207dbf5e0c260845de6807a3f22784e15",
+    "previouslyDeployed": "8b09eb0e1a867df41bf8ef60fb02bcd2e5d23da5",
+    "review": {
+      "initialSonnet": "sprint-88-qa-1e83302.md",
+      "finalSonnet": "sprint-88-release-verification-recheck-006eb96.md",
+      "sonnetModel": "claude-sonnet-5-5",
+      "sonnetVerdict": "CLEAN",
+      "integratedNeon": "look-4-agy-edc1764.md",
+      "correctedNeon": "look-4-verified-correction-agy-006eb96.md",
+      "neonModel": "gemini-4-neon-high",
+      "neonVerdict": "NO BLOCKERS",
+      "finalLowCorrection": "Keep the idle or pending transform mode and preview spotlight attached until the Studio crowd can be rebuilt."
+    },
+    "measurements": {
+      "cumulativeGear": {
+        "base": "5695f39ab2ed30d55c486ca1b2f6f8c31f4f3442",
+        "candidate": "006eb962d470d8ead24d228109c34e194dc98323",
+        "renderer": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+        "renderPreset": "Balanced",
+        "order": "A/B/B/A",
+        "artifactRoot": "%LOCALAPPDATA%/stageforge-overnight/look",
+        "legs": [
+          "sprint-88421/receipt.json",
+          "sprint-88422/receipt.json",
+          "sprint-88423/receipt.json",
+          "sprint-88424/receipt.json"
+        ],
+        "comparison": "sprint-88422/comparison.png",
+        "warmupFrames": 60,
+        "measuredFrames": 240,
+        "showTimeMs": 24000,
+        "seed": 600886014,
+        "viewport": {
+          "width": 1920,
+          "height": 1080
+        },
+        "results": [
+          {
+            "id": "foh",
+            "identicalCamera": true,
+            "camera": {
+              "position": [
+                0,
+                15.046236123492635,
+                35.7586928073735
+              ],
+              "target": [
+                0,
+                7.900000047683717,
+                0.4194999954700469
+              ],
+              "fov": 42
+            },
+            "observations": {
+              "drawCalls": {
+                "base": 179,
+                "candidate": 190,
+                "delta": 11,
+                "runs": [
+                  179,
+                  190,
+                  190,
+                  179
+                ]
+              },
+              "triangles": {
+                "base": 953268,
+                "candidate": 887333,
+                "delta": -65935,
+                "runs": [
+                  953268,
+                  887331,
+                  887335,
+                  953268
+                ]
+              },
+              "textures": {
+                "base": 97,
+                "candidate": 106,
+                "delta": 9,
+                "runs": [
+                  97,
+                  106,
+                  106,
+                  97
+                ]
+              },
+              "meanCalls": {
+                "base": 179,
+                "candidate": 190,
+                "delta": 11,
+                "runs": [
+                  179,
+                  190,
+                  190,
+                  179
+                ]
+              },
+              "meanTriangles": {
+                "base": 953281.746,
+                "candidate": 887341.213,
+                "delta": -65940.533,
+                "runs": [
+                  953281.583,
+                  887341.25,
+                  887341.175,
+                  953281.908
+                ]
+              },
+              "crowdPromotions": {
+                "base": 612,
+                "candidate": 611,
+                "delta": -1,
+                "runs": [
+                  612,
+                  611,
+                  611,
+                  612
+                ]
+              },
+              "cpuP50Ms": {
+                "base": 1.25,
+                "candidate": 1.3,
+                "delta": 0.05,
+                "runs": [
+                  1.3,
+                  1.3,
+                  1.3,
+                  1.2
+                ]
+              },
+              "cpuP95Ms": {
+                "base": 1.7,
+                "candidate": 1.75,
+                "delta": 0.05,
+                "runs": [
+                  1.8,
+                  1.8,
+                  1.7,
+                  1.6
+                ]
+              },
+              "cpuP99Ms": {
+                "base": 6.25,
+                "candidate": 8.3,
+                "delta": 2.05,
+                "runs": [
+                  6.2,
+                  8.3,
+                  8.3,
+                  6.3
+                ]
+              },
+              "gpuP50Ms": {
+                "base": 1.448,
+                "candidate": 1.452,
+                "delta": 0.004,
+                "runs": [
+                  1.464,
+                  1.461,
+                  1.444,
+                  1.433
+                ]
+              },
+              "gpuP95Ms": {
+                "base": 1.805,
+                "candidate": 1.787,
+                "delta": -0.018,
+                "runs": [
+                  1.846,
+                  1.86,
+                  1.713,
+                  1.763
+                ]
+              },
+              "gpuP99Ms": {
+                "base": 3.042,
+                "candidate": 3.357,
+                "delta": 0.315,
+                "runs": [
+                  3.118,
+                  3.618,
+                  3.096,
+                  2.966
+                ]
+              },
+              "frameP50Ms": {
+                "base": 4.3,
+                "candidate": 4.2,
+                "delta": -0.1,
+                "runs": [
+                  4.3,
+                  4.2,
+                  4.2,
+                  4.3
+                ]
+              },
+              "frameP95Ms": {
+                "base": 5.4,
+                "candidate": 5.35,
+                "delta": -0.05,
+                "runs": [
+                  5.5,
+                  5.3,
+                  5.4,
+                  5.3
+                ]
+              },
+              "frameP99Ms": {
+                "base": 9.05,
+                "candidate": 10.9,
+                "delta": 1.85,
+                "runs": [
+                  8.6,
+                  11.3,
+                  10.5,
+                  9.5
+                ]
+              }
+            }
+          },
+          {
+            "id": "z-crowd",
+            "identicalCamera": true,
+            "camera": {
+              "position": [
+                2,
+                1.9,
+                16
+              ],
+              "target": [
+                0,
+                1.6000000000000005,
+                10
+              ],
+              "fov": 42
+            },
+            "observations": {
+              "drawCalls": {
+                "base": 200,
+                "candidate": 194,
+                "delta": -6,
+                "runs": [
+                  200,
+                  194,
+                  194,
+                  200
+                ]
+              },
+              "triangles": {
+                "base": 1703112,
+                "candidate": 1667308,
+                "delta": -35804,
+                "runs": [
+                  1703112,
+                  1667305,
+                  1667311,
+                  1703112
+                ]
+              },
+              "textures": {
+                "base": 136.5,
+                "candidate": 125,
+                "delta": -11.5,
+                "runs": [
+                  136,
+                  125,
+                  125,
+                  137
+                ]
+              },
+              "meanCalls": {
+                "base": 200,
+                "candidate": 194,
+                "delta": -6,
+                "runs": [
+                  200,
+                  194,
+                  194,
+                  200
+                ]
+              },
+              "meanTriangles": {
+                "base": 1703125.7,
+                "candidate": 1667321.258,
+                "delta": -35804.442,
+                "runs": [
+                  1703125.7,
+                  1667321.225,
+                  1667321.292,
+                  1703125.7
+                ]
+              },
+              "crowdPromotions": {
+                "base": 612,
+                "candidate": 611,
+                "delta": -1,
+                "runs": [
+                  612,
+                  611,
+                  611,
+                  612
+                ]
+              },
+              "cpuP50Ms": {
+                "base": 1.35,
+                "candidate": 1.4,
+                "delta": 0.05,
+                "runs": [
+                  1.3,
+                  1.4,
+                  1.4,
+                  1.4
+                ]
+              },
+              "cpuP95Ms": {
+                "base": 1.9,
+                "candidate": 2.15,
+                "delta": 0.25,
+                "runs": [
+                  1.7,
+                  2.1,
+                  2.2,
+                  2.1
+                ]
+              },
+              "cpuP99Ms": {
+                "base": 11,
+                "candidate": 13.9,
+                "delta": 2.9,
+                "runs": [
+                  12.4,
+                  13.2,
+                  14.6,
+                  9.6
+                ]
+              },
+              "gpuP50Ms": {
+                "base": 1.935,
+                "candidate": 1.803,
+                "delta": -0.133,
+                "runs": [
+                  1.942,
+                  1.785,
+                  1.821,
+                  1.929
+                ]
+              },
+              "gpuP95Ms": {
+                "base": 2.6,
+                "candidate": 2.688,
+                "delta": 0.087,
+                "runs": [
+                  2.637,
+                  2.223,
+                  3.153,
+                  2.564
+                ]
+              },
+              "gpuP99Ms": {
+                "base": 4.093,
+                "candidate": 4.332,
+                "delta": 0.239,
+                "runs": [
+                  4.686,
+                  4.074,
+                  4.59,
+                  3.499
+                ]
+              },
+              "frameP50Ms": {
+                "base": 4.25,
+                "candidate": 4.2,
+                "delta": -0.05,
+                "runs": [
+                  4.3,
+                  4.2,
+                  4.2,
+                  4.2
+                ]
+              },
+              "frameP95Ms": {
+                "base": 5.6,
+                "candidate": 5.35,
+                "delta": -0.25,
+                "runs": [
+                  5.5,
+                  5.4,
+                  5.3,
+                  5.7
+                ]
+              },
+              "frameP99Ms": {
+                "base": 13.8,
+                "candidate": 16.95,
+                "delta": 3.15,
+                "runs": [
+                  15.1,
+                  16.6,
+                  17.3,
+                  12.5
+                ]
+              }
+            }
+          },
+          {
+            "id": "z-truss",
+            "identicalCamera": true,
+            "camera": {
+              "position": [
+                -10.030154537737701,
+                11.127606849075034,
+                7.0527704410409795
+              ],
+              "target": [
+                -6,
+                11,
+                0
+              ],
+              "fov": 42
+            },
+            "observations": {
+              "drawCalls": {
+                "base": 124,
+                "candidate": 128,
+                "delta": 4,
+                "runs": [
+                  124,
+                  128,
+                  128,
+                  124
+                ]
+              },
+              "triangles": {
+                "base": 740413,
+                "candidate": 697052,
+                "delta": -43361,
+                "runs": [
+                  740413,
+                  697054,
+                  697050,
+                  740413
+                ]
+              },
+              "textures": {
+                "base": 71.5,
+                "candidate": 58.5,
+                "delta": -13,
+                "runs": [
+                  68,
+                  59,
+                  58,
+                  75
+                ]
+              },
+              "meanCalls": {
+                "base": 124,
+                "candidate": 128,
+                "delta": 4,
+                "runs": [
+                  124,
+                  128,
+                  128,
+                  124
+                ]
+              },
+              "meanTriangles": {
+                "base": 740426.742,
+                "candidate": 697064.213,
+                "delta": -43362.529,
+                "runs": [
+                  740426.775,
+                  697064.275,
+                  697064.15,
+                  740426.708
+                ]
+              },
+              "crowdPromotions": {
+                "base": 612,
+                "candidate": 611,
+                "delta": -1,
+                "runs": [
+                  612,
+                  611,
+                  611,
+                  612
+                ]
+              },
+              "cpuP50Ms": {
+                "base": 1.2,
+                "candidate": 1.1,
+                "delta": -0.1,
+                "runs": [
+                  1.3,
+                  1.1,
+                  1.1,
+                  1.1
+                ]
+              },
+              "cpuP95Ms": {
+                "base": 1.65,
+                "candidate": 1.5,
+                "delta": -0.15,
+                "runs": [
+                  1.9,
+                  1.4,
+                  1.6,
+                  1.4
+                ]
+              },
+              "cpuP99Ms": {
+                "base": 8.15,
+                "candidate": 9.9,
+                "delta": 1.75,
+                "runs": [
+                  9.3,
+                  9.8,
+                  10,
+                  7
+                ]
+              },
+              "gpuP50Ms": {
+                "base": 1.259,
+                "candidate": 1.241,
+                "delta": -0.018,
+                "runs": [
+                  1.243,
+                  1.241,
+                  1.241,
+                  1.274
+                ]
+              },
+              "gpuP95Ms": {
+                "base": 1.789,
+                "candidate": 2.309,
+                "delta": 0.52,
+                "runs": [
+                  1.775,
+                  1.798,
+                  2.82,
+                  1.803
+                ]
+              },
+              "gpuP99Ms": {
+                "base": 3.482,
+                "candidate": 4.654,
+                "delta": 1.172,
+                "runs": [
+                  3.443,
+                  4.822,
+                  4.485,
+                  3.52
+                ]
+              },
+              "frameP50Ms": {
+                "base": 4.25,
+                "candidate": 4.3,
+                "delta": 0.05,
+                "runs": [
+                  4.3,
+                  4.3,
+                  4.3,
+                  4.2
+                ]
+              },
+              "frameP95Ms": {
+                "base": 5.3,
+                "candidate": 5.35,
+                "delta": 0.05,
+                "runs": [
+                  5.4,
+                  5.5,
+                  5.2,
+                  5.2
+                ]
+              },
+              "frameP99Ms": {
+                "base": 11,
+                "candidate": 11.9,
+                "delta": 0.9,
+                "runs": [
+                  11.9,
+                  11.8,
+                  12,
+                  10.1
+                ]
+              }
+            }
+          },
+          {
+            "id": "z-deck",
+            "identicalCamera": true,
+            "camera": {
+              "position": [
+                5.000000000000001,
+                2.7,
+                7.999999999999999
+              ],
+              "target": [
+                0,
+                2.1,
+                1
+              ],
+              "fov": 42
+            },
+            "observations": {
+              "drawCalls": {
+                "base": 159,
+                "candidate": 157,
+                "delta": -2,
+                "runs": [
+                  159,
+                  157,
+                  157,
+                  159
+                ]
+              },
+              "triangles": {
+                "base": 1503687,
+                "candidate": 1311384,
+                "delta": -192303,
+                "runs": [
+                  1503687,
+                  1311383,
+                  1311385,
+                  1503687
+                ]
+              },
+              "textures": {
+                "base": 117.5,
+                "candidate": 92,
+                "delta": -25.5,
+                "runs": [
+                  117,
+                  92,
+                  92,
+                  118
+                ]
+              },
+              "meanCalls": {
+                "base": 159,
+                "candidate": 157,
+                "delta": -2,
+                "runs": [
+                  159,
+                  157,
+                  157,
+                  159
+                ]
+              },
+              "meanTriangles": {
+                "base": 1503700.854,
+                "candidate": 1311393.242,
+                "delta": -192307.613,
+                "runs": [
+                  1503700.917,
+                  1311393.258,
+                  1311393.225,
+                  1503700.792
+                ]
+              },
+              "crowdPromotions": {
+                "base": 612,
+                "candidate": 611,
+                "delta": -1,
+                "runs": [
+                  612,
+                  611,
+                  611,
+                  612
+                ]
+              },
+              "cpuP50Ms": {
+                "base": 1.25,
+                "candidate": 1.25,
+                "delta": 0,
+                "runs": [
+                  1.3,
+                  1.3,
+                  1.2,
+                  1.2
+                ]
+              },
+              "cpuP95Ms": {
+                "base": 1.75,
+                "candidate": 1.65,
+                "delta": -0.1,
+                "runs": [
+                  1.9,
+                  1.8,
+                  1.5,
+                  1.6
+                ]
+              },
+              "cpuP99Ms": {
+                "base": 7.75,
+                "candidate": 11.45,
+                "delta": 3.7,
+                "runs": [
+                  7.7,
+                  11.7,
+                  11.2,
+                  7.8
+                ]
+              },
+              "gpuP50Ms": {
+                "base": 1.458,
+                "candidate": 1.371,
+                "delta": -0.087,
+                "runs": [
+                  1.487,
+                  1.351,
+                  1.391,
+                  1.429
+                ]
+              },
+              "gpuP95Ms": {
+                "base": 1.914,
+                "candidate": 1.926,
+                "delta": 0.012,
+                "runs": [
+                  1.962,
+                  2.028,
+                  1.823,
+                  1.865
+                ]
+              },
+              "gpuP99Ms": {
+                "base": 3.719,
+                "candidate": 4.084,
+                "delta": 0.365,
+                "runs": [
+                  4.158,
+                  2.844,
+                  5.324,
+                  3.28
+                ]
+              },
+              "frameP50Ms": {
+                "base": 4.2,
+                "candidate": 4.25,
+                "delta": 0.05,
+                "runs": [
+                  4.2,
+                  4.3,
+                  4.2,
+                  4.2
+                ]
+              },
+              "frameP95Ms": {
+                "base": 5.45,
+                "candidate": 5.4,
+                "delta": -0.05,
+                "runs": [
+                  5.5,
+                  5.3,
+                  5.5,
+                  5.4
+                ]
+              },
+              "frameP99Ms": {
+                "base": 10.4,
+                "candidate": 13.9,
+                "delta": 3.5,
+                "runs": [
+                  9.6,
+                  14,
+                  13.8,
+                  11.2
+                ]
+              }
+            }
+          },
+          {
+            "id": "festival",
+            "identicalCamera": true,
+            "camera": {
+              "position": [
+                21.999999999999993,
+                12.800000000000002,
+                30.499999999999996
+              ],
+              "target": [
+                0,
+                5.2,
+                0
+              ],
+              "fov": 42
+            },
+            "observations": {
+              "drawCalls": {
+                "base": 156,
+                "candidate": 167,
+                "delta": 11,
+                "runs": [
+                  156,
+                  167,
+                  167,
+                  156
+                ]
+              },
+              "triangles": {
+                "base": 924831,
+                "candidate": 854320,
+                "delta": -70511,
+                "runs": [
+                  924831,
+                  854320,
+                  854320,
+                  924831
+                ]
+              },
+              "textures": {
+                "base": 98,
+                "candidate": 106,
+                "delta": 8,
+                "runs": [
+                  98,
+                  106,
+                  106,
+                  98
+                ]
+              },
+              "meanCalls": {
+                "base": 156,
+                "candidate": 167,
+                "delta": 11,
+                "runs": [
+                  156,
+                  167,
+                  167,
+                  156
+                ]
+              },
+              "meanTriangles": {
+                "base": 924852.517,
+                "candidate": 854322.125,
+                "delta": -70530.392,
+                "runs": [
+                  924852.533,
+                  854322.158,
+                  854322.092,
+                  924852.5
+                ]
+              },
+              "crowdPromotions": {
+                "base": 680,
+                "candidate": 679,
+                "delta": -1,
+                "runs": [
+                  680,
+                  679,
+                  679,
+                  680
+                ]
+              },
+              "cpuP50Ms": {
+                "base": 1.1,
+                "candidate": 1.2,
+                "delta": 0.1,
+                "runs": [
+                  1.1,
+                  1.2,
+                  1.2,
+                  1.1
+                ]
+              },
+              "cpuP95Ms": {
+                "base": 1.55,
+                "candidate": 1.7,
+                "delta": 0.15,
+                "runs": [
+                  1.6,
+                  1.7,
+                  1.7,
+                  1.5
+                ]
+              },
+              "cpuP99Ms": {
+                "base": 6.85,
+                "candidate": 11.4,
+                "delta": 4.55,
+                "runs": [
+                  6.9,
+                  10.3,
+                  12.5,
+                  6.8
+                ]
+              },
+              "gpuP50Ms": {
+                "base": 1.289,
+                "candidate": 1.163,
+                "delta": -0.126,
+                "runs": [
+                  1.29,
+                  1.187,
+                  1.139,
+                  1.287
+                ]
+              },
+              "gpuP95Ms": {
+                "base": 2.143,
+                "candidate": 1.64,
+                "delta": -0.503,
+                "runs": [
+                  2.387,
+                  1.638,
+                  1.642,
+                  1.898
+                ]
+              },
+              "gpuP99Ms": {
+                "base": 3.788,
+                "candidate": 3.123,
+                "delta": -0.665,
+                "runs": [
+                  3.174,
+                  3.168,
+                  3.079,
+                  4.402
+                ]
+              },
+              "frameP50Ms": {
+                "base": 4.25,
+                "candidate": 4.2,
+                "delta": -0.05,
+                "runs": [
+                  4.3,
+                  4.2,
+                  4.2,
+                  4.2
+                ]
+              },
+              "frameP95Ms": {
+                "base": 5.45,
+                "candidate": 5.5,
+                "delta": 0.05,
+                "runs": [
+                  5.4,
+                  5.6,
+                  5.4,
+                  5.5
+                ]
+              },
+              "frameP99Ms": {
+                "base": 10.5,
+                "candidate": 14.4,
+                "delta": 3.9,
+                "runs": [
+                  11.3,
+                  13.4,
+                  15.4,
+                  9.7
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "frameP95ChangePercent": [
+        -4.5,
+        0.9
+      ],
+      "frameP99ChangeMs": [
+        0.9,
+        3.9
+      ],
+      "captureRevisionNote": "The final Studio guard protects active 3D tools. The measured look-sheet scenes do not activate them.",
+      "xrBudgetNote": "Normal Signal Tower uses the same admitted posed figure geometry measured for the original receipt. Production regression checks cover rejection and success after timeout with the original XR bounds."
+    },
+    "checks": {
+      "fullWave": "gate-wave-20261214-133347.log",
+      "productionBrowser": {
+        "fullPasses": 509,
+        "fixedFocusedPasses": 5,
+        "skipped": 11
+      },
+      "browserRetakes": [
+        "sprint-88-startup-final-retakes.log",
+        "sprint-88-final-gizmo.log"
+      ],
+      "serialLog": "gate-wave-20261214-134648.log",
+      "wetDeckPhoneLog": "sprint-88-final-phone-and-desktop.log",
+      "desktopLog": "gate-wave-20261214-135307.log",
+      "desktopPass": 44,
+      "desktopSkipped": 1,
+      "pagesBuildLog": "pages-bundle-20261214-135307.log",
+      "restoredDefaultBuild": "restore-20261214-135307.log",
+      "pagesBytes": {
+        "studioDelta": -844,
+        "xrDelta": 1535,
+        "xrHeadroom": 1,
+        "startupLimit": 1536
+      }
+    },
+    "normalizedStageEngineSha256": {
+      "previous": "1775e905a25a2b8cd199143a8058c716266dcc35c5b890cc4180dc7043a72b50",
+      "final": "b27315e85844e8bef359b11a44164e1c6c11bb0f1c5a07b06bbee745a78edde0",
+      "reason": "Apply resolved poses only on an eligible Studio frame and preserve synchronous Detroit restoration."
+    },
+    "pendingWitnesses": [
+      "Owner look review",
+      "Physical Quest 3S qualification after Q16"
+    ]
+  }
 }
