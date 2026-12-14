@@ -1040,4 +1040,5 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - Startup deltas were +1,327 B Studio and +1,233 B XR by default, and +1,426 B Studio and +1,354 B XR on PowerShell Pages. The default build was restored and verified.
 - Normalized StageEngine SHA-256 changed from `1043122032854adf154accc11171e813d17ca836a9a25dcfaf13779387c19558` to `01bf8b0ab4fe4e4a5625a31215caabb5b358c03b6a35764c0f95e8c3bca862eb`.
 - Capture 8945 reproduces all five particle-free views and both sheets from 8944 against reference 8940. RTX 5080 frame-interval p95 was 5.4–5.5 ms. FOH held 175 draws and PA held 136. [Look receipt](docs/receipts/look-sprint-89.json)
+- Final Sonnet 5.5 was CLEAN at `ac8439e`. The lead verified the integrated M1/L1/L2 corrections and the focused browser coverage. An isolated unchanged Sprint 23A check passed at 0.00 ms desktop and 0.05 ms phone. Its raw pairs and the earlier 0.20 ms failure remain recorded in the receipt.
 - The 4060 measurement, physical Quest 3S witness and Pages deployment are pending. Local main only, with upstream at `63e35f3`.

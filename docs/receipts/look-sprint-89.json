@@ -749,5 +749,146 @@
         ]
       }
     }
+  },
+  "leadReleaseReview": {
+    "candidate": "ac8439e",
+    "sonnetReport": "sprint-89-qa-ac8439e.md",
+    "sonnetModel": "claude-sonnet-5-5",
+    "sonnetVerdict": "CLEAN",
+    "integratedReport": "look-3-final-agy-506c3be.md",
+    "integratedBase": "1531813",
+    "verifiedCorrections": [
+      "M1 procedural base cost for Editor VR",
+      "L1 authored FOH bounds",
+      "L2 loaded stock gear and custom GLB coverage"
+    ],
+    "sourceVerifiedAt": "cd7cf71",
+    "physicalWitnessesPending": [
+      "4060 comparison",
+      "Quest 3S headset"
+    ],
+    "performanceDiagnosis": {
+      "initialFailureRetained": "gate-wave-20261213-172803.log: Sprint 23A desktop 0.20 ms over 0.10 ms cap",
+      "priorFullPerfPass": "gate-wave-20261213-174306.log",
+      "codeInspection": "Admission probe, FOH framing and synchronous gear swap changes execute at setup or VR entry. They do not add work to the steady per-frame bloom path measured by Sprint 23A. Final draw counts and images match prior captures.",
+      "isolatedDiagnostic": "sprint89-lead-perf-diagnosis.log",
+      "conditions": "Production build, installed Chrome hardware rendering, one worker, existing performance-core affinity 0xC03C03, no concurrent StageForge writer or gate, zero retries. Existing benchmark and limits unchanged.",
+      "result": "Passed. Variation observed across paired samples. The earlier failure remains recorded.",
+      "metrics": {
+        "desktop": {
+          "offP50": [
+            1.4000000357627869,
+            1.100000023841858,
+            1.100000023841858
+          ],
+          "onP50": [
+            1.199999988079071,
+            1.100000023841858,
+            1.300000011920929
+          ],
+          "deltaP50": 0,
+          "offP95": [
+            4.299999952316284,
+            1.5999999642372131,
+            1.4000000357627869
+          ],
+          "onP95": [
+            1.5,
+            1.5999999642372131,
+            1.600000023841858
+          ],
+          "offP99": [
+            12.300000011920929,
+            10.600000023841858,
+            10.800000011920929
+          ],
+          "onP99": [
+            10.699999988079071,
+            10.699999988079071,
+            11.599999964237213
+          ],
+          "gpuOffP50": [
+            3.428,
+            3.554784,
+            3.532352
+          ],
+          "gpuOnP50": [
+            3.479296,
+            3.581472,
+            3.45424
+          ],
+          "debugRenderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59) Direct3D11 vs_5_0 ps_5_0, D3D11)"
+        },
+        "phone": {
+          "classification": "passed",
+          "offP50": [
+            3.7,
+            3.8,
+            3.9,
+            3.6
+          ],
+          "onP50": [
+            3.9,
+            3.8,
+            3.8,
+            3.7
+          ],
+          "pairDeltasP50": [
+            0.2,
+            0,
+            -0.1,
+            0.1
+          ],
+          "deltaP50": 0.05,
+          "unpairedMedianDeltaP50": 0.05,
+          "aaDeltasP50": [
+            -0.1,
+            0.2,
+            0.1
+          ],
+          "aaMedianAbsMs": 0.1,
+          "aaMaxAbsMs": 0.2,
+          "abMadMs": 0.1,
+          "noiseCeilingMs": 0.3,
+          "offP95": [
+            4.6,
+            4.5,
+            5.5,
+            4.3
+          ],
+          "onP95": [
+            4.6,
+            5.1,
+            4.5,
+            4.4
+          ],
+          "offP99": [
+            5,
+            5.8,
+            6.4,
+            4.7
+          ],
+          "onP99": [
+            5.1,
+            6.2,
+            4.8,
+            4.6
+          ],
+          "gpuOffP50": [
+            1.48,
+            1.476,
+            1.511,
+            1.395
+          ],
+          "gpuOnP50": [
+            1.589,
+            1.511,
+            1.485,
+            1.411
+          ],
+          "debugRenderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59) Direct3D11 vs_5_0 ps_5_0, D3D11)"
+        }
+      }
+    }
   }
 }
