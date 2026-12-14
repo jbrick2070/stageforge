@@ -267,6 +267,20 @@ export function renderShafts(goboMode, check = 'optics') {
         gl.deleteBuffer = deleteBuffer;
       }
     }
+    if (check === 'stale') {
+      capture({ instanced: 1 });
+      const allocated = coverage.covers.size;
+      scene.remove(batch);
+      batchGeometry.dispose();
+      batchMaterial.dispose();
+      coverage.render([batch], () => {});
+      return {
+        allocated,
+        coversAfterStaleList: coverage.covers.size,
+        hooksAfterStaleList: coverage.releaseHooks.size,
+        disposedMaterialRehooked: hasShaderHook(batchMaterial, BEAM_VOLUME_HOOK_ID),
+      };
+    }
     if (goboTexture) {
       const pose = { position: [0, 9, 0], look: [0, 1, 0] };
       const open = capture(pose);

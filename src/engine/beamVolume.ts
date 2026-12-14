@@ -204,7 +204,7 @@ export class BeamVolumeCoverage {
       for (const object of objects) {
         const mesh = object as THREE.Mesh<THREE.CylinderGeometry, THREE.ShaderMaterial>;
         const material = mesh.material;
-        if (!mesh.isMesh || !mesh.visible || (mesh.layers.mask >>> 0) === BATCH_HIDDEN_MASK ||
+        if (!mesh.isMesh || !mesh.parent || !mesh.visible || (mesh.layers.mask >>> 0) === BATCH_HIDDEN_MASK ||
             !(material instanceof THREE.ShaderMaterial) || !material.userData.roundBeamVolume) continue;
         const source = mesh.geometry;
         if (!(source instanceof THREE.CylinderGeometry) || !hasShaderHook(material, DEPTH_FX_HOOK_ID) ||

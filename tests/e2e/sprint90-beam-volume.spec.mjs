@@ -110,6 +110,15 @@ test('Cinematic section cuts keep the surviving shaft lit before and after inter
   expect(observed.shapeDisabled).toBe(true);
 });
 
+test('stale splitter membership cannot recreate coverage for a removed and disposed beam batch', async ({ page }) => {
+  await page.addScriptTag({ content: harness });
+  const observed = await page.evaluate(() => window.beamVolumeTest.renderShafts(undefined, 'stale'));
+  expect(observed.allocated).toBeGreaterThan(0);
+  expect(observed.coversAfterStaleList).toBe(0);
+  expect(observed.hooksAfterStaleList).toBe(0);
+  expect(observed.disposedMaterialRehooked).toBe(false);
+});
+
 test('coverage keeps live instance buffers on quality exit and frees them with an undrawn source', async ({ page }) => {
   await page.addScriptTag({ content: harness });
   const observed = await page.evaluate(() => window.beamVolumeTest.renderShafts(undefined, 'buffers'));
