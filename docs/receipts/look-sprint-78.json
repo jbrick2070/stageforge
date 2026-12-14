@@ -870,6 +870,127 @@
       }
     }
   },
+  "releaseCorrection": {
+    "revision": "223b5c5c7288e953fa04d39c3c7d46206fc855c7",
+    "sonnet55": {
+      "reviewed": "0188c18",
+      "report": "sprint-78-qa-0188c18.md",
+      "critical": 0,
+      "high": 0,
+      "medium": 0,
+      "low": 3,
+      "resolutions": {
+        "closeCostumes": "Two eligible wide costumes 0.85 m apart both use their procedural figures from either camera side. The 0.98 m pair still promotes at both levels of detail.",
+        "attentiveCostumes": "The brief deliberately includes the attentive assets. Costumed placements currently use the relaxed variants.",
+        "poseTool": "The pose CLI rejects --lean or --ukulele with --static before creating the output directory."
+      }
+    },
+    "validation": {
+      "gateLog": "gate-fast-20261214-081931.log",
+      "units": 1277,
+      "browserSafetyPassed": 305,
+      "browserSafetySkipped": 7,
+      "serialSafetyPassed": 12,
+      "focusedProductionPassed": 12,
+      "focusedSerialPassed": 2,
+      "desktopSafetyPassed": 22,
+      "desktopSafetySkipped": 1,
+      "desktopOfflineCrowdPassed": 1,
+      "verifierLog": "sprint-78-223b5c5-verify-humans.log",
+      "summary": "sprint-78-223b5c5-release-validation.log",
+      "defaultBase": {
+        "studio": -1653,
+        "xr": 1406
+      },
+      "pagesBase": {
+        "studio": -1554,
+        "xr": 1527,
+        "headroom": 9,
+        "log": "pages-bundle-20261214-081931.log"
+      },
+      "defaultBuildRestored": true
+    },
+    "visual": {
+      "artifactRoot": "%LOCALAPPDATA%/stageforge-overnight/look",
+      "comparedWith": "sprint-781/receipt.json",
+      "releaseOn": "sprint-786/receipt.json",
+      "comparison": "sprint-786/comparison.png",
+      "featureOffBaseline": "sprint-784/receipt.json",
+      "releaseOff": "sprint-787/receipt.json",
+      "allThreeFeatureOffParticleFreeFramesMatched": true,
+      "views": [
+        {
+          "id": "foh",
+          "promoted": {
+            "before": 612,
+            "after": 611
+          },
+          "drawCalls": {
+            "before": 175,
+            "after": 175
+          },
+          "triangles": {
+            "before": 926396,
+            "after": 877738
+          },
+          "timingMs": {
+            "cpuP50": 1.5,
+            "cpuP95": 2.1,
+            "gpuP50": 1.47,
+            "gpuP95": 1.999,
+            "frameP50": 4.4,
+            "frameP95": 5.5
+          }
+        },
+        {
+          "id": "z-crowd",
+          "promoted": {
+            "before": 612,
+            "after": 611
+          },
+          "drawCalls": {
+            "before": 196,
+            "after": 195
+          },
+          "triangles": {
+            "before": 1677584,
+            "after": 1673257
+          },
+          "timingMs": {
+            "cpuP50": 1.5,
+            "cpuP95": 2.2,
+            "gpuP50": 1.909,
+            "gpuP95": 2.338,
+            "frameP50": 4.3,
+            "frameP95": 5.4
+          }
+        },
+        {
+          "id": "detroit",
+          "promoted": {
+            "before": 535,
+            "after": 535
+          },
+          "drawCalls": {
+            "before": 157,
+            "after": 160
+          },
+          "triangles": {
+            "before": 1409440,
+            "after": 1454779
+          },
+          "timingMs": {
+            "cpuP50": 1.3,
+            "cpuP95": 2.2,
+            "gpuP50": 1.35,
+            "gpuP95": 2.221,
+            "frameP50": 4.2,
+            "frameP95": 5.6
+          }
+        }
+      ]
+    }
+  },
   "pendingWitnesses": [
     "Owner look review",
     "RTX 4060",

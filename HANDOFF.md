@@ -1049,15 +1049,16 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ### 2026-12-14 Sprint 78 — Rebuilt crowd figures (Q11)
 
-- `5695f39..13ed9a9` integrates 21 costumes and 13 ordinary-people rebuilds, retains 3 MPFB figures, and updates 13 thumbnails at 112 × 144.
+- `5695f39..223b5c5` integrates 21 costumes and 13 ordinary-people rebuilds, retains 3 MPFB figures, and updates 13 thumbnails at 112 × 144.
 - `verify:humans` passed 74 pose pairs and 148 GLBs at 58,587,867 bytes. Bounds allow 2.6 m height and preserve far exports with up to 10 mm of floor offset.
 - GPT-6.3 Astra returned APPROVE WITH CHANGES. The verifier checks legacy and rebuild provenance, source hashes, costume heights, and the original Meshy texture labels.
 - Sonnet 5.5 found H1, M2 and two Low findings in `sprint-78-qa-ee00782.md`. `09f323d` fits wider figures to a standing slot at their original height, pins the mouse authoring script and restores costume heights.
 - The one recheck `sprint-78-recheck-09f323d.md` found zero Critical or High. `13ed9a9` fixes its M1 with neighbour reservations and tests both camera orders.
 - Initial L3 stays deferred because the brief requires shipping both costume poses and current placements select relaxed. Recheck L1 retains the tested procedural fallback for two moths 0.75 m apart.
-- Final typecheck passed. `gate-fast-20261214-075758.log` passed 1,277 units, 305 parallel safety cases with seven skips, and all 12 serial safety cases.
+- Sonnet's full release review at `0188c18` found no Critical, High or Medium issues. `223b5c5` keeps the 0.85 m costume pair stable from both camera sides and rejects incompatible static pose flags before writing output.
+- Final typecheck passed. `gate-fast-20261214-081931.log` passed 1,277 units, 305 parallel safety cases with seven skips, and all 12 serial safety cases.
 - Focused production passed 12 ordinary and two serial cases. Built Desktop passed 22 safety cases with one skip and the offline near/far case. Signal Tower and Detroit XR stayed within 165 calls and 420,000 triangles per eye.
-- Default startup deltas are −1,654 B Studio and +1,406 B XR. Pages measured −1,555 B Studio and +1,527 B XR, leaving 9 B of XR headroom. The default build was restored.
-- RTX 5080 matched FOH, z-crowd and Detroit Act 2 across four legs. Signal Tower promoted 611/612 and Detroit 535. Feature-off particle-free captures matched pixel for pixel. [Capture and timing receipt](docs/receipts/look-sprint-78.json)
+- Default startup deltas are −1,653 B Studio and +1,406 B XR. Pages measured −1,554 B Studio and +1,527 B XR, leaving 9 B of XR headroom. The default build was restored.
+- RTX 5080 matched FOH, z-crowd and Detroit Act 2 against the deployed base. The final capture promoted 611 Signal Tower figures and 535 Detroit figures. All three feature-off particle-free frames matched pixel for pixel. [Capture and timing receipt](docs/receipts/look-sprint-78.json)
 - `src/engine/StageEngine.ts` adds the standalone XR guard. Digest `1ed933d7dfe354348ea2f79cfe02157fd660f0ece621e5d2833b67cf9e0afada` → `a37870ee4c6a56a757c8ce406b8d150285813f406a327836f634cffd3a373282`.
 - Owner look review, physical Quest 3S and RTX 4060 remain pending. No StageForge Vite, Playwright or Electron processes remained. Upstream is `5695f39`.
