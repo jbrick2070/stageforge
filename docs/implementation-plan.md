@@ -75,6 +75,12 @@ The Look 2 close repeats four identical camera views from the deployed `c7445cf`
 
 On the RTX 5080 laptop, the Festival preset's full synchronous rig rebuild increased from about 124 ms to 171 ms at the median against Sprint 76. Sprint 85 constructs the original and detailed truss geometry when a full rebuild is needed. [Festival rebuild measurements](receipts/look-sprint-85.json)
 
+### Look 4 evidence (2026-12-14)
+
+Sprint 78 (Q11) ships both standing poses and both levels of detail for 21 costume slots and 13 rebuilt ordinary people. Three pinned MPFB figures complete the current 148-GLB roster. The verifier checks both provenance sources, measured mesh bounds, and the original Meshy texture labels. The existing triangle, draw and texture limits still govern the detailed crowd.
+
+Detroit Act 2 and the Stage Designer render rebuilt ordinary people and costumes at both levels of detail. In the matched captures, Signal Tower promoted 611 of the 612 occupants at each camera, and Detroit retained 535 promotions. The three particle-free views matched pixel for pixel with detailed humans disabled. Standalone XR made zero requests for human assets, and both simulated stereo venues passed the worst-eye limits. Owner look review, RTX 4060 and physical Quest 3S are pending. [Sprint 78 verification and captures](receipts/look-sprint-78.json)
+
 ### Bundle headroom & cross-cutting constraints (`2026-12-11` on `ad54382`)
 
 Measured via `npm run build:web` + `node scripts/check-bundle.mjs` (default base) and `npm run build:web -- --base="/stageforge/"` + `node scripts/check-bundle.mjs dist --expect-base="/stageforge/"` (GitHub Pages CI deploy base, against [`docs/receipts/wave-f-bundle-baseline.json`](receipts/wave-f-bundle-baseline.json)):

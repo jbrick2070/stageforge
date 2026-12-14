@@ -1,0 +1,878 @@
+{
+  "sprint": 78,
+  "planCard": "Q11",
+  "baseRevision": "5695f39",
+  "implementationRevision": "13ed9a9",
+  "reviewedRevisions": {
+    "initial": "ee00782",
+    "recheck": "09f323d"
+  },
+  "authoring": {
+    "sourceIdenticalVariants": 136,
+    "retainedMpfbVariants": 12,
+    "totalGlbs": 148,
+    "directoryBytes": 58587867,
+    "manifestBytes": 130139,
+    "thumbnails": {
+      "count": 13,
+      "width": 112,
+      "height": 144
+    },
+    "plannedVariants": 252,
+    "estimatedFullDirectoryBytes": 101048150,
+    "caps": {
+      "variants": 256,
+      "manifestBytes": 229376,
+      "directoryBytes": 104857600,
+      "heightM": 2.6
+    }
+  },
+  "verification": {
+    "verifier": "74 pose pairs, 148 GLBs, 58,587,867 total bytes",
+    "gate": {
+      "log": "gate-fast-20261214-075758.log",
+      "resumedFrom": "unit",
+      "units": 1277,
+      "browserSafetyPassed": 305,
+      "browserSafetySkipped": 7,
+      "serialSafetyPassed": 12
+    },
+    "focusedProduction": {
+      "ordinaryPassed": 12,
+      "serialPassed": 2
+    },
+    "builtDesktop": {
+      "safetyPassed": 22,
+      "safetySkipped": 1,
+      "offlineCrowdPassed": 1
+    },
+    "xr": {
+      "noHumanModelRequests": true,
+      "noHumanModelPrecache": true,
+      "maxAllowedCallsPerEye": 165,
+      "maxAllowedTrianglesPerEye": 420000,
+      "simulated": true
+    },
+    "startupBytesAgainstBaseline": {
+      "defaultBase": {
+        "studio": -1654,
+        "xr": 1406
+      },
+      "pagesBase": {
+        "studio": -1555,
+        "xr": 1527,
+        "xrHeadroom": 9
+      },
+      "pagesLog": "pages-bundle-20261214-075758.log",
+      "defaultBuildRestored": true
+    }
+  },
+  "reviews": {
+    "advisor": {
+      "model": "GPT-6.3 Astra",
+      "report": "sprint-78-design-astra-reply.md",
+      "verdict": "APPROVE WITH CHANGES"
+    },
+    "diff": {
+      "model": "Claude Sonnet 5.5",
+      "report": "sprint-78-qa-ee00782.md",
+      "critical": 0,
+      "high": 1,
+      "medium": 1,
+      "low": 2
+    },
+    "recheck": {
+      "model": "Claude Sonnet 5.5",
+      "report": "sprint-78-recheck-09f323d.md",
+      "critical": 0,
+      "high": 0,
+      "medium": 1,
+      "low": 1
+    },
+    "dispositions": {
+      "initialH1": "Fit wide figures inside the standing slot at full height when neighbours block the full width.",
+      "initialM2": "Track mouse.py and verify the source hash with a tamper regression.",
+      "initialL3": "The brief requires attentive costume GLBs. Current costume selection uses the relaxed pose.",
+      "initialL4": "Restore the pinned height check for both rebuilt and original costumes.",
+      "recheckM1": "Reserve the standing slot for eligible neighbours before ranking can consume their space.",
+      "recheckL1": "Two moths at 0.75 m keep their procedural figures. The measured bounds and slot would overlap."
+    }
+  },
+  "visual": {
+    "artifactRoot": "%LOCALAPPDATA%/stageforge-overnight/look",
+    "comparison": "sprint-78/comparison.png",
+    "sheet": "sprint-78/look-sheet.png",
+    "renderer": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+    "drawingBufferSize": {
+      "width": 1920,
+      "height": 1080
+    },
+    "seed": 600886014,
+    "detroitAct": 2,
+    "showTimeMs": 24000,
+    "warmupFrames": 60,
+    "measuredFrames": 240,
+    "runs": [
+      {
+        "leg": "A1",
+        "revision": "5695f39",
+        "detailedHumans": true,
+        "directory": "sprint-781",
+        "views": [
+          {
+            "id": "foh",
+            "counts": {
+              "calls": 175,
+              "triangles": 926396,
+              "textures": 97
+            },
+            "detailedHumans": {
+              "manifest": "ready",
+              "promoted": 612,
+              "triangles": 621574
+            },
+            "cpuMs": {
+              "p50": 1.5,
+              "p95": 2.300000011920929,
+              "p99": 6.200000047683716,
+              "samples": 240
+            },
+            "gpuMs": {
+              "p50": 1.60544,
+              "p95": 2.119616,
+              "p99": 4.289632,
+              "samples": 238
+            },
+            "gpuTimerStatus": "ok",
+            "frameIntervalMs": {
+              "p50": 4.300000011920929,
+              "p95": 5.600000023841858,
+              "p99": 9.199999988079071,
+              "samples": 240
+            },
+            "medianFps": 232.55813889016068,
+            "meanCalls": 179,
+            "meanTriangles": 953282.6333333333,
+            "particleFreeSha256": "2762d1cdd767457d98633d3269bdf84157d49d75452e4fcf94556c25559ee5ef"
+          },
+          {
+            "id": "z-crowd",
+            "counts": {
+              "calls": 196,
+              "triangles": 1677584,
+              "textures": 131
+            },
+            "detailedHumans": {
+              "manifest": "ready",
+              "promoted": 612,
+              "triangles": 1199761
+            },
+            "cpuMs": {
+              "p50": 1.5,
+              "p95": 2.599999964237213,
+              "p99": 9.899999976158142,
+              "samples": 240
+            },
+            "gpuMs": {
+              "p50": 2.075168,
+              "p95": 2.807584,
+              "p99": 3.025888,
+              "samples": 237
+            },
+            "gpuTimerStatus": "ok",
+            "frameIntervalMs": {
+              "p50": 4.299999952316284,
+              "p95": 5.5,
+              "p99": 12.800000011920929,
+              "samples": 240
+            },
+            "medianFps": 232.5581421137759,
+            "meanCalls": 200,
+            "meanTriangles": 1703126.5166666666,
+            "particleFreeSha256": "3b242174897a5fc56fe3cc90c4d08c7794d9f84143d3eed80fda619ea60808a1"
+          },
+          {
+            "id": "detroit",
+            "counts": {
+              "calls": 157,
+              "triangles": 1409440,
+              "textures": 117
+            },
+            "detailedHumans": {
+              "manifest": "ready",
+              "promoted": 535,
+              "triangles": 1197678
+            },
+            "cpuMs": {
+              "p50": 1.2000000476837158,
+              "p95": 1.7000000476837158,
+              "p99": 8.399999976158142,
+              "samples": 240
+            },
+            "gpuMs": {
+              "p50": 1.182752,
+              "p95": 4.07792,
+              "p99": 4.805824,
+              "samples": 238
+            },
+            "gpuTimerStatus": "ok",
+            "frameIntervalMs": {
+              "p50": 4.399999976158142,
+              "p95": 5.399999976158142,
+              "p99": 11.399999976158142,
+              "samples": 240
+            },
+            "medianFps": 227.2727285042282,
+            "meanCalls": 161,
+            "meanTriangles": 1419152,
+            "particleFreeSha256": "97bc650bbf4e188db8af2c7874eb03fd59ac4efc26152b11f1968561683e0447"
+          }
+        ]
+      },
+      {
+        "leg": "B1",
+        "revision": "13ed9a9",
+        "detailedHumans": true,
+        "directory": "sprint-78",
+        "views": [
+          {
+            "id": "foh",
+            "counts": {
+              "calls": 175,
+              "triangles": 877738,
+              "textures": 96
+            },
+            "detailedHumans": {
+              "manifest": "ready",
+              "promoted": 611,
+              "triangles": 562858
+            },
+            "cpuMs": {
+              "p50": 1.9000000357627869,
+              "p95": 2.699999988079071,
+              "p99": 10.200000047683716,
+              "samples": 240
+            },
+            "gpuMs": {
+              "p50": 1.562656,
+              "p95": 2.20944,
+              "p99": 3.70528,
+              "samples": 238
+            },
+            "gpuTimerStatus": "ok",
+            "frameIntervalMs": {
+              "p50": 4.300000011920929,
+              "p95": 5.699999988079071,
+              "p99": 11.400000035762787,
+              "samples": 240
+            },
+            "medianFps": 232.55813889016068,
+            "meanCalls": 179,
+            "meanTriangles": 904624.4833333333,
+            "particleFreeSha256": "016d8cbd2a91b9de97861a60e3aa46a2efdbca2d88b1de36da65784e29fb1c62",
+            "changedPixelsWithoutParticles": 141031,
+            "maxChannelDeltaWithoutParticles": 217
+          },
+          {
+            "id": "z-crowd",
+            "counts": {
+              "calls": 195,
+              "triangles": 1673257,
+              "textures": 115
+            },
+            "detailedHumans": {
+              "manifest": "ready",
+              "promoted": 611,
+              "triangles": 1197859
+            },
+            "cpuMs": {
+              "p50": 1.5999999642372131,
+              "p95": 2.199999988079071,
+              "p99": 11.300000011920929,
+              "samples": 240
+            },
+            "gpuMs": {
+              "p50": 1.71808,
+              "p95": 2.527072,
+              "p99": 4.710624,
+              "samples": 238
+            },
+            "gpuTimerStatus": "ok",
+            "frameIntervalMs": {
+              "p50": 4.300000011920929,
+              "p95": 5.800000011920929,
+              "p99": 13.600000023841858,
+              "samples": 240
+            },
+            "medianFps": 232.55813889016068,
+            "meanCalls": 199,
+            "meanTriangles": 1698799.5333333334,
+            "particleFreeSha256": "33e6e59daebd470ad568709a5b5ed23350a0a502e6972127359da2fa9cb33a0f",
+            "changedPixelsWithoutParticles": 831612,
+            "maxChannelDeltaWithoutParticles": 239
+          },
+          {
+            "id": "detroit",
+            "counts": {
+              "calls": 160,
+              "triangles": 1454779,
+              "textures": 107
+            },
+            "detailedHumans": {
+              "manifest": "ready",
+              "promoted": 535,
+              "triangles": 1198812
+            },
+            "cpuMs": {
+              "p50": 1.100000023841858,
+              "p95": 1.800000011920929,
+              "p99": 11.800000011920929,
+              "samples": 240
+            },
+            "gpuMs": {
+              "p50": 1.15024,
+              "p95": 4.243712,
+              "p99": 5.417888,
+              "samples": 238
+            },
+            "gpuTimerStatus": "ok",
+            "frameIntervalMs": {
+              "p50": 4.199999988079071,
+              "p95": 5.599999964237213,
+              "p99": 14.699999988079071,
+              "samples": 240
+            },
+            "medianFps": 238.0952387710277,
+            "meanCalls": 164,
+            "meanTriangles": 1464491,
+            "particleFreeSha256": "7d7e25fecd825ab0e5b7a2cffa965f8cefd1dc01b18f01ed75b27a56c7028326",
+            "changedPixelsWithoutParticles": 33729,
+            "maxChannelDeltaWithoutParticles": 46
+          }
+        ]
+      },
+      {
+        "leg": "B2",
+        "revision": "13ed9a9",
+        "detailedHumans": true,
+        "directory": "sprint-782",
+        "views": [
+          {
+            "id": "foh",
+            "counts": {
+              "calls": 175,
+              "triangles": 877738,
+              "textures": 96
+            },
+            "detailedHumans": {
+              "manifest": "ready",
+              "promoted": 611,
+              "triangles": 562858
+            },
+            "cpuMs": {
+              "p50": 1.300000011920929,
+              "p95": 2.300000011920929,
+              "p99": 9.699999988079071,
+              "samples": 240
+            },
+            "gpuMs": {
+              "p50": 1.381504,
+              "p95": 2.018592,
+              "p99": 3.397856,
+              "samples": 238
+            },
+            "gpuTimerStatus": "ok",
+            "frameIntervalMs": {
+              "p50": 4.300000011920929,
+              "p95": 5.300000011920929,
+              "p99": 12.599999964237213,
+              "samples": 240
+            },
+            "medianFps": 232.55813889016068,
+            "meanCalls": 179,
+            "meanTriangles": 904624.5333333333,
+            "particleFreeSha256": "016d8cbd2a91b9de97861a60e3aa46a2efdbca2d88b1de36da65784e29fb1c62",
+            "changedPixelsWithoutParticles": 141031,
+            "maxChannelDeltaWithoutParticles": 217
+          },
+          {
+            "id": "z-crowd",
+            "counts": {
+              "calls": 195,
+              "triangles": 1673257,
+              "textures": 115
+            },
+            "detailedHumans": {
+              "manifest": "ready",
+              "promoted": 611,
+              "triangles": 1197859
+            },
+            "cpuMs": {
+              "p50": 1.5999999642372131,
+              "p95": 2.300000011920929,
+              "p99": 13.300000011920929,
+              "samples": 240
+            },
+            "gpuMs": {
+              "p50": 1.894368,
+              "p95": 2.526592,
+              "p99": 2.748384,
+              "samples": 238
+            },
+            "gpuTimerStatus": "ok",
+            "frameIntervalMs": {
+              "p50": 4.200000047683716,
+              "p95": 5.699999988079071,
+              "p99": 16.30000001192093,
+              "samples": 240
+            },
+            "medianFps": 238.09523539207964,
+            "meanCalls": 199,
+            "meanTriangles": 1698799.4,
+            "particleFreeSha256": "33e6e59daebd470ad568709a5b5ed23350a0a502e6972127359da2fa9cb33a0f",
+            "changedPixelsWithoutParticles": 831612,
+            "maxChannelDeltaWithoutParticles": 239
+          },
+          {
+            "id": "detroit",
+            "counts": {
+              "calls": 160,
+              "triangles": 1454779,
+              "textures": 107
+            },
+            "detailedHumans": {
+              "manifest": "ready",
+              "promoted": 535,
+              "triangles": 1198812
+            },
+            "cpuMs": {
+              "p50": 1.300000011920929,
+              "p95": 2,
+              "p99": 9.300000011920929,
+              "samples": 240
+            },
+            "gpuMs": {
+              "p50": 1.368928,
+              "p95": 2.007648,
+              "p99": 4.491328,
+              "samples": 238
+            },
+            "gpuTimerStatus": "ok",
+            "frameIntervalMs": {
+              "p50": 4.300000011920929,
+              "p95": 5.699999988079071,
+              "p99": 12.300000011920929,
+              "samples": 240
+            },
+            "medianFps": 232.55813889016068,
+            "meanCalls": 164,
+            "meanTriangles": 1464491,
+            "particleFreeSha256": "7d7e25fecd825ab0e5b7a2cffa965f8cefd1dc01b18f01ed75b27a56c7028326",
+            "changedPixelsWithoutParticles": 33729,
+            "maxChannelDeltaWithoutParticles": 46
+          }
+        ]
+      },
+      {
+        "leg": "A2",
+        "revision": "5695f39",
+        "detailedHumans": true,
+        "directory": "sprint-783",
+        "views": [
+          {
+            "id": "foh",
+            "counts": {
+              "calls": 175,
+              "triangles": 926396,
+              "textures": 97
+            },
+            "detailedHumans": {
+              "manifest": "ready",
+              "promoted": 612,
+              "triangles": 621574
+            },
+            "cpuMs": {
+              "p50": 1.5,
+              "p95": 2.300000011920929,
+              "p99": 7.099999964237213,
+              "samples": 240
+            },
+            "gpuMs": {
+              "p50": 1.767776,
+              "p95": 2.186976,
+              "p99": 2.402272,
+              "samples": 238
+            },
+            "gpuTimerStatus": "ok",
+            "frameIntervalMs": {
+              "p50": 4.399999976158142,
+              "p95": 5.599999964237213,
+              "p99": 9.899999976158142,
+              "samples": 240
+            },
+            "medianFps": 227.2727285042282,
+            "meanCalls": 179,
+            "meanTriangles": 953282.5833333334,
+            "particleFreeSha256": "2762d1cdd767457d98633d3269bdf84157d49d75452e4fcf94556c25559ee5ef"
+          },
+          {
+            "id": "z-crowd",
+            "counts": {
+              "calls": 196,
+              "triangles": 1677584,
+              "textures": 131
+            },
+            "detailedHumans": {
+              "manifest": "ready",
+              "promoted": 612,
+              "triangles": 1199761
+            },
+            "cpuMs": {
+              "p50": 1.4000000357627869,
+              "p95": 2.199999988079071,
+              "p99": 11.899999976158142,
+              "samples": 240
+            },
+            "gpuMs": {
+              "p50": 1.96048,
+              "p95": 2.541088,
+              "p99": 2.70208,
+              "samples": 237
+            },
+            "gpuTimerStatus": "ok",
+            "frameIntervalMs": {
+              "p50": 4.300000011920929,
+              "p95": 5.399999976158142,
+              "p99": 14.699999988079071,
+              "samples": 240
+            },
+            "medianFps": 232.55813889016068,
+            "meanCalls": 200,
+            "meanTriangles": 1703126.525,
+            "particleFreeSha256": "3b242174897a5fc56fe3cc90c4d08c7794d9f84143d3eed80fda619ea60808a1"
+          },
+          {
+            "id": "detroit",
+            "counts": {
+              "calls": 157,
+              "triangles": 1409440,
+              "textures": 117
+            },
+            "detailedHumans": {
+              "manifest": "ready",
+              "promoted": 535,
+              "triangles": 1197678
+            },
+            "cpuMs": {
+              "p50": 1.5999999642372131,
+              "p95": 2.399999976158142,
+              "p99": 8.699999988079071,
+              "samples": 240
+            },
+            "gpuMs": {
+              "p50": 1.348064,
+              "p95": 2.154176,
+              "p99": 4.349728,
+              "samples": 238
+            },
+            "gpuTimerStatus": "ok",
+            "frameIntervalMs": {
+              "p50": 4.300000011920929,
+              "p95": 6.199999988079071,
+              "p99": 11.699999988079071,
+              "samples": 240
+            },
+            "medianFps": 232.55813889016068,
+            "meanCalls": 161,
+            "meanTriangles": 1419152,
+            "particleFreeSha256": "97bc650bbf4e188db8af2c7874eb03fd59ac4efc26152b11f1968561683e0447"
+          }
+        ]
+      },
+      {
+        "leg": "A off",
+        "revision": "5695f39",
+        "detailedHumans": false,
+        "directory": "sprint-784",
+        "views": [
+          {
+            "id": "foh",
+            "counts": {
+              "calls": 123,
+              "triangles": 519358,
+              "textures": 45
+            },
+            "detailedHumans": {
+              "manifest": "unrequested",
+              "promoted": 0,
+              "triangles": 0
+            },
+            "cpuMs": {
+              "p50": 1.2999999523162842,
+              "p95": 2,
+              "p99": 2.199999988079071,
+              "samples": 240
+            },
+            "gpuMs": {
+              "p50": 1.447872,
+              "p95": 2.038336,
+              "p99": 3.180352,
+              "samples": 237
+            },
+            "gpuTimerStatus": "ok",
+            "frameIntervalMs": {
+              "p50": 4.300000011920929,
+              "p95": 5.399999976158142,
+              "p99": 5.899999976158142,
+              "samples": 240
+            },
+            "medianFps": 232.55813889016068,
+            "meanCalls": 127,
+            "meanTriangles": 546244.6416666667,
+            "particleFreeSha256": "4334a77bb52c36daf64137873c971021e67d998943a3c613c23054b8e0423919"
+          },
+          {
+            "id": "z-crowd",
+            "counts": {
+              "calls": 110,
+              "triangles": 498040,
+              "textures": 45
+            },
+            "detailedHumans": {
+              "manifest": "unrequested",
+              "promoted": 0,
+              "triangles": 0
+            },
+            "cpuMs": {
+              "p50": 1.300000011920929,
+              "p95": 2,
+              "p99": 2.399999976158142,
+              "samples": 240
+            },
+            "gpuMs": {
+              "p50": 1.52096,
+              "p95": 2.609376,
+              "p99": 4.55312,
+              "samples": 238
+            },
+            "gpuTimerStatus": "ok",
+            "frameIntervalMs": {
+              "p50": 4.300000011920929,
+              "p95": 5.300000011920929,
+              "p99": 5.899999976158142,
+              "samples": 240
+            },
+            "medianFps": 232.55813889016068,
+            "meanCalls": 114,
+            "meanTriangles": 523582.64166666666,
+            "particleFreeSha256": "d0dda310ec62dbf4b85c0b71460f0d86861ee6d7aeea85079ef4d69f610d388e"
+          },
+          {
+            "id": "detroit",
+            "counts": {
+              "calls": 80,
+              "triangles": 280022,
+              "textures": 40
+            },
+            "detailedHumans": {
+              "manifest": "unrequested",
+              "promoted": 0,
+              "triangles": 0
+            },
+            "cpuMs": {
+              "p50": 0.8999999761581421,
+              "p95": 1.300000011920929,
+              "p99": 1.5,
+              "samples": 240
+            },
+            "gpuMs": {
+              "p50": 1.556832,
+              "p95": 2.394336,
+              "p99": 2.772064,
+              "samples": 237
+            },
+            "gpuTimerStatus": "ok",
+            "frameIntervalMs": {
+              "p50": 4.200000047683716,
+              "p95": 5.699999988079071,
+              "p99": 6.300000011920929,
+              "samples": 240
+            },
+            "medianFps": 238.09523539207964,
+            "meanCalls": 84,
+            "meanTriangles": 289734,
+            "particleFreeSha256": "96e006d10025884b53955294197beab4d6fb665387b664496802b19c67ca652b"
+          }
+        ]
+      },
+      {
+        "leg": "B off",
+        "revision": "13ed9a9",
+        "detailedHumans": false,
+        "directory": "sprint-785",
+        "views": [
+          {
+            "id": "foh",
+            "counts": {
+              "calls": 123,
+              "triangles": 519358,
+              "textures": 45
+            },
+            "detailedHumans": {
+              "manifest": "unrequested",
+              "promoted": 0,
+              "triangles": 0
+            },
+            "cpuMs": {
+              "p50": 1.100000023841858,
+              "p95": 1.5999999642372131,
+              "p99": 1.800000011920929,
+              "samples": 240
+            },
+            "gpuMs": {
+              "p50": 1.466272,
+              "p95": 1.990976,
+              "p99": 3.129376,
+              "samples": 238
+            },
+            "gpuTimerStatus": "ok",
+            "frameIntervalMs": {
+              "p50": 4.399999976158142,
+              "p95": 5.100000023841858,
+              "p99": 5.700000047683716,
+              "samples": 240
+            },
+            "medianFps": 227.2727285042282,
+            "meanCalls": 127,
+            "meanTriangles": 546244.6416666667,
+            "particleFreeSha256": "4334a77bb52c36daf64137873c971021e67d998943a3c613c23054b8e0423919",
+            "changedPixelsWithoutParticles": 0,
+            "maxChannelDeltaWithoutParticles": 0
+          },
+          {
+            "id": "z-crowd",
+            "counts": {
+              "calls": 110,
+              "triangles": 498040,
+              "textures": 45
+            },
+            "detailedHumans": {
+              "manifest": "unrequested",
+              "promoted": 0,
+              "triangles": 0
+            },
+            "cpuMs": {
+              "p50": 1.2999999523162842,
+              "p95": 1.800000011920929,
+              "p99": 1.9000000357627869,
+              "samples": 240
+            },
+            "gpuMs": {
+              "p50": 1.645344,
+              "p95": 2.388,
+              "p99": 3.639744,
+              "samples": 238
+            },
+            "gpuTimerStatus": "ok",
+            "frameIntervalMs": {
+              "p50": 4.300000011920929,
+              "p95": 5.399999976158142,
+              "p99": 6,
+              "samples": 240
+            },
+            "medianFps": 232.55813889016068,
+            "meanCalls": 114,
+            "meanTriangles": 523582.63333333336,
+            "particleFreeSha256": "d0dda310ec62dbf4b85c0b71460f0d86861ee6d7aeea85079ef4d69f610d388e",
+            "changedPixelsWithoutParticles": 0,
+            "maxChannelDeltaWithoutParticles": 0
+          },
+          {
+            "id": "detroit",
+            "counts": {
+              "calls": 80,
+              "triangles": 280022,
+              "textures": 40
+            },
+            "detailedHumans": {
+              "manifest": "unrequested",
+              "promoted": 0,
+              "triangles": 0
+            },
+            "cpuMs": {
+              "p50": 1.100000023841858,
+              "p95": 1.7000000476837158,
+              "p99": 2,
+              "samples": 240
+            },
+            "gpuMs": {
+              "p50": 0.992352,
+              "p95": 3.407168,
+              "p99": 4.722464,
+              "samples": 238
+            },
+            "gpuTimerStatus": "ok",
+            "frameIntervalMs": {
+              "p50": 4.199999988079071,
+              "p95": 5.400000035762787,
+              "p99": 6,
+              "samples": 240
+            },
+            "medianFps": 238.0952387710277,
+            "meanCalls": 84,
+            "meanTriangles": 289734,
+            "particleFreeSha256": "96e006d10025884b53955294197beab4d6fb665387b664496802b19c67ca652b",
+            "changedPixelsWithoutParticles": 0,
+            "maxChannelDeltaWithoutParticles": 0
+          }
+        ]
+      }
+    ],
+    "cameras": {
+      "foh": {
+        "position": [
+          0,
+          15.046236123492635,
+          35.7586928073735
+        ],
+        "target": [
+          0,
+          7.900000047683717,
+          0.4194999954700469
+        ],
+        "fov": 42
+      },
+      "z-crowd": {
+        "position": [
+          2,
+          1.9,
+          16
+        ],
+        "target": [
+          0,
+          1.6000000000000005,
+          10
+        ],
+        "fov": 42
+      },
+      "detroit": {
+        "position": [
+          0,
+          9.932505473244282,
+          21.10377239807295
+        ],
+        "target": [
+          0,
+          4.904000003933906,
+          0.5554999935626985
+        ],
+        "fov": 42
+      }
+    }
+  },
+  "pendingWitnesses": [
+    "Owner look review",
+    "RTX 4060",
+    "Physical Quest 3S"
+  ]
+}

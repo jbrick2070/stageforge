@@ -163,7 +163,7 @@ The owner dedicated the finished figures to CC0-1.0 on 2026-12-11 with the words
 
 Sprint 78 ships both poses and both levels of detail for the 21 costume slots and 13 rebuilt ordinary people. The earlier MPFB tables document the original generation. The MPFB exports for `cropped-jacket`, `denim`, `hearing-aid` complete the current roster.
 
-The [rebuild provenance](../assets-src/humans/rebuild-provenance.json) records the shipped GLB hashes and the Meshy generation, remesh and rig task IDs where applicable. The pose pass runs `blender --background --factory-startup --disable-autoexec --python finish.py -- --input rigged.glb --out out --name <figure> --height <metres>`. The texture pass runs `python -I shrink.py <posed.glb> <small.glb> rigged.glb`. The `pete01-t25` pilot used Meshy T2.5 with its N1 texture model. The `minnie01-75` pilot used Meshy 7.5 with a 2K Meshy 7 texture. [Pose tool](../assets-src/humans/finish.py) · [Texture tool](../assets-src/humans/shrink.py)
+The rebuild provenance records the shipped GLB hashes and the Meshy generation, remesh and rig task IDs where applicable. The pose pass runs `blender --background --factory-startup --disable-autoexec --python finish.py -- --input rigged.glb --out out --name <figure> --height <metres>`. The texture pass runs `python -I shrink.py <posed.glb> <small.glb> rigged.glb`. The `pete01-t25` pilot used Meshy T2.5 with its N1 texture model. The `minnie01-75` pilot used Meshy 7.5 with a 2K Meshy 7 texture. [Rebuild provenance](../assets-src/humans/rebuild-provenance.json) · [Pose tool](../assets-src/humans/finish.py) · [Texture tool](../assets-src/humans/shrink.py)
 
 | Character slot and build | Meshy task ID | Source-picture SHA-256 | Prompt and source notes |
 |---|---|---|---|

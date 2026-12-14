@@ -983,20 +983,6 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ## Overnight log
 
-### 2026-12-13 Sprint 91 — Steady simulated laser lines (Q06)
-
-- `4dd316f..8174998` trims opt-in ILDA ribbons at the eye near plane and integrates projected core, halo and end-cap coverage in the existing preview draw.
-- The 64 × 64 reference sweep across both eye viewports and both MSAA modes found at most 0.175% energy variation, 0.121% energy error and zero missing interior slices. [Optics receipt](docs/receipts/look-sprint-91.json)
-- The five Laser Tunnel fallback frames matched in linear and final output, and the five ribbon blackout frames matched with zero active ribbons. The standard sheet matched 13 of 14 views exactly and differed by at most 1 LSB in blackout.
-- Sonnet 5.5 found 0 Critical, 0 High, 1 Medium and 1 Low in `sprint-91-qa-bdc54ae.md`. The existing shader and viewport path did not require an advisor.
-- `b5e614e` fixed M1. Direct output now splits display coverage after encoding. Whole-versus-split lines went from 52 to 1 LSB maximum difference. L1 remains a physical Quest timing witness for the capped, opt-in path.
-- The first gate hit a MegaPointe test boundary rounding error reproduced on `4dd316f`. `8174998` uses the fixed 50 ms sample schedule for the same three-rise assertion. Five focused retries passed.
-- `gate-fast-20261213-220409.log` passed 1,260 units, 305 parallel browser safety cases with seven configured skips, and all 12 serial safety cases.
-- Focused production browser passed 27 ordinary and four serial cases. Sprint 23A phone CPU p50 delta was −0.05 ms. Built Desktop passed 22 safety cases with one configured skip and both focused cases.
-- Pages verified at +39 B Studio and −33 B XR. The restored default build measured −60 B Studio and −154 B XR. [Startup ledger](docs/receipts/optics-startup-ledger.json)
-- Final Sonnet 5.5 `sprint-91-qa-3ae7e32.md` was CLEAN. The lead accepted conservative extra near-eye fading for this release and queued its comparison in 92. Reference limits remain the pre-implementation values for GPU margin. Physical Quest cost is still a pending witness.
-- `git diff --check` passed and no StageForge Vite, Playwright or Electron processes remained. RTX 4060, physical Quest 3S and the lead's Pages deployment remain pending. Upstream remains `4dd316f`.
-
 ### 2026-12-13 Sprint 92 — Beam depth and overlapping light (Q07)
 
 - `32de685..e32951a` clips round Cinematic beam intervals to the existing resolved opaque depth in perspective, off-axis and orthographic views. Near-eye simulated ribbons retain the continuous 0.42 m fade reference.
@@ -1060,3 +1046,18 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - The combined performance run passed 27 serial cases and detected the deliberate phone regression. Isolated phone checks passed at −0.30 ms twice for atmosphere, 0 ms for wet deck, and 0, 0 and −0.05 ms for look output. The receipt retains the earlier overrun and inconclusive runs alongside the passing results.
 - Look 2's matched front-of-house, truss, deck and Festival views added three to four desktop draws. Median steady-state frame intervals changed by at most 0.10 ms. The corrected Festival wide view and cumulative CPU, GPU and rebuild timings are in the receipt.
 - Owner look review, physical Quest 3S and RTX 4060 remain pending.
+
+### 2026-12-14 Sprint 78 — Rebuilt crowd figures (Q11)
+
+- `5695f39..13ed9a9` integrates 21 costumes and 13 ordinary-people rebuilds, retains 3 MPFB figures, and updates 13 thumbnails at 112 × 144.
+- `verify:humans` passed 74 pose pairs and 148 GLBs at 58,587,867 bytes. Bounds allow 2.6 m height and preserve far exports with up to 10 mm of floor offset.
+- GPT-6.3 Astra returned APPROVE WITH CHANGES. The verifier checks legacy and rebuild provenance, source hashes, costume heights, and the original Meshy texture labels.
+- Sonnet 5.5 found H1, M2 and two Low findings in `sprint-78-qa-ee00782.md`. `09f323d` fits wider figures to a standing slot at their original height, pins the mouse authoring script and restores costume heights.
+- The one recheck `sprint-78-recheck-09f323d.md` found zero Critical or High. `13ed9a9` fixes its M1 with neighbour reservations and tests both camera orders.
+- Initial L3 stays deferred because the brief requires shipping both costume poses and current placements select relaxed. Recheck L1 retains the tested procedural fallback for two moths 0.75 m apart.
+- Final typecheck passed. `gate-fast-20261214-075758.log` passed 1,277 units, 305 parallel safety cases with seven skips, and all 12 serial safety cases.
+- Focused production passed 12 ordinary and two serial cases. Built Desktop passed 22 safety cases with one skip and the offline near/far case. Signal Tower and Detroit XR stayed within 165 calls and 420,000 triangles per eye.
+- Default startup deltas are −1,654 B Studio and +1,406 B XR. Pages measured −1,555 B Studio and +1,527 B XR, leaving 9 B of XR headroom. The default build was restored.
+- RTX 5080 matched FOH, z-crowd and Detroit Act 2 across four legs. Signal Tower promoted 611/612 and Detroit 535. Feature-off particle-free captures matched pixel for pixel. [Capture and timing receipt](docs/receipts/look-sprint-78.json)
+- `src/engine/StageEngine.ts` adds the standalone XR guard. Digest `1ed933d7dfe354348ea2f79cfe02157fd660f0ece621e5d2833b67cf9e0afada` → `a37870ee4c6a56a757c8ce406b8d150285813f406a327836f634cffd3a373282`.
+- Owner look review, physical Quest 3S and RTX 4060 remain pending. No StageForge Vite, Playwright or Electron processes remained. Upstream is `5695f39`.

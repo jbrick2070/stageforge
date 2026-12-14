@@ -3195,3 +3195,18 @@ Only if the user asks:
 - All 22 ordinary cases and seven affected serial cases passed. The isolated Sprint 23A result was +0.05 ms phone CPU p50 after a noisy combined run. Built Desktop passed 22 safety cases with one configured skip and both focused cases.
 - PowerShell verified Pages at −4,880 B Studio and −4,952 B XR. Restored-default deltas were −4,979 B Studio and −5,073 B XR. [Startup ledger](docs/receipts/optics-startup-ledger.json)
 - Final Sonnet 5.5 at `043ba51` returned CLEAN with no defects. The lead verified M1, L1 and L2 against the gobo span, actual scene ancestry and async variant code. RTX 4060, physical Quest 3S and deployment remain pending.
+
+
+### 2026-12-13 Sprint 91 — Steady simulated laser lines (Q06)
+
+- `4dd316f..8174998` trims opt-in ILDA ribbons at the eye near plane and integrates projected core, halo and end-cap coverage in the existing preview draw.
+- The 64 × 64 reference sweep across both eye viewports and both MSAA modes found at most 0.175% energy variation, 0.121% energy error and zero missing interior slices. [Optics receipt](../receipts/look-sprint-91.json)
+- The five Laser Tunnel fallback frames matched in linear and final output, and the five ribbon blackout frames matched with zero active ribbons. The standard sheet matched 13 of 14 views exactly and differed by at most 1 LSB in blackout.
+- Sonnet 5.5 found 0 Critical, 0 High, 1 Medium and 1 Low in `sprint-91-qa-bdc54ae.md`. The existing shader and viewport path did not require an advisor.
+- `b5e614e` fixed M1. Direct output now splits display coverage after encoding. Whole-versus-split lines went from 52 to 1 LSB maximum difference. L1 remains a physical Quest timing witness for the capped, opt-in path.
+- The first gate hit a MegaPointe test boundary rounding error reproduced on `4dd316f`. `8174998` uses the fixed 50 ms sample schedule for the same three-rise assertion. Five focused retries passed.
+- `gate-fast-20261213-220409.log` passed 1,260 units, 305 parallel browser safety cases with seven configured skips, and all 12 serial safety cases.
+- Focused production browser passed 27 ordinary and four serial cases. Sprint 23A phone CPU p50 delta was −0.05 ms. Built Desktop passed 22 safety cases with one configured skip and both focused cases.
+- Pages verified at +39 B Studio and −33 B XR. The restored default build measured −60 B Studio and −154 B XR. [Startup ledger](../receipts/optics-startup-ledger.json)
+- Final Sonnet 5.5 `sprint-91-qa-3ae7e32.md` was CLEAN. The lead accepted conservative extra near-eye fading for this release and queued its comparison in 92. Reference limits remain the pre-implementation values for GPU margin. Physical Quest cost is still a pending witness.
+- `git diff --check` passed and no StageForge Vite, Playwright or Electron processes remained. RTX 4060, physical Quest 3S and the lead's Pages deployment remain pending. Upstream remains `4dd316f`.
