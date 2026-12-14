@@ -1,0 +1,2443 @@
+{
+  "sprint": 88,
+  "date": "2026-12-14",
+  "baseRevision": "8b09eb0",
+  "candidateRevision": "423e0d8",
+  "renderer": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+  "quality": "balanced",
+  "seed": 600886014,
+  "showTimeMs": 24000,
+  "drawingBufferSize": {
+    "width": 1920,
+    "height": 1080
+  },
+  "warmupFrames": 60,
+  "measuredFrames": 240,
+  "captureDirectory": "%LOCALAPPDATA%/stageforge-overnight/look",
+  "timingOrder": [
+    "sprint-8802",
+    "sprint-88",
+    "sprint-8803",
+    "sprint-8804"
+  ],
+  "comparisonSheet": "sprint-88/comparison.png",
+  "proceduralCrowdComparison": {
+    "sheet": "sprint-8806/comparison.png",
+    "before": "sprint-8805",
+    "after": "sprint-8806",
+    "id": "z-crowd",
+    "changedPixelsWithoutParticles": 1595585,
+    "beforeLeg": {
+      "cpuMs": {
+        "p50": 1,
+        "p95": 1.399999976158142,
+        "p99": 1.5,
+        "samples": 240
+      },
+      "gpuMs": {
+        "p50": 1.388544,
+        "p95": 1.913664,
+        "p99": 3.930432,
+        "samples": 238
+      },
+      "gpuTimerStatus": "ok",
+      "frameIntervalMs": {
+        "p50": 4.399999976158142,
+        "p95": 5.199999988079071,
+        "p99": 6.099999964237213,
+        "samples": 240
+      },
+      "medianFps": 227.2727285042282,
+      "counts": {
+        "calls": 114,
+        "triangles": 523576,
+        "textures": 45
+      },
+      "meanCalls": 114,
+      "meanTriangles": 523582.73333333334,
+      "detailedHumans": {
+        "manifest": "unrequested",
+        "occupants": 612,
+        "promoted": 0,
+        "near": 0,
+        "triangles": 0,
+        "draws": 0,
+        "textureBytes": 0,
+        "fallback": {}
+      },
+      "particleFreeSha256": "64df0c2e4c75596a99a27c2d6a5181257ffea7e3a08b056834e9e81098bd7045"
+    },
+    "afterLeg": {
+      "cpuMs": {
+        "p50": 1,
+        "p95": 1.300000011920929,
+        "p99": 1.5,
+        "samples": 240
+      },
+      "gpuMs": {
+        "p50": 1.435712,
+        "p95": 2.682208,
+        "p99": 4.662528,
+        "samples": 237
+      },
+      "gpuTimerStatus": "ok",
+      "frameIntervalMs": {
+        "p50": 4.300000011920929,
+        "p95": 5.199999988079071,
+        "p99": 6,
+        "samples": 240
+      },
+      "medianFps": 232.55813889016068,
+      "counts": {
+        "calls": 115,
+        "triangles": 510138,
+        "textures": 45
+      },
+      "meanCalls": 115,
+      "meanTriangles": 510142.75833333336,
+      "detailedHumans": {
+        "manifest": "unrequested",
+        "occupants": 612,
+        "promoted": 0,
+        "near": 0,
+        "triangles": 0,
+        "draws": 0,
+        "textureBytes": 0,
+        "fallback": {}
+      },
+      "particleFreeSha256": "0fd97fdeba3286a082418c4d69f5b1e9c07de91d49ffb04084adbbb999c488fa"
+    }
+  },
+  "signalTowerFakeWebXr": {
+    "method": "Production Chromium, two fake WebXR views at FOH, section sweep from xr2-show.spec.mjs.",
+    "previousReceipt": "xr-budget-F6.json",
+    "libraryHumanV2TriangleCount": 260,
+    "libraryPackedTriangleCount": 264,
+    "posedHumanTriangleCount": 224,
+    "eyeTrianglesSaved": 12840,
+    "figureBatches": [
+      {
+        "mode": "library",
+        "batches": [
+          {
+            "count": 590,
+            "trianglesPerFigure": 264,
+            "posed": false
+          }
+        ],
+        "totalCrowdTriangles": 161660
+      },
+      {
+        "mode": "posed",
+        "batches": [
+          {
+            "count": 321,
+            "trianglesPerFigure": 224,
+            "posed": true
+          },
+          {
+            "count": 269,
+            "trianglesPerFigure": 264,
+            "posed": false
+          }
+        ],
+        "totalCrowdTriangles": 148820
+      }
+    ],
+    "before": {
+      "views": 2,
+      "calls": 280,
+      "perViewCalls": 140,
+      "triangles": 781708,
+      "perViewTriangles": 390854,
+      "maxEyeCalls": 140,
+      "maxEyeTriangles": 390854,
+      "textures": 10
+    },
+    "after": {
+      "views": 2,
+      "calls": 282,
+      "perViewCalls": 141,
+      "triangles": 756028,
+      "perViewTriangles": 378014,
+      "maxEyeCalls": 141,
+      "maxEyeTriangles": 378014,
+      "textures": 10
+    }
+  },
+  "venue": {
+    "arenaConsolidatedTriangles": 1768,
+    "arenaStaticSurfaceBatches": 1,
+    "festivalSky": "One preview mesh behind the existing seeded stars. Suppressed for XR admission and while either XR renderer is active."
+  },
+  "views": [
+    {
+      "id": "foh",
+      "label": "04 Arena Rock · Front of house",
+      "camera": {
+        "position": [
+          0,
+          15.046236123492635,
+          35.7586928073735
+        ],
+        "target": [
+          0,
+          7.900000047683717,
+          0.4194999954700469
+        ],
+        "fov": 42
+      },
+      "changedPixelsWithoutParticles": 726507,
+      "frameP50DeltaMs": -0.05,
+      "legs": [
+        {
+          "cpuMs": {
+            "p50": 1.199999988079071,
+            "p95": 1.5,
+            "p99": 9.100000023841858,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.353472,
+            "p95": 1.82416,
+            "p99": 5.802208,
+            "samples": 238
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.399999976158142,
+            "p95": 5.199999988079071,
+            "p99": 12.400000035762787,
+            "samples": 240
+          },
+          "medianFps": 227.2727285042282,
+          "counts": {
+            "calls": 189,
+            "triangles": 900767,
+            "textures": 106
+          },
+          "meanCalls": 189,
+          "meanTriangles": 900780.7583333333,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 88,
+            "triangles": 555311,
+            "draws": 96,
+            "textureBytes": 211113176,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "abbaf6c862ea08233d76ac74c410a978c95c130a7e2b67c9bca9a9530a3c3fe1"
+        },
+        {
+          "cpuMs": {
+            "p50": 1.300000011920929,
+            "p95": 1.699999988079071,
+            "p99": 8.300000011920929,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.404256,
+            "p95": 1.729376,
+            "p99": 2.21088,
+            "samples": 237
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.399999976158142,
+            "p95": 5.299999952316284,
+            "p99": 10.399999976158142,
+            "samples": 240
+          },
+          "medianFps": 227.2727285042282,
+          "counts": {
+            "calls": 190,
+            "triangles": 887327,
+            "textures": 106
+          },
+          "meanCalls": 190,
+          "meanTriangles": 887340.7416666667,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 88,
+            "triangles": 555311,
+            "draws": 96,
+            "textureBytes": 211113176,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "8d6e4e883bc762d65b550cbbb42bd8e21c557eb21fed0e76c998e3ab32222816"
+        },
+        {
+          "cpuMs": {
+            "p50": 1.2000000476837158,
+            "p95": 1.5999999642372131,
+            "p99": 9.300000011920929,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.39024,
+            "p95": 1.814752,
+            "p99": 4.537248,
+            "samples": 238
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.300000011920929,
+            "p95": 5.100000023841858,
+            "p99": 11.899999976158142,
+            "samples": 240
+          },
+          "medianFps": 232.55813889016068,
+          "counts": {
+            "calls": 190,
+            "triangles": 887327,
+            "textures": 106
+          },
+          "meanCalls": 190,
+          "meanTriangles": 887340.7583333333,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 88,
+            "triangles": 555311,
+            "draws": 96,
+            "textureBytes": 211113176,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "41c3ff488a9103160dd3ac4fff7c63d5473a7c9b4025c77700fd7c728e9638c3"
+        },
+        {
+          "cpuMs": {
+            "p50": 1.2999999523162842,
+            "p95": 1.699999988079071,
+            "p99": 8.700000047683716,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.457696,
+            "p95": 1.816992,
+            "p99": 3.735936,
+            "samples": 238
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.400000035762787,
+            "p95": 5.299999952316284,
+            "p99": 11.700000047683716,
+            "samples": 240
+          },
+          "medianFps": 227.2727254254759,
+          "counts": {
+            "calls": 189,
+            "triangles": 900767,
+            "textures": 106
+          },
+          "meanCalls": 189,
+          "meanTriangles": 900780.75,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 88,
+            "triangles": 555311,
+            "draws": 96,
+            "textureBytes": 211113176,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "c5c6dc05e9bd3fd5f5fb53017c38035aec018c3b895b05d6cd514467537c1273"
+        }
+      ]
+    },
+    {
+      "id": "front-row",
+      "label": "04 Arena Rock · Front row",
+      "camera": {
+        "position": [
+          0,
+          6.42593434923683,
+          11.882244389170799
+        ],
+        "target": [
+          0,
+          6.199999999999999,
+          -2.5
+        ],
+        "fov": 42
+      },
+      "changedPixelsWithoutParticles": 2066989,
+      "frameP50DeltaMs": 0.05,
+      "legs": [
+        {
+          "cpuMs": {
+            "p50": 1.199999988079071,
+            "p95": 1.5,
+            "p99": 12.100000023841858,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.544864,
+            "p95": 2.169984,
+            "p99": 5.886368,
+            "samples": 238
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.400000035762787,
+            "p95": 5.599999964237213,
+            "p99": 15.199999988079071,
+            "samples": 240
+          },
+          "medianFps": 227.2727254254759,
+          "counts": {
+            "calls": 178,
+            "triangles": 1658340,
+            "textures": 125
+          },
+          "meanCalls": 178,
+          "meanTriangles": 1658350.05,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 328,
+            "triangles": 1198100,
+            "draws": 96,
+            "textureBytes": 328553660,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "73dda96571adc61492613d4222cd650d1a25c4effc64fb7037f51ebdceec2554"
+        },
+        {
+          "cpuMs": {
+            "p50": 1.300000011920929,
+            "p95": 1.800000011920929,
+            "p99": 12.700000047683716,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.576,
+            "p95": 1.959488,
+            "p99": 2.510848,
+            "samples": 237
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.399999976158142,
+            "p95": 5.300000011920929,
+            "p99": 14.699999988079071,
+            "samples": 240
+          },
+          "medianFps": 227.2727285042282,
+          "counts": {
+            "calls": 179,
+            "triangles": 1644896,
+            "textures": 129
+          },
+          "meanCalls": 179,
+          "meanTriangles": 1644909.8666666667,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 328,
+            "triangles": 1198100,
+            "draws": 96,
+            "textureBytes": 328553660,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "8cba87e912af970da54b873eee072eaabfeaff741fd25d8ba22a369580b4249f"
+        },
+        {
+          "cpuMs": {
+            "p50": 1.300000011920929,
+            "p95": 1.800000011920929,
+            "p99": 12.299999952316284,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.584832,
+            "p95": 1.893888,
+            "p99": 2.15584,
+            "samples": 238
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.400000035762787,
+            "p95": 5.399999976158142,
+            "p99": 15.199999988079071,
+            "samples": 240
+          },
+          "medianFps": 227.2727254254759,
+          "counts": {
+            "calls": 179,
+            "triangles": 1644896,
+            "textures": 132
+          },
+          "meanCalls": 179,
+          "meanTriangles": 1644909.9083333334,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 328,
+            "triangles": 1198100,
+            "draws": 96,
+            "textureBytes": 328553660,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "dd4a939cee609f30f7c327e5e10d6e309ce4eac861c6e3f5ddd7d6e915406915"
+        },
+        {
+          "cpuMs": {
+            "p50": 1.2999999523162842,
+            "p95": 1.7999999523162842,
+            "p99": 12.300000011920929,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.605536,
+            "p95": 2.14352,
+            "p99": 4.3144,
+            "samples": 238
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.300000011920929,
+            "p95": 5.299999952316284,
+            "p99": 15.200000047683716,
+            "samples": 240
+          },
+          "medianFps": 232.55813889016068,
+          "counts": {
+            "calls": 178,
+            "triangles": 1658336,
+            "textures": 135
+          },
+          "meanCalls": 178,
+          "meanTriangles": 1658349.9,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 328,
+            "triangles": 1198100,
+            "draws": 96,
+            "textureBytes": 328553660,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "eec50006dcc3b4f62dc1635281e1af3775c120fb8d32a0e1388012b8115f4493"
+        }
+      ]
+    },
+    {
+      "id": "stage-side",
+      "label": "04 Arena Rock · Stage side",
+      "camera": {
+        "position": [
+          -17,
+          7.500000000000001,
+          18
+        ],
+        "target": [
+          0,
+          6,
+          0
+        ],
+        "fov": 42
+      },
+      "changedPixelsWithoutParticles": 2002236,
+      "frameP50DeltaMs": 0.05,
+      "legs": [
+        {
+          "cpuMs": {
+            "p50": 1.2000000476837158,
+            "p95": 1.5999999642372131,
+            "p99": 12.400000035762787,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.875712,
+            "p95": 2.123584,
+            "p99": 2.463616,
+            "samples": 237
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.300000011920929,
+            "p95": 5.300000011920929,
+            "p99": 15.5,
+            "samples": 240
+          },
+          "medianFps": 232.55813889016068,
+          "counts": {
+            "calls": 206,
+            "triangles": 1400822,
+            "textures": 138
+          },
+          "meanCalls": 206,
+          "meanTriangles": 1400832.025,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 217,
+            "triangles": 900748,
+            "draws": 96,
+            "textureBytes": 328553660,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "939fb5ac3d8e7c5d5c6298ec1002165cfc3aead4d63512f88ed2c64b9f668947"
+        },
+        {
+          "cpuMs": {
+            "p50": 1.399999976158142,
+            "p95": 1.899999976158142,
+            "p99": 12.399999976158142,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.87552,
+            "p95": 2.272992,
+            "p99": 2.43184,
+            "samples": 238
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.399999976158142,
+            "p95": 5.5,
+            "p99": 16.099999964237213,
+            "samples": 240
+          },
+          "medianFps": 227.2727285042282,
+          "counts": {
+            "calls": 207,
+            "triangles": 1387378,
+            "textures": 137
+          },
+          "meanCalls": 207,
+          "meanTriangles": 1387391.8083333333,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 217,
+            "triangles": 900748,
+            "draws": 96,
+            "textureBytes": 328553660,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "dc661054ea82278b47549d862acd2bcabdfcb5faf080863256c7207bfdf6f424"
+        },
+        {
+          "cpuMs": {
+            "p50": 1.4000000357627869,
+            "p95": 1.800000011920929,
+            "p99": 11.899999976158142,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.926432,
+            "p95": 2.31616,
+            "p99": 2.672,
+            "samples": 238
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.399999976158142,
+            "p95": 5.400000035762787,
+            "p99": 13.700000047683716,
+            "samples": 240
+          },
+          "medianFps": 227.2727285042282,
+          "counts": {
+            "calls": 207,
+            "triangles": 1387378,
+            "textures": 138
+          },
+          "meanCalls": 207,
+          "meanTriangles": 1387391.7916666667,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 217,
+            "triangles": 900748,
+            "draws": 96,
+            "textureBytes": 328553660,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "d9413769b24a02443edd859d7042724a9501e5a092affb911043e9f9a2cfd361"
+        },
+        {
+          "cpuMs": {
+            "p50": 1.399999976158142,
+            "p95": 1.9000000357627869,
+            "p99": 12,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.927424,
+            "p95": 2.418432,
+            "p99": 2.687584,
+            "samples": 237
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.400000035762787,
+            "p95": 5.199999988079071,
+            "p99": 15.400000035762787,
+            "samples": 240
+          },
+          "medianFps": 227.2727254254759,
+          "counts": {
+            "calls": 206,
+            "triangles": 1400818,
+            "textures": 132
+          },
+          "meanCalls": 206,
+          "meanTriangles": 1400831.825,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 217,
+            "triangles": 900748,
+            "draws": 96,
+            "textureBytes": 328553660,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "4321eaf3f4ed10cee6204f4c28b27f366517ffbf49ca85a418cc0874c8a5da59"
+        }
+      ]
+    },
+    {
+      "id": "pa-close-up",
+      "label": "04 Arena Rock · PA close-up",
+      "camera": {
+        "position": [
+          -16.76117753682964,
+          9.906847286995708,
+          11.723112872766368
+        ],
+        "target": [
+          -13.799999999999999,
+          9.8,
+          5.6
+        ],
+        "fov": 42
+      },
+      "changedPixelsWithoutParticles": 838404,
+      "frameP50DeltaMs": 0.0,
+      "legs": [
+        {
+          "cpuMs": {
+            "p50": 1.100000023841858,
+            "p95": 1.600000023841858,
+            "p99": 11.5,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 0.990592,
+            "p95": 1.7856,
+            "p99": 4.990592,
+            "samples": 238
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.300000011920929,
+            "p95": 5.300000011920929,
+            "p99": 15,
+            "samples": 240
+          },
+          "medianFps": 232.55813889016068,
+          "counts": {
+            "calls": 143,
+            "triangles": 905578,
+            "textures": 84
+          },
+          "meanCalls": 143,
+          "meanTriangles": 905592.0666666667,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 159,
+            "triangles": 745069,
+            "draws": 96,
+            "textureBytes": 317368852,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "07036466e46f44efee624621abb0fa1097137bb1ca38cfac946f99d151ef390c"
+        },
+        {
+          "cpuMs": {
+            "p50": 1.2000000476837158,
+            "p95": 1.800000011920929,
+            "p99": 10.199999988079071,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 0.979392,
+            "p95": 1.652256,
+            "p99": 3.893088,
+            "samples": 238
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.300000011920929,
+            "p95": 5.299999952316284,
+            "p99": 12.300000011920929,
+            "samples": 240
+          },
+          "medianFps": 232.55813889016068,
+          "counts": {
+            "calls": 144,
+            "triangles": 892138,
+            "textures": 86
+          },
+          "meanCalls": 144,
+          "meanTriangles": 892151.8083333333,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 159,
+            "triangles": 745069,
+            "draws": 96,
+            "textureBytes": 317368852,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "b64a8b04765f3e0773b4d451b44632c6e7ee94ddc448f7973c924fa5e2c4d40b"
+        },
+        {
+          "cpuMs": {
+            "p50": 1.2000000476837158,
+            "p95": 1.7999999523162842,
+            "p99": 10.399999976158142,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 0.969376,
+            "p95": 1.600448,
+            "p99": 2.163584,
+            "samples": 238
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.300000011920929,
+            "p95": 5.399999976158142,
+            "p99": 13.199999988079071,
+            "samples": 240
+          },
+          "medianFps": 232.55813889016068,
+          "counts": {
+            "calls": 144,
+            "triangles": 892138,
+            "textures": 86
+          },
+          "meanCalls": 144,
+          "meanTriangles": 892151.8333333334,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 159,
+            "triangles": 745069,
+            "draws": 96,
+            "textureBytes": 317368852,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "7df1f55ee5b217dafbac3812adfafc89a0496a1bb99614c47725a033c5e5bf96"
+        },
+        {
+          "cpuMs": {
+            "p50": 1.2999999523162842,
+            "p95": 1.800000011920929,
+            "p99": 10.300000011920929,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.014624,
+            "p95": 1.686752,
+            "p99": 2.479328,
+            "samples": 238
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.300000011920929,
+            "p95": 5.300000011920929,
+            "p99": 13.600000023841858,
+            "samples": 240
+          },
+          "medianFps": 232.55813889016068,
+          "counts": {
+            "calls": 143,
+            "triangles": 905588,
+            "textures": 86
+          },
+          "meanCalls": 143,
+          "meanTriangles": 905592.0833333334,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 159,
+            "triangles": 745069,
+            "draws": 96,
+            "textureBytes": 317368852,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "197448d10ef9ea8f6320b4bd7aa9ca619043a304f800ee12fe7adb50f5a14f70"
+        }
+      ]
+    },
+    {
+      "id": "overhead",
+      "label": "04 Arena Rock · Overhead",
+      "camera": {
+        "position": [
+          0,
+          15.170914996266365,
+          11.049990965412853
+        ],
+        "target": [
+          0,
+          3.4267499604225153,
+          0
+        ],
+        "fov": 85.40139628444071
+      },
+      "changedPixelsWithoutParticles": 937222,
+      "frameP50DeltaMs": -0.05,
+      "legs": [
+        {
+          "cpuMs": {
+            "p50": 1.300000011920929,
+            "p95": 1.600000023841858,
+            "p99": 9.899999976158142,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.673344,
+            "p95": 2.011488,
+            "p99": 4.102048,
+            "samples": 238
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.399999976158142,
+            "p95": 5.100000023841858,
+            "p99": 12.300000011920929,
+            "samples": 240
+          },
+          "medianFps": 227.2727285042282,
+          "counts": {
+            "calls": 205,
+            "triangles": 1261740,
+            "textures": 131
+          },
+          "meanCalls": 205,
+          "meanTriangles": 1261753.8083333333,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 166,
+            "triangles": 763660,
+            "draws": 96,
+            "textureBytes": 300591640,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "1f59dcacc1d225133cb8c648e1f30305b81a77873c28d5b70f2e7595e138044c"
+        },
+        {
+          "cpuMs": {
+            "p50": 1.300000011920929,
+            "p95": 1.7999999523162842,
+            "p99": 10.300000011920929,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.711584,
+            "p95": 2.084064,
+            "p99": 5.909472,
+            "samples": 237
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.399999976158142,
+            "p95": 5.399999976158142,
+            "p99": 12.5,
+            "samples": 240
+          },
+          "medianFps": 227.2727285042282,
+          "counts": {
+            "calls": 206,
+            "triangles": 1248300,
+            "textures": 128
+          },
+          "meanCalls": 206,
+          "meanTriangles": 1248313.8083333333,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 166,
+            "triangles": 763660,
+            "draws": 96,
+            "textureBytes": 300591640,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "d0c7ccc05e4c6e7f28ef00f8f792cdddd5063e8df3b60898be9f33b0f1f0a425"
+        },
+        {
+          "cpuMs": {
+            "p50": 1.300000011920929,
+            "p95": 1.800000011920929,
+            "p99": 10.5,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.647808,
+            "p95": 1.86576,
+            "p99": 2.066912,
+            "samples": 238
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.300000011920929,
+            "p95": 5.5,
+            "p99": 12.899999976158142,
+            "samples": 240
+          },
+          "medianFps": 232.55813889016068,
+          "counts": {
+            "calls": 206,
+            "triangles": 1248300,
+            "textures": 127
+          },
+          "meanCalls": 206,
+          "meanTriangles": 1248313.8,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 166,
+            "triangles": 763660,
+            "draws": 96,
+            "textureBytes": 300591640,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "c839cabc12ba459e05ea06b0bcbf81fc47b9a9afa95716a7e4614ef2b239ca59"
+        },
+        {
+          "cpuMs": {
+            "p50": 1.399999976158142,
+            "p95": 1.899999976158142,
+            "p99": 10.800000011920929,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.698688,
+            "p95": 2.17376,
+            "p99": 4.1648,
+            "samples": 238
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.399999976158142,
+            "p95": 5.5,
+            "p99": 13.399999976158142,
+            "samples": 240
+          },
+          "medianFps": 227.2727285042282,
+          "counts": {
+            "calls": 205,
+            "triangles": 1261740,
+            "textures": 131
+          },
+          "meanCalls": 205,
+          "meanTriangles": 1261753.8666666667,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 166,
+            "triangles": 763660,
+            "draws": 96,
+            "textureBytes": 300591640,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "d7eeb08f96180a7521ed4572dec75f50836c07801b642c1fa39d099053e3fd7c"
+        }
+      ]
+    },
+    {
+      "id": "wide-arena",
+      "label": "04 Arena Rock · Wide arena",
+      "camera": {
+        "position": [
+          21.999999999999993,
+          12.800000000000002,
+          30.499999999999996
+        ],
+        "target": [
+          0,
+          5.2,
+          0
+        ],
+        "fov": 42
+      },
+      "changedPixelsWithoutParticles": 803151,
+      "frameP50DeltaMs": 0.0,
+      "legs": [
+        {
+          "cpuMs": {
+            "p50": 1.199999988079071,
+            "p95": 1.4000000357627869,
+            "p99": 8.700000047683716,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.436928,
+            "p95": 2.047936,
+            "p99": 3.194112,
+            "samples": 238
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.399999976158142,
+            "p95": 5.300000011920929,
+            "p99": 10.600000023841858,
+            "samples": 240
+          },
+          "medianFps": 227.2727285042282,
+          "counts": {
+            "calls": 191,
+            "triangles": 908983,
+            "textures": 109
+          },
+          "meanCalls": 191,
+          "meanTriangles": 908996.7333333333,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 61,
+            "triangles": 482608,
+            "draws": 96,
+            "textureBytes": 244667600,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "216dc164ba3ce8e02155fc749d4113dd060ded9a7e8aa80cf2810dafc77056fa"
+        },
+        {
+          "cpuMs": {
+            "p50": 1.300000011920929,
+            "p95": 1.7999999523162842,
+            "p99": 8.399999976158142,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.55872,
+            "p95": 2.001088,
+            "p99": 2.760032,
+            "samples": 238
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.399999976158142,
+            "p95": 5.599999964237213,
+            "p99": 10.299999952316284,
+            "samples": 240
+          },
+          "medianFps": 227.2727285042282,
+          "counts": {
+            "calls": 192,
+            "triangles": 895543,
+            "textures": 109
+          },
+          "meanCalls": 192,
+          "meanTriangles": 895556.725,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 61,
+            "triangles": 482608,
+            "draws": 96,
+            "textureBytes": 244667600,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "11f9842ae34caf11835c5befbefd473a6dce45dc7f9395188b2e7a93fc2b6bee"
+        },
+        {
+          "cpuMs": {
+            "p50": 1.300000011920929,
+            "p95": 2.399999976158142,
+            "p99": 8.899999976158142,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.484288,
+            "p95": 1.919136,
+            "p99": 2.108992,
+            "samples": 238
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.300000011920929,
+            "p95": 5.199999988079071,
+            "p99": 10.599999964237213,
+            "samples": 240
+          },
+          "medianFps": 232.55813889016068,
+          "counts": {
+            "calls": 192,
+            "triangles": 895543,
+            "textures": 109
+          },
+          "meanCalls": 192,
+          "meanTriangles": 895556.7333333333,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 61,
+            "triangles": 482608,
+            "draws": 96,
+            "textureBytes": 244667600,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "38b9bd9c83b4ceeb316a73e1baee1104b2c6d54a49fca8ce9807865d33a21a7b"
+        },
+        {
+          "cpuMs": {
+            "p50": 1.300000011920929,
+            "p95": 1.800000011920929,
+            "p99": 9.199999988079071,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.491456,
+            "p95": 1.96144,
+            "p99": 4.407296,
+            "samples": 238
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.300000011920929,
+            "p95": 5.300000011920929,
+            "p99": 11.599999964237213,
+            "samples": 240
+          },
+          "medianFps": 232.55813889016068,
+          "counts": {
+            "calls": 191,
+            "triangles": 908983,
+            "textures": 109
+          },
+          "meanCalls": 191,
+          "meanTriangles": 908996.7833333333,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 61,
+            "triangles": 482608,
+            "draws": 96,
+            "textureBytes": 244667600,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "2994bc6d1a5d6e0bd9f871310d6958508787950a966c98ae565d4c01f6e191f0"
+        }
+      ]
+    },
+    {
+      "id": "z-crowd",
+      "label": "04 Arena Rock · z-crowd",
+      "camera": {
+        "position": [
+          2,
+          1.9,
+          16
+        ],
+        "target": [
+          0,
+          1.6000000000000005,
+          10
+        ],
+        "fov": 42
+      },
+      "changedPixelsWithoutParticles": 1616225,
+      "frameP50DeltaMs": 0.05,
+      "legs": [
+        {
+          "cpuMs": {
+            "p50": 1.199999988079071,
+            "p95": 1.5,
+            "p99": 13.099999964237213,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.687488,
+            "p95": 2.156576,
+            "p99": 2.865344,
+            "samples": 238
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.300000011920929,
+            "p95": 5.5,
+            "p99": 16.399999976158142,
+            "samples": 240
+          },
+          "medianFps": 232.55813889016068,
+          "counts": {
+            "calls": 193,
+            "triangles": 1680751,
+            "textures": 146
+          },
+          "meanCalls": 193,
+          "meanTriangles": 1680760.9583333333,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 328,
+            "triangles": 1198750,
+            "draws": 96,
+            "textureBytes": 345330872,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "a21ea97363c84414f977bb104e924f38920071859dc477d04280410de056e648"
+        },
+        {
+          "cpuMs": {
+            "p50": 1.399999976158142,
+            "p95": 1.800000011920929,
+            "p99": 15,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.755456,
+            "p95": 2.129216,
+            "p99": 2.300608,
+            "samples": 238
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.300000011920929,
+            "p95": 5.300000011920929,
+            "p99": 17.80000001192093,
+            "samples": 240
+          },
+          "medianFps": 232.55813889016068,
+          "counts": {
+            "calls": 194,
+            "triangles": 1667311,
+            "textures": 142
+          },
+          "meanCalls": 194,
+          "meanTriangles": 1667320.85,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 328,
+            "triangles": 1198750,
+            "draws": 96,
+            "textureBytes": 345330872,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "a5b78c614489327f3c7f2bff130d15b71121db52ad6ae6c990a547da9a1b8d78"
+        },
+        {
+          "cpuMs": {
+            "p50": 1.399999976158142,
+            "p95": 1.800000011920929,
+            "p99": 15,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.801888,
+            "p95": 2.174816,
+            "p99": 2.371808,
+            "samples": 238
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.399999976158142,
+            "p95": 5.300000011920929,
+            "p99": 17.100000023841858,
+            "samples": 240
+          },
+          "medianFps": 227.2727285042282,
+          "counts": {
+            "calls": 194,
+            "triangles": 1667309,
+            "textures": 142
+          },
+          "meanCalls": 194,
+          "meanTriangles": 1667320.7833333334,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 328,
+            "triangles": 1198750,
+            "draws": 96,
+            "textureBytes": 345330872,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "df716ca2070cad07ca502ada1a0d7fd8b07b11d0a36bc3ab5a19130792d2194d"
+        },
+        {
+          "cpuMs": {
+            "p50": 1.300000011920929,
+            "p95": 1.800000011920929,
+            "p99": 15.100000023841858,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.769216,
+            "p95": 2.212672,
+            "p99": 4.648288,
+            "samples": 238
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.300000011920929,
+            "p95": 5.300000011920929,
+            "p99": 17.399999976158142,
+            "samples": 240
+          },
+          "medianFps": 232.55813889016068,
+          "counts": {
+            "calls": 193,
+            "triangles": 1680753,
+            "textures": 145
+          },
+          "meanCalls": 193,
+          "meanTriangles": 1680761.275,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 328,
+            "triangles": 1198750,
+            "draws": 96,
+            "textureBytes": 345330872,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "cf0c541b866ea2867a8f23eee6ce6c99eebe17365df31fb4181599e2ec37e4e7"
+        }
+      ]
+    },
+    {
+      "id": "z-deck",
+      "label": "04 Arena Rock · z-deck",
+      "camera": {
+        "position": [
+          5.000000000000001,
+          2.7,
+          7.999999999999999
+        ],
+        "target": [
+          0,
+          2.1,
+          1
+        ],
+        "fov": 42
+      },
+      "changedPixelsWithoutParticles": 1638872,
+      "frameP50DeltaMs": -0.05,
+      "legs": [
+        {
+          "cpuMs": {
+            "p50": 1.199999988079071,
+            "p95": 1.600000023841858,
+            "p99": 11.5,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.265888,
+            "p95": 1.71856,
+            "p99": 3.017664,
+            "samples": 238
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.399999976158142,
+            "p95": 5.300000011920929,
+            "p99": 14.099999964237213,
+            "samples": 240
+          },
+          "medianFps": 227.2727285042282,
+          "counts": {
+            "calls": 156,
+            "triangles": 1324825,
+            "textures": 112
+          },
+          "meanCalls": 156,
+          "meanTriangles": 1324833.1,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 256,
+            "triangles": 1004968,
+            "draws": 96,
+            "textureBytes": 322961256,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "429e5e616108697be58bf511c96337f27b0f15179f2d330c67cda4ee293c741e"
+        },
+        {
+          "cpuMs": {
+            "p50": 1.300000011920929,
+            "p95": 1.600000023841858,
+            "p99": 11.300000011920929,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.342016,
+            "p95": 2.152416,
+            "p99": 3.394368,
+            "samples": 238
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.399999976158142,
+            "p95": 5.400000035762787,
+            "p99": 13.300000011920929,
+            "samples": 240
+          },
+          "medianFps": 227.2727285042282,
+          "counts": {
+            "calls": 157,
+            "triangles": 1311379,
+            "textures": 108
+          },
+          "meanCalls": 157,
+          "meanTriangles": 1311392.8166666667,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 256,
+            "triangles": 1004968,
+            "draws": 96,
+            "textureBytes": 322961256,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "9466d8d5b254a3658b3680c1750600df278deff6f6025e7a25d61b03c655f570"
+        },
+        {
+          "cpuMs": {
+            "p50": 1.199999988079071,
+            "p95": 1.5,
+            "p99": 11,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.263104,
+            "p95": 1.62848,
+            "p99": 3.518048,
+            "samples": 237
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.300000011920929,
+            "p95": 5.5,
+            "p99": 13.699999988079071,
+            "samples": 240
+          },
+          "medianFps": 232.55813889016068,
+          "counts": {
+            "calls": 157,
+            "triangles": 1311379,
+            "textures": 108
+          },
+          "meanCalls": 157,
+          "meanTriangles": 1311392.8,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 256,
+            "triangles": 1004968,
+            "draws": 96,
+            "textureBytes": 322961256,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "28759776684a42bcc173e84b26ce404286bd708001074ff68d198863773d4115"
+        },
+        {
+          "cpuMs": {
+            "p50": 1.300000011920929,
+            "p95": 1.699999988079071,
+            "p99": 11.699999988079071,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.37904,
+            "p95": 1.762176,
+            "p99": 4.679008,
+            "samples": 238
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.399999976158142,
+            "p95": 5.399999976158142,
+            "p99": 14.600000023841858,
+            "samples": 240
+          },
+          "medianFps": 227.2727285042282,
+          "counts": {
+            "calls": 156,
+            "triangles": 1324819,
+            "textures": 111
+          },
+          "meanCalls": 156,
+          "meanTriangles": 1324832.8833333333,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 256,
+            "triangles": 1004968,
+            "draws": 96,
+            "textureBytes": 322961256,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "485780f7b621c831631d6f6594e3c23822e6731a72dac74a6da721c91e5bcf0e"
+        }
+      ]
+    },
+    {
+      "id": "z-truss",
+      "label": "04 Arena Rock · z-truss",
+      "camera": {
+        "position": [
+          -10.030154537737701,
+          11.127606849075034,
+          7.0527704410409795
+        ],
+        "target": [
+          -6,
+          11,
+          0
+        ],
+        "fov": 42
+      },
+      "changedPixelsWithoutParticles": 2033156,
+      "frameP50DeltaMs": 0.0,
+      "legs": [
+        {
+          "cpuMs": {
+            "p50": 1,
+            "p95": 1.2000000476837158,
+            "p99": 9.699999988079071,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.368224,
+            "p95": 2.838944,
+            "p99": 3.471904,
+            "samples": 238
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.300000011920929,
+            "p95": 5.100000023841858,
+            "p99": 12.699999988079071,
+            "samples": 240
+          },
+          "medianFps": 232.55813889016068,
+          "counts": {
+            "calls": 127,
+            "triangles": 710494,
+            "textures": 77
+          },
+          "meanCalls": 127,
+          "meanTriangles": 710504.1833333333,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 161,
+            "triangles": 750423,
+            "draws": 96,
+            "textureBytes": 317368852,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "064227b0838ae3e6c19d2eca018ba55e2b7b8c87a8a3c61767bf0bf1f521066d"
+        },
+        {
+          "cpuMs": {
+            "p50": 1.100000023841858,
+            "p95": 1.5,
+            "p99": 10.199999988079071,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.2456,
+            "p95": 1.84096,
+            "p99": 3.437472,
+            "samples": 238
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.300000011920929,
+            "p95": 5.5,
+            "p99": 13.100000023841858,
+            "samples": 240
+          },
+          "medianFps": 232.55813889016068,
+          "counts": {
+            "calls": 128,
+            "triangles": 697050,
+            "textures": 76
+          },
+          "meanCalls": 128,
+          "meanTriangles": 697063.8166666667,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 161,
+            "triangles": 750423,
+            "draws": 96,
+            "textureBytes": 317368852,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "721d42c223bb347d39acb0618ddb6357208dd8c326e4a9de09cabe69460dcd2f"
+        },
+        {
+          "cpuMs": {
+            "p50": 1.199999988079071,
+            "p95": 1.899999976158142,
+            "p99": 12,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.237024,
+            "p95": 1.719328,
+            "p99": 3.409216,
+            "samples": 237
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.300000011920929,
+            "p95": 5.199999988079071,
+            "p99": 15.099999964237213,
+            "samples": 240
+          },
+          "medianFps": 232.55813889016068,
+          "counts": {
+            "calls": 128,
+            "triangles": 697050,
+            "textures": 73
+          },
+          "meanCalls": 128,
+          "meanTriangles": 697063.75,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 161,
+            "triangles": 750423,
+            "draws": 96,
+            "textureBytes": 317368852,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "541c6d2eee397ae6afe7e544542e2c74df81ad0996dd0e1d209459124bd596da"
+        },
+        {
+          "cpuMs": {
+            "p50": 1.100000023841858,
+            "p95": 1.4000000357627869,
+            "p99": 9.5,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.112768,
+            "p95": 1.732032,
+            "p99": 4.67984,
+            "samples": 237
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.300000011920929,
+            "p95": 5.699999988079071,
+            "p99": 11.5,
+            "samples": 240
+          },
+          "medianFps": 232.55813889016068,
+          "counts": {
+            "calls": 127,
+            "triangles": 710494,
+            "textures": 74
+          },
+          "meanCalls": 127,
+          "meanTriangles": 710504,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 161,
+            "triangles": 750423,
+            "draws": 96,
+            "textureBytes": 317368852,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "19e4e0c76bf213d257ed5c4aa657f2311b39fb53f18c67572e62c71a4af780dc"
+        }
+      ]
+    },
+    {
+      "id": "dim",
+      "label": "01 Liquid Sky · dim · haze 0",
+      "camera": {
+        "position": [
+          0,
+          15.046236123492635,
+          35.7586928073735
+        ],
+        "target": [
+          0,
+          7.900000047683717,
+          0.4194999954700469
+        ],
+        "fov": 42
+      },
+      "changedPixelsWithoutParticles": 147450,
+      "frameP50DeltaMs": -0.05,
+      "legs": [
+        {
+          "cpuMs": {
+            "p50": 1.300000011920929,
+            "p95": 1.7000000476837158,
+            "p99": 9.300000011920929,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 0.890304,
+            "p95": 1.705376,
+            "p99": 2.408416,
+            "samples": 238
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.399999976158142,
+            "p95": 5.399999976158142,
+            "p99": 12.299999952316284,
+            "samples": 240
+          },
+          "medianFps": 227.2727285042282,
+          "counts": {
+            "calls": 194,
+            "triangles": 916693,
+            "textures": 105
+          },
+          "meanCalls": 194,
+          "meanTriangles": 916698.075,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 88,
+            "triangles": 555311,
+            "draws": 96,
+            "textureBytes": 211113176,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "105b06f319b669054a77c66961a58b58dc2cb1f7206e6f26e2875a9378e06f21"
+        },
+        {
+          "cpuMs": {
+            "p50": 1.5,
+            "p95": 2.100000023841858,
+            "p99": 9.300000011920929,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.155552,
+            "p95": 2.036512,
+            "p99": 4.538656,
+            "samples": 238
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.300000011920929,
+            "p95": 5.699999988079071,
+            "p99": 11.699999988079071,
+            "samples": 240
+          },
+          "medianFps": 232.55813889016068,
+          "counts": {
+            "calls": 195,
+            "triangles": 903253,
+            "textures": 105
+          },
+          "meanCalls": 195,
+          "meanTriangles": 903258.2416666667,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 88,
+            "triangles": 555311,
+            "draws": 96,
+            "textureBytes": 211113176,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "cf9d80fa27a2c47286aa9cbe4855429bc7673f6fe941f794c0a0df9b883a52ae"
+        },
+        {
+          "cpuMs": {
+            "p50": 1.399999976158142,
+            "p95": 1.800000011920929,
+            "p99": 8.900000035762787,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 0.875168,
+            "p95": 1.626976,
+            "p99": 4.448448,
+            "samples": 238
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.300000011920929,
+            "p95": 5.600000023841858,
+            "p99": 11.300000011920929,
+            "samples": 240
+          },
+          "medianFps": 232.55813889016068,
+          "counts": {
+            "calls": 195,
+            "triangles": 903253,
+            "textures": 105
+          },
+          "meanCalls": 195,
+          "meanTriangles": 903258.225,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 88,
+            "triangles": 555311,
+            "draws": 96,
+            "textureBytes": 211113176,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "415a789e2afc5af3a3c5ed633b32f8a1c3b79e89102ff30d2977d061185ced06"
+        },
+        {
+          "cpuMs": {
+            "p50": 1.399999976158142,
+            "p95": 1.9000000357627869,
+            "p99": 9.199999988079071,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 0.886336,
+            "p95": 1.472608,
+            "p99": 3.48144,
+            "samples": 238
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.300000011920929,
+            "p95": 5.600000023841858,
+            "p99": 11.899999976158142,
+            "samples": 240
+          },
+          "medianFps": 232.55813889016068,
+          "counts": {
+            "calls": 194,
+            "triangles": 916693,
+            "textures": 105
+          },
+          "meanCalls": 194,
+          "meanTriangles": 916698.2166666667,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 612,
+            "promoted": 611,
+            "near": 88,
+            "triangles": 555311,
+            "draws": 96,
+            "textureBytes": 211113176,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "9a464f1f1a688a8d7f7709adcbecafa54ff541ec8c41cd9ee585b29eb6306674"
+        }
+      ]
+    },
+    {
+      "id": "detroit",
+      "label": "Detroit Act 1 · Grand Fox Theatre",
+      "camera": {
+        "position": [
+          0,
+          4.700000000000001,
+          16.52642398975628
+        ],
+        "target": [
+          0,
+          3.5,
+          0
+        ],
+        "fov": 42.10089973015202
+      },
+      "changedPixelsWithoutParticles": 0,
+      "frameP50DeltaMs": 0.05,
+      "legs": [
+        {
+          "cpuMs": {
+            "p50": 0.699999988079071,
+            "p95": 0.9000000357627869,
+            "p99": 1,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.374304,
+            "p95": 2.147808,
+            "p99": 4.680448,
+            "samples": 238
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.199999988079071,
+            "p95": 5.399999976158142,
+            "p99": 5.800000011920929,
+            "samples": 240
+          },
+          "medianFps": 238.0952387710277,
+          "counts": {
+            "calls": 68,
+            "triangles": 202867,
+            "textures": 36
+          },
+          "meanCalls": 68,
+          "meanTriangles": 202867,
+          "detailedHumans": {
+            "manifest": "unrequested",
+            "occupants": 252,
+            "promoted": 0,
+            "near": 0,
+            "triangles": 0,
+            "draws": 0,
+            "textureBytes": 0,
+            "fallback": {
+              "seated": 252
+            }
+          },
+          "particleFreeSha256": "db49b5190e157a63a5f01dd9f1e8b5d105ac2c65041160f76288a33b51d54ea8"
+        },
+        {
+          "cpuMs": {
+            "p50": 0.800000011920929,
+            "p95": 1.0999999642372131,
+            "p99": 1.100000023841858,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.326784,
+            "p95": 3.114496,
+            "p99": 4.945568,
+            "samples": 238
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.299999952316284,
+            "p95": 5.200000047683716,
+            "p99": 5.800000011920929,
+            "samples": 240
+          },
+          "medianFps": 232.5581421137759,
+          "counts": {
+            "calls": 68,
+            "triangles": 202867,
+            "textures": 36
+          },
+          "meanCalls": 68,
+          "meanTriangles": 202867,
+          "detailedHumans": {
+            "manifest": "unrequested",
+            "occupants": 252,
+            "promoted": 0,
+            "near": 0,
+            "triangles": 0,
+            "draws": 0,
+            "textureBytes": 0,
+            "fallback": {
+              "seated": 252
+            }
+          },
+          "particleFreeSha256": "db49b5190e157a63a5f01dd9f1e8b5d105ac2c65041160f76288a33b51d54ea8"
+        },
+        {
+          "cpuMs": {
+            "p50": 0.800000011920929,
+            "p95": 1,
+            "p99": 1.100000023841858,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.290144,
+            "p95": 4.225184,
+            "p99": 5.791744,
+            "samples": 237
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.300000011920929,
+            "p95": 5.199999988079071,
+            "p99": 5.599999964237213,
+            "samples": 240
+          },
+          "medianFps": 232.55813889016068,
+          "counts": {
+            "calls": 68,
+            "triangles": 202867,
+            "textures": 36
+          },
+          "meanCalls": 68,
+          "meanTriangles": 202867,
+          "detailedHumans": {
+            "manifest": "unrequested",
+            "occupants": 252,
+            "promoted": 0,
+            "near": 0,
+            "triangles": 0,
+            "draws": 0,
+            "textureBytes": 0,
+            "fallback": {
+              "seated": 252
+            }
+          },
+          "particleFreeSha256": "8fbd4a1035b526951f3a022298e2c76f295a3e025d0a84fb098017d7243e39fe"
+        },
+        {
+          "cpuMs": {
+            "p50": 0.800000011920929,
+            "p95": 1,
+            "p99": 1.100000023841858,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.313408,
+            "p95": 3.9104,
+            "p99": 5.00208,
+            "samples": 238
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.299999952316284,
+            "p95": 5,
+            "p99": 5.699999988079071,
+            "samples": 240
+          },
+          "medianFps": 232.5581421137759,
+          "counts": {
+            "calls": 68,
+            "triangles": 202867,
+            "textures": 36
+          },
+          "meanCalls": 68,
+          "meanTriangles": 202867,
+          "detailedHumans": {
+            "manifest": "unrequested",
+            "occupants": 252,
+            "promoted": 0,
+            "near": 0,
+            "triangles": 0,
+            "draws": 0,
+            "textureBytes": 0,
+            "fallback": {
+              "seated": 252
+            }
+          },
+          "particleFreeSha256": "498f680a7454ef56fff728e548ef427fc194d759c5d1967ebf9ea4a32f026a0a"
+        }
+      ]
+    },
+    {
+      "id": "festival",
+      "label": "Festival Mainstage · Wide arena",
+      "camera": {
+        "position": [
+          21.999999999999993,
+          12.800000000000002,
+          30.499999999999996
+        ],
+        "target": [
+          0,
+          5.2,
+          0
+        ],
+        "fov": 42
+      },
+      "changedPixelsWithoutParticles": 453189,
+      "frameP50DeltaMs": -0.05,
+      "legs": [
+        {
+          "cpuMs": {
+            "p50": 1,
+            "p95": 1.300000011920929,
+            "p99": 11,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.124096,
+            "p95": 1.792576,
+            "p99": 3.04384,
+            "samples": 238
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.300000011920929,
+            "p95": 5.199999988079071,
+            "p99": 14.099999964237213,
+            "samples": 240
+          },
+          "medianFps": 232.55813889016068,
+          "counts": {
+            "calls": 165,
+            "triangles": 865904,
+            "textures": 106
+          },
+          "meanCalls": 165,
+          "meanTriangles": 865905.5666666667,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 680,
+            "promoted": 679,
+            "near": 67,
+            "triangles": 534089,
+            "draws": 96,
+            "textureBytes": 250260004,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "07c5df03864f73b7e122273ccceecc2f433078e281c5f5045e8f5cbf4991645f"
+        },
+        {
+          "cpuMs": {
+            "p50": 1.100000023841858,
+            "p95": 1.5,
+            "p99": 9.5,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.076768,
+            "p95": 1.685024,
+            "p99": 4.020544,
+            "samples": 238
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.199999988079071,
+            "p95": 5.199999988079071,
+            "p99": 11.899999976158142,
+            "samples": 240
+          },
+          "medianFps": 238.0952387710277,
+          "counts": {
+            "calls": 167,
+            "triangles": 851592,
+            "textures": 106
+          },
+          "meanCalls": 167,
+          "meanTriangles": 851593.5,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 680,
+            "promoted": 679,
+            "near": 67,
+            "triangles": 534089,
+            "draws": 96,
+            "textureBytes": 250260004,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "45689422a419399a6765724c3e2c1b0e4bd9f80203d4e9605c1381526a12325a"
+        },
+        {
+          "cpuMs": {
+            "p50": 1.100000023841858,
+            "p95": 1.5999999642372131,
+            "p99": 11.400000035762787,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.030624,
+            "p95": 1.892896,
+            "p99": 4.73616,
+            "samples": 238
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.399999976158142,
+            "p95": 5.700000047683716,
+            "p99": 13,
+            "samples": 240
+          },
+          "medianFps": 227.2727285042282,
+          "counts": {
+            "calls": 167,
+            "triangles": 851592,
+            "textures": 106
+          },
+          "meanCalls": 167,
+          "meanTriangles": 851593.5833333334,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 680,
+            "promoted": 679,
+            "near": 67,
+            "triangles": 534089,
+            "draws": 96,
+            "textureBytes": 250260004,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "45689422a419399a6765724c3e2c1b0e4bd9f80203d4e9605c1381526a12325a"
+        },
+        {
+          "cpuMs": {
+            "p50": 1.199999988079071,
+            "p95": 1.699999988079071,
+            "p99": 11.600000023841858,
+            "samples": 240
+          },
+          "gpuMs": {
+            "p50": 1.188,
+            "p95": 1.9784,
+            "p99": 5.060672,
+            "samples": 238
+          },
+          "gpuTimerStatus": "ok",
+          "frameIntervalMs": {
+            "p50": 4.399999976158142,
+            "p95": 5.399999976158142,
+            "p99": 13.300000011920929,
+            "samples": 240
+          },
+          "medianFps": 227.2727285042282,
+          "counts": {
+            "calls": 165,
+            "triangles": 865904,
+            "textures": 106
+          },
+          "meanCalls": 165,
+          "meanTriangles": 865905.5333333333,
+          "detailedHumans": {
+            "manifest": "ready",
+            "occupants": 680,
+            "promoted": 679,
+            "near": 67,
+            "triangles": 534089,
+            "draws": 96,
+            "textureBytes": 250260004,
+            "fallback": {
+              "clearance": 1
+            }
+          },
+          "particleFreeSha256": "9ccf9ef549c6fcb9128c9194df057e4903612c95e0e801440bb70821d7d5b0ea"
+        }
+      ]
+    }
+  ]
+}

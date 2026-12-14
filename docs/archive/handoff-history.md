@@ -3223,3 +3223,20 @@ Only if the user asks:
 - RTX 5080 frame p95 in ms was 5.6/5.3/5.2/5.5 at FOH and 5.5/5.3/5.2/5.6 on the occluded Festival rig in A/B/B/A order. Render-target and ribbon allocations matched the wave base. [Timing and image receipt](docs/receipts/look-sprint-92.json)
 - Matching motion captures reproduced all 20 line frames and all 10 haze-off and blackout beam frames in raw and final output. The first camera probe was repeated with an explicit pose and field of view.
 - The lead review `optics-agy-3948f37.md` found NO BLOCKERS across `a767b91..3948f37`. Updated the implementation ledger for Q07. Direct lazy-module sentinel additions remain future coverage. Physical Quest 3S and RTX 4060 witnesses are still pending.
+
+
+### 2026-12-14 Sprint 84 — Cameras, first views and LED walls (Q08)
+
+- `c7445cf..475b8c1` fits the deck and main LED screen below the roof and above stock truss trim. Signal Tower's overhead eye is at 15.17 m.
+- Detroit Act 1 opens at 64.8% stage width and 4.4× the previous projected stage area. The opening raises theatre house fill and softens the phones.
+- Dim portals and louvers carry filled video. Cabinets vary slightly, desktop HDR gain is 1.25, and the first FOH typography has no border and alternate wing content.
+- GPT-6.3 Astra returned APPROVE WITH CHANGES on the design. Sonnet 5.5 found 0 Critical, 0 High, 1 Medium and 4 Low in `sprint-84-qa-c7445cf.md`. Follow-ups covered the single-line wing fallback, deck layers, XR fill, LED spill and ortho landing.
+- Final read-only Sonnet 5.5 review of `c7445cf..6a555c3` found 0 Critical, 0 High, 1 Medium and 0 Low. The stock theatre LED sightline needs separate scenery work. Raycasts confirmed that its screen at z = −4.10 m sits behind the cyclorama at z = −4.05 m in both revisions. `sprint-84-final-qa-6a555c3.md`
+- Full `check-sprint.ps1 -Gate fast` passed in `gate-fast-20261214-012316.log` with 1,261 units including packaging, 305 parallel safety cases with seven configured skips, and all 12 serial safety cases.
+- Startup deltas are −82 B Studio and −356 B XR by default, and +17 B Studio and −235 B XR on Pages. The default build was restored and verified.
+- Focused production passed 30 ordinary and 3 serial cases, including 165/420,000 per-eye ceilings in Signal Tower and Detroit. Desktop passed 22 safety cases with one configured skip and the offline overhead/LED regression.
+- The full gate passed the Help Tutorial dismissal that timed out in `gate-fast-20261214-010520.log`. The receipt retains the earlier timeout and isolated-pass evidence.
+- The comparison sheet and bloom-off views show roof clearance and readable text through crossing beams. The receipt records all four RTX 5080 timing legs and the isolated phone pass. [Look receipt](../receipts/look-sprint-84.json)
+- Normalized StageEngine SHA-256 changed from `66b402a525b0e18ab16f22967d0ffa7b35cf0eac808d98a8ac4a2915f1c9f5f8` to `c7ea9b2073c207f7ff72e9aff1dc7b27f7e2e39fd77c138fe7f8cb85c0db8b2f` for camera and LED rendering.
+- The lead restored the original 1.15 D3 display-luminance ratio and passed it at the intended 1.25 HDR gain. The E1 depth comparison uses a 0.9 blinder after the planned LED dimming and keeps every original assertion. All three focused checks passed. The theatre wall sightline is queued in Sprint 57.
+- Pending witnesses include the owner's framing and lighting review, RTX 4060 and physical Quest 3S.
