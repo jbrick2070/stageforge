@@ -41,7 +41,9 @@ Every remaining card or unshipped slice in this 35-card plan was audited against
 
 ### Look 3 evidence (2026-12-13)
 
-Sprint 77 implemented the lazy Q02 moving-head housing preview. Desktop Studio uses the new bases, yokes and heads with the existing fixture batches and optical transforms. Phone-tier preview, XR and exports use the procedural housings. The RTX 5080 comparison measured 168 mean draw calls for Signal Tower and 127 for Arena with either housing set. Repeat the XR request and precache checks at the Look 3 close. The lead's 4060 measurement and the physical Quest 3S witness are pending. [Sprint 77 receipt](receipts/look-sprint-77.json)
+Sprint 77 (Q02) added the lazy moving-head housings and kept the fixture batches and optical transforms. The RTX 5080 comparison measured 168 mean draw calls for Signal Tower and 127 for Arena with either housing set. Sprint 86 (Q03) added fixed fixtures and effects. [Sprint 77 receipt](receipts/look-sprint-77.json) · [Sprint 86 receipt](receipts/look-sprint-86.json)
+
+Sprint 89 (Q04) completed the 50-housing set with PA, booth, hoist, barricade and scenery previews. The five-view comparison uses the original pre-Q04 reference and records draw counts and frame times. The stock tentacle passes the calibrated bloom check with the procedural fabric's roughness and metalness. GLB and MVR retain byte parity, and the rig-load and plot-plan checks passed. Studio WebXR and the standalone XR show use the procedural housings. The gear chunk stays lazy and outside the XR precache, and browser checks verify the zero-request path in XR and the Studio texture count after ten leases. The lead's 4060 measurement, physical Quest 3S witness and Pages deployment remain pending. [Sprint 89 receipt](receipts/look-sprint-89.json)
 
 ### Bundle headroom & cross-cutting constraints (`2026-12-11` on `ad54382`)
 

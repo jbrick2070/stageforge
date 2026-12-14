@@ -1021,13 +1021,16 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ### 2026-12-13 Sprint 89 — PA, stage gear and scenery housings
 
-- Scope `63e35f3..37faf8e` completes the 50 stock housings with 13 unchanged GLBs, SHA-256 provenance and embedded Meshy XMP. Lagoon already supplied castle, spire and fountain positions.
-- Studio fits speaker profiles and cabinet splay, keeps hoist chains and anchors live, and fits the barricade to the concert rail. Scenic shells follow authored colour, animation and footprint. Tests verified GLB/MVR byte parity, rig load and plot geometry.
-- GPT-6.3 Astra returned APPROVE WITH CHANGES in `sprint-89-design-astra-reply.md`. Verified reversible layers, load cancellation, XR release and offline fallback in source.
-- Sonnet 5.5 found 0 Critical, 2 High, 2 Medium and 2 Low in `sprint-89-qa-f469421.md`. `eb1bd73` fixes colour, Lagoon wings and paired fallback, barricade overlap and height haze.
-- Recheck `sprint-89-recheck-eb1bd73.md` cleared both High findings. `37faf8e` fixes its Medium barricade shadow issue with a real instanced-batch test. Deferred the Low download-order change because the swaps share one batch rebuild and retain procedural fallback during loading.
-- `StageEngine.ts` normalized SHA-256 is `1043122032854adf154accc11171e813d17ca836a9a25dcfaf13779387c19558`. The gear kit stays outside XR requests and precache. The Studio lease cancels downloads and releases preview textures and buffers.
-- `gate-wave-20261213-150510.log` passed 1,256 units, 490 browser cases with 11 skips, 31 serial cases, and 42 built Desktop cases with one installed-app skip. The first sweep identified scene warm-up, bloom-reference and XR camera/memory assumptions that were corrected and rerun.
-- Final shadow naming passed 13 gear units and 11 focused browser cases, including Hero Shadows and XR entry, plus the focused built Desktop gear check. Default startup deltas were +1,404 B Studio and +1,390 B XR. Final Pages passed at +1,503 B Studio and +1,511 B XR. The default build was restored.
-- RTX 5080 frame-interval p95 in ms in before/after/after/before order was PA 5.0/5.2/5.1/5.3, FOH 5.1/5.0/5.3/5.4, front row 5.0/5.2/5.2/5.4, deck 5.1/5.5/5.1/5.2, barricade 5.3/5.4/5.0/5.4. FOH draws fell from 219 to 175 and PA from 159 to 136.
-- The five-view comparison and receipt are in `%LOCALAPPDATA%\stageforge-overnight\look\sprint-89\final`. The lead's 4060 check, physical Quest 3S witness and Pages deployment remain pending. Local main only, with upstream at `63e35f3`.
+- `63e35f3..37faf8e` completed the 50 stock housings with 13 GLBs, SHA-256 provenance and Meshy XMP. Release checks and fixes are in `0d054e3` and `66acbe6`.
+- Speaker profiles and splay, hoist chains and anchors, concert rail dimensions and scenic footprints are covered. GLB/MVR bytes, rig loads and plot geometry pass parity checks.
+- Original Astra review returned APPROVE WITH CHANGES. Sonnet's two High findings cleared in `sprint-89-recheck-eb1bd73.md`, the barricade shadow fix landed in `37faf8e`, and Neon found no blockers in `look-3-agy-e726842.md`. The release follow-up needed no advisor.
+- Stock inflatable previews now use the original material roughness and metalness. Sprint 23A dim and bright core fractions were 0.000629 and 0.015154 at the original >0.0005 limit with the stock tentacle present.
+- Sprint 22 warms both representations and matches the pre-entry texture count after the first exit and ten cycles. Full warmed memory still matches after ten cycles. Standalone XR requests and XR precache exclude stock gear.
+- The startup rollback fault preserves the first error when gear cleanup throws. Tests cover offline web and built Desktop loading, Lagoon offline and WebXR restoration, fan removal, and show replacement.
+- Follow-up Sonnet 5.5 returned CLEAN in `sprint-89-qa-0d054e3.md`. `66acbe6` closes its offline timing gap with a deterministic loader test. The 37 affected post-review units passed.
+- The XR precache Low stays covered by `xr2-pwa.test.mjs`, and the standalone bundle guard checks both startup closures. The receipt records the verification results. Normal teardown releases the interlock before gear cleanup and restarts the loop in `finally`.
+- Prior Lows remain deferred. Gear swaps share one batch rebuild with procedural fallback while waiting. Lagoon resync still handles fan changes even when venue geometry is reused.
+- `gate-wave-20261213-164338.log` passed 1,257 units, 491 browser cases with 11 configured skips, 31 serial cases and 42 built Desktop cases with one installed-app skip. Focused production browser, built Desktop and development P4 checks also passed.
+- Startup deltas were +1,404 B Studio and +1,390 B XR by default. PowerShell Pages passed at +1,503 B Studio and +1,511 B XR. The default build was restored.
+- Capture 8944 matches the previously reviewed particle-free images in all five views against reference 8940. RTX 5080 frame-interval p95 ranged from 5.2 to 5.4 ms. FOH draws fell from 219 to 175 and PA from 159 to 136. [Look receipt](docs/receipts/look-sprint-89.json)
+- The 4060 measurement, physical Quest 3S witness and Pages deployment are pending. Local main only, with upstream at `63e35f3`.
