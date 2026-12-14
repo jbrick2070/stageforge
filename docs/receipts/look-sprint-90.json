@@ -1089,6 +1089,59 @@
       }
     }
   },
+  "followUp": {
+    "candidateRevision": "e92b511",
+    "initialFullDiffReview": {
+      "range": "a767b91..96f9bcc",
+      "model": "Claude Sonnet 5.5",
+      "readOnly": true,
+      "report": "sprint-90-qa-96f9bcc.md",
+      "findings": { "critical": 0, "high": 0, "medium": 1, "low": 3 },
+      "verifiedFindings": {
+        "M1": "Confirmed and fixed. Global section cuts bypass interval coverage so the surviving face keeps its legacy contribution. The GPU regression uses the real Cinematic pipeline before and after an unclipped draw.",
+        "L1": "Confirmed and fixed. Source disposal frees shared instance buffers through the drawn shell. Quality exit preserves live source buffers. A GPU regression observes deleteBuffer and verifies both paths.",
+        "L2": "Confirmed and deferred as Low. Hook registration can compile a cold variant during rendering. Avoiding the hitch requires preparing matching HDR and instanced programs separately and retaining legacy rendering until readiness resolves.",
+        "L3": "Confirmed and fixed. Partial and bloom-off captures write their receipt in the artifacts directory. Actual CLI runs preserved the tracked receipt SHA-256."
+      }
+    },
+    "finalFullDiffReview": {
+      "range": "a767b91..e92b511",
+      "model": "Claude Sonnet 5.5",
+      "readOnly": true,
+      "report": "sprint-90-follow-up-qa-e92b511.md",
+      "durationSeconds": 549.9,
+      "verdict": "CLEAN",
+      "findings": { "critical": 0, "high": 0, "medium": 0, "low": 2 },
+      "verifiedLowFollowUps": {
+        "L1": "A same-size batch rebuild may leave a removed mesh in the splitter list until its next refresh. Coverage can retain the disposed object's resources until pipeline disposal. Membership invalidation remains follow-up work.",
+        "L2": "The known cold shader-compilation hitch remains follow-up work."
+      }
+    },
+    "tests": {
+      "fastGate": "gate-fast-20261213-200338.log",
+      "unitTestsPassed": 1259,
+      "parallelSafetyPassed": 305,
+      "parallelSafetyConfiguredSkips": 7,
+      "serialSafetyPassed": 12,
+      "pagesGate": "pages-bundle-20261213-200338.log",
+      "pagesVerificationAfterFocusedChecks": "sprint-90-followup-pages-bundle.log",
+      "restoredDefaultVerification": "sprint-90-followup-default-bundle.log",
+      "affectedUnitLog": "sprint-90-followup-units.log",
+      "affectedUnitsPassed": 7,
+      "gpuRegressionLog": "sprint-90-followup-browser.log",
+      "gpuRegressionsPassed": 5,
+      "gpuRegressionShaderSource": "Production compactSharedShaderSources plugin for beams and gobos, with real WebGL2 rendering.",
+      "desktopBuild": "sprint-90-followup-desktop-build.log",
+      "desktopSafety": "sprint-90-followup-desktop-safety.log",
+      "desktopSafetyPassed": 22,
+      "desktopSafetyConfiguredSkips": 1,
+      "desktopBeam": "sprint-90-followup-desktop-focused.log",
+      "desktopBeamPassed": 1,
+      "partialCapture": "sprint-90-followup-partial-capture.log",
+      "bloomOffCapture": "sprint-90-followup-bloom-capture.log",
+      "trackedReceiptSha256PreservedByBothCaptures": "e65c307cccc14d9255d5d1dd7436c7c5b1075eeb93d6086a76dab310e02a3122"
+    }
+  },
   "pendingWitnesses": [
     "RTX 4060",
     "physical Quest 3S",

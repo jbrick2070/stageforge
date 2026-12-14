@@ -29,7 +29,7 @@
         "fallbackLinearAbsolute": 0,
         "fallbackDisplayChannelLsb": 1
       },
-      "candidate": "6637a11",
+      "candidate": "e92b511",
       "defaultFinal": {
         "studio": { "rawBytes": 3046225, "deltaBytes": -5058, "headroomBytes": 6594 },
         "xr": { "rawBytes": 1847020, "deltaBytes": -5152, "headroomBytes": 6688 }
@@ -40,9 +40,9 @@
       },
       "pagesSharedGrowthFromPreExpansionBytes": { "studio": 973, "xr": 973 },
       "pagesNetChangeFromSprint89Bytes": { "studio": -6385, "xr": -6385 },
-      "pagesGateLog": "pages-bundle-20261213-193209.log",
-      "lastPagesVerification": "sprint-90-final-pages-bundle.log",
-      "restoredDefaultVerification": "sprint-90-final-default-bundle.log"
+      "pagesGateLog": "pages-bundle-20261213-200338.log",
+      "lastPagesVerification": "sprint-90-followup-pages-bundle.log",
+      "restoredDefaultVerification": "sprint-90-followup-default-bundle.log"
     }
   ]
 }
