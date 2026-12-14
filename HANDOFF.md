@@ -983,23 +983,6 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ## Overnight log
 
-### 2026-12-14 Sprint 76 — Procedural decks, stairs and rails (Q09)
-
-- `0997da5..805a65c` adds lazy aluminium frames, pleated velvet skirts, metre-scale panel seams and scuffs, stair flights and guard rails. Studio retains deck picking and layer visibility. The XR engines retain the original deck rendering.
-- Signal Tower and Arena World Tour Rig show the new access. Floor flights turn outward when the pit or subs block the front route. Sprint 60 can build on `buildDeckAccess`.
-- Signal Tower MVR reopened with six identical platforms and no unmatched objects. GLB reopened with authored decks and generated access. DXF AC1024 reopened with six closed deck outlines at the authored elevations and zero audit errors.
-- On `55365cd`, all 900 paced Chromium rebuild samples for three 40-platform layouts were under 4 ms. The maximum was 1.9 ms and p95 was 1.2–1.6 ms. See `sprint-76-release-drag.log` and the original receipt for the unpaced Node stress samples.
-- The fixed-camera FOH, stage side, z-crowd and close-up sheets include the skirt and exposed-leg treatments. The skirt is shipped in the code. [Capture and timing receipt](docs/receipts/look-sprint-76.json)
-- GPT-6.3 Astra returned APPROVE WITH CHANGES on the original design and on the release correction. Its sandbox could not open the source. The release implementation switches existing deck geometry and material state synchronously and keeps the deck builder lazy.
-- Sonnet 5.5 reviewed the complete sprint from `0997da5` in `sprint-76-qa-29236d2.md` and returned CLEAN with two Low findings. Fixed the GLB collision for a rig named “Stage deck” and verified it in reopened exports. Retained the legacy trim’s separate editor draw because admission counts it and batching it can release a merge when Studio hides it. Standalone XR retains its trim batching.
-- `e5bb325` keeps tall theatre flights clear of the pit rail, proscenium and side walls. `55365cd` closes L1–L4 from `sprint-76-qa-d616222.md` with custom GLB admission and restoration, static cube capture, real stair picking, and the centred raiser and booth export regressions.
-- The fast gate passed 1,271 units and 305 parallel safety cases with seven configured skips in `gate-fast-20261214-035336.log`. Its PWA kill-switch notification timed out. Parent `29236d2` passed all 12 serial cases in `gate-fast-20261214-040333.log`. After the lazy GLB fix, 34 targeted units and the gate resumed from build passed, including the parallel cohort and all 12 serial cases in `gate-fast-20261214-040557.log`.
-- Focused production passed 28 ordinary and four serial cases. Detroit and Signal Tower remained within 165 calls and 420,000 triangles per eye. Built Desktop passed 22 safety cases with one configured skip and the focused offline deck load.
-- Fixed-affinity wet-deck phone timing passed with a 0.00 ms paired median delta and 0.00 ms A/A median absolute noise in `sprint-76-release-wet-phone-fixed.log`. The original `sprint-76-wet-base-isolated.log` and `sprint-76-wet-candidate-isolated.log` remain inconclusive with 0.50 and 3.50 ms A/A noise against the unchanged 0.45 ms ceiling.
-- Startup deltas are −2,467 B Studio and +1,204 B XR on the default base, and −2,368 B Studio and +1,325 B XR on `/stageforge/`. The PowerShell Pages check passed with 211 B of XR headroom and restored the default build.
-- Final Sonnet 5.5 at `a23b547` was CLEAN. Kept its collision-free stair layout after a wider-first prototype let nearby stairs block access. The strengthened VR test passed after a rig rebuild with real static merges. See the receipt for both QA reports and the final Pages check.
-- Normalized `StageEngine.ts` SHA-256 is `4b33a55470932fbdecdbe44c1b5a9efffa33509b67bdaef22a02fb66a92eeb48`. The show schemas remain frozen. Pending witnesses are the owner’s skirt review, physical Quest 3S and RTX 4060.
-
 ### 2026-12-14 Sprint 85 — Touring truss and venue reflections (Q10)
 
 - `bf8f3ca..ce74a02` adds spigot couplers, braced corner blocks, bolted end frames, round 76 mm Festival chords and four tower bases with four distinct outriggers each. Studio uses the existing brushed hardware atlas and one venue-shaped wet-deck PMREM.
@@ -1064,3 +1047,19 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - Cumulative Look 4 used four matched RTX 5080 legs from deployed 5695f39. Across five views p95 frame intervals changed −4.5% to +0.9%. Rare p99 intervals increased 0.90 to 3.90 ms. All five rendered fewer triangles.
 - Normalized StageEngine SHA-256 changed from 1775e905a25a2b8cd199143a8058c716266dcc35c5b890cc4180dc7043a72b50 to b27315e85844e8bef359b11a44164e1c6c11bb0f1c5a07b06bbee745a78edde0 for pose admission and Detroit restore.
 - Owner look review and physical Quest 3S qualification remain pending. [Visual and gate evidence](docs/receipts/look-sprint-88.json)
+
+### 2026-12-14 Sprint 71 — Portable attachments, MVR reconciliation and GDTF optics (Wave C)
+
+- `094bfd2..ffefb2d` closes confirmed repository findings 10, 12 and 23.
+- Finding 10 preserved trajectory and show attachments through rig and MVR changes. Portable saves verify the document's trajectory IDs, digests and bytes. Session and take recovery hydrate by digest, and missing trajectories can be relinked or re-imported. Plain JSON preserves metadata.
+- Finding 12 compares supported scene UUIDs in both directions. Added trusses and screens require preflight review, and duplicate UUIDs cannot drive a truss move.
+- Finding 23 checks the whole GDTF ZIP directory for a unique root description, entry counts and expanded size before inflation. Browser tests verify rejected files leave fixture optics intact.
+- GPT-6.3 Astra returned APPROVE WITH CHANGES for the recovery design. Its sandbox could not read source. Source checks confirmed the lease is captured before asynchronous work and restored only after the existing epoch and consent gates.
+- Sonnet 5.5 reported C1, H1 and M1 plus three Lows in `sprint-71-qa-59ed73e.md`. Fixed those findings with recovery, JSON relinking, AI approval and MVR coverage. The single recheck `sprint-71-recheck-dba9f11.md` was CLEAN with two Lows.
+- Recheck L1 deferred. `spectacle.assets` remains authored inventory after a swarm is deleted. Plain JSON remains available when the original bytes are missing.
+- Recheck L2 deferred. The existing `payload-damaged` warning already requires preflight for an unreadable v1–v3 stage. That fallback can omit added-fixture detail.
+- `gate-fast-20261214-140945.log` retained the initial PWA activation timeout. Fixed-affinity checks passed all six PWA cases on both base and candidate in `sprint-71-pwa-base.log` and `sprint-71-pwa-candidate.log`.
+- `gate-fast-20261214-143247.log` passed typecheck, 1,228 general units plus 58 drone units, 305 parallel safety cases with seven configured skips, and all 12 serial safety cases.
+- Focused production passed 20 cases. Built Desktop passed 22 safety cases with one configured skip and 16 focused cases, including a new-profile reopen preserving the trajectory bytes.
+- Default startup deltas are +634 B Studio and +1,414 B XR. Pages measured +733 B Studio and +1,535 B XR, one byte inside the cap. The PowerShell Pages check restored the default build.
+- Pending witnesses are the manual third-party MVR/GDTF peer fixtures. The temporary base checkout remains available for PWA diagnosis. Automatic approval review blocked removal of its dependency junction.
