@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { getPlatforms } from '../data/stageDesign';
 import { subwooferPositions } from '../data/stageEquipment';
 import { SPEAKER_PROFILES } from '../data/speakerProfiles';
-import { AUDIENCE_FRONT_RAILS } from '../data/venueBounds';
+import { AUDIENCE_FRONT_RAILS, computeVenueBounds, VENUE_WALL_THICKNESS } from '../data/venueBounds';
 import type { RigConfig } from '../types/show';
 import { withExportRole, type ExportRole } from './exportRole';
 import type { SharedMaterials } from './geometryBuilders';
@@ -116,6 +116,7 @@ export function layoutDeckAccess(rig: RigConfig) {
   const flights: Flight[] = [];
   const occupied: Array<{ left: number; right: number; back: number; front: number }> = [];
   const floorObstacles: typeof occupied = [];
+  let apronStart: number | undefined;
   if (rig.audioRig?.subWall) {
     const sub = SPEAKER_PROFILES[rig.audioRig.speakerProfile ?? 'touring'].sub;
     for (const { x, z, level } of subwooferPositions(rig)) {
@@ -129,6 +130,25 @@ export function layoutDeckAccess(rig: RigConfig) {
     const halfWidth = rig.stageWidth / 2 + (rig.venue === 'warehouse' ? 1 : 3);
     const pitEdge = rig.stageDepth / 2 + rail.offset - rail.depth / 2;
     floorObstacles.push({ left: -halfWidth, right: halfWidth, back: pitEdge, front: Infinity });
+  }
+  if (rig.venue === 'theatre') {
+    const { halfWidth, rearZ } = computeVenueBounds(rig);
+    const front = rig.stageDepth / 2;
+    const rail = AUDIENCE_FRONT_RAILS.theatre;
+    const pitEdge = front + rail.offset - rail.depth / 2;
+    floorObstacles.push({ left: 1 - halfWidth, right: halfWidth - 1, back: pitEdge, front: rearZ });
+
+    // Match the wall and the downstage face of its trim in buildTheatreHouse.
+    const prosceniumZ = front - 1.5;
+    const opening = Math.max(8, rig.stageWidth - 1.2) / 2;
+    apronStart = prosceniumZ + 0.43 + 0.04;
+    const insideWall = halfWidth - VENUE_WALL_THICKNESS.theatre / 2;
+    floorObstacles.push(
+      { left: -halfWidth, right: -opening, back: prosceniumZ - 0.4, front: apronStart },
+      { left: opening, right: halfWidth, back: prosceniumZ - 0.4, front: apronStart },
+      { left: -Infinity, right: -insideWall, back: prosceniumZ, front: rearZ },
+      { left: insideWall, right: Infinity, back: prosceniumZ, front: rearZ },
+    );
   }
   function place(edge: Edge, center: number, stairWidth: number) {
     const risers = Math.max(2, Math.round((edge.top - edge.bottom) / 0.18));
@@ -188,7 +208,9 @@ export function layoutDeckAccess(rig: RigConfig) {
           if (edge.alongX || edge.side !== side || edge.bottom !== 0 || edge.top !== deck.height ||
               Math.abs(edge.fixed - fixed) > EPSILON || edge.end < deck.front - EPSILON) continue;
           const end = Math.min(deck.front, edge.end);
-          const stairWidth = Math.min(1.2, end - Math.max(deck.back, edge.start) - 0.04);
+          const start = Math.max(deck.back, edge.start);
+          const clearStart = apronStart !== undefined && end > apronStart ? Math.max(start, apronStart) : start;
+          const stairWidth = Math.min(1.2, end - clearStart - 0.04);
           if (stairWidth >= 0.42 && place(edge, end - stairWidth / 2 - 0.02, stairWidth)) {
             cornerPlaced = true;
             break;

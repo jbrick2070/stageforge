@@ -14,7 +14,7 @@ const THREE = await compiler.ssrLoadModule('three');
 const { createBlankDesign } = await load('data/stageDesign');
 const { SIGNAL_TOWER } = await load('data/signalTower');
 const { RIG_TEMPLATES } = await load('data/presets');
-const { AUDIENCE_FRONT_RAILS } = await load('data/venueBounds');
+const { AUDIENCE_FRONT_RAILS, computeVenueBounds, VENUE_WALL_THICKNESS } = await load('data/venueBounds');
 const { buildPlatformDeck } = await load('engine/geometryBuilders');
 const { buildDeckAccess, layoutDeckAccess, updateDeckDetail } = await load('engine/stageDetail');
 const { listShaderHooks } = await load('engine/shaderHookRegistry');
@@ -112,6 +112,31 @@ test('floor flights turn outwards at concert corners when the rail or a sub bloc
       assert.ok(flight.center + flight.width / 2 < rig.stageDepth / 2 + AUDIENCE_FRONT_RAILS.concert.offset);
     }
   }
+});
+
+test('tall theatre flights turn within the apron without crossing the pit rail or proscenium', () => {
+  const theatre = RIG_TEMPLATES.small_theatre;
+  const front = theatre.stageDepth / 2;
+  const pitEdge = front + AUDIENCE_FRONT_RAILS.theatre.offset - AUDIENCE_FRONT_RAILS.theatre.depth / 2;
+  const archFront = front - 1.5 + 0.43 + 0.04;
+  const { halfWidth } = computeVenueBounds(theatre);
+  const stock = layoutDeckAccess(theatre).flights;
+  assert.equal(stock.length, 2);
+  assert.ok(stock.every(flight => flight.edge.alongX));
+
+  const tall = { ...theatre, stageHeight: 1.8 };
+  const layout = layoutDeckAccess(tall);
+  assert.equal(layout.flights.length, 2);
+  for (const flight of layout.flights) {
+    assert.equal(flight.edge.alongX, false);
+    assert.ok(flight.center - flight.width / 2 >= archFront - 1e-6);
+    assert.ok(flight.center + flight.width / 2 <= front);
+    assert.ok(Math.abs(flight.edge.fixed) + flight.run + 0.22 < halfWidth - VENUE_WALL_THICKNESS.theatre / 2);
+  }
+  const access = buildDeckAccess(tall, mats, layout);
+  const treads = new THREE.Box3().setFromObject(access.getObjectByName('Stair treads'));
+  assert.ok(treads.min.z >= archFront - 1e-6);
+  assert.ok(treads.max.z < pitEdge);
 });
 
 test('enabling detail preserves deck tops and destroys stale detail on a filtered rebuild', () => {
