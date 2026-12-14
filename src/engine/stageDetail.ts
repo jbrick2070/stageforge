@@ -641,8 +641,9 @@ export function touringTrussDetail(mats: SharedMaterials, tower = false): TrussD
           new THREE.Vector3(foot + 0.05, 0, 0));
         for (const axis of [new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)]) {
           for (const sign of [-1, 1]) {
-            const tip = axis.clone().multiplyScalar(h * 2.65).setX(foot + 0.09);
-            trussRail(group, mats.darkSteel, tip, axis.clone().multiplyScalar(h).setX(foot + 0.27), 0.12);
+            const tip = axis.clone().multiplyScalar(sign * h * 2.65).setX(foot + 0.09);
+            const anchor = axis.clone().multiplyScalar(sign * h).setX(foot + 0.27);
+            trussRail(group, mats.darkSteel, tip, anchor, 0.12);
             trussStock(group, new THREE.BoxGeometry(0.07, 0.24, 0.24), mats.darkSteel, tip.clone().setX(foot + 0.035));
             trussSleeve(group, chrome, tip, xAxis, 0.043, 0.1, 6);
           }

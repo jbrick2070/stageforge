@@ -265,14 +265,25 @@ test('APC40 shifts the lighting pulse with Beat sync on and gridless audio playi
     if (offsetMs === 0) continue;
     const toast = offsetMs > 0 ? 'Beat 10 ms later' : 'Beat 10 ms earlier';
     await expect(page.getByText(toast, { exact: true })).toBeVisible();
-    await expect.poll(() => page.evaluate(({ bpm, offsetMs }) => {
+    const frame = await page.evaluate(bpm => {
       const probe = window.stageforgeProbe;
-      const { elapsedSeconds, pulse } = probe.lightingBeat();
-      const at = seconds => 0.15 * Math.max(0, Math.sin(seconds * (bpm / 60) * Math.PI));
-      const shifted = at(elapsedSeconds - offsetMs / 1000);
-      return probe.beatGrid() === null &&
-        Math.abs(shifted - at(elapsedSeconds)) > 0.001 && Math.abs(pulse - shifted) < 0.000001;
-    }, { bpm, offsetMs })).toBe(true);
+      const period = 120 / bpm;
+      const currentCycle = Math.floor(probe.lightingBeat().elapsedSeconds / period);
+      // Sample the rising pulse at a fixed phase using the live audio input.
+      const elapsedMs = (currentCycle + 1 + 1 / 12) * period * 1000;
+      probe.setPreviewFramesPaused(true);
+      try {
+        probe.stepAndReadLuminance(16.667, undefined, elapsedMs);
+        return { ...probe.lightingBeat(), gridless: probe.beatGrid() === null };
+      } finally {
+        probe.setPreviewFramesPaused(false);
+      }
+    }, bpm);
+    const at = seconds => 0.15 * Math.max(0, Math.sin(seconds * (bpm / 60) * Math.PI));
+    const shifted = at(frame.elapsedSeconds - offsetMs / 1000);
+    expect(frame.gridless).toBe(true);
+    expect(Math.abs(shifted - at(frame.elapsedSeconds))).toBeGreaterThan(0.001);
+    expect(Math.abs(frame.pulse - shifted)).toBeLessThan(0.000001);
   }
   expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
 });

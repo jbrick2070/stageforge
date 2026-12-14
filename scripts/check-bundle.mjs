@@ -86,11 +86,13 @@ const F_FORBIDDEN_MARKERS = [
 ];
 
 const GEAR_MARKER = { label: 'Look 3 stock gear loader or assembly', pattern: /Invalid gear housing mesh|stock-scenery-tint/ };
+const STAGE_DETAIL_MARKER = { label: 'Look 2 Studio stage detail', pattern: /brushed-truss-v1/ };
 const FORBIDDEN_MARKERS = [
   { label: 'JSON Schema ($defs / show-v*.schema.json)', pattern: SCHEMA_MARKER_RE },
   { label: 'TransformControls addon', pattern: /\bTransformControls\b/ },
   { label: 'Wave E OfflineAudioContext (XR closure)', pattern: /\bOfflineAudioContext\b/ },
   GEAR_MARKER,
+  STAGE_DETAIL_MARKER,
   ...D4_FORBIDDEN_MARKERS,
   ...E_FORBIDDEN_MARKERS,
   ...F_FORBIDDEN_MARKERS,
@@ -469,7 +471,7 @@ if (existsSync(INDEX_HTML_PATH)) {
     if (INDEX_SCHEMA_CHUNK_RE.test(rel) && /(?:import\.meta\.env\.SSR|;\s*await\s+[A-Za-z_$][\w$]*\(\s*\)\s*;)/.test(text)) {
       violations.push(`SSR schema auto-preload leaked into client showFile chunk: ${rel}`);
     }
-    for (const marker of [...D4_FORBIDDEN_MARKERS, ...E_FORBIDDEN_MARKERS, ...F_FORBIDDEN_MARKERS, GEAR_MARKER]) {
+    for (const marker of [...D4_FORBIDDEN_MARKERS, ...E_FORBIDDEN_MARKERS, ...F_FORBIDDEN_MARKERS, GEAR_MARKER, STAGE_DETAIL_MARKER]) {
       if (marker.pattern.test(text)) {
         violations.push(`${marker.label} leaked into index.html static startup chunk: ${rel}`);
       }

@@ -30,6 +30,23 @@ after(async () => {
 });
 
 describe('B1 Verified 6-Draw/Eye Draw-Call Bank', () => {
+  it('places the four Festival tower pads on distinct sides of the base', () => {
+    const mats = geoBuildersMod.createSharedMaterials();
+    const tower = new THREE.Group();
+    const halfProfile = 0.35;
+    stageDetail.touringTrussDetail(mats, true)(tower, 'box', 4, halfProfile, 0.038);
+    const pads = tower.children.filter(({ geometry }) =>
+      geometry instanceof THREE.BoxGeometry && geometry.parameters.width === 0.07);
+    const offsets = pads.map(({ position }) => [position.y || 0, position.z || 0])
+      .sort(([y1, z1], [y2, z2]) => y1 - y2 || z1 - z2);
+    tower.traverse(mesh => mesh.geometry?.dispose());
+    geoBuildersMod.disposeSharedMaterials(mats);
+
+    const reach = halfProfile * 2.65;
+    assert.equal(pads.length, 4);
+    assert.deepEqual(offsets, [[-reach, 0], [0, -reach], [0, reach], [reach, 0]]);
+  });
+
   it('keeps the Festival venue batches and restores the exact legacy geometry for XR', () => {
     const mats = geoBuildersMod.createSharedMaterials();
     const rig = { venue: 'festival', stageWidth: 32, stageDepth: 16, stageHeight: 1.8 };
