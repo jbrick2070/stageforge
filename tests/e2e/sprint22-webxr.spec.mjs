@@ -110,13 +110,28 @@ test('warning-gated stereo entry restores one loop owner and every renderer leas
   page.on('request', (request) => {
     if (/webXrAudience/i.test(request.url())) xrChunkRequests.push(request.url());
   });
+  // Hold the stock requests until the procedural rig has rendered at the test camera.
+  const housing = /\/models\/gear\/prop-[^/?]+\.glb$/;
+  let releaseHousing;
+  const heldHousing = new Promise(resolve => { releaseHousing = resolve; });
+  await page.route(housing, async route => {
+    await heldHousing;
+    await route.continue().catch(() => {}); // A rig change can cancel the blocked request.
+  });
+  const housingRequested = page.waitForRequest(housing, { timeout: 20_000 });
   await boot(page);
   // Opt in to neon so the lease checks still cover it, and keep the XR crowd representation fixed.
   await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ detailedHumans: false, lookNeonFrame: true }));
   await playSynthDemo(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
-
+  try {
+    await housingRequested;
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    expect(await page.evaluate(() => window.stageforgeProbe.renderStats().gearMeshes)).toBe(0);
+  } finally {
+    releaseHousing();
+  }
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe.renderStats().gearMeshes)).toBeGreaterThan(0);
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const baseline = await xrState(page);
@@ -173,9 +188,9 @@ test('warning-gated stereo entry restores one loop owner and every renderer leas
   await expect(page.locator('[data-testid="dmx-output-arm"]:visible')).toBeDisabled();
   await page.getByRole('button', { name: 'Close DMX monitor' }).click();
   await exit(page);
-  // The first lease uploads procedural geometry and textures that remain cached for future leases.
+  // The first lease can upload procedural geometry that remains cached for future leases.
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe.renderStats().gearMeshes)).toBeGreaterThan(0);
-  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect.poll(async () => (await xrState(page)).memory.textures).toBe(baseline.memory.textures);
   const warmedAfterFirst = await xrState(page);
 
   // A slow browser end keeps both UI and renderer interlocks fail-closed until the lease restores.
@@ -259,6 +274,7 @@ test('warning-gated stereo entry restores one loop owner and every renderer leas
   expect(restored.rendererXrEnabled).toBe(baseline.rendererXrEnabled);
   // The first lease uploads procedural fallback geometry that stays cached for future leases.
   expect(restored.memory).toEqual(warmedAfterFirst.memory);
+  expect(restored.memory.textures).toBe(baseline.memory.textures);
   expect(restored.camera).toEqual(baseline.camera);
   expect(restored.controlsTarget).toEqual(baseline.controlsTarget);
   expect(restored.composerPasses).toEqual(baseline.composerPasses);

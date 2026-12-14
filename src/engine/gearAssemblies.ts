@@ -151,6 +151,12 @@ function tintScenery(assembly: GearAssembly, root: THREE.Object3D): GearAssembly
     place(model) {
       const { mesh } = assembly.place(model) as { mesh: Model };
       const material = model.material.clone();
+      const fabric = assembly.originals[0]?.material;
+      // The inflatable and foil shells keep the authored material's response to the stage lights.
+      if (assembly.id !== 'marquee' && fabric instanceof THREE.MeshStandardMaterial) {
+        material.roughness = fabric.roughness;
+        material.metalness = fabric.metalness;
+      }
       // Use the atlas for surface details and leave the authored fabric colour in control of albedo.
       registerShaderHook(material, {
         id: 'stock-scenery-tint',

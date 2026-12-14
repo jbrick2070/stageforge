@@ -619,7 +619,9 @@ export function beginOfflineRenderSession(
       try { host.startLoop(); } catch { /* ignore */ }
     }
     activeHosts.delete(host);
-    if (gearSuspended) gear?.endOfflineSuspend();
+    if (gearSuspended) {
+      try { gear?.endOfflineSuspend(); } catch { /* ignore secondary rollback error */ }
+    }
     throw err;
   }
 

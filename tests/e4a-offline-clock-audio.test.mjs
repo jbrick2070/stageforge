@@ -520,13 +520,23 @@ describe('Sprint E4a: OfflineRenderSession isolation, in-place governor preserva
   it('M1: rolls back all snapshotted fields on partial startup failure and allows a subsequent export', () => {
     const fx = makeMockHost();
     const { host } = fx;
+    const startupError = new Error('injected particle reset failure');
     let shouldThrow = true;
+    let gearSuspended = false;
+    host.modelCache = { gear: {
+      beginOfflineSuspend() { gearSuspended = true; },
+      endOfflineSuspend() {
+        gearSuspended = false;
+        if (shouldThrow) throw new Error('injected gear restore failure');
+      },
+    } };
     host.particles = {
       reset: () => {
-        if (shouldThrow) throw new Error('injected particle reset failure');
+        if (shouldThrow) throw startupError;
       },
     };
-    assert.throws(() => offlineSession.beginOfflineRenderSession(host), /injected particle reset failure/);
+    assert.throws(() => offlineSession.beginOfflineRenderSession(host), error => error === startupError);
+    assert.equal(gearSuspended, false, 'gear cleanup attempted on startup rollback');
     assert.equal(host.offlineSession, false);
     assert.equal(host.elapsed, 42.5, 'elapsed rolled back');
     assert.equal(host.cameraLerpActive, true, 'cameraLerpActive rolled back');
@@ -539,7 +549,9 @@ describe('Sprint E4a: OfflineRenderSession isolation, in-place governor preserva
     shouldThrow = false;
     const retry = offlineSession.beginOfflineRenderSession(host);
     assert.equal(retry.active, true);
+    assert.equal(gearSuspended, true);
     retry.end();
+    assert.equal(gearSuspended, false);
     assert.equal(host.offlineSession, false);
   });
 

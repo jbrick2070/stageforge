@@ -79,6 +79,20 @@ test('all 50 unchanged GLBs meet their declared budgets and retain Meshy texture
   }
 });
 
+test('gear texture admission enforces the default and castle limits below the general GLB limit', async () => {
+  for (const [id, oversizedWidth] of [['tentacle', 1024], ['castle', 1025]]) {
+    const bytes = await readFile(new URL('../public/models/gear/prop-' + id + '.glb', import.meta.url));
+    const jsonLength = bytes.readUInt32LE(12);
+    const gltf = JSON.parse(bytes.toString('utf8', 20, 20 + jsonLength));
+    const image = gltf.images[0];
+    assert.equal(image.mimeType, 'image/png');
+    const view = gltf.bufferViews[image.bufferView];
+    // Only the PNG header dimensions are used to calculate decoded texture admission.
+    bytes.writeUInt32BE(oversizedWidth, 28 + jsonLength + (view.byteOffset ?? 0) + 16);
+    assert.throws(() => validateGearGlb(bytes, id), /Invalid gear housing mesh/);
+  }
+});
+
 test('the Studio replaces the single glow disc with 7 or 19 tightly packed physical lenses', async () => {
   const ids = new Map([
     ['robe-spiider', 19], ['martin-mac-aura-xb', 19], ['robe-ledbeam-150', 7],
@@ -395,11 +409,14 @@ test('GLB and MVR output bytes stay identical with loaded preview housings', asy
   const { group: venue } = buildVenueArchitecture(rig.venue, 0, stageMats, rig.stageWidth, rig.stageDepth, rig.stageHeight);
   venue.name = 'Venue';
   fixed.add(stage, hoist.root, venue);
-  const scenicProp = rig.props[0];
-  const scenic = buildScenicPiece(scenicProp, stageMats.fixtureBody).root;
-  scenic.userData.scenicProp = scenicProp;
-  const scene = new THREE.Scene().add(fixed, scenic);
-  const roots = [root, washRoot, fixed, scenic];
+  const scenicRoots = ['tentacle', 'arch', 'star'].map(kind => {
+    const scenicProp = { ...rig.props[0], kind, id: kind };
+    const scenic = buildScenicPiece(scenicProp, stageMats.fixtureBody).root;
+    scenic.userData.scenicProp = scenicProp;
+    return scenic;
+  });
+  const scene = new THREE.Scene().add(fixed, ...scenicRoots);
+  const roots = [root, washRoot, fixed, ...scenicRoots];
   const priorReader = globalThis.FileReader;
   globalThis.FileReader = class {
     readAsArrayBuffer(blob) {
@@ -427,7 +444,7 @@ test('GLB and MVR output bytes stay identical with loaded preview housings', asy
     const beforeMvr = exportMvr(rig);
     gear.setTargets([target, wash], fixed, undefined, { rig, mats: stageMats, roofY: 16 });
     await settle();
-    assert.equal(gear.housingCount, 16);
+    assert.equal(gear.housingCount, 18);
     assert.deepEqual(await glb(), beforeGlb);
     assert.deepEqual(exportMvr(rig), beforeMvr);
     assert.equal(yoke.rotation.y, -0.6);
@@ -452,7 +469,12 @@ test('speaker housings follow both profile envelopes, fly points and splay while
     legacy.userData = { kind: 'lineArray', cabinets: 9 };
     const sub = createSubwoofer(building, profile);
     sub.userData.kind = 'subwoofer';
-    stage.add(authored, legacy, sub);
+    const wedge = createMonitorWedge(building, profile);
+    wedge.userData.kind = 'monitor';
+    const wedgeBounds = new THREE.Box3().setFromObject(wedge);
+    const { group: booth, stripMat } = createDjBooth(building);
+    booth.name = 'DJ booth';
+    stage.add(authored, legacy, sub, wedge, booth);
     const { root: hoist, chainMesh } = createChainHoistUnit(building);
     hoist.name = 'Chain hoist 1';
     hoist.position.set(2, 8, -1);
@@ -474,6 +496,16 @@ test('speaker housings follow both profile envelopes, fly points and splay while
     assert.ok(legacy.getObjectByName('Stock line-array housing'));
     const { width, height, depth } = SPEAKER_PROFILES[profile].sub;
     assert.deepEqual(sub.children.at(-1).scale.toArray(), [width, height, depth]);
+    const monitor = SPEAKER_PROFILES[profile].monitor;
+    const wedgeShell = wedge.getObjectByName('Stock wedge housing');
+    assert.deepEqual(wedgeShell.scale.toArray(), [profile === 'k2' ? monitor.height : monitor.width,
+      wedgeBounds.max.y - wedgeBounds.min.y, wedgeBounds.max.z - wedgeBounds.min.z]);
+    assert.deepEqual(wedgeShell.position.toArray(), wedgeBounds.getCenter(new THREE.Vector3()).toArray());
+    assert.equal(wedgeShell.rotation.y, Math.PI);
+    const boothShell = booth.getObjectByName('Stock dj-booth housing');
+    assert.deepEqual(boothShell.scale.toArray(), [3.8, 1.22, 1.45]);
+    assert.deepEqual(boothShell.position.toArray(), [0, 0.61, 0]);
+    assert.ok(booth.children.filter(child => child.material === stripMat).every(child => child.layers.mask === 1));
     const rail = AUDIENCE_FRONT_RAILS.concert;
     const barrier = venue.getObjectByName('Venue barricade housing');
     assert.ok(barrier);
@@ -517,13 +549,19 @@ test('stock scenery follows authored colours and the hardware haze hook without 
     scene.add(root);
     return root;
   });
-  const gear = new GearModels(change => change(), async () => fakeHousing());
-  gear.setTargets([], rigGroup, undefined, { mats, roofY: 16 });
+  const gear = new GearModels(change => change(), async () => fakeHousing(), { rigGroup, mats, roofY: 16 });
+  gear.setFixtures([]);
   await settle();
   for (const [index, root] of roots.entries()) {
     const id = kinds[index] === 'star' ? 'foil-star' : kinds[index];
     const mesh = root.getObjectByName('Stock ' + id + ' housing');
     assert.ok(mesh);
+    if (id !== 'marquee') {
+      const air = root.children[0];
+      const fabric = (air.isMesh ? air : air.children[0]).material;
+      assert.equal(mesh.material.roughness, fabric.roughness);
+      assert.equal(mesh.material.metalness, fabric.metalness);
+    }
     assert.equal(mesh.material.color.getHexString(), 'e5d7a0');
     root.userData.scenicProp = { ...root.userData.scenicProp, color: '#08ab6d' };
     mesh.onBeforeRender();
@@ -537,6 +575,17 @@ test('stock scenery follows authored colours and the hardware haze hook without 
     mesh.material.onBeforeRender();
     assert.ok(!hasShaderHook(mesh.material, HEIGHT_HAZE_HOOK_ID));
   }
+  const [tentacle] = roots;
+  const shell = tentacle.children[0].children[0];
+  const preview = tentacle.getObjectByName('Stock tentacle housing');
+  let disposals = 0;
+  preview.material.addEventListener('dispose', () => { disposals++; });
+  scene.remove(tentacle);
+  assert.equal(shell.layers.mask, 1);
+  assert.equal(preview.parent, null);
+  assert.equal(disposals, 1);
+  await settle();
+  assert.equal(gear.housingCount, 3);
   gear.dispose(true);
   for (const root of roots) assert.equal(root.children[0].layers.mask, 1);
 });

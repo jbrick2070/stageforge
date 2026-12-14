@@ -39,7 +39,37 @@ test('Signal Tower and Arena render the textured housings and keep their fixture
   expect(errors).toEqual([]);
 });
 
-test('opening Lagoon in Studio installs the castle, spire and fountain housings', async ({ page }) => {
+test('offline web Studio skips stock gear requests and can load gear again when online', async ({ page }) => {
+  const requests = [];
+  page.on('request', request => {
+    if (gearPath.test(new URL(request.url()).pathname)) requests.push(request.url());
+  });
+  await page.addInitScript(() => {
+    window.gearTestOnline = false;
+    Object.defineProperty(navigator, 'onLine', { get: () => window.gearTestOnline });
+  });
+  const loader = page.waitForResponse(response => /\/gearModels(?:-[^/]+\.js|\.ts)$/.test(new URL(response.url()).pathname));
+  await page.goto('/?probe&no-sw');
+  await loader;
+  const procedural = await renderedStats(page);
+  expect(procedural.batching.instances).toBeGreaterThan(0);
+  expect(procedural.gearMeshes).toBe(0);
+  expect(requests).toEqual([]);
+  await page.evaluate(() => {
+    window.gearTestOnline = true;
+    window.stageforgeProbe.rebuildRig();
+  });
+  await expect.poll(async () => (await stats(page)).gearMeshes).toBeGreaterThan(0);
+  expect(requests.length).toBeGreaterThan(0);
+});
+
+test('Lagoon restores its procedural architecture for offline rendering and XR, then tears down its previews on show change', async ({ page }) => {
+  await installFakeWebXr(page);
+  const installed = () => page.evaluate(() => {
+    const { scene } = window.stageforgeProbe.getOfflineSessionHost();
+    return ['castle', 'spire', 'fountain'].map(id => Boolean(scene.getObjectByName('Stock ' + id + ' housing')));
+  });
+  const installedFlags = [true, true, true];
   await page.goto('/?probe&no-sw');
   await page.getByRole('button', { name: 'Show files', exact: true }).click();
   const assets = ['castle', 'spire', 'fountain'].map(id => page.waitForResponse(response =>
@@ -47,10 +77,46 @@ test('opening Lagoon in Studio installs the castle, spire and fountain housings'
   await page.getByTestId('show-files-open-lagoon-nocturne').click();
   await Promise.all(assets);
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.rig()?.name)).toBe('Lagoon Nocturne');
-  await expect.poll(() => page.evaluate(() => {
-    const scene = window.stageforgeProbe.getOfflineSessionHost().scene;
-    return ['castle', 'spire', 'fountain'].every(id => scene.getObjectByName('Stock ' + id + ' housing'));
-  })).toBe(true);
+  await expect.poll(installed).toEqual(installedFlags);
+
+  const offline = await page.evaluate(async () => {
+    const probe = window.stageforgeProbe;
+    const { session } = await probe.loadOfflineAudioKit();
+    const host = probe.getOfflineSessionHost();
+    const stone = ['lagoon-castle-arch', 'lagoon-castle-spires'].map(name => host.scene.getObjectByName(name));
+    const stock = host.scene.getObjectByName('Stock castle housing');
+    let disposals = 0;
+    stock.material.map.addEventListener('dispose', () => { disposals++; });
+    const render = session.beginOfflineRenderSession(host);
+    try {
+      return { restored: stone.every(mesh => host.camera.layers.test(mesh.layers)),
+        gear: probe.renderStats().gearMeshes, disposals };
+    } finally {
+      render.end();
+    }
+  });
+  expect(offline).toEqual({ restored: true, gear: 0, disposals: 1 });
+  await expect.poll(installed).toEqual(installedFlags);
+
+  await page.getByTestId('webxr-enter').click();
+  await page.getByTestId('webxr-warning-confirm').click();
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.webXr().phase)).toBe('active');
+  await expect.poll(installed).toEqual([false, false, false]);
+  await page.getByTestId('webxr-exit').click();
+  await expect.poll(installed).toEqual(installedFlags);
+
+  await page.evaluate(async () => {
+    const engine = window.stageforgeProbe.getOfflineSessionHost();
+    const [doc, assets] = engine.spectacleInput;
+    await engine.setSpectacleDocument({ ...doc, fountains: doc.fountains.filter(fountain => fountain.kind !== 'fan') }, assets);
+  });
+  await expect.poll(installed).toEqual([true, true, false]);
+
+  await page.getByRole('button', { name: 'Show files', exact: true }).click();
+  await page.getByRole('button', { name: 'Open Amber Walk-on example' }).click();
+  await expect.poll(() => page.evaluate(() => Boolean(window.stageforgeProbe.getOfflineSessionHost().scene
+    .getObjectByName('spectacle-lagoon-venue')))).toBe(false);
+  await expect.poll(installed).toEqual([false, false, false]);
 });
 
 test('the Studio releases loaded gear and makes no gear requests during a WebXR lease', async ({ page }) => {
