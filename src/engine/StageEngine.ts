@@ -6250,12 +6250,12 @@ export class StageEngine {
 
   public async setCrowdPresentation(
     presentation: CrowdPresentation,
-    options?: { skipRebuild?: boolean },
+    options?: { skipRebuild?: boolean; loadPoses?: boolean },
   ): Promise<void> {
     // Always bump generation BEFORE any early return so a restore (e.g. leaving Detroit)
     // immediately invalidates an in-flight async `preloadConcertCrowd()` load.
     const gen = ++this.crowdPresentationGen;
-    const needsModule = presentation !== 'library' && !this.opticsDirector.getConcertCrowdModuleSync();
+    const needsModule = (presentation === 'concert' || options?.loadPoses) && !this.opticsDirector.getConcertCrowdModuleSync();
     if (this.crowdPresentation === presentation && !needsModule) return;
     if (needsModule) {
       await this.opticsDirector.preloadConcertCrowd();

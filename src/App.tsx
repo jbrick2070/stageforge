@@ -3593,7 +3593,7 @@ export const App: React.FC = () => {
                 );
               } else if (crowdPoses === 'ready') {
                 crowdPoses = 'settled';
-                void engine.setCrowdPresentation('posed').catch(() => {});
+                void engine.setCrowdPresentation('posed', { loadPoses: true }).catch(() => {});
               }
             }
             if (probe) renderedPlaybackTime = framePlaybackTime;
