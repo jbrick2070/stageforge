@@ -535,6 +535,13 @@ async function checkPrecompile(renderer, scene, camera, beam, batch, occluder) {
     settings(true, 'low');
     const lowTier = render().draws;
     settings(true);
+    pipeline.camera = new THREE.OrthographicCamera(-4, 4, 4, -4, 0.18, 220);
+    pipeline.camera.position.copy(camera.position);
+    pipeline.camera.lookAt(0, 3, 0);
+    renderer.clippingPlanes = [new THREE.Plane(new THREE.Vector3(0, 0, -1), 0)];
+    const orthoSection = render().draws;
+    renderer.clippingPlanes = [];
+    pipeline.camera = camera;
     renderer.xr.isPresenting = true;
     const xr = render().draws;
     renderer.xr.isPresenting = false;
@@ -579,7 +586,7 @@ async function checkPrecompile(renderer, scene, camera, beam, batch, occluder) {
     await pipeline.beamVolume.pending;
     const reenabled = render().draws;
     return {
-      gatedCompiles, low, lowTier, xr, first, waiting, activated, scrim, dry, wet, changedGeometry, changedMaterial,
+      gatedCompiles, low, lowTier, orthoSection, xr, first, waiting, activated, scrim, dry, wet, changedGeometry, changedMaterial,
       nextPending, nextActive, restored, exited, reentered, reenabled, submittedTargets, transitions,
       batchWaiting: pendingFrame.batchDraws, steadyBatch, steadyCompiles, batchVersionDelta,
     };

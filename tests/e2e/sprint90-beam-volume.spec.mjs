@@ -116,6 +116,12 @@ test('resolved opaque depth clips beam air and preserves additive linear HDR bef
   expect(result.line[-0.7].occluded).toBeGreaterThan(0);
   expect(result.line[-0.7].occluded).toBeLessThan(result.line[-0.7].open * 0.75);
   expect(result.line[-0.7].center).toBe(0);
+  expect(result.single).toBeGreaterThan(0);
+  expect(result.clippedInstance).toBeCloseTo(result.single, 4);
+  for (const silhouette of result.silhouettes) {
+    expect(silhouette.litInterior, silhouette.aa).toBe(0);
+    expect(silhouette.maxLitBoxPixelsPerRow, silhouette.aa).toBeLessThanOrEqual(2);
+  }
   const states = Object.fromEntries(result.states.map(row => [row.name, row]));
   const relativeError = (actual, expected) => Math.abs(actual / expected - 1);
   for (const count of [2, 4]) {
@@ -180,7 +186,7 @@ test('Cinematic draws only asynchronously prepared interval variants across rend
   const observed = await page.evaluate(() => window.beamVolumeTest.renderShafts(undefined, 'precompile'));
   await testInfo.attach('shader-transition', { body: JSON.stringify(observed, null, 2), contentType: 'application/json' });
   expect(observed.gatedCompiles).toBe(0);
-  for (const key of ['low', 'lowTier', 'xr', 'waiting', 'scrim', 'dry', 'changedGeometry', 'changedMaterial', 'nextPending', 'exited', 'reentered']) {
+  for (const key of ['low', 'lowTier', 'orthoSection', 'xr', 'waiting', 'scrim', 'dry', 'changedGeometry', 'changedMaterial', 'nextPending', 'exited', 'reentered']) {
     expect(observed[key], key).toEqual(['legacy']);
   }
   expect(observed.first.draws).toEqual(['legacy']);

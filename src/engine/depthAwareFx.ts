@@ -280,7 +280,7 @@ export function updateDepthFxUniforms(params: {
 }): void {
   const isOrtho = 'isOrthographicCamera' in params.camera && Boolean((params.camera as THREE.OrthographicCamera).isOrthographicCamera);
   const cam = params.camera as THREE.PerspectiveCamera | THREE.OrthographicCamera;
-  const near = Number.isFinite(cam.near) && cam.near > 0 ? cam.near : 0.18;
+  const near = Number.isFinite(cam.near) && (cam.near > 0 || (isOrtho && cam.near === 0)) ? cam.near : 0.18;
   const far = Number.isFinite(cam.far) && cam.far > near ? cam.far : 220;
 
   DEPTH_FX_SHARED_UNIFORMS.uSfDepthFxOn.value = params.enabled && params.linDepthTexture !== null ? 1 : 0;

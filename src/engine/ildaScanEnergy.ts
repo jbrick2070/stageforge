@@ -78,8 +78,6 @@ void main() {
   vec3 localEnd = atEnd ? position : other;
   vec3 viewStart = (modelViewMatrix * vec4(localStart, 1.0)).xyz;
   vec3 viewEnd = (modelViewMatrix * vec4(localEnd, 1.0)).xyz;
-  vec3 authoredStart = viewStart;
-  vec3 authoredEnd = viewEnd;
   vec4 clipStart = projectionMatrix * vec4(viewStart, 1.0);
   vec4 clipEnd = projectionMatrix * vec4(viewEnd, 1.0);
   // Trim in homogeneous coordinates before dividing by w or growing the proxy.
@@ -132,15 +130,14 @@ void main() {
   vScreenLine = vec4(uViewport.xy + (ndcStart + 1.0) * pixelScale, tangent);
   vScreenSize = vec3(pixelLength, startWidth, endWidth);
   vec3 fadeClosest = closest;
+  float farDepth = -min(viewStart.z, viewEnd.z);
   if (closest.z > -${ILDA_SCAN_ENERGY_NEAR_PLANE_FULL_M.toFixed(2)} &&
-      (authoredStart.z > -0.18) != (authoredEnd.z > -0.18)) {
-    // Keep the historical radial fade reference when a line crosses the eye.
-    // The proxy still uses the real near plane and the fragment depth feather.
-    vec3 authoredSpan = authoredEnd - authoredStart;
-    float fadeCut = clamp((-${ILDA_SCAN_ENERGY_NEAR_PLANE_FULL_M.toFixed(2)} - authoredStart.z) / authoredSpan.z, 0.0, 1.0);
-    vec2 fadeRange = authoredStart.z > -0.18 ? vec2(fadeCut, 1.0) : vec2(0.0, fadeCut);
-    float fadeT = clamp(dot(-authoredStart, authoredSpan) / dot(authoredSpan, authoredSpan), fadeRange.x, fadeRange.y);
-    fadeClosest = authoredStart + authoredSpan * fadeT;
+      farDepth > ${ILDA_SCAN_ENERGY_NEAR_PLANE_FULL_M.toFixed(2)}) {
+    // Keep the historical radial fade reference for lines that extend past
+    // the near-eye zone. Ease into it as a short line leaves that zone.
+    float fadeT = (-${ILDA_SCAN_ENERGY_NEAR_PLANE_FULL_M.toFixed(2)} - viewStart.z) / segment.z;
+    fadeClosest = mix(closest, viewStart + segment * fadeT,
+      smoothstep(${ILDA_SCAN_ENERGY_NEAR_PLANE_FULL_M.toFixed(2)}, 0.60, farDepth));
   }
   vRadialFade = smoothstep(${ILDA_SCAN_ENERGY_NEAR_FADE_START_M.toFixed(2)}, ${ILDA_SCAN_ENERGY_NEAR_FADE_END_M.toFixed(2)}, length(fadeClosest));
   vRibbonColor = ribbonColor;

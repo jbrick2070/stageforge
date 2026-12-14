@@ -214,15 +214,15 @@ export function sampleLaserLines(capture = false) {
     return { joinError, crossingError, crossingPeak, clipDifference, clippedEnergy: sum(clipped), behindEnergy, darkEnergy, outsideEnergy };
   }
 
-  function checkNearFade(cam, eyeCamera) {
+  function checkNearFade(cam, eyeCamera, near) {
     const energy = () => draw(eyeCamera).reduce((sum, value, i) => i % 4 === 0 ? sum + THREE.DataUtils.fromHalfFloat(value) : sum, 0);
-    cam.near = 0.18;
+    cam.near = near;
     cam.updateProjectionMatrix();
     ribbon.mesh.position.z = 0;
     ribbon.setAppearance(0.35, 0.5);
     const eye = cam.position;
     const end = new THREE.Vector3(-0.7, 0.12, -2.7);
-    return [0.04, 0.14, 0.28].map(x => {
+    const points = [0.04, 0.14, 0.28].map(x => {
       const start = new THREE.Vector3(x, 0.12, 0.05);
       writeSegment(ribbon, 0, start.toArray(), end.toArray());
       const closestAt = depth => {
@@ -242,6 +242,11 @@ export function sampleLaserLines(capture = false) {
         ribbon.mesh.material = material;
       }
     });
+    const crossing = [0.182, 0.180, 0.178].map(depth => {
+      writeSegment(ribbon, 0, [0.14, 0.12, -depth], end.toArray());
+      return energy();
+    });
+    return { near, points, crossing };
   }
 
   try {
@@ -304,7 +309,9 @@ export function sampleLaserLines(capture = false) {
       }
       stereoDifferences.push({ samples, mismatchedChannels });
       for (const [eye, cam] of eyes.entries()) {
-        nearFade.push({ samples, eye, points: checkNearFade(cam, new THREE.ArrayCamera([cam])) });
+        for (const near of [0.18, 0.26]) {
+          nearFade.push({ samples, eye, ...checkNearFade(cam, new THREE.ArrayCamera([cam]), near) });
+        }
       }
     }
     return { sampleCounts, resolvedSamples, result, geometry, nearFade, stereoDifferences, ...(capture ? { sheet: sheet.toDataURL() } : {}) };

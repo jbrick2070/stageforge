@@ -1092,7 +1092,7 @@ export class CinematicPostPipeline {
     const cam = this.activeCamera;
     const isOrtho = 'isOrthographicCamera' in cam && Boolean((cam as THREE.OrthographicCamera).isOrthographicCamera);
     const typedCam = cam as THREE.PerspectiveCamera | THREE.OrthographicCamera;
-    const near = Number.isFinite(typedCam.near) && typedCam.near > 0 ? typedCam.near : 0.18;
+    const near = Number.isFinite(typedCam.near) && (typedCam.near > 0 || (isOrtho && typedCam.near === 0)) ? typedCam.near : 0.18;
     const far = Number.isFinite(typedCam.far) && typedCam.far > near ? typedCam.far : 220;
     const activeSceneRT = this.fxRT ?? this.sceneRT;
     // Leave room for the instancing, cell, gobo and interval varyings together.

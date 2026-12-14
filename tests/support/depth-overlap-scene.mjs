@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CinematicPostPipeline } from '../../src/engine/cinematicPipeline';
+import { volumetricBeamProxy } from '../../src/engine/beamProxy';
 import { DEPTH_FX_SHARED_UNIFORMS } from '../../src/engine/depthAwareFx';
 import { DEFAULT_RENDER_SETTINGS } from '../../src/engine/renderSettings';
 import { IldaScanEnergyProjector } from '../../src/engine/ildaScanEnergy';
@@ -12,6 +13,22 @@ function summarize(pixels) {
     for (let channel = 0; channel < 3; channel++) energy[channel] += THREE.DataUtils.fromHalfFloat(pixels[i + channel]);
   }
   return energy;
+}
+
+function silhouetteFringe(raw, width, height) {
+  let maxLitBoxPixelsPerRow = 0;
+  let litInterior = 0;
+  for (let y = 4; y < height - 4; y++) {
+    const covered = x => THREE.DataUtils.fromHalfFloat(raw[(y * width + x) * 4 + 2]) > 0.99;
+    let lit = 0;
+    for (let x = 2; x < width - 2; x++) {
+      if (!covered(x) || raw[(y * width + x) * 4] === 0) continue;
+      lit++;
+      if (covered(x - 2) && covered(x + 2)) litInterior++;
+    }
+    maxLitBoxPixelsPerRow = Math.max(maxLitBoxPixelsPerRow, lit);
+  }
+  return { maxLitBoxPixelsPerRow, litInterior };
 }
 
 function imageUrl(pixels, width, height) {
@@ -32,7 +49,7 @@ export async function measureDepthAndOverlap(renderer, scene, beam, batch, plane
   const perspective = new THREE.PerspectiveCamera(48, 4 / 3, 0.18, 100);
   perspective.position.set(0, 3, 7);
   perspective.lookAt(0, 3, 0);
-  const ortho = new THREE.OrthographicCamera(-3.5, 3.5, 2.625, -2.625, 0.18, 100);
+  const ortho = new THREE.OrthographicCamera(-3.5, 3.5, 2.625, -2.625, 0, 100);
   ortho.position.copy(perspective.position);
   ortho.lookAt(0, 3, 0);
   batch.visible = plane.visible = false;
@@ -95,6 +112,7 @@ export async function measureDepthAndOverlap(renderer, scene, beam, batch, plane
     one();
     const frames = [];
     const images = {};
+    const silhouettes = [];
     let depthReleases = 0;
     pipeline.linDepthRT.addEventListener('dispose', () => depthReleases++);
     for (const aa of ['none', 'msaa']) {
@@ -116,6 +134,16 @@ export async function measureDepthAndOverlap(renderer, scene, beam, batch, plane
           if (aa === 'msaa') images[`${pose}-${name}`] = imageUrl(frame.display, width, height);
         }
         frames.push({ aa, pose, ...partial });
+        if (pose === 'inside') {
+          box.material.color.setRGB(0, 0, 1);
+          box.scale.x = 0.33;
+          box.position.z = positions[0];
+          const mask = draw();
+          silhouettes.push({ aa, ...silhouetteFringe(mask.raw, width, height) });
+          images[`silhouette-${aa}`] = imageUrl(mask.display, width, height);
+          box.material.color.setRGB(0, 0, 0);
+          box.scale.x = 1;
+        }
       }
     }
 
@@ -123,7 +151,23 @@ export async function measureDepthAndOverlap(renderer, scene, beam, batch, plane
     perspective.position.z = 7;
     perspective.near = 0.18;
     perspective.updateProjectionMatrix();
+    box.position.set(0, 3, 0.25);
+    const single = draw().center[0];
+    batch.count = 1;
+    batch.visible = true;
     beam.visible = false;
+    batch.material.uniforms.uHaze.value = beam.material.uniforms.uHaze.value;
+    batch.material.uniforms.uScrimNormalT.value.w = 0;
+    for (const entry of volumetricBeamProxy.attributes) {
+      const attribute = batch.geometry.attributes[entry.name];
+      entry.write(beam.material, attribute.array, 0);
+      attribute.needsUpdate = true;
+    }
+    pipeline.splitter.markDirty();
+    pipeline.render();
+    await pipeline.beamVolume.pending;
+    const clippedInstance = draw().center[0];
+    batch.visible = false;
     ribbon.mesh.visible = true;
     box.position.set(0, 3, 0.25);
     const line = {};
@@ -166,7 +210,7 @@ export async function measureDepthAndOverlap(renderer, scene, beam, batch, plane
     const memory = pipeline.getDiagnostics();
     pipeline.dispose();
     return {
-      frames, line, states, images, depthReleases, distinctDepth,
+      frames, line, states, images, depthReleases, distinctDepth, silhouettes, clippedInstance, single,
       sharedDepthCleared: DEPTH_FX_SHARED_UNIFORMS.uSfLinDepth.value === null,
       memory: { width, height, samples: pipeline.samples, estimatedBytes: memory.estimatedRtBytes },
     };
