@@ -974,22 +974,6 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ## Overnight log
 
-### 2026-12-13 Sprint 86 — Fixed fixture and effects housings
-
-- `7824070..30dbcd6` adds 23 unchanged stock GLBs with verified hashes and Meshy XMP, catalogue selection, and Studio-only fitting for PARs, battens, strobes, blinders, lasers and floor effects.
-- Spiider and Aura XB have 19 lenses. LEDBeam 150, Rogue R1 and Aura XIP have seven. Molefay retains the maroon body and chrome yoke. Procedural aim and GLB/MVR export bytes match with the preview active.
-- GPT-6.3 Astra returned APPROVE WITH CHANGES in `sprint-86-design-astra-reply.md`. Verified Studio lease reuse, unchanged emitter poses and lazy asset loading in source and tests.
-- Sonnet 5.5 reported 0 Critical, 0 High, 2 Medium and 4 Low in `sprint-86-qa-7824070.md`. Fixed truss contact, lamp fit, CO₂ nozzle height, floor-laser clearance, legacy wash lens count and empty-rig batch rebuilds.
-- Kept the one-time lazy import for an empty Studio rig because the Studio entry cannot distinguish static-only rigs before discovery. Empty rigs skip housing requests and batch rebuilds.
-- Initial `gate-fast-20261213-125518.log` passed 1,253 units, 305 ordinary browser safety cases with seven configured skips, and all 12 serial safety cases. Focused browser passed six ordinary, eight serial and the development-only P4 buffer case.
-- Built Windows Desktop passed 22 safety cases with one installed-app skip and the gear-protocol regression. XR request, precache and Studio WebXR release checks passed.
-- Startup deltas were +1,425 B Studio and +1,371 B XR by default, and +1,524 B Studio and +1,492 B XR on `/stageforge/`. Restored the default build.
-- RTX 5080 A/B/B/A frame-interval p95 in ms was 5.5/5.3/5.5/5.4 at Stage side, 5.3/5.1/5.3/5.3 at z-crowd, and 5.4/5.5/5.4/5.1 for floor FX. Stage-side draws went from 248 to 247. [Look receipt](docs/receipts/look-sprint-86.json)
-- Before-and-after sheets are in `%LOCALAPPDATA%\stageforge-overnight\look\sprint-86`. Physical Quest 3S and the lead's 4060 measurements remain pending. Upstream remains `7824070`.
-- Follow-up Sonnet QA of `7824070..ec2bfc4` found zero Critical or High, two Medium and one Low. Fixed floor and hung PAR support and aligned Spiider, Aura XIP and Rogue R1 lenses to the existing pixel positions, with regression assertions. Reduced the lazy gear chunk from 37.69 kB to 12.96 kB.
-- Final read-only Sonnet QA `sprint-86-follow-up-final-qa-ec2bfc4.md` was CLEAN on the full diff plus the staged fixes. Its two Low findings cover possible PAR overlap at steep tilt and future dimensions-table drift. All 18 current dimensions match their references, including the documented cradle measurement.
-- Follow-up `gate-fast-20261213-132440.log` passed 1,253 units, 305 ordinary browser safety cases with seven configured skips, and all 12 serial safety cases. Pages passed at +1,524 B Studio and +1,492 B XR. The default build was restored. Focused browser passed six ordinary, eight serial and the development-only P4 case. Built Desktop passed 22 safety cases with one installed-app skip and the gear-protocol regression.
-
 ### 2026-12-13 Sprint 89 — PA, stage gear and scenery housings
 
 - `63e35f3..37faf8e` completed the 50 stock housings with 13 GLBs, SHA-256 provenance and Meshy XMP. Release checks and fixes are in `0d054e3` and `66acbe6`.
@@ -1049,3 +1033,16 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - Pages verified at +39 B Studio and −33 B XR. The restored default build measured −60 B Studio and −154 B XR. [Startup ledger](docs/receipts/optics-startup-ledger.json)
 - Final Sonnet 5.5 `sprint-91-qa-3ae7e32.md` was CLEAN. The lead accepted conservative extra near-eye fading for this release and queued its comparison in 92. Reference limits remain the pre-implementation values for GPU margin. Physical Quest cost is still a pending witness.
 - `git diff --check` passed and no StageForge Vite, Playwright or Electron processes remained. RTX 4060, physical Quest 3S and the lead's Pages deployment remain pending. Upstream remains `4dd316f`.
+
+### 2026-12-13 Sprint 92 — Beam depth and overlapping light (Q07)
+
+- `32de685..e32951a` clips round Cinematic beam intervals to the existing resolved opaque depth in perspective, off-axis and orthographic views. Near-eye simulated ribbons retain the continuous 0.42 m fade reference.
+- The moving box preserves foreground air and hides covered interiors. The half-resolution depth fringe spans up to two pixels per row with MSAA. The individually drawn and instanced shafts match, and thin ribbons keep hardware depth testing.
+- One, two and four sources sum proportionally in linear HDR. Reverse-order error stays within the RGBA16F tolerance. Per-source saturation and the existing neutral highlight transform pass separately, and LED lettering stays legible with bloom on and off.
+- GPT-6.3 Astra returned APPROVE WITH CHANGES. Local GPU checks validated its entry-depth recommendation with the existing depth attachment and no new pass, copy or target.
+- Sonnet 5.5 returned CLEAN on `e32951a`. Gemini 4 Neon returned NO BLOCKERS for `a767b91..e32951a`. The follow-up addresses the first integrated review's fade pop and zero orthographic near plane. The receipt records the remaining Low dispositions.
+- `gate-wave-20261213-231321.log` passed 1,260 units, 504 parallel browser cases with 11 configured skips, 31 serial cases, and 44 built Desktop cases with one configured skip. The focused production browser and Desktop runs passed 18 and two cases.
+- Final startup deltas were +253 B Studio and +159 B XR by default, and +352 B Studio and +280 B XR on `/stageforge/`. The default build was restored. [Byte ledger](docs/receipts/optics-startup-ledger.json)
+- RTX 5080 frame p95 in ms was 5.6/5.3/5.2/5.5 at FOH and 5.5/5.3/5.2/5.6 on the occluded Festival rig in A/B/B/A order. Render-target and ribbon allocations matched the wave base. [Timing and image receipt](docs/receipts/look-sprint-92.json)
+- Matching motion captures reproduced all 20 line frames and all 10 haze-off and blackout beam frames in raw and final output. The first camera probe was repeated with an explicit pose and field of view.
+- The physical Quest 3S witness still needs offset eye viewports and a dense ILDA clip. RTX 4060 timing and owner deployment are pending. Local main stays ahead of deployed `32de685`.

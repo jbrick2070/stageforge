@@ -71,6 +71,72 @@
       "pagesVerification": "sprint-91-pages-ledger.log",
       "pagesGateLog": "pages-bundle-20261213-220409.log",
       "restoredDefaultBuildLog": "restore-20261213-220409.log"
+    },
+    {
+      "sprint": 92,
+      "base": "32de685",
+      "candidate": "e32951a",
+      "waveBase": "a767b91",
+      "pagesDeployment": "https://github.com/jbrick2070/stageforge/actions/runs/49228231077",
+      "defaultBefore": {
+        "studio": {
+          "rawBytes": 3051223,
+          "deltaBytes": -60,
+          "headroomBytes": 1596
+        },
+        "xr": {
+          "rawBytes": 1852018,
+          "deltaBytes": -154,
+          "headroomBytes": 1690
+        }
+      },
+      "pagesBefore": {
+        "studio": {
+          "rawBytes": 3051322,
+          "deltaBytes": 39,
+          "headroomBytes": 1497
+        },
+        "xr": {
+          "rawBytes": 1852139,
+          "deltaBytes": -33,
+          "headroomBytes": 1569
+        }
+      },
+      "defaultFinal": {
+        "xr": {
+          "rawBytes": 1852331,
+          "deltaBytes": 159,
+          "headroomBytes": 1377
+        },
+        "studio": {
+          "rawBytes": 3051536,
+          "deltaBytes": 253,
+          "headroomBytes": 1283
+        }
+      },
+      "pagesFinal": {
+        "xr": {
+          "rawBytes": 1852452,
+          "deltaBytes": 280,
+          "headroomBytes": 1256
+        },
+        "studio": {
+          "rawBytes": 3051635,
+          "deltaBytes": 352,
+          "headroomBytes": 1184
+        }
+      },
+      "pagesGrowthFromParentBytes": {
+        "xr": 313,
+        "studio": 313
+      },
+      "pagesNetChangeFromSprint89Bytes": {
+        "xr": -1074,
+        "studio": -1074
+      },
+      "pagesGateLog": "pages-bundle-20261213-231321.log",
+      "restoredDefaultBuildLog": "restore-20261213-231321.log",
+      "restoredDefaultVerification": "sprint-92-final-restored-default.log"
     }
   ]
 }

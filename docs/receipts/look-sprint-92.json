@@ -1,0 +1,3195 @@
+{
+  "sprint": 92,
+  "baseRevision": null,
+  "dirty": false,
+  "source": "existing-dist",
+  "drawingBufferSize": {
+    "width": 1920,
+    "height": 1080
+  },
+  "seed": 600886014,
+  "showTimeMs": 24000,
+  "warmupFrames": 60,
+  "measuredFrames": 240,
+  "views": [
+    {
+      "id": "foh",
+      "label": "04 Arena Rock · Front of house",
+      "camera": {
+        "position": [
+          0,
+          15.046236123492635,
+          35.7586928073735
+        ],
+        "target": [
+          0,
+          7.900000047683717,
+          0.4194999954700469
+        ]
+      },
+      "counts": {
+        "calls": 232,
+        "triangles": 1100342,
+        "textures": 105
+      },
+      "tier": "high",
+      "quality": "cinematic",
+      "renderer": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+      "detailedHumans": {
+        "manifest": "ready",
+        "promoted": 612,
+        "triangles": 621574
+      },
+      "neon": {
+        "requested": false,
+        "allocated": false,
+        "active": false,
+        "suppressedReason": "disabled",
+        "instanceCount": 0,
+        "capacity": 512,
+        "deckInstances": 20,
+        "wingInstances": 4,
+        "screenInstances": 40,
+        "addedDraws": 0,
+        "geometryBufferBytes": 0,
+        "instanceBufferBytes": 0,
+        "extraBufferBytes": 0
+      },
+      "mainWall": {
+        "mode": 6,
+        "brightness": 0.5795
+      },
+      "particleFreeSha256": "956eb255191beb05f0c9fb73fa0aadf93e921c4ae8825ddcd2549179cc82e461",
+      "referenceParticleFreeSha256": "01b4e50c38155ee7a148b9d285a92205896e16e8f53cba5c41fde49ea80cc349",
+      "changedPixelsWithoutParticles": 344929,
+      "maxChannelDeltaWithoutParticles": 119,
+      "cpuMs": {
+        "p50": 1.800000011920929,
+        "p95": 2.599999964237213,
+        "p99": 7.100000023841858,
+        "samples": 240
+      },
+      "gpuMs": {
+        "p50": 1.762944,
+        "p95": 2.242272,
+        "p99": 3.296416,
+        "samples": 238
+      },
+      "gpuTimerStatus": "ok",
+      "frameIntervalMs": {
+        "p50": 4.199999988079071,
+        "p95": 5.699999988079071,
+        "p99": 9.800000011920929,
+        "samples": 240
+      },
+      "medianFps": 238.0952387710277,
+      "meanCalls": 222.7125,
+      "meanTriangles": 1072247.1166666667
+    },
+    {
+      "id": "front-row",
+      "label": "04 Arena Rock · Front row",
+      "camera": {
+        "position": [
+          0,
+          6.42593434923683,
+          11.882244389170799
+        ],
+        "target": [
+          0,
+          6.199999999999999,
+          -2.5
+        ]
+      },
+      "counts": {
+        "calls": 245,
+        "triangles": 1791582,
+        "textures": 126
+      },
+      "tier": "high",
+      "quality": "cinematic",
+      "renderer": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+      "detailedHumans": {
+        "manifest": "ready",
+        "promoted": 612,
+        "triangles": 1199756
+      },
+      "neon": {
+        "requested": false,
+        "allocated": false,
+        "active": false,
+        "suppressedReason": "disabled",
+        "instanceCount": 0,
+        "capacity": 512,
+        "deckInstances": 20,
+        "wingInstances": 4,
+        "screenInstances": 40,
+        "addedDraws": 0,
+        "geometryBufferBytes": 0,
+        "instanceBufferBytes": 0,
+        "extraBufferBytes": 0
+      },
+      "mainWall": {
+        "mode": 6,
+        "brightness": 0.5795
+      },
+      "particleFreeSha256": "1fa23cec299075e04fb96c81ea88ada936372ffbae6295428837075b697594a7",
+      "referenceParticleFreeSha256": "15848b8b768bc13d682438b09524406dc7d9806b25c547d20a0fbd6d2fd9c36f",
+      "changedPixelsWithoutParticles": 202427,
+      "maxChannelDeltaWithoutParticles": 110,
+      "cpuMs": {
+        "p50": 1.899999976158142,
+        "p95": 2.700000047683716,
+        "p99": 12,
+        "samples": 240
+      },
+      "gpuMs": {
+        "p50": 2.185696,
+        "p95": 2.786208,
+        "p99": 3.933088,
+        "samples": 238
+      },
+      "gpuTimerStatus": "ok",
+      "frameIntervalMs": {
+        "p50": 4.199999988079071,
+        "p95": 5.599999964237213,
+        "p99": 14.100000023841858,
+        "samples": 240
+      },
+      "medianFps": 238.0952387710277,
+      "meanCalls": 235.97083333333333,
+      "meanTriangles": 1764085.5916666666
+    },
+    {
+      "id": "stage-side",
+      "label": "04 Arena Rock · Stage side",
+      "camera": {
+        "position": [
+          -17,
+          7.500000000000001,
+          18
+        ],
+        "target": [
+          0,
+          6,
+          0
+        ]
+      },
+      "counts": {
+        "calls": 260,
+        "triangles": 1758823,
+        "textures": 133
+      },
+      "tier": "high",
+      "quality": "cinematic",
+      "renderer": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+      "detailedHumans": {
+        "manifest": "ready",
+        "promoted": 612,
+        "triangles": 1113526
+      },
+      "neon": {
+        "requested": false,
+        "allocated": false,
+        "active": false,
+        "suppressedReason": "disabled",
+        "instanceCount": 0,
+        "capacity": 512,
+        "deckInstances": 20,
+        "wingInstances": 4,
+        "screenInstances": 40,
+        "addedDraws": 0,
+        "geometryBufferBytes": 0,
+        "instanceBufferBytes": 0,
+        "extraBufferBytes": 0
+      },
+      "mainWall": {
+        "mode": 6,
+        "brightness": 0.5795
+      },
+      "particleFreeSha256": "2f2e9b73a45d5c0a5cc61ee4372b965e7799ba2b7bf027f0686079205ece8955",
+      "referenceParticleFreeSha256": "67339aaae22cc75d4f357242e73068abf682ff120223caaf9408176c1f225c49",
+      "changedPixelsWithoutParticles": 475019,
+      "maxChannelDeltaWithoutParticles": 88,
+      "cpuMs": {
+        "p50": 1.800000011920929,
+        "p95": 3.099999964237213,
+        "p99": 7.900000035762787,
+        "samples": 240
+      },
+      "gpuMs": {
+        "p50": 2.649312,
+        "p95": 3.447136,
+        "p99": 4.244896,
+        "samples": 237
+      },
+      "gpuTimerStatus": "ok",
+      "frameIntervalMs": {
+        "p50": 4.199999988079071,
+        "p95": 5.899999976158142,
+        "p99": 10.600000023841858,
+        "samples": 240
+      },
+      "medianFps": 238.0952387710277,
+      "meanCalls": 250.81666666666666,
+      "meanTriangles": 1730961.35
+    },
+    {
+      "id": "pa-close-up",
+      "label": "04 Arena Rock · PA close-up",
+      "camera": {
+        "position": [
+          -16.76117753682964,
+          9.906847286995708,
+          11.723112872766368
+        ],
+        "target": [
+          -13.799999999999999,
+          9.8,
+          5.6
+        ]
+      },
+      "counts": {
+        "calls": 193,
+        "triangles": 1094388,
+        "textures": 72
+      },
+      "tier": "high",
+      "quality": "cinematic",
+      "renderer": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+      "detailedHumans": {
+        "manifest": "ready",
+        "promoted": 612,
+        "triangles": 891159
+      },
+      "neon": {
+        "requested": false,
+        "allocated": false,
+        "active": false,
+        "suppressedReason": "disabled",
+        "instanceCount": 0,
+        "capacity": 512,
+        "deckInstances": 20,
+        "wingInstances": 4,
+        "screenInstances": 40,
+        "addedDraws": 0,
+        "geometryBufferBytes": 0,
+        "instanceBufferBytes": 0,
+        "extraBufferBytes": 0
+      },
+      "mainWall": {
+        "mode": 6,
+        "brightness": 0.5795
+      },
+      "particleFreeSha256": "968d2547974eda9ee465cced4e3bdeaf8dfb132c52178655550a7b379564effd",
+      "referenceParticleFreeSha256": "2f2922e59311c00004363ec01c9ebce5909cd688fa408e509b057727e707fe0e",
+      "changedPixelsWithoutParticles": 163807,
+      "maxChannelDeltaWithoutParticles": 79,
+      "cpuMs": {
+        "p50": 1.600000023841858,
+        "p95": 2.300000011920929,
+        "p99": 7.099999964237213,
+        "samples": 240
+      },
+      "gpuMs": {
+        "p50": 1.757376,
+        "p95": 1.957792,
+        "p99": 2.134112,
+        "samples": 238
+      },
+      "gpuTimerStatus": "ok",
+      "frameIntervalMs": {
+        "p50": 4.200000047683716,
+        "p95": 5.399999976158142,
+        "p99": 9.300000011920929,
+        "samples": 240
+      },
+      "medianFps": 238.09523539207964,
+      "meanCalls": 183.71666666666667,
+      "meanTriangles": 1066246.4916666667
+    },
+    {
+      "id": "overhead",
+      "label": "04 Arena Rock · Overhead",
+      "camera": {
+        "position": [
+          0.5000000000000002,
+          22,
+          20.00000000000001
+        ],
+        "target": [
+          0,
+          3.7999999999999994,
+          0
+        ]
+      },
+      "counts": {
+        "calls": 227,
+        "triangles": 1059901,
+        "textures": 100
+      },
+      "tier": "high",
+      "quality": "cinematic",
+      "renderer": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+      "detailedHumans": {
+        "manifest": "ready",
+        "promoted": 612,
+        "triangles": 371433
+      },
+      "neon": {
+        "requested": false,
+        "allocated": false,
+        "active": false,
+        "suppressedReason": "disabled",
+        "instanceCount": 0,
+        "capacity": 512,
+        "deckInstances": 20,
+        "wingInstances": 4,
+        "screenInstances": 40,
+        "addedDraws": 0,
+        "geometryBufferBytes": 0,
+        "instanceBufferBytes": 0,
+        "extraBufferBytes": 0
+      },
+      "mainWall": {
+        "mode": 6,
+        "brightness": 0.5795
+      },
+      "particleFreeSha256": "a756ed6e6c0a96772baa8036a0838d61004bfa8d66a9e9aff68f052b66b3103b",
+      "referenceParticleFreeSha256": "863b3ba4e25f0a9495441228f1e867c4b07122737915cf202f4ac9085000b5f0",
+      "changedPixelsWithoutParticles": 490528,
+      "maxChannelDeltaWithoutParticles": 141,
+      "cpuMs": {
+        "p50": 1.699999988079071,
+        "p95": 2.5,
+        "p99": 6.100000023841858,
+        "samples": 240
+      },
+      "gpuMs": {
+        "p50": 1.896288,
+        "p95": 2.381216,
+        "p99": 2.9024,
+        "samples": 237
+      },
+      "gpuTimerStatus": "ok",
+      "frameIntervalMs": {
+        "p50": 4.300000011920929,
+        "p95": 5.600000023841858,
+        "p99": 9.5,
+        "samples": 240
+      },
+      "medianFps": 232.55813889016068,
+      "meanCalls": 217.7125,
+      "meanTriangles": 1031713.775
+    },
+    {
+      "id": "wide-arena",
+      "label": "04 Arena Rock · Wide arena",
+      "camera": {
+        "position": [
+          21.999999999999993,
+          12.800000000000002,
+          30.499999999999996
+        ],
+        "target": [
+          0,
+          5.2,
+          0
+        ]
+      },
+      "counts": {
+        "calls": 236,
+        "triangles": 1110302,
+        "textures": 109
+      },
+      "tier": "high",
+      "quality": "cinematic",
+      "renderer": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+      "detailedHumans": {
+        "manifest": "ready",
+        "promoted": 612,
+        "triangles": 560423
+      },
+      "neon": {
+        "requested": false,
+        "allocated": false,
+        "active": false,
+        "suppressedReason": "disabled",
+        "instanceCount": 0,
+        "capacity": 512,
+        "deckInstances": 20,
+        "wingInstances": 4,
+        "screenInstances": 40,
+        "addedDraws": 0,
+        "geometryBufferBytes": 0,
+        "instanceBufferBytes": 0,
+        "extraBufferBytes": 0
+      },
+      "mainWall": {
+        "mode": 6,
+        "brightness": 0.5795
+      },
+      "particleFreeSha256": "105f1c2129675faf773309b41317c0c7f41d6da0bd4a93f09a3945cab158b2d9",
+      "referenceParticleFreeSha256": "daefc4fe635d975655ada8b7eaa6fe1857a4ed4b721761d233431a1e8aa9c403",
+      "changedPixelsWithoutParticles": 267805,
+      "maxChannelDeltaWithoutParticles": 203,
+      "cpuMs": {
+        "p50": 1.899999976158142,
+        "p95": 2.800000011920929,
+        "p99": 8.399999976158142,
+        "samples": 240
+      },
+      "gpuMs": {
+        "p50": 1.94512,
+        "p95": 2.40656,
+        "p99": 2.565344,
+        "samples": 238
+      },
+      "gpuTimerStatus": "ok",
+      "frameIntervalMs": {
+        "p50": 4.199999988079071,
+        "p95": 5.699999988079071,
+        "p99": 9.699999988079071,
+        "samples": 240
+      },
+      "medianFps": 238.0952387710277,
+      "meanCalls": 226.79166666666666,
+      "meanTriangles": 1082389.525
+    },
+    {
+      "id": "z-crowd",
+      "label": "04 Arena Rock · z-crowd",
+      "camera": {
+        "position": [
+          2,
+          1.9,
+          16
+        ],
+        "target": [
+          0,
+          1.6000000000000005,
+          10
+        ]
+      },
+      "counts": {
+        "calls": 253,
+        "triangles": 1851530,
+        "textures": 139
+      },
+      "tier": "high",
+      "quality": "cinematic",
+      "renderer": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+      "detailedHumans": {
+        "manifest": "ready",
+        "promoted": 612,
+        "triangles": 1199761
+      },
+      "neon": {
+        "requested": false,
+        "allocated": false,
+        "active": false,
+        "suppressedReason": "disabled",
+        "instanceCount": 0,
+        "capacity": 512,
+        "deckInstances": 20,
+        "wingInstances": 4,
+        "screenInstances": 40,
+        "addedDraws": 0,
+        "geometryBufferBytes": 0,
+        "instanceBufferBytes": 0,
+        "extraBufferBytes": 0
+      },
+      "mainWall": {
+        "mode": 6,
+        "brightness": 0.5795
+      },
+      "particleFreeSha256": "504193ebfa88f2cd0c979d793f856317b917c598f8cda6fbddedbc92ff033759",
+      "referenceParticleFreeSha256": "f5e6d0b180c0dbf95687248d26963cd382bb466e2594dafaa6dbd45f31666b70",
+      "changedPixelsWithoutParticles": 621379,
+      "maxChannelDeltaWithoutParticles": 149,
+      "cpuMs": {
+        "p50": 1.899999976158142,
+        "p95": 2.699999988079071,
+        "p99": 10.299999952316284,
+        "samples": 240
+      },
+      "gpuMs": {
+        "p50": 3.025408,
+        "p95": 4.210912,
+        "p99": 4.780672,
+        "samples": 237
+      },
+      "gpuTimerStatus": "ok",
+      "frameIntervalMs": {
+        "p50": 4.199999988079071,
+        "p95": 6,
+        "p99": 12.200000047683716,
+        "samples": 240
+      },
+      "medianFps": 238.0952387710277,
+      "meanCalls": 243.84166666666667,
+      "meanTriangles": 1823636.3833333333
+    },
+    {
+      "id": "z-deck",
+      "label": "04 Arena Rock · z-deck",
+      "camera": {
+        "position": [
+          5.000000000000001,
+          2.7,
+          7.999999999999999
+        ],
+        "target": [
+          0,
+          2.1,
+          1
+        ]
+      },
+      "counts": {
+        "calls": 212,
+        "triangles": 1652105,
+        "textures": 103
+      },
+      "tier": "high",
+      "quality": "cinematic",
+      "renderer": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+      "detailedHumans": {
+        "manifest": "ready",
+        "promoted": 612,
+        "triangles": 1199692
+      },
+      "neon": {
+        "requested": false,
+        "allocated": false,
+        "active": false,
+        "suppressedReason": "disabled",
+        "instanceCount": 0,
+        "capacity": 512,
+        "deckInstances": 20,
+        "wingInstances": 4,
+        "screenInstances": 40,
+        "addedDraws": 0,
+        "geometryBufferBytes": 0,
+        "instanceBufferBytes": 0,
+        "extraBufferBytes": 0
+      },
+      "mainWall": {
+        "mode": 6,
+        "brightness": 0.5795
+      },
+      "particleFreeSha256": "bbf559bdb2b72747ca434d7ea015129cb0023d485aa777bb5445c1752f31f4ff",
+      "referenceParticleFreeSha256": "28f633dc545d1e8041e66181502ff9ff53f77613e6c9fb1809f768949850e761",
+      "changedPixelsWithoutParticles": 369219,
+      "maxChannelDeltaWithoutParticles": 52,
+      "cpuMs": {
+        "p50": 1.800000011920929,
+        "p95": 2.899999976158142,
+        "p99": 8.700000047683716,
+        "samples": 240
+      },
+      "gpuMs": {
+        "p50": 1.879456,
+        "p95": 2.44864,
+        "p99": 2.674112,
+        "samples": 238
+      },
+      "gpuTimerStatus": "ok",
+      "frameIntervalMs": {
+        "p50": 4.199999988079071,
+        "p95": 5.699999988079071,
+        "p99": 11.699999988079071,
+        "samples": 240
+      },
+      "medianFps": 238.0952387710277,
+      "meanCalls": 202.81666666666666,
+      "meanTriangles": 1624241.9416666667
+    },
+    {
+      "id": "z-truss",
+      "label": "04 Arena Rock · z-truss",
+      "camera": {
+        "position": [
+          -10.030154537737701,
+          11.127606849075034,
+          7.0527704410409795
+        ],
+        "target": [
+          -6,
+          11,
+          0
+        ]
+      },
+      "counts": {
+        "calls": 177,
+        "triangles": 887487,
+        "textures": 63
+      },
+      "tier": "high",
+      "quality": "cinematic",
+      "renderer": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+      "detailedHumans": {
+        "manifest": "ready",
+        "promoted": 612,
+        "triangles": 899481
+      },
+      "neon": {
+        "requested": false,
+        "allocated": false,
+        "active": false,
+        "suppressedReason": "disabled",
+        "instanceCount": 0,
+        "capacity": 512,
+        "deckInstances": 20,
+        "wingInstances": 4,
+        "screenInstances": 40,
+        "addedDraws": 0,
+        "geometryBufferBytes": 0,
+        "instanceBufferBytes": 0,
+        "extraBufferBytes": 0
+      },
+      "mainWall": {
+        "mode": 6,
+        "brightness": 0.5795
+      },
+      "particleFreeSha256": "fb90fee1a01720708d814ca6346266b78908ed9aa50df610d147e4dea77c8797",
+      "referenceParticleFreeSha256": "0d364f6004eb21776dd7e5fecdabc44221360606fdeb1f73ee04dcaad541f010",
+      "changedPixelsWithoutParticles": 512612,
+      "maxChannelDeltaWithoutParticles": 200,
+      "cpuMs": {
+        "p50": 1.699999988079071,
+        "p95": 2.300000011920929,
+        "p99": 7.400000035762787,
+        "samples": 240
+      },
+      "gpuMs": {
+        "p50": 1.75824,
+        "p95": 2.103744,
+        "p99": 2.23712,
+        "samples": 238
+      },
+      "gpuTimerStatus": "ok",
+      "frameIntervalMs": {
+        "p50": 4.199999988079071,
+        "p95": 5.400000035762787,
+        "p99": 9.300000011920929,
+        "samples": 240
+      },
+      "medianFps": 238.0952387710277,
+      "meanCalls": 167.6875,
+      "meanTriangles": 859302.625
+    },
+    {
+      "id": "dim",
+      "label": "04 Arena Rock · Dim",
+      "camera": {
+        "position": [
+          0,
+          15.046236123492635,
+          35.7586928073735
+        ],
+        "target": [
+          0,
+          7.900000047683717,
+          0.4194999954700469
+        ]
+      },
+      "counts": {
+        "calls": 232,
+        "triangles": 1100342,
+        "textures": 105
+      },
+      "tier": "high",
+      "quality": "cinematic",
+      "renderer": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+      "detailedHumans": {
+        "manifest": "ready",
+        "promoted": 612,
+        "triangles": 621574
+      },
+      "neon": {
+        "requested": false,
+        "allocated": false,
+        "active": false,
+        "suppressedReason": "disabled",
+        "instanceCount": 0,
+        "capacity": 512,
+        "deckInstances": 20,
+        "wingInstances": 4,
+        "screenInstances": 40,
+        "addedDraws": 0,
+        "geometryBufferBytes": 0,
+        "instanceBufferBytes": 0,
+        "extraBufferBytes": 0
+      },
+      "mainWall": {
+        "mode": 6,
+        "brightness": 0.1952
+      },
+      "particleFreeSha256": "e2784211e6d54430237698048939625fdebd438b7f1e08c4d46968af03e560ec",
+      "referenceParticleFreeSha256": "684e7901efac01013707564f296a1cefd31ef1b0bed81e914f3026155eb7157d",
+      "changedPixelsWithoutParticles": 187360,
+      "maxChannelDeltaWithoutParticles": 81,
+      "cpuMs": {
+        "p50": 1.899999976158142,
+        "p95": 2.800000011920929,
+        "p99": 6.800000011920929,
+        "samples": 240
+      },
+      "gpuMs": {
+        "p50": 1.7936,
+        "p95": 2.212352,
+        "p99": 3.583648,
+        "samples": 238
+      },
+      "gpuTimerStatus": "ok",
+      "frameIntervalMs": {
+        "p50": 4.199999988079071,
+        "p95": 5.699999988079071,
+        "p99": 8.5,
+        "samples": 240
+      },
+      "medianFps": 238.0952387710277,
+      "meanCalls": 222.75833333333333,
+      "meanTriangles": 1072349.275
+    },
+    {
+      "id": "detroit",
+      "label": "Detroit Act 1 · Grand Fox Theatre",
+      "camera": {
+        "position": [
+          0,
+          8.87267097723531,
+          21.5
+        ],
+        "target": [
+          0,
+          5.055,
+          2.8975500017404556
+        ]
+      },
+      "counts": {
+        "calls": 95,
+        "triangles": 238822,
+        "textures": 44
+      },
+      "tier": "high",
+      "quality": "cinematic",
+      "renderer": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+      "detailedHumans": {
+        "manifest": "unrequested",
+        "promoted": 0,
+        "triangles": 0
+      },
+      "neon": {
+        "requested": false,
+        "allocated": false,
+        "active": false,
+        "suppressedReason": "disabled",
+        "instanceCount": 0,
+        "capacity": 512,
+        "deckInstances": 9,
+        "wingInstances": 4,
+        "screenInstances": 0,
+        "addedDraws": 0,
+        "geometryBufferBytes": 0,
+        "instanceBufferBytes": 0,
+        "extraBufferBytes": 0
+      },
+      "mainWall": {},
+      "particleFreeSha256": "66cba70eab0da6bc7a9887d1d83788c9576b13a9efff688f65c9e22b8c2cceef",
+      "referenceParticleFreeSha256": "66cba70eab0da6bc7a9887d1d83788c9576b13a9efff688f65c9e22b8c2cceef",
+      "changedPixelsWithoutParticles": 0,
+      "maxChannelDeltaWithoutParticles": 0,
+      "cpuMs": {
+        "p50": 1,
+        "p95": 1.5,
+        "p99": 1.699999988079071,
+        "samples": 240
+      },
+      "gpuMs": {
+        "p50": 1.597472,
+        "p95": 2.50656,
+        "p99": 4.38064,
+        "samples": 238
+      },
+      "gpuTimerStatus": "ok",
+      "frameIntervalMs": {
+        "p50": 4.199999988079071,
+        "p95": 5.300000011920929,
+        "p99": 6.199999988079071,
+        "samples": 240
+      },
+      "medianFps": 238.0952387710277,
+      "meanCalls": 95,
+      "meanTriangles": 238822
+    },
+    {
+      "id": "festival",
+      "label": "Festival Mainstage · Wide arena",
+      "camera": {
+        "position": [
+          21.999999999999993,
+          12.800000000000002,
+          30.499999999999996
+        ],
+        "target": [
+          0,
+          5.2,
+          0
+        ]
+      },
+      "counts": {
+        "calls": 191,
+        "triangles": 1050613,
+        "textures": 105
+      },
+      "tier": "high",
+      "quality": "cinematic",
+      "renderer": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+      "detailedHumans": {
+        "manifest": "ready",
+        "promoted": 680,
+        "triangles": 621170
+      },
+      "neon": {
+        "requested": false,
+        "allocated": false,
+        "active": false,
+        "suppressedReason": "disabled",
+        "instanceCount": 0,
+        "capacity": 512,
+        "deckInstances": 1,
+        "wingInstances": 4,
+        "screenInstances": 12,
+        "addedDraws": 0,
+        "geometryBufferBytes": 0,
+        "instanceBufferBytes": 0,
+        "extraBufferBytes": 0
+      },
+      "mainWall": {
+        "mode": 6,
+        "brightness": 0.5795
+      },
+      "particleFreeSha256": "28a4481da2664dd287b16e23e0361004b802c0a289597c0c57ce220fba19a1a1",
+      "referenceParticleFreeSha256": "de1681deac340b4d4e85d7afdc74b4392a4279133bce648483c6657a50f3228e",
+      "changedPixelsWithoutParticles": 187216,
+      "maxChannelDeltaWithoutParticles": 145,
+      "cpuMs": {
+        "p50": 2,
+        "p95": 2.5,
+        "p99": 8.5,
+        "samples": 240
+      },
+      "gpuMs": {
+        "p50": 1.642304,
+        "p95": 2.103392,
+        "p99": 4.097248,
+        "samples": 238
+      },
+      "gpuTimerStatus": "ok",
+      "frameIntervalMs": {
+        "p50": 4.200000047683716,
+        "p95": 5.399999976158142,
+        "p99": 11,
+        "samples": 240
+      },
+      "medianFps": 238.09523539207964,
+      "meanCalls": 185.67916666666667,
+      "meanTriangles": 1023658.3666666667
+    },
+    {
+      "id": "haze-off",
+      "label": "04 Arena Rock · Haze off",
+      "camera": {
+        "position": [
+          0,
+          15.046236123492635,
+          35.7586928073735
+        ],
+        "target": [
+          0,
+          7.900000047683717,
+          0.4194999954700469
+        ]
+      },
+      "counts": {
+        "calls": 230,
+        "triangles": 1098668,
+        "textures": 104
+      },
+      "tier": "high",
+      "quality": "cinematic",
+      "renderer": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+      "detailedHumans": {
+        "manifest": "ready",
+        "promoted": 612,
+        "triangles": 621574
+      },
+      "neon": {
+        "requested": false,
+        "allocated": false,
+        "active": false,
+        "suppressedReason": "disabled",
+        "instanceCount": 0,
+        "capacity": 512,
+        "deckInstances": 20,
+        "wingInstances": 4,
+        "screenInstances": 40,
+        "addedDraws": 0,
+        "geometryBufferBytes": 0,
+        "instanceBufferBytes": 0,
+        "extraBufferBytes": 0
+      },
+      "mainWall": {
+        "mode": 6,
+        "brightness": 0.5795
+      },
+      "particleFreeSha256": "11afbed7a39bf1c30caedaa623a3fc65c38ca53be0b08bc6416caae1b50f78e4",
+      "referenceParticleFreeSha256": "11afbed7a39bf1c30caedaa623a3fc65c38ca53be0b08bc6416caae1b50f78e4",
+      "changedPixelsWithoutParticles": 0,
+      "maxChannelDeltaWithoutParticles": 0,
+      "cpuMs": {
+        "p50": 1.600000023841858,
+        "p95": 2.399999976158142,
+        "p99": 7,
+        "samples": 240
+      },
+      "gpuMs": {
+        "p50": 1.285472,
+        "p95": 1.981664,
+        "p99": 5.755776,
+        "samples": 238
+      },
+      "gpuTimerStatus": "ok",
+      "frameIntervalMs": {
+        "p50": 4.199999988079071,
+        "p95": 5.300000011920929,
+        "p99": 10.5,
+        "samples": 240
+      },
+      "medianFps": 238.0952387710277,
+      "meanCalls": 220.72083333333333,
+      "meanTriangles": 1070565.2
+    },
+    {
+      "id": "blackout",
+      "label": "04 Arena Rock · Blackout",
+      "camera": {
+        "position": [
+          0,
+          15.046236123492635,
+          35.7586928073735
+        ],
+        "target": [
+          0,
+          7.900000047683717,
+          0.4194999954700469
+        ]
+      },
+      "counts": {
+        "calls": 166,
+        "triangles": 923916,
+        "textures": 101
+      },
+      "tier": "high",
+      "quality": "cinematic",
+      "renderer": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+      "detailedHumans": {
+        "manifest": "ready",
+        "promoted": 612,
+        "triangles": 621574
+      },
+      "neon": {
+        "requested": false,
+        "allocated": false,
+        "active": false,
+        "suppressedReason": "disabled",
+        "instanceCount": 0,
+        "capacity": 512,
+        "deckInstances": 20,
+        "wingInstances": 4,
+        "screenInstances": 40,
+        "addedDraws": 0,
+        "geometryBufferBytes": 0,
+        "instanceBufferBytes": 0,
+        "extraBufferBytes": 0
+      },
+      "mainWall": {
+        "mode": 6,
+        "brightness": 0
+      },
+      "particleFreeSha256": "906caeb83ea36771f9c09ee8e7d4399231ee4105b305f31541c6622ca205d62e",
+      "referenceParticleFreeSha256": "abcff5d1a0f229776b0d9d16c19f4b5cd634d30be7edb32d12553962fa6e192d",
+      "changedPixelsWithoutParticles": 169,
+      "maxChannelDeltaWithoutParticles": 1,
+      "cpuMs": {
+        "p50": 0.19999998807907104,
+        "p95": 0.30000001192092896,
+        "p99": 5.600000023841858,
+        "samples": 240
+      },
+      "gpuMs": null,
+      "gpuTimerStatus": "ok",
+      "frameIntervalMs": {
+        "p50": 4.100000023841858,
+        "p95": 5.5,
+        "p99": 9,
+        "samples": 240
+      },
+      "medianFps": 243.9024376060763,
+      "meanCalls": 0,
+      "meanTriangles": 0
+    }
+  ],
+  "candidate": "e32951a",
+  "deployedParent": "32de685",
+  "waveBase": "a767b91",
+  "deployments": {
+    "parent": "https://github.com/jbrick2070/stageforge/actions/runs/49228231077",
+    "waveBase": "https://github.com/jbrick2070/stageforge/actions/runs/49199804359"
+  },
+  "waveBaseComparisons": [
+    {
+      "id": "foh",
+      "differentPixels": 1431941,
+      "pixelsBeyondOneLsb": 986891,
+      "maxChannelLsb": 134,
+      "meanChannelLsb": 8.044987461419753
+    },
+    {
+      "id": "front-row",
+      "differentPixels": 1887109,
+      "pixelsBeyondOneLsb": 1541100,
+      "maxChannelLsb": 126,
+      "meanChannelLsb": 17.438536361882715
+    },
+    {
+      "id": "stage-side",
+      "differentPixels": 1992146,
+      "pixelsBeyondOneLsb": 1720183,
+      "maxChannelLsb": 166,
+      "meanChannelLsb": 14.47107751414609
+    },
+    {
+      "id": "pa-close-up",
+      "differentPixels": 1531236,
+      "pixelsBeyondOneLsb": 1252220,
+      "maxChannelLsb": 168,
+      "meanChannelLsb": 14.999041441615226
+    },
+    {
+      "id": "overhead",
+      "differentPixels": 1815024,
+      "pixelsBeyondOneLsb": 1441353,
+      "maxChannelLsb": 141,
+      "meanChannelLsb": 14.478470775462963
+    },
+    {
+      "id": "wide-arena",
+      "differentPixels": 1276880,
+      "pixelsBeyondOneLsb": 823266,
+      "maxChannelLsb": 205,
+      "meanChannelLsb": 7.032013567386831
+    },
+    {
+      "id": "z-crowd",
+      "differentPixels": 1658442,
+      "pixelsBeyondOneLsb": 1279566,
+      "maxChannelLsb": 150,
+      "meanChannelLsb": 8.446343235596707
+    },
+    {
+      "id": "z-deck",
+      "differentPixels": 1401310,
+      "pixelsBeyondOneLsb": 1102182,
+      "maxChannelLsb": 75,
+      "meanChannelLsb": 9.778059574331277
+    },
+    {
+      "id": "z-truss",
+      "differentPixels": 1807039,
+      "pixelsBeyondOneLsb": 1549670,
+      "maxChannelLsb": 201,
+      "meanChannelLsb": 18.37631735468107
+    },
+    {
+      "id": "dim",
+      "differentPixels": 940811,
+      "pixelsBeyondOneLsb": 707685,
+      "maxChannelLsb": 86,
+      "meanChannelLsb": 3.7893497620884773
+    },
+    {
+      "id": "detroit",
+      "differentPixels": 0,
+      "pixelsBeyondOneLsb": 0,
+      "maxChannelLsb": 0,
+      "meanChannelLsb": 0.0
+    },
+    {
+      "id": "festival",
+      "differentPixels": 1177379,
+      "pixelsBeyondOneLsb": 964165,
+      "maxChannelLsb": 145,
+      "meanChannelLsb": 4.14289191100823
+    },
+    {
+      "id": "haze-off",
+      "differentPixels": 0,
+      "pixelsBeyondOneLsb": 0,
+      "maxChannelLsb": 0,
+      "meanChannelLsb": 0.0
+    },
+    {
+      "id": "blackout",
+      "differentPixels": 157,
+      "pixelsBeyondOneLsb": 0,
+      "maxChannelLsb": 1,
+      "meanChannelLsb": 2.5237911522633746e-05
+    }
+  ],
+  "captureDirectories": {
+    "candidate": "%LOCALAPPDATA%/stageforge-overnight/look/sprint-92",
+    "parent": "%LOCALAPPDATA%/stageforge-overnight/look/sprint-9291",
+    "waveBase": "%LOCALAPPDATA%/stageforge-overnight/look/sprint-9290"
+  },
+  "bloomOff": {
+    "candidate": "%LOCALAPPDATA%/stageforge-overnight/look/sprint-9201",
+    "parent": "%LOCALAPPDATA%/stageforge-overnight/look/sprint-929101",
+    "views": [
+      "foh",
+      "stage-side",
+      "z-deck"
+    ],
+    "ledText": "SIGNAL TOWER and LIVE FEED remain legible in the inspected front-of-house bloom-on and bloom-off captures."
+  },
+  "depth": {
+    "frames": [
+      {
+        "aa": "none",
+        "pose": "perspective",
+        "open": {
+          "center": 0.12249755859375,
+          "energy": 179.0846502184868
+        },
+        "front": {
+          "center": 0,
+          "energy": 1.525672733783722
+        },
+        "through": {
+          "center": 0.03497314453125,
+          "energy": 80.79462832212448
+        },
+        "behind": {
+          "center": 0.12249755859375,
+          "energy": 179.0846502184868
+        }
+      },
+      {
+        "aa": "none",
+        "pose": "off axis",
+        "open": {
+          "center": 0.07489013671875,
+          "energy": 179.0846502184868
+        },
+        "front": {
+          "center": 0,
+          "energy": 19.270129680633545
+        },
+        "through": {
+          "center": 0.0226593017578125,
+          "energy": 89.75727611780167
+        },
+        "behind": {
+          "center": 0.07489013671875,
+          "energy": 179.08471125364304
+        }
+      },
+      {
+        "aa": "none",
+        "pose": "orthographic",
+        "open": {
+          "center": 0.12298583984375,
+          "energy": 225.09963816404343
+        },
+        "front": {
+          "center": 0,
+          "energy": 39.16164547204971
+        },
+        "through": {
+          "center": 0.035064697265625,
+          "energy": 90.30900985002518
+        },
+        "behind": {
+          "center": 0.12298583984375,
+          "energy": 225.09963816404343
+        }
+      },
+      {
+        "aa": "none",
+        "pose": "inside",
+        "open": {
+          "center": 0.0291900634765625,
+          "energy": 255.61817932128906
+        },
+        "front": {
+          "center": 0,
+          "energy": 0
+        },
+        "through": {
+          "center": 0.003841400146484375,
+          "energy": 75.79887962341309
+        },
+        "behind": {
+          "center": 0.0291900634765625,
+          "energy": 255.61817932128906
+        }
+      },
+      {
+        "aa": "msaa",
+        "pose": "perspective",
+        "open": {
+          "center": 0.12255859375,
+          "energy": 180.15031361579895
+        },
+        "front": {
+          "center": 0,
+          "energy": 2.0893789529800415
+        },
+        "through": {
+          "center": 0.0350341796875,
+          "energy": 77.52085381746292
+        },
+        "behind": {
+          "center": 0.12255859375,
+          "energy": 180.15031361579895
+        }
+      },
+      {
+        "aa": "msaa",
+        "pose": "off axis",
+        "open": {
+          "center": 0.079833984375,
+          "energy": 180.14896988868713
+        },
+        "front": {
+          "center": 0,
+          "energy": 22.584772646427155
+        },
+        "through": {
+          "center": 0.023956298828125,
+          "energy": 93.75941014289856
+        },
+        "behind": {
+          "center": 0.079833984375,
+          "energy": 180.14896988868713
+        }
+      },
+      {
+        "aa": "msaa",
+        "pose": "orthographic",
+        "open": {
+          "center": 0.123046875,
+          "energy": 226.8593574166298
+        },
+        "front": {
+          "center": 0,
+          "energy": 42.84009492397308
+        },
+        "through": {
+          "center": 0.03515625,
+          "energy": 93.1898929476738
+        },
+        "behind": {
+          "center": 0.123046875,
+          "energy": 226.85932689905167
+        }
+      },
+      {
+        "aa": "msaa",
+        "pose": "inside",
+        "open": {
+          "center": 0.0291900634765625,
+          "energy": 257.61328887939453
+        },
+        "front": {
+          "center": 0,
+          "energy": 0
+        },
+        "through": {
+          "center": 0.003841400146484375,
+          "energy": 76.25909042358398
+        },
+        "behind": {
+          "center": 0.0291900634765625,
+          "energy": 257.61327362060547
+        }
+      }
+    ],
+    "line": {
+      "1.1": {
+        "open": 0.4150390625,
+        "occluded": 0.4150390625,
+        "center": 0.004024505615234375
+      },
+      "-0.7": {
+        "open": 0.23466873168945312,
+        "occluded": 0.09806060791015625,
+        "center": 0
+      }
+    },
+    "depthReleases": 2,
+    "distinctDepth": true,
+    "sharedDepthCleared": true,
+    "memory": {
+      "width": 129,
+      "height": 96,
+      "samples": 2,
+      "estimatedBytes": 672736
+    },
+    "silhouettes": [
+      {
+        "aa": "none",
+        "maxLitBoxPixelsPerRow": 1,
+        "litInterior": 0
+      },
+      {
+        "aa": "msaa",
+        "maxLitBoxPixelsPerRow": 2,
+        "litInterior": 0
+      }
+    ],
+    "single": 0.0350341796875,
+    "clippedInstance": 0.0350341796875,
+    "silhouetteImages": "%LOCALAPPDATA%/stageforge-overnight/look/sprint-92/gpu-regression",
+    "silhouetteResolution": "Nearest texel from the existing half-resolution opaque depth. The full-resolution depth test rejects hidden entries. The half-resolution silhouette can shift by a pixel group at discontinuities.",
+    "attenuation": "The view ray clips against opaque depth. Floor, deck and wall use the physical attenuation at the scattering point. Active finite scrims retain the existing per-face transmission path and its regression parity.",
+    "shadowing": "The depth image establishes camera visibility. Fixture-to-surface illumination and shadow ownership use their existing paths."
+  },
+  "nearEye": {
+    "fadeReferenceMetres": 0.42,
+    "cases": [
+      {
+        "samples": 0,
+        "eye": 0,
+        "near": 0.18,
+        "points": [
+          {
+            "baselineDistance": 0.21656914304445188,
+            "expectedDistance": 0.440190047611857,
+            "current": 0.05067014694213867,
+            "reference": 0.05067014694213867,
+            "oldTrimFade": 0
+          },
+          {
+            "baselineDistance": 0.23906513238166113,
+            "expectedDistance": 0.43773122664125697,
+            "current": 0.0692259669303894,
+            "reference": 0.0692259669303894,
+            "oldTrimFade": 0
+          },
+          {
+            "baselineDistance": 0.3157795569618802,
+            "expectedDistance": 0.4600900752628466,
+            "current": 0.18626415729522705,
+            "reference": 0.18626606464385986,
+            "oldTrimFade": 2.372264862060547e-05
+          }
+        ],
+        "crossing": [
+          0.11468172073364258,
+          0.11395263671875,
+          0.1133430004119873
+        ]
+      },
+      {
+        "samples": 0,
+        "eye": 0,
+        "near": 0.26,
+        "points": [
+          {
+            "baselineDistance": 0.2865839752603642,
+            "expectedDistance": 0.440190047611857,
+            "current": 0.052171289920806885,
+            "reference": 0.052171289920806885,
+            "oldTrimFade": 0
+          },
+          {
+            "baselineDistance": 0.29660865721888513,
+            "expectedDistance": 0.43773122664125697,
+            "current": 0.07032191753387451,
+            "reference": 0.07032191753387451,
+            "oldTrimFade": 0
+          },
+          {
+            "baselineDistance": 0.35016173642031845,
+            "expectedDistance": 0.4600900752628466,
+            "current": 0.18981242179870605,
+            "reference": 0.18981242179870605,
+            "oldTrimFade": 0.0023093819618225098
+          }
+        ],
+        "crossing": [
+          0.11558759212493896,
+          0.11492502689361572,
+          0.11431705951690674
+        ]
+      },
+      {
+        "samples": 0,
+        "eye": 1,
+        "near": 0.18,
+        "points": [
+          {
+            "baselineDistance": 0.22294445515115335,
+            "expectedDistance": 0.45258787777340875,
+            "current": 0.05298048257827759,
+            "reference": 0.05298048257827759,
+            "oldTrimFade": 0
+          },
+          {
+            "baselineDistance": 0.21960127353647788,
+            "expectedDistance": 0.438251950630462,
+            "current": 0.04591912031173706,
+            "reference": 0.04591912031173706,
+            "oldTrimFade": 0
+          },
+          {
+            "baselineDistance": 0.27270510455359426,
+            "expectedDistance": 0.44416406171482203,
+            "current": 0.09015363454818726,
+            "reference": 0.09015363454818726,
+            "oldTrimFade": 0
+          }
+        ],
+        "crossing": [
+          0.06118190288543701,
+          0.06089907884597778,
+          0.06066703796386719
+        ]
+      },
+      {
+        "samples": 0,
+        "eye": 1,
+        "near": 0.26,
+        "points": [
+          {
+            "baselineDistance": 0.2961214314242729,
+            "expectedDistance": 0.45258787777340875,
+            "current": 0.055052220821380615,
+            "reference": 0.055052220821380615,
+            "oldTrimFade": 0
+          },
+          {
+            "baselineDistance": 0.28666554013488693,
+            "expectedDistance": 0.438251950630462,
+            "current": 0.04719972610473633,
+            "reference": 0.04719972610473633,
+            "oldTrimFade": 0
+          },
+          {
+            "baselineDistance": 0.3176692474001877,
+            "expectedDistance": 0.44416406171482203,
+            "current": 0.09113502502441406,
+            "reference": 0.09113502502441406,
+            "oldTrimFade": 2.676248550415039e-05
+          }
+        ],
+        "crossing": [
+          0.062168240547180176,
+          0.061943888664245605,
+          0.06170368194580078
+        ]
+      },
+      {
+        "samples": 4,
+        "eye": 0,
+        "near": 0.18,
+        "points": [
+          {
+            "baselineDistance": 0.21656914304445188,
+            "expectedDistance": 0.440190047611857,
+            "current": 0.05067014694213867,
+            "reference": 0.05067014694213867,
+            "oldTrimFade": 0
+          },
+          {
+            "baselineDistance": 0.23906513238166113,
+            "expectedDistance": 0.43773122664125697,
+            "current": 0.0692259669303894,
+            "reference": 0.0692259669303894,
+            "oldTrimFade": 0
+          },
+          {
+            "baselineDistance": 0.3157795569618802,
+            "expectedDistance": 0.4600900752628466,
+            "current": 0.18626415729522705,
+            "reference": 0.18626606464385986,
+            "oldTrimFade": 2.372264862060547e-05
+          }
+        ],
+        "crossing": [
+          0.11468172073364258,
+          0.11395263671875,
+          0.1133430004119873
+        ]
+      },
+      {
+        "samples": 4,
+        "eye": 0,
+        "near": 0.26,
+        "points": [
+          {
+            "baselineDistance": 0.2865839752603642,
+            "expectedDistance": 0.440190047611857,
+            "current": 0.052171289920806885,
+            "reference": 0.052171289920806885,
+            "oldTrimFade": 0
+          },
+          {
+            "baselineDistance": 0.29660865721888513,
+            "expectedDistance": 0.43773122664125697,
+            "current": 0.07032191753387451,
+            "reference": 0.07032191753387451,
+            "oldTrimFade": 0
+          },
+          {
+            "baselineDistance": 0.35016173642031845,
+            "expectedDistance": 0.4600900752628466,
+            "current": 0.18981242179870605,
+            "reference": 0.18981242179870605,
+            "oldTrimFade": 0.0023093819618225098
+          }
+        ],
+        "crossing": [
+          0.11558759212493896,
+          0.11492502689361572,
+          0.11431705951690674
+        ]
+      },
+      {
+        "samples": 4,
+        "eye": 1,
+        "near": 0.18,
+        "points": [
+          {
+            "baselineDistance": 0.22294445515115335,
+            "expectedDistance": 0.45258787777340875,
+            "current": 0.05298048257827759,
+            "reference": 0.05298048257827759,
+            "oldTrimFade": 0
+          },
+          {
+            "baselineDistance": 0.21960127353647788,
+            "expectedDistance": 0.438251950630462,
+            "current": 0.04591912031173706,
+            "reference": 0.04591912031173706,
+            "oldTrimFade": 0
+          },
+          {
+            "baselineDistance": 0.27270510455359426,
+            "expectedDistance": 0.44416406171482203,
+            "current": 0.09015363454818726,
+            "reference": 0.09015363454818726,
+            "oldTrimFade": 0
+          }
+        ],
+        "crossing": [
+          0.06118190288543701,
+          0.06089907884597778,
+          0.06066703796386719
+        ]
+      },
+      {
+        "samples": 4,
+        "eye": 1,
+        "near": 0.26,
+        "points": [
+          {
+            "baselineDistance": 0.2961214314242729,
+            "expectedDistance": 0.45258787777340875,
+            "current": 0.055052220821380615,
+            "reference": 0.055052220821380615,
+            "oldTrimFade": 0
+          },
+          {
+            "baselineDistance": 0.28666554013488693,
+            "expectedDistance": 0.438251950630462,
+            "current": 0.04719972610473633,
+            "reference": 0.04719972610473633,
+            "oldTrimFade": 0
+          },
+          {
+            "baselineDistance": 0.3176692474001877,
+            "expectedDistance": 0.44416406171482203,
+            "current": 0.09113502502441406,
+            "reference": 0.09113502502441406,
+            "oldTrimFade": 2.676248550415039e-05
+          }
+        ],
+        "crossing": [
+          0.062168240547180176,
+          0.061943888664245605,
+          0.06170368194580078
+        ]
+      }
+    ],
+    "resolvedMsaaSamples": [
+      0,
+      4
+    ],
+    "legacyGeometry": "The historical closest-point fade reference is used as a ribbon extends beyond 0.42 m. The homogeneous clip inset and fragment depth feather still use the current geometry. The fade stays continuous as a ribbon enters or leaves the near plane."
+  },
+  "linearOverlap": {
+    "states": [
+      {
+        "name": "1 red",
+        "center": [
+          0.75439453125,
+          0.0377197265625,
+          0.007541656494140625
+        ],
+        "energy": [
+          1074.8892109394073,
+          53.7314031124115,
+          10.742912530899048
+        ],
+        "displayCenter": [
+          224,
+          49,
+          1
+        ]
+      },
+      {
+        "name": "2 red",
+        "center": [
+          1.5087890625,
+          0.075439453125,
+          0.01508331298828125
+        ],
+        "energy": [
+          2149.7715249061584,
+          107.4627776145935,
+          21.485846042633057
+        ],
+        "displayCenter": [
+          248,
+          92,
+          76
+        ]
+      },
+      {
+        "name": "4 red",
+        "center": [
+          3.017578125,
+          0.15087890625,
+          0.0301666259765625
+        ],
+        "energy": [
+          4299.518025398254,
+          214.9260196685791,
+          42.971580147743225
+        ],
+        "displayCenter": [
+          252,
+          139,
+          131
+        ]
+      },
+      {
+        "name": "mixed source 0",
+        "center": [
+          0.75439453125,
+          0.0377197265625,
+          0.007541656494140625
+        ],
+        "energy": [
+          1074.8892109394073,
+          53.7314031124115,
+          10.742912530899048
+        ],
+        "displayCenter": [
+          224,
+          49,
+          1
+        ]
+      },
+      {
+        "name": "mixed source 1",
+        "center": [
+          0.0226287841796875,
+          0.75439453125,
+          0.01508331298828125
+        ],
+        "energy": [
+          32.24528747797012,
+          1074.8892109394073,
+          21.485824763774872
+        ],
+        "displayCenter": [
+          24,
+          223,
+          5
+        ]
+      },
+      {
+        "name": "mixed source 2",
+        "center": [
+          0.007541656494140625,
+          0.0301666259765625,
+          0.75439453125
+        ],
+        "energy": [
+          10.742912530899048,
+          42.9716494679451,
+          1074.8892109394073
+        ],
+        "displayCenter": [
+          1,
+          42,
+          224
+        ]
+      },
+      {
+        "name": "mixed source 3",
+        "center": [
+          0.490234375,
+          0.09051513671875,
+          0.377197265625
+        ],
+        "energy": [
+          698.5684096813202,
+          128.98114955425262,
+          537.444605410099
+        ],
+        "displayCenter": [
+          179,
+          64,
+          157
+        ]
+      },
+      {
+        "name": "mixed",
+        "center": [
+          1.2744140625,
+          0.91259765625,
+          1.154296875
+        ],
+        "energy": [
+          1816.4027490615845,
+          1300.5770503282547,
+          1644.5750564932823
+        ],
+        "displayCenter": [
+          246,
+          212,
+          235
+        ]
+      },
+      {
+        "name": "mixed reversed",
+        "center": [
+          1.275390625,
+          0.91259765625,
+          1.154296875
+        ],
+        "energy": [
+          1816.393396615982,
+          1300.5650839805603,
+          1644.4925238490105
+        ],
+        "displayCenter": [
+          246,
+          212,
+          235
+        ]
+      },
+      {
+        "name": "saturated source",
+        "center": [
+          1,
+          0.04998779296875,
+          0.0099945068359375
+        ],
+        "energy": [
+          2656.1637838482857,
+          132.7756296992302,
+          26.54705560207367
+        ],
+        "displayCenter": [
+          241,
+          63,
+          33
+        ]
+      },
+      {
+        "name": "saturated source doubled",
+        "center": [
+          1,
+          0.04998779296875,
+          0.0099945068359375
+        ],
+        "energy": [
+          2897.8422161340714,
+          144.8570455312729,
+          28.962534427642822
+        ],
+        "displayCenter": [
+          241,
+          63,
+          33
+        ]
+      },
+      {
+        "name": "mixed bloom",
+        "center": [
+          1.2744140625,
+          0.91259765625,
+          1.154296875
+        ],
+        "energy": [
+          1816.4027490615845,
+          1300.5770503282547,
+          1644.5750564932823
+        ],
+        "displayCenter": [
+          249,
+          218,
+          239
+        ]
+      }
+    ],
+    "toneMapperDiagnostic": [
+      {
+        "name": "1 red",
+        "referenceRgb": [
+          224,
+          49,
+          1
+        ],
+        "actualRgb": [
+          224,
+          49,
+          1
+        ]
+      },
+      {
+        "name": "4 red",
+        "referenceRgb": [
+          252,
+          139,
+          131
+        ],
+        "actualRgb": [
+          252,
+          139,
+          131
+        ]
+      },
+      {
+        "name": "mixed",
+        "referenceRgb": [
+          246,
+          213,
+          235
+        ],
+        "actualRgb": [
+          246,
+          212,
+          235
+        ]
+      }
+    ],
+    "reference": "Neutral highlight compression and desaturation agree with the installed Three.js implementation at the sampled pixels. Per-source HDR alpha reaches its existing limit before additive blending. The display transform is unchanged."
+  },
+  "motion": {
+    "settings": {
+      "resolution": [
+        960,
+        540
+      ],
+      "seed": "0x23d0cafe",
+      "frameStartMs": 24000,
+      "fovDegrees": 42,
+      "warmup": 60,
+      "measured": 240,
+      "order": [
+        "a767b91",
+        "e32951a",
+        "e32951a",
+        "a767b91"
+      ]
+    },
+    "timing": [
+      {
+        "build": "A",
+        "kind": "beams",
+        "leg": 1,
+        "cpu": {
+          "count": 240,
+          "p50": 1.699999988079071,
+          "p95": 2.800000011920929,
+          "p99": 3.100000023841858
+        },
+        "gpu": {
+          "count": 238,
+          "p50": 0.61152,
+          "p95": 1.09104,
+          "p99": 3.159424
+        },
+        "frame": {
+          "count": 240,
+          "p50": 4.199999988079071,
+          "p95": 5.599999964237213,
+          "p99": 6.200000047683716
+        },
+        "status": "ok",
+        "calls": 170.48333333333332,
+        "triangles": 664421.0833333334,
+        "textures": 53,
+        "targetBytes": 94237024,
+        "ribbonBufferBytes": 0,
+        "ribbons": 0,
+        "adapter": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)"
+      },
+      {
+        "build": "B",
+        "kind": "beams",
+        "leg": 2,
+        "cpu": {
+          "count": 240,
+          "p50": 1.5,
+          "p95": 2.300000011920929,
+          "p99": 2.5
+        },
+        "gpu": {
+          "count": 238,
+          "p50": 0.701248,
+          "p95": 1.029184,
+          "p99": 1.255488
+        },
+        "frame": {
+          "count": 240,
+          "p50": 4.200000047683716,
+          "p95": 5.300000011920929,
+          "p99": 5.899999976158142
+        },
+        "status": "ok",
+        "calls": 169.425,
+        "triangles": 663783.35,
+        "textures": 53,
+        "targetBytes": 94237024,
+        "ribbonBufferBytes": 0,
+        "ribbons": 0,
+        "adapter": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)"
+      },
+      {
+        "build": "B",
+        "kind": "beams",
+        "leg": 3,
+        "cpu": {
+          "count": 240,
+          "p50": 1.5,
+          "p95": 2.099999964237213,
+          "p99": 2.5
+        },
+        "gpu": {
+          "count": 238,
+          "p50": 1.1104,
+          "p95": 1.941472,
+          "p99": 4.316192
+        },
+        "frame": {
+          "count": 240,
+          "p50": 4.199999988079071,
+          "p95": 5.199999988079071,
+          "p99": 6
+        },
+        "status": "ok",
+        "calls": 169.41666666666666,
+        "triangles": 663725.8416666667,
+        "textures": 53,
+        "targetBytes": 94237024,
+        "ribbonBufferBytes": 0,
+        "ribbons": 0,
+        "adapter": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)"
+      },
+      {
+        "build": "A",
+        "kind": "beams",
+        "leg": 4,
+        "cpu": {
+          "count": 240,
+          "p50": 1.5,
+          "p95": 2.099999964237213,
+          "p99": 2.5
+        },
+        "gpu": {
+          "count": 238,
+          "p50": 1.052384,
+          "p95": 1.864608,
+          "p99": 4.00704
+        },
+        "frame": {
+          "count": 240,
+          "p50": 4.199999988079071,
+          "p95": 5.5,
+          "p99": 6
+        },
+        "status": "ok",
+        "calls": 169.41666666666666,
+        "triangles": 662213.85,
+        "textures": 53,
+        "targetBytes": 94237024,
+        "ribbonBufferBytes": 0,
+        "ribbons": 0,
+        "adapter": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)"
+      },
+      {
+        "build": "A",
+        "kind": "beams-occluded",
+        "leg": 1,
+        "cpu": {
+          "count": 240,
+          "p50": 1.2000000476837158,
+          "p95": 2,
+          "p99": 2.299999952316284
+        },
+        "gpu": {
+          "count": 238,
+          "p50": 0.366272,
+          "p95": 0.9344,
+          "p99": 3.72144
+        },
+        "frame": {
+          "count": 240,
+          "p50": 4.199999988079071,
+          "p95": 5.5,
+          "p99": 6.5
+        },
+        "status": "ok",
+        "calls": 129.9375,
+        "triangles": 559048.4083333333,
+        "textures": 48,
+        "targetBytes": 94237024,
+        "ribbonBufferBytes": 0,
+        "ribbons": 0,
+        "adapter": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)"
+      },
+      {
+        "build": "B",
+        "kind": "beams-occluded",
+        "leg": 2,
+        "cpu": {
+          "count": 240,
+          "p50": 1.2000000476837158,
+          "p95": 2,
+          "p99": 2.300000011920929
+        },
+        "gpu": {
+          "count": 238,
+          "p50": 0.572832,
+          "p95": 0.994528,
+          "p99": 3.07456
+        },
+        "frame": {
+          "count": 240,
+          "p50": 4.200000047683716,
+          "p95": 5.300000011920929,
+          "p99": 5.899999976158142
+        },
+        "status": "ok",
+        "calls": 129.95,
+        "triangles": 560558.3,
+        "textures": 48,
+        "targetBytes": 94237024,
+        "ribbonBufferBytes": 0,
+        "ribbons": 0,
+        "adapter": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)"
+      },
+      {
+        "build": "B",
+        "kind": "beams-occluded",
+        "leg": 3,
+        "cpu": {
+          "count": 240,
+          "p50": 1.2000000476837158,
+          "p95": 1.800000011920929,
+          "p99": 2.199999988079071
+        },
+        "gpu": {
+          "count": 238,
+          "p50": 0.981248,
+          "p95": 1.696768,
+          "p99": 4.072672
+        },
+        "frame": {
+          "count": 240,
+          "p50": 4.199999988079071,
+          "p95": 5.199999988079071,
+          "p99": 5.699999988079071
+        },
+        "status": "ok",
+        "calls": 129.94166666666666,
+        "triangles": 560494.1833333333,
+        "textures": 48,
+        "targetBytes": 94237024,
+        "ribbonBufferBytes": 0,
+        "ribbons": 0,
+        "adapter": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)"
+      },
+      {
+        "build": "A",
+        "kind": "beams-occluded",
+        "leg": 4,
+        "cpu": {
+          "count": 240,
+          "p50": 1.300000011920929,
+          "p95": 2,
+          "p99": 2.400000035762787
+        },
+        "gpu": {
+          "count": 238,
+          "p50": 0.367712,
+          "p95": 0.916736,
+          "p99": 3.933056
+        },
+        "frame": {
+          "count": 240,
+          "p50": 4.100000023841858,
+          "p95": 5.599999964237213,
+          "p99": 6
+        },
+        "status": "ok",
+        "calls": 129.95,
+        "triangles": 559118.3083333333,
+        "textures": 48,
+        "targetBytes": 94237024,
+        "ribbonBufferBytes": 0,
+        "ribbons": 0,
+        "adapter": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)"
+      },
+      {
+        "build": "A",
+        "kind": "lines",
+        "leg": 1,
+        "cpu": {
+          "count": 240,
+          "p50": 1,
+          "p95": 1.5999999642372131,
+          "p99": 1.9000000357627869
+        },
+        "gpu": {
+          "count": 238,
+          "p50": 0.423584,
+          "p95": 1.043776,
+          "p99": 3.406912
+        },
+        "frame": {
+          "count": 240,
+          "p50": 4.199999988079071,
+          "p95": 5.199999988079071,
+          "p99": 5.900000035762787
+        },
+        "status": "ok",
+        "calls": 129,
+        "triangles": 520120.35,
+        "textures": 45,
+        "targetBytes": 36977760,
+        "ribbonBufferBytes": 1918560,
+        "ribbons": 7,
+        "adapter": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)"
+      },
+      {
+        "build": "B",
+        "kind": "lines",
+        "leg": 2,
+        "cpu": {
+          "count": 240,
+          "p50": 1,
+          "p95": 1.4000000357627869,
+          "p99": 1.899999976158142
+        },
+        "gpu": {
+          "count": 238,
+          "p50": 1.254528,
+          "p95": 1.907584,
+          "p99": 4.759168
+        },
+        "frame": {
+          "count": 240,
+          "p50": 4.199999988079071,
+          "p95": 5.100000023841858,
+          "p99": 6.100000023841858
+        },
+        "status": "ok",
+        "calls": 129,
+        "triangles": 520120.35833333334,
+        "textures": 45,
+        "targetBytes": 36977760,
+        "ribbonBufferBytes": 1918560,
+        "ribbons": 7,
+        "adapter": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)"
+      },
+      {
+        "build": "B",
+        "kind": "lines",
+        "leg": 3,
+        "cpu": {
+          "count": 240,
+          "p50": 0.9000000357627869,
+          "p95": 1.399999976158142,
+          "p99": 1.5999999642372131
+        },
+        "gpu": {
+          "count": 238,
+          "p50": 1.24224,
+          "p95": 1.827424,
+          "p99": 3.191328
+        },
+        "frame": {
+          "count": 240,
+          "p50": 4.199999988079071,
+          "p95": 5.199999988079071,
+          "p99": 5.699999988079071
+        },
+        "status": "ok",
+        "calls": 129,
+        "triangles": 520120.35833333334,
+        "textures": 45,
+        "targetBytes": 36977760,
+        "ribbonBufferBytes": 1918560,
+        "ribbons": 7,
+        "adapter": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)"
+      },
+      {
+        "build": "A",
+        "kind": "lines",
+        "leg": 4,
+        "cpu": {
+          "count": 240,
+          "p50": 1,
+          "p95": 1.600000023841858,
+          "p99": 1.7000000476837158
+        },
+        "gpu": {
+          "count": 238,
+          "p50": 0.863232,
+          "p95": 1.295904,
+          "p99": 4.483648
+        },
+        "frame": {
+          "count": 240,
+          "p50": 4.200000047683716,
+          "p95": 5.300000011920929,
+          "p99": 5.899999976158142
+        },
+        "status": "ok",
+        "calls": 129,
+        "triangles": 520120.35,
+        "textures": 45,
+        "targetBytes": 36977760,
+        "ribbonBufferBytes": 1918560,
+        "ribbons": 7,
+        "adapter": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)"
+      },
+      {
+        "build": "A",
+        "kind": "lines-off",
+        "leg": 1,
+        "cpu": {
+          "count": 240,
+          "p50": 1,
+          "p95": 1.600000023841858,
+          "p99": 1.899999976158142
+        },
+        "gpu": {
+          "count": 238,
+          "p50": 0.82704,
+          "p95": 2.269312,
+          "p99": 5.061888
+        },
+        "frame": {
+          "count": 240,
+          "p50": 4.199999988079071,
+          "p95": 5.199999988079071,
+          "p99": 5.800000011920929
+        },
+        "status": "ok",
+        "calls": 129,
+        "triangles": 519238.35,
+        "textures": 45,
+        "targetBytes": 36977760,
+        "ribbonBufferBytes": 0,
+        "ribbons": 0,
+        "adapter": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)"
+      },
+      {
+        "build": "B",
+        "kind": "lines-off",
+        "leg": 2,
+        "cpu": {
+          "count": 240,
+          "p50": 1.0999999642372131,
+          "p95": 1.9000000357627869,
+          "p99": 2.099999964237213
+        },
+        "gpu": {
+          "count": 238,
+          "p50": 0.573792,
+          "p95": 1.170432,
+          "p99": 3.902592
+        },
+        "frame": {
+          "count": 240,
+          "p50": 4.199999988079071,
+          "p95": 5.699999988079071,
+          "p99": 6.100000023841858
+        },
+        "status": "ok",
+        "calls": 129,
+        "triangles": 519238.3416666667,
+        "textures": 45,
+        "targetBytes": 36977760,
+        "ribbonBufferBytes": 0,
+        "ribbons": 0,
+        "adapter": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)"
+      },
+      {
+        "build": "B",
+        "kind": "lines-off",
+        "leg": 3,
+        "cpu": {
+          "count": 240,
+          "p50": 1,
+          "p95": 1.899999976158142,
+          "p99": 2.100000023841858
+        },
+        "gpu": {
+          "count": 238,
+          "p50": 0.554624,
+          "p95": 1.267136,
+          "p99": 3.948576
+        },
+        "frame": {
+          "count": 240,
+          "p50": 4.199999988079071,
+          "p95": 5.300000011920929,
+          "p99": 5.800000011920929
+        },
+        "status": "ok",
+        "calls": 129,
+        "triangles": 519238.3416666667,
+        "textures": 45,
+        "targetBytes": 36977760,
+        "ribbonBufferBytes": 0,
+        "ribbons": 0,
+        "adapter": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)"
+      },
+      {
+        "build": "A",
+        "kind": "lines-off",
+        "leg": 4,
+        "cpu": {
+          "count": 240,
+          "p50": 1.300000011920929,
+          "p95": 1.699999988079071,
+          "p99": 1.9000000357627869
+        },
+        "gpu": {
+          "count": 238,
+          "p50": 0.397952,
+          "p95": 1.11184,
+          "p99": 2.807392
+        },
+        "frame": {
+          "count": 240,
+          "p50": 4.300000011920929,
+          "p95": 5.599999964237213,
+          "p99": 6
+        },
+        "status": "ok",
+        "calls": 129,
+        "triangles": 519238.3416666667,
+        "textures": 45,
+        "targetBytes": 36977760,
+        "ribbonBufferBytes": 0,
+        "ribbons": 0,
+        "adapter": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)"
+      },
+      {
+        "build": "A",
+        "kind": "beams-off",
+        "leg": 1,
+        "cpu": {
+          "count": 240,
+          "p50": 1,
+          "p95": 2,
+          "p99": 2.300000011920929
+        },
+        "gpu": {
+          "count": 238,
+          "p50": 0.835616,
+          "p95": 1.221248,
+          "p99": 3.67344
+        },
+        "frame": {
+          "count": 240,
+          "p50": 4.199999988079071,
+          "p95": 5.400000035762787,
+          "p99": 6.199999988079071
+        },
+        "status": "ok",
+        "calls": 122,
+        "triangles": 519276.6,
+        "textures": 45,
+        "targetBytes": 36977760,
+        "ribbonBufferBytes": 0,
+        "ribbons": 0,
+        "adapter": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)"
+      },
+      {
+        "build": "B",
+        "kind": "beams-off",
+        "leg": 2,
+        "cpu": {
+          "count": 240,
+          "p50": 0.8999999761581421,
+          "p95": 1.4000000357627869,
+          "p99": 1.600000023841858
+        },
+        "gpu": {
+          "count": 238,
+          "p50": 0.878272,
+          "p95": 1.04208,
+          "p99": 2.658944
+        },
+        "frame": {
+          "count": 240,
+          "p50": 4.299999952316284,
+          "p95": 5.199999988079071,
+          "p99": 5.700000047683716
+        },
+        "status": "ok",
+        "calls": 122,
+        "triangles": 519276.61666666664,
+        "textures": 45,
+        "targetBytes": 36977760,
+        "ribbonBufferBytes": 0,
+        "ribbons": 0,
+        "adapter": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)"
+      },
+      {
+        "build": "B",
+        "kind": "beams-off",
+        "leg": 3,
+        "cpu": {
+          "count": 240,
+          "p50": 1.100000023841858,
+          "p95": 1.699999988079071,
+          "p99": 1.800000011920929
+        },
+        "gpu": {
+          "count": 238,
+          "p50": 0.745696,
+          "p95": 1.154656,
+          "p99": 4.028032
+        },
+        "frame": {
+          "count": 240,
+          "p50": 4.199999988079071,
+          "p95": 5.300000011920929,
+          "p99": 5.699999988079071
+        },
+        "status": "ok",
+        "calls": 122,
+        "triangles": 519276.6666666667,
+        "textures": 45,
+        "targetBytes": 36977760,
+        "ribbonBufferBytes": 0,
+        "ribbons": 0,
+        "adapter": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)"
+      },
+      {
+        "build": "A",
+        "kind": "beams-off",
+        "leg": 4,
+        "cpu": {
+          "count": 240,
+          "p50": 1.100000023841858,
+          "p95": 2,
+          "p99": 2.300000011920929
+        },
+        "gpu": {
+          "count": 238,
+          "p50": 0.607744,
+          "p95": 1.202816,
+          "p99": 4.113856
+        },
+        "frame": {
+          "count": 240,
+          "p50": 4.199999988079071,
+          "p95": 5.300000011920929,
+          "p99": 5.700000047683716
+        },
+        "status": "ok",
+        "calls": 122,
+        "triangles": 519276.6,
+        "textures": 45,
+        "targetBytes": 36977760,
+        "ribbonBufferBytes": 0,
+        "ribbons": 0,
+        "adapter": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)"
+      }
+    ],
+    "frames": [
+      {
+        "kind": "beams",
+        "sample": "bright-0",
+        "waveBase": {
+          "rawIdentical": false,
+          "finalIdentical": false
+        },
+        "parent": {
+          "rawIdentical": false,
+          "finalIdentical": false
+        }
+      },
+      {
+        "kind": "beams",
+        "sample": "bright-1",
+        "waveBase": {
+          "rawIdentical": false,
+          "finalIdentical": false
+        },
+        "parent": {
+          "rawIdentical": false,
+          "finalIdentical": false
+        }
+      },
+      {
+        "kind": "beams",
+        "sample": "bright-2",
+        "waveBase": {
+          "rawIdentical": false,
+          "finalIdentical": false,
+          "finalPixels": {
+            "differentPixels": 351,
+            "pixelsBeyondOneLsb": 0,
+            "maxChannelLsb": 1,
+            "meanChannelLsb": 0.00023276748971193416
+          },
+          "linearRgbMeanAbs": 4.279711731669522e-07,
+          "linearRgbMaxAbs": 0.0009765625
+        },
+        "parent": {
+          "rawIdentical": false,
+          "finalIdentical": false,
+          "finalPixels": {
+            "differentPixels": 768,
+            "pixelsBeyondOneLsb": 0,
+            "maxChannelLsb": 1,
+            "meanChannelLsb": 0.0005182613168724279
+          },
+          "linearRgbMeanAbs": 9.868100505627808e-07,
+          "linearRgbMaxAbs": 0.001953125
+        }
+      },
+      {
+        "kind": "beams",
+        "sample": "bright-3",
+        "waveBase": {
+          "rawIdentical": false,
+          "finalIdentical": false
+        },
+        "parent": {
+          "rawIdentical": false,
+          "finalIdentical": false
+        }
+      },
+      {
+        "kind": "beams",
+        "sample": "bright-4",
+        "waveBase": {
+          "rawIdentical": false,
+          "finalIdentical": false
+        },
+        "parent": {
+          "rawIdentical": false,
+          "finalIdentical": false
+        }
+      },
+      {
+        "kind": "beams",
+        "sample": "dim-0",
+        "waveBase": {
+          "rawIdentical": false,
+          "finalIdentical": false
+        },
+        "parent": {
+          "rawIdentical": false,
+          "finalIdentical": false
+        }
+      },
+      {
+        "kind": "beams",
+        "sample": "dim-1",
+        "waveBase": {
+          "rawIdentical": false,
+          "finalIdentical": false
+        },
+        "parent": {
+          "rawIdentical": false,
+          "finalIdentical": false
+        }
+      },
+      {
+        "kind": "beams",
+        "sample": "dim-2",
+        "waveBase": {
+          "rawIdentical": false,
+          "finalIdentical": false,
+          "finalPixels": {
+            "differentPixels": 199384,
+            "pixelsBeyondOneLsb": 139692,
+            "maxChannelLsb": 90,
+            "meanChannelLsb": 3.0421405606995884
+          },
+          "linearRgbMeanAbs": 0.005715155508369207,
+          "linearRgbMaxAbs": 0.3909912109375
+        },
+        "parent": {
+          "rawIdentical": false,
+          "finalIdentical": false,
+          "finalPixels": {
+            "differentPixels": 41975,
+            "pixelsBeyondOneLsb": 12563,
+            "maxChannelLsb": 68,
+            "meanChannelLsb": 0.13852687757201645
+          },
+          "linearRgbMeanAbs": 0.00021326151909306645,
+          "linearRgbMaxAbs": 0.28955078125
+        }
+      },
+      {
+        "kind": "beams",
+        "sample": "dim-3",
+        "waveBase": {
+          "rawIdentical": false,
+          "finalIdentical": false
+        },
+        "parent": {
+          "rawIdentical": false,
+          "finalIdentical": false
+        }
+      },
+      {
+        "kind": "beams",
+        "sample": "dim-4",
+        "waveBase": {
+          "rawIdentical": false,
+          "finalIdentical": false
+        },
+        "parent": {
+          "rawIdentical": false,
+          "finalIdentical": false
+        }
+      },
+      {
+        "kind": "beams",
+        "sample": "haze-off-0",
+        "waveBase": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        },
+        "parent": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        }
+      },
+      {
+        "kind": "beams",
+        "sample": "haze-off-1",
+        "waveBase": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        },
+        "parent": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        }
+      },
+      {
+        "kind": "beams",
+        "sample": "haze-off-2",
+        "waveBase": {
+          "rawIdentical": true,
+          "finalIdentical": true,
+          "finalPixels": {
+            "differentPixels": 0,
+            "pixelsBeyondOneLsb": 0,
+            "maxChannelLsb": 0,
+            "meanChannelLsb": 0.0
+          },
+          "linearRgbMeanAbs": 0.0,
+          "linearRgbMaxAbs": 0.0
+        },
+        "parent": {
+          "rawIdentical": true,
+          "finalIdentical": true,
+          "finalPixels": {
+            "differentPixels": 0,
+            "pixelsBeyondOneLsb": 0,
+            "maxChannelLsb": 0,
+            "meanChannelLsb": 0.0
+          },
+          "linearRgbMeanAbs": 0.0,
+          "linearRgbMaxAbs": 0.0
+        }
+      },
+      {
+        "kind": "beams",
+        "sample": "haze-off-3",
+        "waveBase": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        },
+        "parent": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        }
+      },
+      {
+        "kind": "beams",
+        "sample": "haze-off-4",
+        "waveBase": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        },
+        "parent": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        }
+      },
+      {
+        "kind": "beams",
+        "sample": "blackout-0",
+        "waveBase": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        },
+        "parent": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        }
+      },
+      {
+        "kind": "beams",
+        "sample": "blackout-1",
+        "waveBase": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        },
+        "parent": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        }
+      },
+      {
+        "kind": "beams",
+        "sample": "blackout-2",
+        "waveBase": {
+          "rawIdentical": true,
+          "finalIdentical": true,
+          "finalPixels": {
+            "differentPixels": 0,
+            "pixelsBeyondOneLsb": 0,
+            "maxChannelLsb": 0,
+            "meanChannelLsb": 0.0
+          },
+          "linearRgbMeanAbs": 0.0,
+          "linearRgbMaxAbs": 0.0
+        },
+        "parent": {
+          "rawIdentical": true,
+          "finalIdentical": true,
+          "finalPixels": {
+            "differentPixels": 0,
+            "pixelsBeyondOneLsb": 0,
+            "maxChannelLsb": 0,
+            "meanChannelLsb": 0.0
+          },
+          "linearRgbMeanAbs": 0.0,
+          "linearRgbMaxAbs": 0.0
+        }
+      },
+      {
+        "kind": "beams",
+        "sample": "blackout-3",
+        "waveBase": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        },
+        "parent": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        }
+      },
+      {
+        "kind": "beams",
+        "sample": "blackout-4",
+        "waveBase": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        },
+        "parent": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        }
+      },
+      {
+        "kind": "lines",
+        "sample": "bright-0",
+        "waveBase": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        },
+        "parent": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        }
+      },
+      {
+        "kind": "lines",
+        "sample": "bright-1",
+        "waveBase": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        },
+        "parent": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        }
+      },
+      {
+        "kind": "lines",
+        "sample": "bright-2",
+        "waveBase": {
+          "rawIdentical": true,
+          "finalIdentical": true,
+          "finalPixels": {
+            "differentPixels": 0,
+            "pixelsBeyondOneLsb": 0,
+            "maxChannelLsb": 0,
+            "meanChannelLsb": 0.0
+          },
+          "linearRgbMeanAbs": 0.0,
+          "linearRgbMaxAbs": 0.0
+        },
+        "parent": {
+          "rawIdentical": true,
+          "finalIdentical": true,
+          "finalPixels": {
+            "differentPixels": 0,
+            "pixelsBeyondOneLsb": 0,
+            "maxChannelLsb": 0,
+            "meanChannelLsb": 0.0
+          },
+          "linearRgbMeanAbs": 0.0,
+          "linearRgbMaxAbs": 0.0
+        }
+      },
+      {
+        "kind": "lines",
+        "sample": "bright-3",
+        "waveBase": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        },
+        "parent": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        }
+      },
+      {
+        "kind": "lines",
+        "sample": "bright-4",
+        "waveBase": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        },
+        "parent": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        }
+      },
+      {
+        "kind": "lines",
+        "sample": "dim-0",
+        "waveBase": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        },
+        "parent": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        }
+      },
+      {
+        "kind": "lines",
+        "sample": "dim-1",
+        "waveBase": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        },
+        "parent": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        }
+      },
+      {
+        "kind": "lines",
+        "sample": "dim-2",
+        "waveBase": {
+          "rawIdentical": true,
+          "finalIdentical": true,
+          "finalPixels": {
+            "differentPixels": 0,
+            "pixelsBeyondOneLsb": 0,
+            "maxChannelLsb": 0,
+            "meanChannelLsb": 0.0
+          },
+          "linearRgbMeanAbs": 0.0,
+          "linearRgbMaxAbs": 0.0
+        },
+        "parent": {
+          "rawIdentical": true,
+          "finalIdentical": true,
+          "finalPixels": {
+            "differentPixels": 0,
+            "pixelsBeyondOneLsb": 0,
+            "maxChannelLsb": 0,
+            "meanChannelLsb": 0.0
+          },
+          "linearRgbMeanAbs": 0.0,
+          "linearRgbMaxAbs": 0.0
+        }
+      },
+      {
+        "kind": "lines",
+        "sample": "dim-3",
+        "waveBase": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        },
+        "parent": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        }
+      },
+      {
+        "kind": "lines",
+        "sample": "dim-4",
+        "waveBase": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        },
+        "parent": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        }
+      },
+      {
+        "kind": "lines",
+        "sample": "haze-off-0",
+        "waveBase": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        },
+        "parent": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        }
+      },
+      {
+        "kind": "lines",
+        "sample": "haze-off-1",
+        "waveBase": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        },
+        "parent": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        }
+      },
+      {
+        "kind": "lines",
+        "sample": "haze-off-2",
+        "waveBase": {
+          "rawIdentical": true,
+          "finalIdentical": true,
+          "finalPixels": {
+            "differentPixels": 0,
+            "pixelsBeyondOneLsb": 0,
+            "maxChannelLsb": 0,
+            "meanChannelLsb": 0.0
+          },
+          "linearRgbMeanAbs": 0.0,
+          "linearRgbMaxAbs": 0.0
+        },
+        "parent": {
+          "rawIdentical": true,
+          "finalIdentical": true,
+          "finalPixels": {
+            "differentPixels": 0,
+            "pixelsBeyondOneLsb": 0,
+            "maxChannelLsb": 0,
+            "meanChannelLsb": 0.0
+          },
+          "linearRgbMeanAbs": 0.0,
+          "linearRgbMaxAbs": 0.0
+        }
+      },
+      {
+        "kind": "lines",
+        "sample": "haze-off-3",
+        "waveBase": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        },
+        "parent": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        }
+      },
+      {
+        "kind": "lines",
+        "sample": "haze-off-4",
+        "waveBase": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        },
+        "parent": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        }
+      },
+      {
+        "kind": "lines",
+        "sample": "blackout-0",
+        "waveBase": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        },
+        "parent": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        }
+      },
+      {
+        "kind": "lines",
+        "sample": "blackout-1",
+        "waveBase": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        },
+        "parent": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        }
+      },
+      {
+        "kind": "lines",
+        "sample": "blackout-2",
+        "waveBase": {
+          "rawIdentical": true,
+          "finalIdentical": true,
+          "finalPixels": {
+            "differentPixels": 0,
+            "pixelsBeyondOneLsb": 0,
+            "maxChannelLsb": 0,
+            "meanChannelLsb": 0.0
+          },
+          "linearRgbMeanAbs": 0.0,
+          "linearRgbMaxAbs": 0.0
+        },
+        "parent": {
+          "rawIdentical": true,
+          "finalIdentical": true,
+          "finalPixels": {
+            "differentPixels": 0,
+            "pixelsBeyondOneLsb": 0,
+            "maxChannelLsb": 0,
+            "meanChannelLsb": 0.0
+          },
+          "linearRgbMeanAbs": 0.0,
+          "linearRgbMaxAbs": 0.0
+        }
+      },
+      {
+        "kind": "lines",
+        "sample": "blackout-3",
+        "waveBase": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        },
+        "parent": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        }
+      },
+      {
+        "kind": "lines",
+        "sample": "blackout-4",
+        "waveBase": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        },
+        "parent": {
+          "rawIdentical": true,
+          "finalIdentical": true
+        }
+      }
+    ],
+    "rawAndFinalArtifactIndex": "%LOCALAPPDATA%/stageforge-overnight/look/sprint-92/motion-fixed/frames.json",
+    "captureCorrection": "The preliminary probe sampled the camera while the view was settling. The recorded run pins the pose and field of view across all builds."
+  },
+  "references": [
+    "https://github.com/mrdoob/three.js/blob/7e89746a687bb88271253698fa108b1dd59825d0/src/nodes/functions/VolumetricLightingModel.js#L153-L169",
+    "https://github.com/google/filament/blob/e0f90eb519105fa148c750c0f771fce2404043ed/filament/src/ToneMapper.cpp#L446-L464"
+  ],
+  "verification": {
+    "waveGate": "gate-wave-20261213-231321.log",
+    "initialWaveGate": "gate-wave-20261213-225003.log",
+    "sonnetReport": "sprint-92-qa-e32951a.md",
+    "initialSonnetReport": "sprint-92-qa-99e9cd4.md",
+    "integratedReport": "optics-wave-agy-e32951a.md",
+    "initialIntegratedReport": "optics-wave-agy-99e9cd4.md",
+    "browserReport": "sprint-92-prod-focused.json",
+    "desktopLog": "sprint-92-desktop-focused.log",
+    "parentPagesBaseline": "sprint-92-parent-pages-baseline.log",
+    "waveBasePagesBaseline": "sprint-92-wave-base-pages-baseline.log",
+    "advisor": {
+      "model": "GPT-6.3 Astra",
+      "verdict": "APPROVE WITH CHANGES",
+      "report": "sprint-92-design-astra-reply.md",
+      "limitation": "Local repository access failed in the advisor sandbox. The supplied design and recommendation were checked in StageForge source and GPU fixtures."
+    }
+  },
+  "reviewDispositions": {
+    "initialIntegratedM1": "The ribbon uses the same continuous far-depth blend on either side of the actual near plane. The rendered endpoint sweep checks two near planes in both eyes.",
+    "initialIntegratedL2": "Both depth consumers accept zero as a valid orthographic near value. The real pipeline occlusion regression uses that camera.",
+    "resolvedDepthSilhouette": "The measured inside-beam fringe spans at most two pixels per row and the opaque interior remains dark. The existing half-resolution depth allocation is preserved.",
+    "lateDepthTesting": "The Cinematic variant preserves full-resolution entry testing. The occluded Festival run records the GPU cost and frame intervals against the deployed wave base.",
+    "intervalPatchAnchor": "All interval anchors match the current shader and the prepared-variant GPU tests compile them. The reported failure requires a future anchor change.",
+    "contactAoNearZero": "Studio orthographic cameras use a 0.01 m near plane. The reported 0 m Contact AO branch is outside the app camera paths tested here.",
+    "silhouetteMaskCoverage": "The saved GPU images independently show 8,640 blue mask pixels and 3,552 lit adjacent pixels without MSAA, and 8,736 mask pixels and 3,648 lit adjacent pixels with MSAA.",
+    "nestedFxSwap": "The established splitter marks a detached nested replacement dirty for the next frame, and interval coverage already rejects stale meshes. The one-frame classification lag predates Sprint 92.",
+    "lazyChunkMarkers": "The current bundle outputs place the volume shader in the Cinematic lazy chunk, and the XR startup and precache guards pass. Additional marker coverage would guard a future import path."
+  },
+  "pendingWitnesses": [
+    "Physical Quest 3S at offset eye viewports with a dense ILDA clip. Check both eye images, near-eye energy, draw and triangle bounds, frame times and thermal endurance.",
+    "RTX 4060 timing and owner release deployment."
+  ]
+}

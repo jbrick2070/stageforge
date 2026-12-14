@@ -3129,3 +3129,20 @@ Only if the user asks:
 - Focused production browser checks passed nine ordinary and three serial cases. Built Desktop passed 22 safety cases with one configured skip and the dedicated gear-render check.
 - RTX 5080 Laptop GPU FOH A/B/B/A frame-interval p95 measured 6.65→6.45 ms at 168 calls in Signal Tower and 6.45→6.55 ms at 127 calls in Arena. No atlas follow-up was triggered. [Look receipt](docs/receipts/look-sprint-77.json)
 - The Stage side, z-truss and nine head close-ups are in `%LOCALAPPDATA%\stageforge-overnight\look\sprint-77\look-sheet.png`. XR request, precache and Studio lease release checks passed. Repeat them at Look 3 close. The lead's 4060 run and physical Quest 3S witness remain pending. Upstream remains `1531813`.
+
+
+### 2026-12-13 Sprint 86 — Fixed fixture and effects housings
+
+- `7824070..30dbcd6` adds 23 unchanged stock GLBs with verified hashes and Meshy XMP, catalogue selection, and Studio-only fitting for PARs, battens, strobes, blinders, lasers and floor effects.
+- Spiider and Aura XB have 19 lenses. LEDBeam 150, Rogue R1 and Aura XIP have seven. Molefay retains the maroon body and chrome yoke. Procedural aim and GLB/MVR export bytes match with the preview active.
+- GPT-6.3 Astra returned APPROVE WITH CHANGES in `sprint-86-design-astra-reply.md`. Verified Studio lease reuse, unchanged emitter poses and lazy asset loading in source and tests.
+- Sonnet 5.5 reported 0 Critical, 0 High, 2 Medium and 4 Low in `sprint-86-qa-7824070.md`. Fixed truss contact, lamp fit, CO₂ nozzle height, floor-laser clearance, legacy wash lens count and empty-rig batch rebuilds.
+- Kept the one-time lazy import for an empty Studio rig because the Studio entry cannot distinguish static-only rigs before discovery. Empty rigs skip housing requests and batch rebuilds.
+- Initial `gate-fast-20261213-125518.log` passed 1,253 units, 305 ordinary browser safety cases with seven configured skips, and all 12 serial safety cases. Focused browser passed six ordinary, eight serial and the development-only P4 buffer case.
+- Built Windows Desktop passed 22 safety cases with one installed-app skip and the gear-protocol regression. XR request, precache and Studio WebXR release checks passed.
+- Startup deltas were +1,425 B Studio and +1,371 B XR by default, and +1,524 B Studio and +1,492 B XR on `/stageforge/`. Restored the default build.
+- RTX 5080 A/B/B/A frame-interval p95 in ms was 5.5/5.3/5.5/5.4 at Stage side, 5.3/5.1/5.3/5.3 at z-crowd, and 5.4/5.5/5.4/5.1 for floor FX. Stage-side draws went from 248 to 247. [Look receipt](docs/receipts/look-sprint-86.json)
+- Before-and-after sheets are in `%LOCALAPPDATA%\stageforge-overnight\look\sprint-86`. Physical Quest 3S and the lead's 4060 measurements remain pending. Upstream remains `7824070`.
+- Follow-up Sonnet QA of `7824070..ec2bfc4` found zero Critical or High, two Medium and one Low. Fixed floor and hung PAR support and aligned Spiider, Aura XIP and Rogue R1 lenses to the existing pixel positions, with regression assertions. Reduced the lazy gear chunk from 37.69 kB to 12.96 kB.
+- Final read-only Sonnet QA `sprint-86-follow-up-final-qa-ec2bfc4.md` was CLEAN on the full diff plus the staged fixes. Its two Low findings cover possible PAR overlap at steep tilt and future dimensions-table drift. All 18 current dimensions match their references, including the documented cradle measurement.
+- Follow-up `gate-fast-20261213-132440.log` passed 1,253 units, 305 ordinary browser safety cases with seven configured skips, and all 12 serial safety cases. Pages passed at +1,524 B Studio and +1,492 B XR. The default build was restored. Focused browser passed six ordinary, eight serial and the development-only P4 case. Built Desktop passed 22 safety cases with one installed-app skip and the gear-protocol regression.
