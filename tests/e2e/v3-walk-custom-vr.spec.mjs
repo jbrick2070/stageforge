@@ -123,6 +123,7 @@ test('Editor-VR admits a custom GLB against the procedural deck and gear and res
       masks: subjects.map(node => [scene.getObjectById(node.id) === node, node.layers.mask]),
       batches: engine.batcher.stats(),
       staticMerges: engine.batcher.venueMergeStats(),
+      trussDetail: window.stageforgeProbe.graphicsProbe().trussDetailActive,
       deck: {
         detailed: deckDetail.visible, procedural: hiddenDeck.visible,
         geometry: deckDetail.getObjectByName('Stair treads').geometry.uuid,
@@ -138,7 +139,8 @@ test('Editor-VR admits a custom GLB against the procedural deck and gear and res
     let failure;
     let duringProbe;
     renderer.render = () => {
-      duringProbe = snapshot().deck;
+      const { deck, trussDetail } = snapshot();
+      duringProbe = { ...deck, trussDetail };
       throw new Error('Admission render failed');
     };
     try {
@@ -162,7 +164,8 @@ test('Editor-VR admits a custom GLB against the procedural deck and gear and res
   expect(probeResults.afterSuccess).toEqual(probeResults.before);
   expect(probeResults.before.deck.shader).toContain('stageforge-deck-panels');
   expect(probeResults.before.deck.maps[0]).toBeTruthy();
-  expect(probeResults.duringProbe).toMatchObject({ detailed: false, procedural: true, maps: [undefined, undefined] });
+  expect(probeResults.before.trussDetail).toBe(true);
+  expect(probeResults.duringProbe).toMatchObject({ detailed: false, procedural: true, maps: [undefined, undefined], trussDetail: false });
   expect(probeResults.duringProbe.shader).not.toContain('stageforge-deck-panels');
   expect(gearRequests).toHaveLength(requestsBeforeProbe);
 
@@ -173,6 +176,9 @@ test('Editor-VR admits a custom GLB against the procedural deck and gear and res
     const { stageDetail, deckAssembly, mats, currentRig } = engine;
     const fallback = deckAssembly.children[0];
     stageDetail.updateDeckDetail(deckAssembly, fallback, currentRig, mats, false, true);
+    if (stageDetail.updateTrussDetail(engine.trussPods, engine.venueRoot, currentRig, mats, false)) {
+      engine.batcher.rebuild(engine.rigGroup);
+    }
     engine.stageDetail = null;
     engine.deckSheen.apply(mats.stageDeck, false);
     gear.suspend();

@@ -382,9 +382,12 @@ const MAX_TRUSS_BAYS = 192;
 const MAX_COUPLER_SECTIONS = 64;
 const MAX_BARRICADE_BAYS = 96;
 
+export type TrussDetail = (group: THREE.Group, shape: TrussShape, width: number, halfHeight: number,
+  chordRadius: number, pathRings?: readonly THREE.Vector3[][]) => void;
+
 // Draw four continuous chords through the corners. Both adjoining spans use
 // the same mitred cross-section, including the closing joint on a loop.
-function buildTrussPath(path: readonly PlanPoint[], mats: SharedMaterials, trussProfileId?: string) {
+function buildTrussPath(path: readonly PlanPoint[], mats: SharedMaterials, trussProfileId?: string, detail?: TrussDetail) {
   const group = new THREE.Group();
   const hSize = trussHalfHeight(trussProfileId);
   const chordR = trussChordRadius(trussProfileId);
@@ -418,6 +421,7 @@ function buildTrussPath(path: readonly PlanPoint[], mats: SharedMaterials, truss
     new THREE.Vector3(p.x - n.x * hSize,  hSize, p.y - n.y * hSize),
     new THREE.Vector3(p.x - n.x * hSize, -hSize, p.y - n.y * hSize),
   ];
+  const rings = detail && points.map((point, i) => ring(point, joints[i]));
   for (const [i, seg] of segments.entries()) {
     let from = ring(seg.start, joints[i]);
     const bays = Math.max(1, Math.round(seg.length / bayLength));
@@ -436,6 +440,7 @@ function buildTrussPath(path: readonly PlanPoint[], mats: SharedMaterials, truss
   const anchorPoints = hoistPoints({ shape: 'path', width: 0, path }).map(
     (p) => new THREE.Vector3(p.x, anchorY, p.z),
   );
+  detail?.(group, 'path', total, hSize, chordR, rings);
   batchHardware(group);
   return { group, anchorPoints };
 }
@@ -449,18 +454,20 @@ export function buildTrussGeometry(
   fixtureCount?: number,
   trussProfileId?: string,
   hoistCount?: number,
+  detail?: TrussDetail,
+  profileScale = 1,
 ): { group: THREE.Group; anchorPoints: THREE.Vector3[]; mountSlots: { pos: THREE.Vector3; rotY: number }[] } {
   const knownProfile = getTrussProfile(trussProfileId);
   const mountY = knownProfile ? trussMountY(trussProfileId, shape, width) : undefined;
   const mountSlots = trussMounts(shape, width, path, fixtureCount, mountY).map(m => ({
     pos: new THREE.Vector3(m.x, m.y, m.z), rotY: m.rotY,
   }));
-  if (shape === 'path') return { ...buildTrussPath(path, mats, trussProfileId), mountSlots };
+  if (shape === 'path') return { ...buildTrussPath(path, mats, trussProfileId, detail), mountSlots };
   const group = new THREE.Group();
 
   const chordR = trussChordRadius(trussProfileId);
   const braceR = trussBraceRadius(trussProfileId);
-  const hSize = trussHalfHeight(trussProfileId, shape, width);
+  const hSize = trussHalfHeight(trussProfileId, shape, width) * profileScale;
   const anchorY = trussAnchorY(trussProfileId, shape, width);
   const anchorPoints = hoistPoints({ shape, width, path, hoistCount }).map(
     (p) => new THREE.Vector3(p.x, anchorY, p.z),
@@ -537,7 +544,7 @@ export function buildTrussGeometry(
     }
 
     // End square frame plates
-    for (const ex of [-halfW, halfW]) {
+    if (!detail) for (const ex of [-halfW, halfW]) {
       const plate = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(0.06, hSize * 2.1, hSize * 2.1), mats.darkSteel), 'stage');
       plate.position.set(ex, 0, 0);
       group.add(plate);
@@ -575,21 +582,21 @@ export function buildTrussGeometry(
     const angle = 0.36;
     const armLen = width / (2 * Math.cos(angle));
     const armDepth = Math.sin(angle) * armLen;
-    const leftArm = buildTrussGeometry('box', armLen, mats, [], undefined, trussProfileId);
+    const leftArm = buildTrussGeometry('box', armLen, mats, [], undefined, trussProfileId, undefined, detail);
     leftArm.group.position.set(-width / 4, 0, -armDepth / 2);
     leftArm.group.rotation.y = -angle;
     group.add(leftArm.group);
 
-    const rightArm = buildTrussGeometry('box', armLen, mats, [], undefined, trussProfileId);
+    const rightArm = buildTrussGeometry('box', armLen, mats, [], undefined, trussProfileId, undefined, detail);
     rightArm.group.position.set(width / 4, 0, -armDepth / 2);
     rightArm.group.rotation.y = angle;
     group.add(rightArm.group);
 
     // Center steel corner junction block
-    const hub = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(0.62, hSize * 2.2, hSize * 2.2), mats.darkSteel), 'stage');
-    group.add(hub);
+    if (!detail) addBox(group, mats.darkSteel, 0, 0, 0, 0.62, hSize * 2.2, hSize * 2.2);
   }
 
+  detail?.(group, shape, width, hSize, chordR);
   batchHardware(group);
   return { group, anchorPoints, mountSlots };
 }
@@ -1714,6 +1721,7 @@ export function buildVenueArchitecture(
   concertTemplateHooks?: ConcertCrowdTemplateHooks | null,
   concertPhoneGlowUniform?: { value: number },
   omitConcertFootprints = false,
+  detail?: (tower: boolean) => TrussDetail,
 ): {
   group: THREE.Group;
   crowdMesh: THREE.InstancedMesh | null;
@@ -1855,10 +1863,15 @@ export function buildVenueArchitecture(
     const frontZ = stageDepth / 2 - 0.4;
     const centerZ = (frontZ + rearZ) / 2;
     const canopyDepth = frontZ - rearZ + 0.9;
+    const festivalTruss = (width: number, tower: boolean) => {
+      const truss = buildTrussGeometry('box', width, mats, [], undefined, undefined, undefined,
+        detail?.(tower), detail ? 1.7 : 1).group;
+      if (!detail) truss.scale.set(1, 1.7, 1.7);
+      return truss;
+    };
     for (const sx of [-towerX, towerX]) {
       for (const sz of [rearZ, frontZ]) {
-        const tower = buildTrussGeometry('box', roofY, mats).group;
-        tower.scale.set(1, 1.7, 1.7);
+        const tower = festivalTruss(roofY, true);
         tower.rotation.z = Math.PI / 2;
         tower.position.set(sx, roofY / 2, sz);
         group.add(tower);
@@ -1868,8 +1881,7 @@ export function buildVenueArchitecture(
       group.add(sideRoof);
     }
     for (const sz of [rearZ, centerZ, frontZ]) {
-      const span = buildTrussGeometry('box', 2 * towerX, mats).group;
-      span.scale.set(1, 1.7, 1.7);
+      const span = festivalTruss(2 * towerX, false);
       span.position.set(0, roofY, sz);
       group.add(span);
     }

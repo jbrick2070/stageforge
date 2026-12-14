@@ -84,7 +84,22 @@ test('Cancel recording, undoable overwrite toast, Trim take, Shows picker Record
   await draftBanner.getByRole('button', { name: 'Restore take', exact: true }).click();
   await expect(draftBanner).toHaveCount(0);
   await expect(page.getByLabel('Camera view')).toHaveValue('overhead');
-  await page.waitForTimeout(400);
+  await expect.poll(() => page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const open = indexedDB.open('stageforge-take-recovery');
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    try {
+      return await new Promise((resolve, reject) => {
+        const read = db.transaction('recovery', 'readonly').objectStore('recovery').get('current');
+        read.onsuccess = () => resolve(read.result?.isDraft);
+        read.onerror = () => reject(read.error);
+      });
+    } finally {
+      db.close();
+    }
+  }), { timeout: 15_000 }).toBe(false);
   await page.reload();
   const promotedBanner = page.getByTestId('take-recovery-banner');
   await expect(promotedBanner).toBeVisible({ timeout: 15_000 });

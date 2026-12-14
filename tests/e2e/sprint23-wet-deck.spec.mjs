@@ -212,6 +212,20 @@ test('Sprint 23C: wet deck composition, exports, lifecycle, safety @safety', asy
   const offExports = await actualExports(page);
   const offShow = JSON.parse(offExports.show.toString('utf8'));
   expect(offShow.version).toBe(19);
+  const proceduralTrussGlb = await page.evaluate(async () => {
+    const p = window.stageforgeProbe;
+    const { stageDetail, trussPods, venueRoot, currentRig, mats } = p.getOfflineSessionHost();
+    p.setPreviewFramesPaused(true);
+    try {
+      stageDetail.updateTrussDetail(trussPods, venueRoot, currentRig, mats, false);
+      const blob = await p.getOfflineSessionHost().exportCurrentStageGlb();
+      return new Uint8Array(await blob.arrayBuffer()).toBase64();
+    } finally {
+      stageDetail.updateTrussDetail(trussPods, venueRoot, currentRig, mats, true);
+      p.setPreviewFramesPaused(false);
+    }
+  });
+  expect(glbFingerprint(Buffer.from(proceduralTrussGlb, 'base64'))).toEqual(glbFingerprint(offExports.glb));
 
   await loadMode(page, true);
   probe = await page.evaluate(() => window.stageforgeProbe.graphicsProbe());

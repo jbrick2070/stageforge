@@ -6,9 +6,10 @@ import { SPEAKER_PROFILES } from '../data/speakerProfiles';
 import { AUDIENCE_FRONT_RAILS, computeVenueBounds, VENUE_WALL_THICKNESS } from '../data/venueBounds';
 import type { RigConfig } from '../types/show';
 import { withExportRole, type ExportRole } from './exportRole';
-import type { SharedMaterials } from './geometryBuilders';
+import { buildTrussGeometry, buildVenueArchitecture, type SharedMaterials, type TrussDetail } from './geometryBuilders';
+import { HARDWARE_ATLAS_BAND_COUNT, HardwareAtlasBand } from './hardwareMaterials';
 import { createPleatedVelvetMaterial } from './scenicFabrics';
-import { applyAtomicShaderPatch, registerShaderHook, unregisterShaderHook, type ShaderHookDescriptor } from './shaderHookRegistry';
+import { applyAtomicShaderPatch, hasShaderHook, registerShaderHook, unregisterShaderHook, type ShaderHookDescriptor } from './shaderHookRegistry';
 
 const EPSILON = 1e-6;
 const GOING = 0.28;
@@ -548,4 +549,292 @@ export function showProceduralDeck(assembly: THREE.Group | undefined, material: 
     }
     if (restorePanels) registerShaderHook(material, panelHook);
   };
+}
+
+function trussStock(group: THREE.Group, geometry: THREE.BufferGeometry, material: THREE.Material,
+  position: THREE.Vector3, axis?: THREE.Vector3) {
+  const mesh = withExportRole(new THREE.Mesh(geometry, material), 'stage');
+  mesh.position.copy(position);
+  if (axis) mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), axis);
+  group.add(mesh);
+  return mesh;
+}
+
+const xAxis = new THREE.Vector3(1, 0, 0);
+const along = (a: THREE.Vector3, b: THREE.Vector3) => b.clone().sub(a).normalize();
+function trussSleeve(group: THREE.Group, material: THREE.Material, position: THREE.Vector3,
+  axis: THREE.Vector3, radius: number, length: number, sides = 8) {
+  trussStock(group, new THREE.CylinderGeometry(radius, radius, length, sides), material, position, axis);
+}
+
+function trussSpigot(group: THREE.Group, material: THREE.Material, p: THREE.Vector3, axis: THREE.Vector3, r: number) {
+  trussSleeve(group, material, p, axis, r * 1.45, r * 3);
+  // A transverse retaining pin exposes its head outside the coupler sleeve.
+  const pin = new THREE.Vector3(-axis.z, 0, axis.x).normalize();
+  trussSleeve(group, material, p, pin, r * 0.35, r * 3.6, 6);
+}
+
+function trussRail(group: THREE.Group, material: THREE.Material, a: THREE.Vector3, b: THREE.Vector3, gauge: number) {
+  const length = a.distanceTo(b);
+  if (length < 0.001) return;
+  trussStock(group, new THREE.BoxGeometry(gauge, length, gauge), material, a.clone().lerp(b, 0.5), along(a, b));
+}
+
+function chordFlange(group: THREE.Group, ring: readonly THREE.Vector3[], axis: THREE.Vector3,
+  frame: THREE.Material, bolt: THREE.Material, r: number) {
+  for (const [i, corner] of ring.entries()) {
+    trussRail(group, frame, corner, ring[(i + 1) % 4], r * 1.5);
+    trussSleeve(group, frame, corner, axis, r * 1.48, r * 1.7);
+    const center = ring[0].clone().lerp(ring[2], 0.5);
+    const fastener = corner.clone().lerp(center, 0.16);
+    trussSleeve(group, bolt, fastener, axis, r * 0.43, r * 2.3, 6);
+  }
+}
+
+function cornerJunction(group: THREE.Group, center: readonly THREE.Vector3[], incoming: readonly THREE.Vector3[],
+  outgoing: readonly THREE.Vector3[], frame: THREE.Material, bolt: THREE.Material, r: number) {
+  const section = (end: readonly THREE.Vector3[]) => center.map((point, i) => {
+    const length = point.distanceTo(end[i]);
+    return point.clone().lerp(end[i], Math.min(0.35, r * 6 / Math.max(length, 0.001)));
+  });
+  const left = section(incoming), right = section(outgoing);
+  chordFlange(group, left, along(incoming[0], center[0]), frame, bolt, r);
+  chordFlange(group, right, along(center[0], outgoing[0]), frame, bolt, r);
+  for (let i = 0; i < 4; i++) {
+    trussRail(group, frame, left[i], center[i], r * 1.7);
+    trussRail(group, frame, center[i], right[i], r * 1.7);
+    trussRail(group, frame, left[i], right[(i + 1) % 4], r * 0.9);
+  }
+}
+
+function markBrushedTubes(group: THREE.Group, aluminum: THREE.Material) {
+  for (const mesh of group.children) {
+    if (!(mesh instanceof THREE.Mesh) || mesh.material !== aluminum) continue;
+    const geometry = mesh.geometry;
+    const cylinder = geometry instanceof THREE.CylinderGeometry;
+    if (!cylinder && !(geometry instanceof THREE.TorusGeometry)) continue;
+    const uv = geometry.getAttribute('uv');
+    if (uv.getY(0) < 0) continue;
+    const sideVertices = cylinder ? 2 * (geometry.parameters.radialSegments + 1) : uv.count;
+    // U runs along the tube. Negative V identifies the brushed band on otherwise ordinary UVs.
+    for (let i = 0; i < sideVertices; i++) {
+      const u = uv.getX(i), v = uv.getY(i);
+      uv.setXY(i, cylinder ? v : u, -(cylinder ? u : v) - 1);
+    }
+  }
+}
+
+export function touringTrussDetail(mats: SharedMaterials, tower = false): TrussDetail {
+  return (group, shape, width, h, r, rings) => {
+    const aluminum = mats.aluminumTruss;
+    const chrome = group.children.some(child => child instanceof THREE.Mesh && child.material === mats.chrome)
+      ? mats.chrome : aluminum;
+    markBrushedTubes(group, aluminum);
+    const square = (x: number) => [[-h, -h], [h, -h], [h, h], [-h, h]].map(([y, z]) => new THREE.Vector3(x, y, z));
+    if (shape === 'box') {
+      for (const x of [-width / 2, width / 2]) {
+        chordFlange(group, square(x), xAxis, mats.darkSteel, aluminum, r);
+      }
+      if (tower) {
+        const foot = -width / 2;
+        trussStock(group, new THREE.BoxGeometry(0.095, h * 3.5, h * 3.5), mats.darkSteel,
+          new THREE.Vector3(foot + 0.05, 0, 0));
+        for (const axis of [new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)]) {
+          for (const sign of [-1, 1]) {
+            const tip = axis.clone().multiplyScalar(h * 2.65).setX(foot + 0.09);
+            trussRail(group, mats.darkSteel, tip, axis.clone().multiplyScalar(h).setX(foot + 0.27), 0.12);
+            trussStock(group, new THREE.BoxGeometry(0.07, 0.24, 0.24), mats.darkSteel, tip.clone().setX(foot + 0.035));
+            trussSleeve(group, chrome, tip, xAxis, 0.043, 0.1, 6);
+          }
+        }
+      }
+    } else if (shape === 'circle') {
+      const radius = width / 2;
+      const sections = THREE.MathUtils.clamp(Math.round(Math.PI * width / 3), 4, 48);
+      for (let i = 0; i < sections; i++) {
+        const angle = i * Math.PI * 2 / sections;
+        const cos = Math.cos(angle), sin = Math.sin(angle);
+        const axis = new THREE.Vector3(-sin, 0, cos);
+        for (const y of [-h, h]) {
+          for (const rr of [radius - h, radius + h]) {
+            trussSpigot(group, aluminum, new THREE.Vector3(cos * rr, y, sin * rr), axis, r);
+          }
+        }
+      }
+    } else if (rings) {
+      const last = rings.length - 1;
+      const centerOf = (ring: readonly THREE.Vector3[]) => ring[0].clone().lerp(ring[2], 0.5);
+      const closed = centerOf(rings[0]).distanceToSquared(centerOf(rings[last])) < 1e-8;
+      for (let i = 0; i < last; i++) {
+        const from = rings[i], to = rings[i + 1], previous = rings[i - 1] ?? (closed ? rings[last - 1] : undefined);
+        const axis = along(centerOf(from), centerOf(to));
+        if (previous) {
+          const incoming = along(centerOf(previous), centerOf(from));
+          if (incoming.dot(axis) < 0.995) cornerJunction(group, from, previous, to, chrome, aluminum, r);
+          else for (let k = 0; k < 4; k++) trussSpigot(group, chrome, from[k], axis, r);
+        } else {
+          chordFlange(group, from, axis, chrome, aluminum, r);
+        }
+        const sections = Math.max(1, Math.round(centerOf(from).distanceTo(centerOf(to)) / Math.max(3, width / 64)));
+        for (let j = 1; j < sections; j++) {
+          for (let k = 0; k < 4; k++) {
+            trussSpigot(group, chrome, from[k].clone().lerp(to[k], j / sections), along(from[k], to[k]), r);
+          }
+        }
+        if (!closed && i + 1 === last) chordFlange(group, to, axis, chrome, aluminum, r);
+      }
+    } else {
+      const cos = Math.cos(0.36), sin = Math.sin(0.36);
+      const center = square(0).map(point => point.setZ(point.z / cos));
+      const depth = Math.min(0.82, width / 2);
+      const wing = (side: number) => square(0).map(({ y, z }) =>
+        new THREE.Vector3(side * (depth * cos + z * sin), y, z * cos - depth * sin));
+      cornerJunction(group, center, wing(-1), wing(1), mats.darkSteel, aluminum, r);
+    }
+  };
+}
+
+function trussGrain(mats: SharedMaterials, enabled: boolean) {
+  const material = mats.aluminumTruss;
+  const map = mats.hardwareBody.roughnessMap;
+  if (!enabled || !map) {
+    if (unregisterShaderHook(material, 'brushed-truss')) material.dispose();
+    return;
+  }
+  if (hasShaderHook(material, 'brushed-truss')) return;
+  registerShaderHook(material, {
+    id: 'brushed-truss', cacheKey: '|brushed-truss-v1', order: 10,
+    patch(shader) {
+      applyAtomicShaderPatch(shader, 'brushed-truss', {
+        vertex: [
+          { anchor: '#include <common>', replacement: '#include <common>\nvarying vec2 vTrussUv;' },
+          { anchor: '#include <begin_vertex>', replacement: '#include <begin_vertex>\nvTrussUv = uv;' },
+        ],
+        fragment: [
+          { anchor: '#include <common>', replacement: '#include <common>\nvarying vec2 vTrussUv;\nuniform sampler2D trussGrain;' },
+          { anchor: '#include <roughnessmap_fragment>', replacement: `#include <roughnessmap_fragment>
+            if (vTrussUv.y < -0.99) {
+              float brush = texture2D(trussGrain, vec2(mix(0.02, 0.98, vTrussUv.x),
+                (float(${HardwareAtlasBand.AnodizedMetal}) + mix(0.12, 0.88, -vTrussUv.y - 1.0)) / float(${HARDWARE_ATLAS_BAND_COUNT}))).g;
+              roughnessFactor = clamp(roughnessFactor + (brush - 0.30) * 1.6, 0.18, 0.40);
+            }` },
+        ],
+        uniforms: { trussGrain: { value: map } },
+      });
+    },
+  });
+  // Three caches programs per material but stores one uniform table. Switching a
+  // sampler-bearing hook must release those programs before the next render pass.
+  material.dispose();
+}
+
+type TrussBatch = THREE.Mesh<THREE.BufferGeometry, THREE.Material>;
+type TrussDetailPods = readonly { group: THREE.Group; config: RigConfig['trussPods'][number] }[];
+interface TrussVariant {
+  mesh: TrussBatch;
+  legacy: THREE.BufferGeometry;
+  detail: THREE.BufferGeometry;
+}
+const trussVariants = new WeakMap<THREE.Group, TrussVariant[]>();
+
+export function trussDetailActive(pods: TrussDetailPods, venue: THREE.Group | undefined) {
+  const isDetailed = (root: THREE.Object3D | undefined) => root instanceof THREE.Group &&
+    trussVariants.get(root)?.some(variant => variant.mesh.geometry === variant.detail);
+  return Boolean(isDetailed(venue) || pods.some(pod => isDetailed(pod.group.getObjectByName('Truss structure'))));
+}
+
+export function authoredTrussGeometry(mesh: THREE.Mesh) {
+  const root = mesh.parent;
+  return root instanceof THREE.Group
+    ? trussVariants.get(root)?.find(variant => variant.mesh === mesh)?.legacy ?? mesh.geometry
+    : mesh.geometry;
+}
+
+export function showProceduralTrusses(rig: THREE.Group, rebuildBatches: () => void) {
+  const switched: TrussVariant[] = [];
+  rig.traverse(object => {
+    if (!(object instanceof THREE.Group)) return;
+    for (const variant of trussVariants.get(object) ?? []) {
+      if (variant.mesh.geometry !== variant.detail) continue;
+      variant.mesh.geometry = variant.legacy;
+      switched.push(variant);
+    }
+  });
+  if (!switched.length) return;
+  rebuildBatches();
+  return () => {
+    for (const variant of switched) {
+      variant.legacy.dispose();
+      variant.mesh.geometry = variant.detail;
+    }
+    rebuildBatches();
+  };
+}
+
+function setTrussVariant(root: THREE.Group, enabled: boolean, build: () => THREE.Group, materials: readonly THREE.Material[]) {
+  let variants = trussVariants.get(root);
+  if (!variants && enabled) {
+    const alternate = build();
+    variants = [];
+    for (const child of alternate.children) {
+      if (!(child instanceof THREE.Mesh)) {
+        if (child instanceof THREE.Points) {
+          child.geometry.dispose();
+          child.material.dispose();
+        }
+        continue;
+      }
+      const mesh = root.children.find((item): item is TrussBatch =>
+        item instanceof THREE.Mesh && item.material === child.material);
+      if (mesh && materials.includes(child.material)) {
+        variants.push({ mesh, legacy: mesh.geometry, detail: child.geometry });
+      } else {
+        child.geometry.dispose();
+        if (!child.material.userData.sharedRigMaterial) child.material.dispose();
+      }
+    }
+    trussVariants.set(root, variants);
+  }
+  let changed = false;
+  for (const variant of variants ?? []) {
+    const next = enabled ? variant.detail : variant.legacy;
+    if (variant.mesh.geometry === next) continue;
+    // Release the outgoing GPU buffers. The retained CPU geometry can be uploaded on the next swap.
+    variant.mesh.geometry.dispose();
+    variant.mesh.geometry = next;
+    changed = true;
+  }
+  return changed;
+}
+
+export function updateTrussDetail(pods: TrussDetailPods,
+  venue: THREE.Group | undefined, rig: RigConfig, mats: SharedMaterials, enabled: boolean) {
+  const materialSet = [mats.aluminumTruss, mats.darkSteel, mats.chrome];
+  const detail = touringTrussDetail(mats);
+  let changed = false;
+  for (const { group, config } of pods) {
+    const root = group.getObjectByName('Truss structure');
+    if (!(root instanceof THREE.Group)) continue;
+    if (setTrussVariant(root, enabled, () => buildTrussGeometry(config.shape, config.width, mats,
+      config.path, undefined, config.trussProfileId, config.hoistCount, detail).group, materialSet)) changed = true;
+  }
+  if (venue && rig.venue === 'festival') {
+    if (setTrussVariant(venue, enabled, () => buildVenueArchitecture('festival', 0, mats, rig.stageWidth,
+      rig.stageDepth, rig.stageHeight, undefined, 'high', 'library', undefined, undefined, false,
+      tower => tower ? touringTrussDetail(mats, true) : detail).group, materialSet)) changed = true;
+  }
+  trussGrain(mats, enabled);
+  return changed;
+}
+
+export function updateStageDetail(rig: RigConfig, mats: SharedMaterials, enabled: boolean, desktop: boolean,
+  deck: THREE.Group | undefined, platform: THREE.Object3D | undefined, hidden: ReadonlySet<string> | undefined,
+  pods: TrussDetailPods, venue: THREE.Group | undefined) {
+  if (deck) {
+    const filtered = hidden ? {
+      ...rig, platforms: rig.platforms?.filter(p => !hidden.has('deck:' + p.id)),
+    } : rig;
+    updateDeckDetail(deck, platform ?? deck.children[0], filtered, mats, enabled, desktop, rig);
+  }
+  return updateTrussDetail(pods, venue, rig, mats, enabled && desktop);
 }

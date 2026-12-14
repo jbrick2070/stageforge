@@ -24,7 +24,7 @@ after(async () => {
 });
 
 describe('Sprint 23C: one neutral PMREM composition and zero-texture deck breakup', () => {
-  it('keeps the legacy plan stable and replaces it with five narrow near-neutral strips', () => {
+  it('keeps the legacy plan stable and places five narrow rig strips inside a dark venue shell', () => {
     const legacy = wet.stageEnvironmentPlan(false);
     assert.equal(legacy.composition, 'legacy');
     assert.equal(legacy.background, 0x090c14);
@@ -36,12 +36,16 @@ describe('Sprint 23C: one neutral PMREM composition and zero-texture deck breaku
     assert.equal(next.composition, 'wet-neutral');
     assert.equal(next.background, 0x06080c);
     assert.equal(next.blur, legacy.blur);
-    assert.equal(next.panels.length, 5);
-    for (const panel of next.panels) {
-      assert.ok(panel.size[1] <= 0.72, 'every C source is a narrow strip');
+    const strips = next.panels.filter(panel => panel.size[1] < 1);
+    const shell = next.panels.filter(panel => panel.size[1] >= 1);
+    assert.equal(strips.length, 5);
+    assert.deepEqual(shell.map(panel => panel.position), [[0, 17, 0], [-20, 8.5, 0], [20, 8.5, 0]]);
+    assert.ok(shell.every(panel => Math.max(...panel.radiance) < 0.04));
+    for (const panel of strips) {
+      assert.ok(panel.size[1] <= 0.72 && panel.position[1] >= 7 && panel.position[1] <= 11);
       const max = Math.max(...panel.radiance), min = Math.min(...panel.radiance);
       assert.ok(max - min <= 0.09, 'strips stay near-neutral');
-      assert.ok(max <= 1.34, 'radiance remains restrained');
+      assert.ok(min >= 0.50 && max <= 1.50, 'rig strips stand out from the shell');
     }
   });
 

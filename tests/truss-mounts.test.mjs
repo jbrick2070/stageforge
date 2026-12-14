@@ -9,8 +9,32 @@ const compiler = await createServer({
 });
 after(() => compiler.close());
 const { buildTrussGeometry } = await compiler.ssrLoadModule('/src/engine/geometryBuilders.ts');
+const { touringTrussDetail } = await compiler.ssrLoadModule('/src/engine/stageDetail.ts');
+const { TRUSS_PROFILES } = await compiler.ssrLoadModule('/src/data/rigCatalog.ts');
 const materials = { aluminumTruss: new MeshStandardMaterial(), chrome: new MeshStandardMaterial(), darkSteel: new MeshStandardMaterial() };
 const path = [{ x: -5, z: 2 }, { x: 2, z: 2 }, { x: 2, z: -2 }];
+
+test('detailed truss uses the original batches, mount slots and hoist anchors', () => {
+  const countTriangles = group => group.children.reduce((n, mesh) => n + mesh.geometry.index.count / 3, 0);
+  const detail = touringTrussDetail(materials);
+  for (const profile of [undefined, ...TRUSS_PROFILES.map(profile => profile.id)]) {
+    for (const [shape, points] of [
+      ['box', []], ['circle', []], ['chevron', []], ['path', path], ['path', [...path, path[0]]],
+    ]) {
+      const legacy = buildTrussGeometry(shape, 20, materials, points, 41, profile, 4);
+      const studio = buildTrussGeometry(shape, 20, materials, points, 41, profile, 4, detail);
+      assert.deepEqual(studio.mountSlots, legacy.mountSlots);
+      assert.deepEqual(studio.anchorPoints, legacy.anchorPoints);
+      assert.deepEqual(new Set(studio.group.children.map(mesh => mesh.material)),
+        new Set(legacy.group.children.map(mesh => mesh.material)));
+      assert.equal(studio.group.children.length, legacy.group.children.length);
+      assert.ok(countTriangles(studio.group) > countTriangles(legacy.group));
+      const aluminum = studio.group.children.find(mesh => mesh.material === materials.aluminumTruss);
+      assert.ok(aluminum.geometry.attributes.uv.array.some((value, i) => i % 2 === 1 && value < -0.99));
+      for (const built of [legacy, studio]) built.group.children.forEach(mesh => mesh.geometry.dispose());
+    }
+  }
+});
 
 test('lightly populated trusses keep their original mount grids', () => {
   for (const [shape, count] of [['box', 32], ['circle', 24], ['chevron', 16]]) {

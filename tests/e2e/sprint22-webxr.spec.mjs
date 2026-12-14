@@ -29,6 +29,49 @@ async function exit(page) {
   await expect.poll(async () => (await xrState(page)).phase).toBe('ready');
 }
 
+test('identical touring trusses retain their batches through lazy detail and a WebXR rebuild', async ({ page }) => {
+  let release;
+  const detailGate = new Promise(resolve => { release = resolve; });
+  await page.route(/\/stageDetail(?:-[^/]+\.js|\.ts)(?:\?|$)/, async route => {
+    await detailGate;
+    await route.continue();
+  });
+  const wings = () => page.evaluate(() => {
+    const { trussPods } = window.stageforgeProbe.getOfflineSessionHost();
+    const meshes = trussPods.filter(pod => ['pod-wing-l', 'pod-wing-r'].includes(pod.config.id))
+      .flatMap(pod => pod.group.getObjectByName('Truss structure').children);
+    return {
+      meshes: meshes.length,
+      batched: meshes.filter(mesh => !mesh.layers.isEnabled(0)).length,
+      triangles: meshes.reduce((total, mesh) => total + mesh.geometry.index.count / 3, 0),
+    };
+  });
+  let legacy;
+  try {
+    await boot(page);
+    await openLegacyArena(page);
+    legacy = await wings();
+    expect(legacy.meshes).toBeGreaterThan(0);
+    expect(legacy.batched).toBe(legacy.meshes);
+  } finally {
+    release();
+  }
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().trussDetailActive)).toBe(true);
+  const studio = await wings();
+  expect(studio.meshes).toBe(legacy.meshes);
+  expect(studio.batched).toBe(legacy.batched);
+  expect(studio.triangles).toBeGreaterThan(legacy.triangles);
+  await enter(page, true);
+  try {
+    expect(await wings()).toEqual(legacy);
+    await page.evaluate(() => window.stageforgeProbe.rebuildRig());
+    expect(await wings()).toEqual(legacy);
+  } finally {
+    await exit(page);
+  }
+  expect(await wings()).toEqual(studio);
+});
+
 test('native Demo controller defers the opening clear to the dedicated XR framebuffer @safety', async ({ page }, info) => {
   await page.route('**/demo/track.json', route => route.fulfill({ status: 204 }));
   const absentRecording = page.waitForResponse(response => response.url().endsWith('/demo/track.json') && response.status() === 204);
@@ -134,6 +177,7 @@ test('warning-gated stereo entry restores one loop owner and every renderer leas
   }
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe.renderStats().gearMeshes)).toBeGreaterThan(0);
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().deckDetailActive)).toBe(true);
+  expect(await page.evaluate(() => window.stageforgeProbe.graphicsProbe().trussDetailActive)).toBe(true);
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const baseline = await xrState(page);
   expect(baseline.phase).toBe('ready');
@@ -169,6 +213,7 @@ test('warning-gated stereo entry restores one loop owner and every renderer leas
   expect(firstSession.fake.foveation).toBe(0.25);
   expect(firstSession.graphics.fullRateStrobePreview).toBe(false);
   expect(firstSession.graphics.deckDetailActive).toBe(false);
+  expect(firstSession.graphics.trussDetailActive).toBe(false);
   expect(firstSession.graphics.neonFrame.active).toBe(true);
   expect(firstSession.graphics.atmosphere.active).toBe(true);
   expect(firstSession.graphics.wetDeck.active).toBe(true);
@@ -191,6 +236,7 @@ test('warning-gated stereo entry restores one loop owner and every renderer leas
   await page.getByRole('button', { name: 'Close DMX monitor' }).click();
   await exit(page);
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().deckDetailActive)).toBe(true);
+  expect(await page.evaluate(() => window.stageforgeProbe.graphicsProbe().trussDetailActive)).toBe(true);
   // The first lease can upload procedural geometry that remains cached for future leases.
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe.renderStats().gearMeshes)).toBeGreaterThan(0);
   await expect.poll(async () => (await xrState(page)).memory.textures).toBe(baseline.memory.textures);

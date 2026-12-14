@@ -705,15 +705,28 @@ test('Realism 7 MegaPointe square-law preview preserves addressed colour and lim
     const reducedSteady = preview();
     const rises = [];
     const stepMs = 50;
+    const excursion = 0.1;
     let limited = false;
-    let prev = preview();
+    let trough = reducedSteady;
+    let peak = reducedSteady;
+    let rising = false;
     for (let i = 0; i < 40; i++) {
       p.patchShowState({ beamIntensity: i % 2 === 0 ? 1 : 0.7 });
       const frame = p.stepAndReadLuminance(stepMs);
       const next = preview();
-      // Use the fixed step clock so a rise exactly 1 s later stays outside the half-open window.
-      if (next - prev > 0.1) rises.push(i * stepMs);
-      prev = next;
+      // Rearm after an opposing excursion. Intermediate levels in one monotone rise are one edge.
+      if (peak - next > excursion) {
+        trough = next;
+        peak = next;
+        rising = false;
+      } else {
+        trough = Math.min(trough, next);
+        peak = Math.max(peak, next);
+      }
+      if (!rising && next - trough > excursion) {
+        rises.push(i * stepMs);
+        rising = true;
+      }
       limited ||= frame.previewFlashLimiting;
     }
     return { addressed, reducedSteady, limited, rises };

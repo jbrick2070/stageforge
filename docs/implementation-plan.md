@@ -67,6 +67,10 @@ Sprint 76 (Q09) adds aluminium edge frames, pleated black skirts, 1 × 2 m panel
 
 All 900 paced rebuilds of 40-platform decks stayed under 4 ms, with a 1.9 ms maximum in the final release run. The focused browser and packaged Desktop checks passed. A fixed-affinity wet-deck phone check passed with a 0.00 ms paired median delta. The receipt preserves the earlier inconclusive measurements. The owner’s look review and physical Quest 3S and RTX 4060 witnesses remain pending. [Sprint 76 timing and verification results](receipts/look-sprint-76.json)
 
+Sprint 85 (Q10) adds spigot couplers, braced corner blocks, bolted end frames and Festival tower bases with outriggers. The Festival chords retain a round 76 mm diameter across the wider profiles. Longitudinal grain uses the existing hardware atlas, and the wet deck and metal reflect rig strips from a single venue-shaped PMREM.
+
+The twelve matched desktop views kept their draw counts. Festival venue geometry gained 4,456 triangles, and the Arena consolidated surface remains at 1,768. Both XR paths use the original truss geometry, and the editor-VR admission probe measures that same geometry before restoring Studio. Mounts, hoist anchors and authored truss GLB geometry were preserved. [Sprint 85 comparison and timing results](receipts/look-sprint-85.json)
+
 ### Bundle headroom & cross-cutting constraints (`2026-12-11` on `ad54382`)
 
 Measured via `npm run build:web` + `node scripts/check-bundle.mjs` (default base) and `npm run build:web -- --base="/stageforge/"` + `node scripts/check-bundle.mjs dist --expect-base="/stageforge/"` (GitHub Pages CI deploy base, against [`docs/receipts/wave-f-bundle-baseline.json`](receipts/wave-f-bundle-baseline.json)):

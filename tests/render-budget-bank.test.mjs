@@ -8,6 +8,7 @@ let batcherMod;
 let fixtureModelsMod;
 let geoBuildersMod;
 let registryMod;
+let stageDetail;
 
 before(async () => {
   server = await createServer({
@@ -21,6 +22,7 @@ before(async () => {
   fixtureModelsMod = await server.ssrLoadModule('/src/engine/fixtureModels.ts');
   geoBuildersMod = await server.ssrLoadModule('/src/engine/geometryBuilders.ts');
   registryMod = await server.ssrLoadModule('/src/engine/shaderHookRegistry.ts');
+  stageDetail = await server.ssrLoadModule('/src/engine/stageDetail.ts');
 });
 
 after(async () => {
@@ -28,6 +30,56 @@ after(async () => {
 });
 
 describe('B1 Verified 6-Draw/Eye Draw-Call Bank', () => {
+  it('keeps the Festival venue batches and restores the exact legacy geometry for XR', () => {
+    const mats = geoBuildersMod.createSharedMaterials();
+    const rig = { venue: 'festival', stageWidth: 32, stageDepth: 16, stageHeight: 1.8 };
+    const { group } = geoBuildersMod.buildVenueArchitecture(rig.venue, 0, mats,
+      rig.stageWidth, rig.stageDepth, rig.stageHeight);
+    group.name = 'Venue';
+    const root = new THREE.Group();
+    const scene = new THREE.Scene();
+    root.add(group);
+    scene.add(root);
+    const batcher = new batcherMod.RenderBatcher(scene);
+    batcher.rebuild(root);
+    const meshes = group.children.filter(mesh => mesh.isMesh);
+    const originals = meshes.map(mesh => mesh.geometry);
+    const draws = meshes.filter(mesh => mesh.layers.isEnabled(0)).length;
+    const triangles = () => meshes.reduce((total, mesh) => total + fixtureModelsMod.countTriangles(mesh.geometry), 0);
+    const legacyTriangles = triangles();
+    const aluminum = meshes.find(mesh => mesh.material === mats.aluminumTruss);
+    const chrome = meshes.find(mesh => mesh.material === mats.chrome);
+    const steel = meshes.find(mesh => mesh.material === mats.darkSteel);
+
+    stageDetail.updateTrussDetail([], group, rig, mats, true);
+    assert.deepEqual(group.children.filter(mesh => mesh.isMesh), meshes);
+    batcher.sync();
+    assert.equal(meshes.filter(mesh => mesh.layers.isEnabled(0)).length, draws);
+    assert.equal(triangles() - legacyTriangles, 4456, 'Festival adds bolted end frames and four braced bases');
+    for (const mesh of [aluminum, chrome, steel]) assert.ok(mesh.layers.isEnabled(0));
+    // The first eight side vertices belong to one end of the first eight-sided tower chord.
+    const chord = aluminum.geometry.attributes.position;
+    const diameter = axis => {
+      const values = Array.from({ length: 8 }, (_, i) => chord.getComponent(i, axis));
+      return Math.max(...values) - Math.min(...values);
+    };
+    assert.ok(Math.abs(diameter(0) - 0.076) < 1e-5);
+    assert.ok(Math.abs(diameter(2) - 0.076) < 1e-5);
+    const detailed = meshes.map(mesh => mesh.geometry);
+    let released = 0;
+    aluminum.geometry.addEventListener('dispose', () => released++);
+    stageDetail.updateTrussDetail([], group, rig, mats, false);
+    assert.equal(released, 1);
+    assert.deepEqual(meshes.map(mesh => mesh.geometry), originals);
+    assert.equal(triangles(), legacyTriangles);
+    stageDetail.updateTrussDetail([], group, rig, mats, true);
+    assert.deepEqual(meshes.map(mesh => mesh.geometry), detailed);
+
+    batcher.dispose();
+    group.traverse(mesh => mesh.geometry?.dispose());
+    geoBuildersMod.disposeSharedMaterials(mats);
+  });
+
   it('combines fixed base + mount assemblies (5 -> 3 batches on Arena topology) with 0 triangle delta and clean release/fallback', () => {
     const cache = new fixtureModelsMod.FixtureModelCache('high');
     const bodyMat = new THREE.MeshStandardMaterial({ color: 0x222222 });

@@ -63,20 +63,28 @@ export function collectLinkedMeshes(
   return { keys, objects: byObject };
 }
 
-export function showProceduralDeck(material: THREE.MeshStandardMaterial,
-  detail: typeof import('./stageDetail') | null | undefined, assembly: THREE.Group | undefined) {
+export function showProceduralStage(material: THREE.MeshStandardMaterial,
+  detail: typeof import('./stageDetail') | null | undefined, assembly: THREE.Group | undefined,
+  rig: THREE.Group, batcher: RenderBatcher | undefined) {
+  const restoreTrusses = detail?.showProceduralTrusses(rig, () => batcher?.rebuild(rig));
   const restoreDetail = detail?.showProceduralDeck(assembly, material);
   const { roughnessMap, normalMap, roughness } = material;
-  if (!roughnessMap && !normalMap) return restoreDetail;
-  const normalScale = material.normalScale.clone();
-  resetDeckSheenMaterial(material);
+  const normalScale = roughnessMap || normalMap ? material.normalScale.clone() : null;
+  if (!normalScale && !restoreTrusses) return restoreDetail;
+  if (normalScale) resetDeckSheenMaterial(material);
   return () => {
-    material.roughnessMap = roughnessMap;
-    material.normalMap = normalMap;
-    material.roughness = roughness;
-    material.normalScale.copy(normalScale);
-    material.needsUpdate = true;
-    restoreDetail?.();
+    try {
+      if (normalScale) {
+        material.roughnessMap = roughnessMap;
+        material.normalMap = normalMap;
+        material.roughness = roughness;
+        material.normalScale.copy(normalScale);
+        material.needsUpdate = true;
+      }
+      restoreDetail?.();
+    } finally {
+      restoreTrusses?.();
+    }
   };
 }
 
@@ -183,7 +191,7 @@ export function createStudioEngineRuntime(options?: StudioEngineRuntimeOptions):
   return {
     createGearPreview,
     collectLinkedMeshes,
-    showProceduralDeck,
+    showProceduralStage,
     hangDiagnostics,
     missingExportRoles,
     laserPreviewColors,

@@ -41,9 +41,14 @@ export interface WetDeckEnvironmentStats {
 
 let nextEnvironmentTargetId = 1;
 
+function panel(size: EnvironmentPanelPlan['size'], position: EnvironmentPanelPlan['position'],
+  lookAt: EnvironmentPanelPlan['lookAt'], radiance: EnvironmentPanelPlan['radiance']): EnvironmentPanelPlan {
+  return { size, position, lookAt, radiance };
+}
+
 /**
  * Deterministic source scene for the one StageEngine PMREM target. The wet plan replaces the
- * legacy blue/purple cards with restrained, near-neutral strips. It is distant lighting only:
+ * legacy blue/purple cards with a dark venue shell and near-neutral rig strips. It is distant lighting only:
  * no fixture position, LED media, show colour, clock, audio, or camera value enters this plan.
  */
 export function stageEnvironmentPlan(wetDeck: boolean): StageEnvironmentPlan {
@@ -53,9 +58,9 @@ export function stageEnvironmentPlan(wetDeck: boolean): StageEnvironmentPlan {
       background: 0x090c14,
       blur: 0.04,
       panels: [
-        { size: [20, 6], position: [0, 10, -10], lookAt: [0, 10, 0], radiance: [0.04373502925049377, 0.13286832154414627, 0.31854677811435356] },
-        { size: [20, 4], position: [12, 6, 8], lookAt: [0, 6, 8], radiance: [0.09084171117479915, 0.015996293361446288, 0.13286832154414627] },
-        { size: [16, 8], position: [-4, 12, 7], lookAt: [0, 3, 0], radiance: [1.8, 1.7, 1.55] },
+        panel([20, 6], [0, 10, -10], [0, 10, 0], [0.04373502925049377, 0.13286832154414627, 0.31854677811435356]),
+        panel([20, 4], [12, 6, 8], [0, 6, 8], [0.09084171117479915, 0.015996293361446288, 0.13286832154414627]),
+        panel([16, 8], [-4, 12, 7], [0, 3, 0], [1.8, 1.7, 1.55]),
       ],
     };
   }
@@ -65,11 +70,13 @@ export function stageEnvironmentPlan(wetDeck: boolean): StageEnvironmentPlan {
     background: 0x06080c,
     blur: 0.04,
     panels: [
-      { size: [25, 0.72], position: [-3, 11, -12], lookAt: [0, 1.2, 0], radiance: [1.32, 1.30, 1.27] },
-      { size: [18, 0.48], position: [11, 7.2, -5], lookAt: [0, 1.0, 0], radiance: [0.76, 0.80, 0.84] },
-      { size: [15, 0.42], position: [-12, 5.5, 3], lookAt: [0, 1.0, 0], radiance: [0.67, 0.65, 0.61] },
-      { size: [20, 0.58], position: [4, 10.5, 10], lookAt: [0, 1.0, 0], radiance: [1.02, 1.04, 1.03] },
-      { size: [11, 0.34], position: [-2, 3.8, 14], lookAt: [0, 0.8, 0], radiance: [0.46, 0.49, 0.52] },
+      panel([40, 38], [0, 17, 0], [0, 0, 0], [0.009, 0.010, 0.012]),
+      ...[-1, 1].flatMap(side => [
+        panel([38, 17], [side * 20, 8.5, 0], [0, 8.5, 0], [0.025, 0.027, 0.032]),
+        panel([20, 0.48], [side * 12, 9, 0], [0, 2, 0], [0.88, 0.89, 0.92]),
+        panel([28, 0.64], [0, 11, side * 12], [0, 2, 0], [1.50, 1.48, 1.43]),
+      ]),
+      panel([14, 0.34], [0, 7, 16], [0, 1, 0], [0.55, 0.57, 0.60]),
     ],
   };
 }
@@ -106,7 +113,7 @@ export function buildStageEnvironment(
         targetHeight: target.height,
         buildCount: 1,
         persistentTargetCount: 1,
-        narrowStripCount: wetDeck ? plan.panels.length : 0,
+        narrowStripCount: wetDeck ? plan.panels.filter(panel => panel.size[1] < 1).length : 0,
         extraGpuBytes: 0,
       },
     };

@@ -3087,10 +3087,10 @@ export class StageEngine {
     const prevTarget = this.renderer.getRenderTarget();
     const restoreGear = this.modelCache.gear?.showProcedural();
     let restoreVenue: (() => void) | undefined;
-    let restoreDeck: (() => void) | undefined;
+    let restoreStageDetail: (() => void) | undefined;
     try {
       restoreVenue = this.spectacle?.showXrBaseVenue();
-      restoreDeck = this.runtime?.showProceduralDeck?.(this.mats.stageDeck, this.stageDetail, this.deckAssembly);
+      restoreStageDetail = this.runtime?.showProceduralStage?.(this.mats.stageDeck, this.stageDetail, this.deckAssembly, this.rigGroup, this.batcher);
       for (const node of hidden) node!.visible = false;
       this.renderer.setRenderTarget(null);
       this.renderer.info.reset();
@@ -3105,7 +3105,7 @@ export class StageEngine {
         this.renderer.setRenderTarget(prevTarget);
       } finally {
         try {
-          restoreDeck?.();
+          restoreStageDetail?.();
         } finally {
           try {
             restoreVenue?.();
@@ -3860,6 +3860,7 @@ export class StageEngine {
       ledWalls,
       deckSheen,
       deckDetailActive: this.deckAssembly?.getObjectByName('Deck detail')?.visible ?? false,
+      trussDetailActive: this.stageDetail?.trussDetailActive(this.trussPods, this.venueRoot) ?? false,
       wetDeck,
       neonFrame,
       glare: this.glareSystem.getStats(),
@@ -6363,19 +6364,17 @@ export class StageEngine {
     this.platformDeck = next;
     this.overheadDeck = next;
     if (!rebuilding) {
-      this.syncDeckDetail();
+      this.syncDeckDetail(false);
       this.batcher?.rebuild(this.rigGroup);
     }
   }
 
-  private syncDeckDetail() {
-    const { currentRig: rig, deckAssembly: assembly } = this;
-    if (!this.stageDetail || !rig || !assembly || this.xrShowLighting) return;
-    const filtered = this.filteredDeckKey ? {
-      ...rig, platforms: rig.platforms?.filter(p => !this.layerAccess.hidden.has('deck:' + p.id)),
-    } : rig;
-    this.stageDetail.updateDeckDetail(assembly, this.platformDeck ?? assembly.children[0], filtered,
-      this.mats, !this.webXrLease, this.renderTier === 'high', rig);
+  private syncDeckDetail(rebuildBatcher = true) {
+    if (!this.stageDetail || !this.currentRig || this.xrShowLighting) return;
+    const trussChanged = this.stageDetail.updateStageDetail(this.currentRig, this.mats, !this.webXrLease, this.renderTier === 'high',
+      this.deckAssembly, this.platformDeck, this.filteredDeckKey ? this.layerAccess.hidden : undefined,
+      this.trussPods, this.venueRoot);
+    if (trussChanged && rebuildBatcher) this.batcher?.rebuild(this.rigGroup);
     this.linkedMeshes = undefined;
   }
 
@@ -7113,7 +7112,7 @@ export class StageEngine {
       if (typeof unitId === 'string') this.organizationRoots.set(object, 'fixture:' + unitId);
     });
     this.applyOrganizationView(true);
-    this.syncDeckDetail();
+    this.syncDeckDetail(false);
     this.initializeFixtureFocus();
     this.boundFixtureProxies.fill(null);
     this.reconcileGdtfPreview();

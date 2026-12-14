@@ -5,6 +5,7 @@ import { buildPlatformDeck, buildVenueArchitecture, type SharedMaterials } from 
 import { STAGE_DECK_BASE_ROUGHNESS } from './hardwareMaterials';
 import { buildScenicPiece } from './scenicProps';
 import { LED_DISPLAY_MATERIAL_NAME } from './fohFraming';
+import { authoredTrussGeometry, buildDeckAccess } from './stageDetail';
 import type { FloorFxUnit, MountedFixtureGroup, RigConfig, StageProp } from '../types/show';
 
 import type { FixturePatchUnit } from '../data/dmxPatch';
@@ -131,7 +132,7 @@ function buildStageSnapshot(rig: RigConfig, roots: THREE.Object3D[], mats: Share
         }
         if (source.userData.kind === 'ledCabinetBacks') cabinetBackNodes += source.count;
       } else {
-        const geometry = geometryFor(source.geometry);
+        const geometry = geometryFor(source instanceof THREE.Mesh ? authoredTrussGeometry(source) : source.geometry);
         if (source instanceof THREE.Mesh) node = new THREE.Mesh(geometry, material);
         else if (source instanceof THREE.LineSegments) node = new THREE.LineSegments(geometry, material);
         else if (source instanceof THREE.LineLoop) node = new THREE.LineLoop(geometry, material);
@@ -186,12 +187,9 @@ export function stageSnapshot(rig: RigConfig, roots: THREE.Object3D[], mats: Sha
 export async function exportStageGlb(rig: RigConfig, roots: THREE.Object3D[], mats: SharedMaterials,
   authoredProp?: AuthoredPropTransform, focusedFixture?: AuthoredFixturePose): Promise<Blob> {
   const { scene, copyNode, deck } = buildStageSnapshot(rig, roots, mats, authoredProp, focusedFixture);
-  const [{ GLTFExporter }, detail] = await Promise.all([
-    import('three/examples/jsm/exporters/GLTFExporter.js'),
-    deck ? import('./stageDetail') : undefined,
-  ]);
-  if (detail && deck) {
-    const access = copyNode(detail.buildDeckAccess(rig, mats), deck.children.length);
+  const { GLTFExporter } = await import('three/examples/jsm/exporters/GLTFExporter.js');
+  if (deck) {
+    const access = copyNode(buildDeckAccess(rig, mats), deck.children.length);
     if (access) deck.add(access);
   }
   const binary = await new GLTFExporter().parseAsync(scene, { binary: true, maxTextureSize: 512 });
