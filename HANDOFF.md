@@ -376,7 +376,7 @@ Protect old running editors’ immutable lazy assets through a controlled update
 **Done when** — Cold Studio and XR installations acquire their controllers without reload tricks. Injected fetch and cache failures recover or fail promptly with useful diagnostics. An old open editor can load a previously unused lazy panel offline after an update without losing work. Obsolete assets are eventually released. HTML masquerading as MP3, truncation and oversized responses never produce Offline Ready. Run the full gate.
 
 #### Sprint 90: light through haze in 3D
-**Release correction at ea2d038.** The initial implementation and previous checks below are already complete. Do not redo them or begin Sprint 91. The lead's final Sonnet 5.5 review `sprint-90-final-qa-023b341.md` found verified M1 and L1 plus L2. Complete the following before release.
+**Release correction completed at `145a845`, with visible-batch regression evidence at `5a6b32b`.** The lead's Sonnet 5.5 review `sprint-90-final-qa-023b341.md` identified M1, L1 and L2. The dispatch below records the work authorized at `ea2d038`. See the Overnight log and receipt for the final validation. Sprint 91 remains queued for after release.
 
 - M1 in `shaders.ts:295–306` drops gobo volume sampling to one midpoint when the new path is active. Preserve the 2/4-step gobo sampling through the actual ray entry and exit using the existing stable jitter. A side-view ring or off-centre pattern needs a numerical or rendered reference that distinguishes multi-sample projection from the wrong central slice. Cover both atlas modes and instancing, and preserve footprint, fallback and floor-pool projection. Do not weaken the regression test to require only a nonzero difference. Keep the single-scattering body approximation and the existing limits.
 - L1 in `beamVolume.ts:207` needs live-scene ancestry, since a disposed unbatched beam can still have a detached head as parent. `023b341` protects directly removed batches and its test fails when the guard is removed, but it does not cover nested detached fixtures. Require ancestry to the actual live render scene or equivalent proven membership and regress both directly removed batches and detached nested heads. Prevent stale membership from recreating disposed geometry, buffers or material hooks. Reuse the existing batching/splitter architecture and clear dirty state when appropriate. Do not simply defer this leak.
@@ -972,20 +972,6 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ## Overnight log
 
-### 2026-12-13 Sprint 75 — XR budget, cue fidelity, and entry warning
-
-- Scope `09f32b6..1d2a081` on local `main`. Confirmed findings 17 and 25.
-- Recorded fades use the event’s elapsed offset. Snap cues and zero-duration interruptions clear the preview. Cue-ID-only edits preserve the fade, including during a running seek.
-- Standalone admission measures base-only venues after their scenery and crowd settle. The 10,000-triangle reserve and 165-call ceiling apply to the measured base. Lagoon measures its XR water and excludes effects with independent runtime admission.
-- Standalone generated audiences use 96.5% of authored density to keep the stock scenes within the reserve. Sustained triangle-only pressure advances the existing ladder when confetti reductions run out.
-- The landing warning covers flashing lights, photosensitivity, motion and simulated lasers. One trusted acknowledgement enters XR. Tests cover cold starts, deep links, offline launches, handoffs, chooser cancellation and visibility resume.
-- GPT-6.3 Astra returned APPROVE WITH CHANGES in `sprint-75-design-astra-reply.md`. Its checkout read failed. Verified the reserve and confetti progression in source and exercised active Detroit venue swaps under the same headset lease.
-- Sonnet 5.5 found 0 Critical, 0 High, 2 Medium and 0 Low in `sprint-75-qa-09f32b6.md`. Fixed cue-ID-only handling and scenery readiness with regressions.
-- `src/engine/StageEngine.ts` normalized SHA-256 `34840cec5c8ed1af6c4dc3c8bc0c7fd74b2e1ea29c307ab1cb47e1cc1dc16cb2` → `718f6af1bffbb4a1f95bd835a1adcfa106760744afccbdaecfd6b337cf1ea48e` for the XR base measurement, generated crowd budget and scenery readiness.
-- `gate-wave-20261213-092635.log` passed 1,243 units, 486 browser cases with 11 configured skips, 31 serial cases, and 41 built Desktop cases with 1 configured skip. The focused built Desktop handoff also passed.
-- Startup deltas were −221 B Studio and +1,373 B XR by default, and −122 B Studio and +1,494 B XR on `/stageforge/`. The Pages guard passed and the default build was restored.
-- Final Sonnet review `sprint-75-qa-11a30ce.md` found no Critical, High or Medium defects. Five Low findings cover scenery-load failure and stalls, the pending-admission label and visual recovery after triangle pressure. Integrated Neon review `wave-d-agy-11a30ce.md` found no blockers, flagged 42 B of remaining XR startup headroom, and noted the pending label and lack of a browser base-only refusal case. Unit tests cover base-only refusal. Physical Quest 3S witness remains pending.
-
 ### 2026-12-13 Sprint 77 — Moving-head housings (Q02)
 
 - Scope `1531813..7bd4f6b` verifies 14 unchanged GLBs, attribution and embedded Meshy XMP. Studio batches the fitted base, clamp, yoke and head with the existing optical transforms. GLB and MVR bytes match with the preview on and off.
@@ -1046,3 +1032,17 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - Follow-up passed five GPU regressions using production shader compaction, seven affected units, 22 Desktop safety cases with one skip and the focused Desktop beam case. Actual section rendering and GPU buffer deletion are covered. Partial and bloom-off captures preserved the tracked receipt SHA-256 and wrote artifacts locally.
 - Normalized StageEngine SHA-256 changed from `01bf8b0ab4fe4e4a5625a31215caabb5b358c03b6a35764c0f95e8c3bca862eb` to `66b402a525b0e18ab16f22967d0ffa7b35cf0eac808d98a8ac4a2915f1c9f5f8` for round-beam coverage eligibility.
 - RTX 4060 and physical Quest 3S measurements remain pending. Sprint 90 is local only. Upstream remains at `a767b91`.
+
+### 2026-12-13 Sprint 90 — Optics release correction (Q05)
+
+- `8e5a157..145a845` resolves M1, L1 and L2. `5a6b32b` adds visible-batch program reuse coverage.
+- Side-view rings match the two- and four-sample ray reference in both atlases. Mean transmission-ratio error fell from 0.444401–0.553550 to 0.000107–0.000236. [Matched captures and limits](docs/receipts/look-sprint-90.json)
+- All four particle-free FOH and stage-side frames matched the earlier Sprint 90 captures with bloom on and off. Draw, triangle and texture counts matched.
+- Live-scene ancestry prevents disposed batches and detached nested heads from regaining interval resources. Pruning requests a splitter refresh inside the throttle window.
+- Cinematic uses the existing offscreen async compiler and draws the original materials until the variants are ready. The isolated first submit took 1.3 ms CPU, readiness was observed at 12.1 ms, and the first interval frame took 1.9 ms CPU.
+- GPT-6.3 Astra returned APPROVE WITH CHANGES. Local Three r187 source and the GPU lifecycle probe verified the need to isolate pending programs from live legacy draws.
+- Sonnet 5.5 reported one High in `sprint-90-qa-145a845.md`. Declined H1 because Three r187 defaults both source and proxy ShaderMaterials to single-pass, and a visible batch kept its warmed program with no version drift.
+- `gate-fast-20261213-210528.log` passed 1,260 units, 305 parallel safety cases with seven configured skips and all 12 serial safety cases. The diagnosed earlier F2 failure and resumed gate logs remain available.
+- All 22 ordinary cases and seven affected serial cases passed. The isolated Sprint 23A result was +0.05 ms phone CPU p50 after a noisy combined run. Built Desktop passed 22 safety cases with one configured skip and both focused cases.
+- PowerShell verified Pages at −4,880 B Studio and −4,952 B XR. Restored-default deltas were −4,979 B Studio and −5,073 B XR. [Startup ledger](docs/receipts/optics-startup-ledger.json)
+- RTX 4060, physical Quest 3S and deployment remain pending. Sprint 90 is local on `main` and upstream remains at `a767b91`.

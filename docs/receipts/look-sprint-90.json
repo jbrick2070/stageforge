@@ -1069,7 +1069,7 @@
     "advisor": {
       "model": "GPT-6.3 Astra",
       "verdict": "APPROVE WITH CHANGES",
-      "report": "sprint-90-design-astra-reply.md",
+      "report": "sprint-90-initial-design-astra-reply.md",
       "sourceVerification": "Used proxy near-plane membership and the existing depth-pass fallback. The read-only advisor sandbox could not open the checkout."
     },
     "sonnet": {
@@ -1140,6 +1140,89 @@
       "partialCapture": "sprint-90-followup-partial-capture.log",
       "bloomOffCapture": "sprint-90-followup-bloom-capture.log",
       "trackedReceiptSha256PreservedByBothCaptures": "e65c307cccc14d9255d5d1dd7436c7c5b1075eeb93d6086a76dab310e02a3122"
+    }
+  },
+  "releaseCorrection": {
+    "range": "8e5a157..145a845",
+    "batchRegressionRevision": "5a6b32b",
+    "findingsSource": "sprint-90-final-qa-023b341.md",
+    "resolved": {
+      "M1": "Gobo transmission averages the original two or four jittered samples across the visible ray interval, with a local cone footprint at each sample and the existing midpoint LOD. Body scattering still uses one midpoint.",
+      "L1": "The splitter prunes detached FX before material sync and refreshes membership on the next frame. Coverage requires ancestry to the live scene at preparation and draw. Tests exercise a removed batch and a disposed beam still parented to a detached head.",
+      "L2": "Cinematic prepares isolated variants for its actual offscreen target and layer mask before drawing. Original materials render during readiness polling. A visible instanced batch retained its warmed program for 12 frames with zero source version changes or additional compile submissions."
+    },
+    "advisor": {
+      "model": "GPT-6.3 Astra",
+      "report": "sprint-90-design-astra-reply.md",
+      "verdict": "APPROVE WITH CHANGES",
+      "verification": "Astra could not read the checkout. The installed Three r187 compileAsync polls each material's current program, so prepared material instances are kept out of live draws until ready."
+    },
+    "sonnet": {
+      "model": "Claude Sonnet 5.5",
+      "report": "sprint-90-qa-145a845.md",
+      "findings": { "critical": 0, "high": 1, "medium": 0, "low": 0 },
+      "declinedH1": "Three r187 ShaderMaterial defaults forceSinglePass to true for both the source and beam proxy, and the visible-batch regression confirms no version drift or compile loop."
+    },
+    "goboCapture": {
+      "folder": "%LOCALAPPDATA%/stageforge-overnight/look/sprint-90-release",
+      "prior": "prior-8e5a157",
+      "candidate": "candidate-145a845",
+      "priorLog": "sprint-90-release-gobo-base.log",
+      "candidateLog": "sprint-90-release-batch.log",
+      "sampleCountPerAtlasTier": 36,
+      "meanAbsoluteTransmissionRatioErrorVsInterval": {
+        "order": ["array-2", "array-4", "packed-2", "packed-4"],
+        "prior": [0.542588, 0.445532, 0.553550, 0.444401],
+        "candidate": [0.000166, 0.000118, 0.000236, 0.000107]
+      },
+      "limits": "Fixed 96 x 96 linear WebGL2 cylinder rendered with the production shader compaction and displayed with the same grayscale curve in all frames. This exposes static gobo sampling grain. The reference covers a clear side view, both atlas and sample tiers, and individual/instanced parity. It does not measure a live show, taper-specific gobo error or floor-pool luminance."
+    },
+    "transitionProbe": {
+      "report": "candidate-145a845/batch-shader-transition.json",
+      "firstFallbackFrameCpuMs": 2.7,
+      "firstIntervalFrameCpuMs": 1.9,
+      "firstSubmitCpuMs": 1.3,
+      "firstReadyAfterMs": 12.1,
+      "limits": "One individual and one instanced beam on the local RTX 5080 laptop. CPU wall times and readiness polling include timer scheduling. These figures do not measure GPU compilation latency or a full-rig distribution."
+    },
+    "applicationCapture": {
+      "normal": { "prior": 9021, "candidate": 9090, "log": "sprint-90-release-look-9090.log" },
+      "bloomOff": { "prior": 9025, "candidate": 9091, "log": "sprint-90-release-look-9091.log" },
+      "views": ["foh", "stage-side"],
+      "matchedParticleFreeFrames": 4,
+      "changedPixelsWithoutParticles": 0,
+      "matchingCounts": ["calls", "triangles", "textures"],
+      "limits": "One matched leg per bloom state. The view receipts retain the 240-frame CPU and GPU measurements. The prior counterbalanced comparisons remain in the original receipt."
+    },
+    "checks": {
+      "fastGate": "gate-fast-20261213-210528.log",
+      "unitTestsPassed": 1260,
+      "parallelSafetyPassed": 305,
+      "parallelSafetyConfiguredSkips": 7,
+      "serialSafetyPassed": 12,
+      "gpuRegressionsPassed": 9,
+      "ordinaryBrowser": "sprint-90-release-focused-browser.log",
+      "ordinaryBrowserPassed": 22,
+      "serialBrowser": "sprint-90-release-focused-serial.log",
+      "serialPassedBeforeIsolation": 6,
+      "serialInconclusive": "Sprint 23A measured 0.000 ms paired delta with 0.400 ms A/A noise against the 0.300 ms ceiling. The deployment thresholds and the raw failed attempt are preserved.",
+      "isolatedLookOutput": {
+        "log": "sprint-90-release-look-output-isolated.log",
+        "passed": 1,
+        "affinity": "0xC03C03",
+        "phonePairedDeltaMs": 0.05,
+        "phoneAaMedianAbsMs": 0.20,
+        "desktopDeltaMs": 0
+      },
+      "desktopSafety": "sprint-90-release-desktop-safety.log",
+      "desktopSafetyPassed": 22,
+      "desktopSafetyConfiguredSkips": 1,
+      "desktopFocused": "sprint-90-release-desktop-focused.log",
+      "desktopFocusedPassed": 2,
+      "pagesAfterFocusedChecks": "sprint-90-release-pages-bundle.log",
+      "restoredDefault": "sprint-90-release-default-bundle.log",
+      "priorFailedGate": "gate-fast-20261213-203958.log",
+      "priorWarmupRecovery": "gate-fast-20261213-204828.log"
     }
   },
   "pendingWitnesses": [

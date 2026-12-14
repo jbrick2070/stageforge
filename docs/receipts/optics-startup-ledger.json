@@ -29,20 +29,21 @@
         "fallbackLinearAbsolute": 0,
         "fallbackDisplayChannelLsb": 1
       },
-      "candidate": "e92b511",
+      "candidate": "145a845",
       "defaultFinal": {
-        "studio": { "rawBytes": 3046225, "deltaBytes": -5058, "headroomBytes": 6594 },
-        "xr": { "rawBytes": 1847020, "deltaBytes": -5152, "headroomBytes": 6688 }
+        "studio": { "rawBytes": 3046304, "deltaBytes": -4979, "headroomBytes": 6515 },
+        "xr": { "rawBytes": 1847099, "deltaBytes": -5073, "headroomBytes": 6609 }
       },
       "pagesFinal": {
-        "studio": { "rawBytes": 3046324, "deltaBytes": -4959, "headroomBytes": 6495 },
-        "xr": { "rawBytes": 1847141, "deltaBytes": -5031, "headroomBytes": 6567 }
+        "studio": { "rawBytes": 3046403, "deltaBytes": -4880, "headroomBytes": 6416 },
+        "xr": { "rawBytes": 1847220, "deltaBytes": -4952, "headroomBytes": 6488 }
       },
-      "pagesSharedGrowthFromPreExpansionBytes": { "studio": 973, "xr": 973 },
-      "pagesNetChangeFromSprint89Bytes": { "studio": -6385, "xr": -6385 },
-      "pagesGateLog": "pages-bundle-20261213-200338.log",
-      "lastPagesVerification": "sprint-90-followup-pages-bundle.log",
-      "restoredDefaultVerification": "sprint-90-followup-default-bundle.log"
+      "pagesSharedGrowthFromPreExpansionBytes": { "studio": 1052, "xr": 1052 },
+      "pagesNetChangeFromSprint89Bytes": { "studio": -6306, "xr": -6306 },
+      "releaseCorrectionGrowthBytes": { "studio": 79, "xr": 79 },
+      "pagesGateLog": "pages-bundle-20261213-210528.log",
+      "lastPagesVerification": "sprint-90-release-pages-bundle.log",
+      "restoredDefaultVerification": "sprint-90-release-default-bundle.log"
     }
   ]
 }

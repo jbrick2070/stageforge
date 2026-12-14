@@ -49,7 +49,7 @@ The final Editor-VR correction measures custom GLB admission against procedural 
 
 ### Optics evidence (2026-12-13)
 
-Sprint 90 (Q05) integrates round fixture beams through haze in the existing Cinematic FX pass. Ray intervals use world metres and the closed proxy gives each clear interval one owner. The current depth data selects a smooth transition to the original shading near blockers. Ordinary Studio, low tier, direct output, section cuts, active scrims and both XR paths retain the existing beam shading. The byte ledger starts at deployed Sprint 89 and records Studio and XR separately. Resolved-depth clipping remains Q07 work. [Sprint 90 receipt](receipts/look-sprint-90.json) · [Optics startup ledger](receipts/optics-startup-ledger.json)
+Sprint 90 (Q05) integrates round fixture beams through haze in the existing Cinematic FX pass. Ray intervals use world metres and the closed proxy gives each clear interval one owner. The current depth data selects a smooth transition to the original shading near blockers. Ordinary Studio, low tier, direct output, section cuts, active scrims and both XR paths retain the existing beam shading. Gobo projection samples the visible interval, and Cinematic prepares new shader variants before switching live beams to them. The byte ledger starts at deployed Sprint 89 and records Studio and XR separately. Resolved-depth clipping remains Q07 work. [Sprint 90 receipt](receipts/look-sprint-90.json) · [Optics startup ledger](receipts/optics-startup-ledger.json)
 
 ### Bundle headroom & cross-cutting constraints (`2026-12-11` on `ad54382`)
 
