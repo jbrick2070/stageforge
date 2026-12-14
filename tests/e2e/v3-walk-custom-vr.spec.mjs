@@ -101,17 +101,20 @@ test('Editor-VR admits a custom GLB against procedural gear and restores loaded 
   const probeResults = await page.evaluate(() => {
     const engine = window.stageforgeProbe.getOfflineSessionHost();
     const { renderer, scene } = engine;
-    const snapshot = () => {
-      const masks = [];
-      scene.traverse(node => {
-        if (node.parent !== engine.batcher.group &&
-            (node.userData.exportRole === 'preview' || node.layers.mask === (1 << 31))) {
-          masks.push([node.uuid, node.layers.mask]);
-        }
-      });
-      return { masks, batches: engine.batcher.stats() };
-    };
+    const hiddenLayer = (1 << 31) >>> 0;
+    const subjects = [];
+    scene.traverse(node => {
+      if (node.parent !== engine.batcher.group &&
+          (node.userData.exportRole === 'preview' || node.layers.mask === hiddenLayer)) {
+        subjects.push(node);
+      }
+    });
+    const snapshot = () => ({
+      masks: subjects.map(node => [scene.getObjectById(node.id) === node, node.layers.mask]),
+      batches: engine.batcher.stats(),
+    });
     const before = snapshot();
+    const hiddenOriginals = subjects.filter(node => node.userData.exportRole !== 'preview' && node.layers.mask === hiddenLayer).length;
     const render = renderer.render;
     let failure;
     renderer.render = () => { throw new Error('Admission render failed'); };
@@ -126,9 +129,10 @@ test('Editor-VR admits a custom GLB against procedural gear and restores loaded 
     const { admittedIds, projectedCalls, projectedTriangles } = engine.applyXrModelBudgetAdmission('editor-vr');
     engine.clearXrModelBudgetAdmission();
     const afterSuccess = snapshot();
-    return { before, afterFailure, afterSuccess, failure, admitted: admittedIds.size, projectedCalls, projectedTriangles };
+    return { before, afterFailure, afterSuccess, failure, hiddenOriginals, admitted: admittedIds.size, projectedCalls, projectedTriangles };
   });
   expect(probeResults.failure).toBe('Admission render failed');
+  expect(probeResults.hiddenOriginals).toBeGreaterThan(0);
   expect(probeResults.afterFailure).toEqual(probeResults.before);
   expect(probeResults.afterSuccess).toEqual(probeResults.before);
   expect(gearRequests).toHaveLength(requestsBeforeProbe);
