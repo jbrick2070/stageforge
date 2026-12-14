@@ -44,6 +44,33 @@
       "pagesGateLog": "pages-bundle-20261213-210528.log",
       "lastPagesVerification": "sprint-90-release-pages-bundle.log",
       "restoredDefaultVerification": "sprint-90-release-default-bundle.log"
+    },
+    {
+      "sprint": 91,
+      "base": "4dd316f",
+      "candidate": "8174998",
+      "defaultBefore": {
+        "studio": { "rawBytes": 3046304, "deltaBytes": -4979, "headroomBytes": 6515 },
+        "xr": { "rawBytes": 1847099, "deltaBytes": -5073, "headroomBytes": 6609 }
+      },
+      "pagesBefore": {
+        "studio": { "rawBytes": 3046403, "deltaBytes": -4880, "headroomBytes": 6416 },
+        "xr": { "rawBytes": 1847220, "deltaBytes": -4952, "headroomBytes": 6488 }
+      },
+      "defaultFinal": {
+        "studio": { "rawBytes": 3051223, "deltaBytes": -60, "headroomBytes": 1596 },
+        "xr": { "rawBytes": 1852018, "deltaBytes": -154, "headroomBytes": 1690 }
+      },
+      "pagesFinal": {
+        "studio": { "rawBytes": 3051322, "deltaBytes": 39, "headroomBytes": 1497 },
+        "xr": { "rawBytes": 1852139, "deltaBytes": -33, "headroomBytes": 1569 }
+      },
+      "sharedGrowthBytes": { "studio": 4919, "xr": 4919 },
+      "ribbonSourceCompactionSavingsBytes": 1312,
+      "sonnetDirectOutputCorrectionBytes": 459,
+      "pagesVerification": "sprint-91-pages-ledger.log",
+      "pagesGateLog": "pages-bundle-20261213-220409.log",
+      "restoredDefaultBuildLog": "restore-20261213-220409.log"
     }
   ]
 }

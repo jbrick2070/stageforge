@@ -972,19 +972,6 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ## Overnight log
 
-### 2026-12-13 Sprint 77 — Moving-head housings (Q02)
-
-- Scope `1531813..7bd4f6b` verifies 14 unchanged GLBs, attribution and embedded Meshy XMP. Studio batches the fitted base, clamp, yoke and head with the existing optical transforms. GLB and MVR bytes match with the preview on and off.
-- GPT-6.3 Astra returned APPROVE WITH CHANGES in `sprint-77-design-astra-reply.md`. Verified the load-generation and XR advice in source. The mount keeps the original atlas in the same compound draw.
-- Sonnet 5.5 found 0 Critical, 1 High, 2 Medium and 3 Low in `sprint-77-qa-dea9b36.md`. Fixed picking, height haze, shadow classification, retry and warmed budget sampling. Cold offline web uses the documented procedural fallback, so no extra precache was needed.
-- Sonnet recheck `sprint-77-recheck-6588d12.md` was CLEAN with two Low findings. Fixed premature or skipped gear restoration on failed offline starts and loop restarts. Added repeat-swap and exact warmed XR memory checks.
-- `StageEngine.ts` normalized SHA-256 `718f6af1bffbb4a1f95bd835a1adcfa106760744afccbdaecfd6b337cf1ea48e` → `71ae2c2c01257069955bf2482253f60da3a8abf16e24861fd2c5768cc4e3a032` for housing integration, Studio-only diagnostics and snapshot poses.
-- `gate-fast-20261213-110928.log` passed 1,249 units and 305 four-worker safety cases with seven configured skips. The offline request guard passed typecheck and 13 affected units, and `gate-fast-20261213-111808.log` passed all 12 serial safety cases and Pages.
-- Startup deltas were +1,437 B Studio and +1,369 B XR by default, and +1,536 B Studio and +1,490 B XR on `/stageforge/`. The default build was restored.
-- Focused production browser checks passed nine ordinary and three serial cases. Built Desktop passed 22 safety cases with one configured skip and the dedicated gear-render check.
-- RTX 5080 Laptop GPU FOH A/B/B/A frame-interval p95 measured 6.65→6.45 ms at 168 calls in Signal Tower and 6.45→6.55 ms at 127 calls in Arena. No atlas follow-up was triggered. [Look receipt](docs/receipts/look-sprint-77.json)
-- The Stage side, z-truss and nine head close-ups are in `%LOCALAPPDATA%\stageforge-overnight\look\sprint-77\look-sheet.png`. XR request, precache and Studio lease release checks passed. Repeat them at Look 3 close. The lead's 4060 run and physical Quest 3S witness remain pending. Upstream remains `1531813`.
-
 ### 2026-12-13 Sprint 86 — Fixed fixture and effects housings
 
 - `7824070..30dbcd6` adds 23 unchanged stock GLBs with verified hashes and Meshy XMP, catalogue selection, and Studio-only fitting for PARs, battens, strobes, blinders, lasers and floor effects.
@@ -1046,3 +1033,16 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - All 22 ordinary cases and seven affected serial cases passed. The isolated Sprint 23A result was +0.05 ms phone CPU p50 after a noisy combined run. Built Desktop passed 22 safety cases with one configured skip and both focused cases.
 - PowerShell verified Pages at −4,880 B Studio and −4,952 B XR. Restored-default deltas were −4,979 B Studio and −5,073 B XR. [Startup ledger](docs/receipts/optics-startup-ledger.json)
 - Final Sonnet 5.5 at `043ba51` returned CLEAN with no defects. The lead verified M1, L1 and L2 against the gobo span, actual scene ancestry and async variant code. RTX 4060, physical Quest 3S and deployment remain pending.
+
+### 2026-12-13 Sprint 91 — Steady simulated laser lines (Q06)
+
+- `4dd316f..8174998` trims opt-in ILDA ribbons at the eye near plane and integrates projected core, halo and end-cap coverage in the existing preview draw.
+- The 64 × 64 reference sweep across both eye viewports and both MSAA modes found at most 0.175% energy variation, 0.121% energy error and zero missing interior slices. [Optics receipt](docs/receipts/look-sprint-91.json)
+- The five Laser Tunnel fallback frames matched in linear and final output, and the five ribbon blackout frames matched with zero active ribbons. The standard sheet matched 13 of 14 views exactly and differed by at most 1 LSB in blackout.
+- Sonnet 5.5 found 0 Critical, 0 High, 1 Medium and 1 Low in `sprint-91-qa-bdc54ae.md`. The existing shader and viewport path did not require an advisor.
+- `b5e614e` fixed M1. Direct output now splits display coverage after encoding. Whole-versus-split lines went from 52 to 1 LSB maximum difference. L1 remains a physical Quest timing witness for the capped, opt-in path.
+- The first gate hit a MegaPointe test boundary rounding error reproduced on `4dd316f`. `8174998` uses the fixed 50 ms sample schedule for the same three-rise assertion. Five focused retries passed.
+- `gate-fast-20261213-220409.log` passed 1,260 units, 305 parallel browser safety cases with seven configured skips, and all 12 serial safety cases.
+- Focused production browser passed 27 ordinary and four serial cases. Sprint 23A phone CPU p50 delta was −0.05 ms. Built Desktop passed 22 safety cases with one configured skip and both focused cases.
+- Pages verified at +39 B Studio and −33 B XR. The restored default build measured −60 B Studio and −154 B XR. [Startup ledger](docs/receipts/optics-startup-ledger.json)
+- `git diff --check` passed and no StageForge Vite, Playwright or Electron processes remained. RTX 4060, physical Quest 3S and the lead's Pages deployment remain pending. Upstream remains `4dd316f`.

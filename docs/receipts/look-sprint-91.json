@@ -1,0 +1,875 @@
+{
+  "sprint": 91,
+  "card": "Q06",
+  "deployedBase": "4dd316f",
+  "renderingCandidate": "b5e614e",
+  "sources": [
+    "https://github.com/mrdoob/three.js/blob/7e89746a687bb88271253698fa108b1dd59825d0/examples/jsm/lines/LineMaterial.js#L178-L207",
+    "https://github.com/mrdoob/three.js/blob/7e89746a687bb88271253698fa108b1dd59825d0/examples/jsm/lines/LineMaterial.js#L363-L416"
+  ],
+  "approach": "Independent StageForge implementation. Homogeneous near-plane trimming precedes physical viewport projection. The original smoothstep core and squared halo are area-integrated at thin widths, with exact integration at butt caps and the point profile restored from a 2 px lobe radius. Fill the proxy guard band without changing pass, blend, draws, triangles, or source point data.",
+  "reference": {
+    "samplesPerPixel": [
+      64,
+      64
+    ],
+    "colorSpace": "linear RGB",
+    "buffer": "RGBA16F",
+    "resolveSamples": [
+      0,
+      4
+    ],
+    "capturedPhasesPx": [
+      -0.48,
+      -0.33,
+      -0.17,
+      0,
+      0.16,
+      0.32,
+      0.49
+    ],
+    "eyeViewports": [
+      [
+        0,
+        3,
+        100,
+        72
+      ],
+      [
+        103,
+        7,
+        112,
+        66
+      ]
+    ],
+    "thicknessSweepCoreRadiusPx": [
+      0.12,
+      0.19,
+      0.32,
+      1.15,
+      2.3,
+      0.16
+    ],
+    "depthSweepMetres": [
+      9,
+      24,
+      37,
+      16,
+      4,
+      16
+    ],
+    "angleSweepRadians": [
+      0,
+      0.64,
+      1.39,
+      0.7853981633974483,
+      0.04,
+      0.48
+    ],
+    "preregisteredLimits": {
+      "energyError": 0.04,
+      "shortEnergyError": 0.1,
+      "variation": 0.05,
+      "rmsWidthErrorPx": 0.18,
+      "wideRmsWidthErrorPx": 0.08,
+      "endpointCentroidErrorPx": 0.35,
+      "missingSlices": 0
+    }
+  },
+  "isolatedSweep": [
+    {
+      "name": "subpixel",
+      "samples": 0,
+      "eyeCount": 2,
+      "base": {
+        "energyError": 4.614917921239294,
+        "variation": 5.612685099811733,
+        "widthError": 0.03793489616396223,
+        "missingSlices": 216
+      },
+      "candidate": {
+        "energyError": 0.0005714107305945237,
+        "variation": 0.0003810263726394446,
+        "widthError": 0.00023616582724566995,
+        "capError": 0.0027717333366787944,
+        "missingSlices": 0
+      }
+    },
+    {
+      "name": "oblique",
+      "samples": 0,
+      "eyeCount": 2,
+      "base": {
+        "energyError": 0.03428407716349502,
+        "variation": 0.04465356432824444,
+        "widthError": 0.15856811139234786,
+        "missingSlices": 0
+      },
+      "candidate": {
+        "energyError": 0.00040634788196769467,
+        "variation": 0.00006858011640217505,
+        "widthError": 0.00003329358639003743,
+        "capError": 0.00047825287211589185,
+        "missingSlices": 0
+      }
+    },
+    {
+      "name": "grazing",
+      "samples": 0,
+      "eyeCount": 2,
+      "base": {
+        "energyError": 0.038487691220114195,
+        "variation": 0.05780690552435432,
+        "widthError": 0.11532897751884896,
+        "missingSlices": 0
+      },
+      "candidate": {
+        "energyError": 0.0012069634076461444,
+        "variation": 0.0017447033998187812,
+        "widthError": 0.01881215302466077,
+        "capError": 0.007948444157836354,
+        "missingSlices": 0
+      }
+    },
+    {
+      "name": "transition",
+      "samples": 0,
+      "eyeCount": 2,
+      "base": {
+        "energyError": 0.02107703001638428,
+        "variation": 0.022866125623895468,
+        "widthError": 0.03660881336157429,
+        "missingSlices": 0
+      },
+      "candidate": {
+        "energyError": 0.0009405635542811819,
+        "variation": 0.0010853632383081287,
+        "widthError": 0.016647113560587457,
+        "capError": 0.001102966677945738,
+        "missingSlices": 0
+      }
+    },
+    {
+      "name": "wide",
+      "samples": 0,
+      "eyeCount": 2,
+      "base": {
+        "energyError": 0.0010447703221379001,
+        "variation": 0.001111230306758335,
+        "widthError": 0.019688309256481684,
+        "missingSlices": 0
+      },
+      "candidate": {
+        "energyError": 0.0007281787339225021,
+        "variation": 0.0007648953575882592,
+        "widthError": 0.01840100707522474,
+        "capError": 0.0006699003010552929,
+        "missingSlices": 0
+      }
+    },
+    {
+      "name": "short cap",
+      "samples": 0,
+      "eyeCount": 2,
+      "base": {
+        "energyError": 1.3957503030249208,
+        "variation": 2.183480875390656,
+        "widthError": 0.23452210904777537,
+        "missingSlices": 0
+      },
+      "candidate": {
+        "energyError": 0.0011425181623637704,
+        "variation": 0.00031782055565862666,
+        "widthError": 0.00004844009589594078,
+        "capError": 0.00042308348608630086,
+        "missingSlices": 0
+      }
+    },
+    {
+      "name": "subpixel",
+      "samples": 4,
+      "eyeCount": 2,
+      "base": {
+        "energyError": 4.614939413583548,
+        "variation": 5.6135040672696475,
+        "widthError": 0.03793489616396206,
+        "missingSlices": 216
+      },
+      "candidate": {
+        "energyError": 0.0005714107305945237,
+        "variation": 0.0003810263726394446,
+        "widthError": 0.00023616582724566995,
+        "capError": 0.0027717333366787944,
+        "missingSlices": 0
+      }
+    },
+    {
+      "name": "oblique",
+      "samples": 4,
+      "eyeCount": 2,
+      "base": {
+        "energyError": 0.015860573718880833,
+        "variation": 0.02292741886345521,
+        "widthError": 0.1622641276933238,
+        "missingSlices": 0
+      },
+      "candidate": {
+        "energyError": 0.00040634788196769467,
+        "variation": 0.00006858011640217505,
+        "widthError": 0.00003329358639003743,
+        "capError": 0.00047825287211589185,
+        "missingSlices": 0
+      }
+    },
+    {
+      "name": "grazing",
+      "samples": 4,
+      "eyeCount": 2,
+      "base": {
+        "energyError": 0.03854747180909823,
+        "variation": 0.0585783266878279,
+        "widthError": 0.11671594832539867,
+        "missingSlices": 0
+      },
+      "candidate": {
+        "energyError": 0.0012069634076461444,
+        "variation": 0.0017447033998187812,
+        "widthError": 0.01881215302466077,
+        "capError": 0.007948444157836354,
+        "missingSlices": 0
+      }
+    },
+    {
+      "name": "transition",
+      "samples": 4,
+      "eyeCount": 2,
+      "base": {
+        "energyError": 0.014115387191348194,
+        "variation": 0.022933115000823463,
+        "widthError": 0.03679971319286501,
+        "missingSlices": 0
+      },
+      "candidate": {
+        "energyError": 0.0009405635542811819,
+        "variation": 0.0010853632383081287,
+        "widthError": 0.016647113560587457,
+        "capError": 0.001102966677945738,
+        "missingSlices": 0
+      }
+    },
+    {
+      "name": "wide",
+      "samples": 4,
+      "eyeCount": 2,
+      "base": {
+        "energyError": 0.0019059043381105534,
+        "variation": 0.0011865701829348538,
+        "widthError": 0.017762508430409163,
+        "missingSlices": 0
+      },
+      "candidate": {
+        "energyError": 0.0007281787339225021,
+        "variation": 0.0007648953575882592,
+        "widthError": 0.01840100707522474,
+        "capError": 0.0006699003010552929,
+        "missingSlices": 0
+      }
+    },
+    {
+      "name": "short cap",
+      "samples": 4,
+      "eyeCount": 2,
+      "base": {
+        "energyError": 1.4091773255163993,
+        "variation": 1.9585196437700803,
+        "widthError": 0.2509970125821829,
+        "missingSlices": 0
+      },
+      "candidate": {
+        "energyError": 0.0011425181623637704,
+        "variation": 0.00031782055565862666,
+        "widthError": 0.00004844009589594078,
+        "capError": 0.00042308348608630086,
+        "missingSlices": 0
+      }
+    }
+  ],
+  "geometryChecks": {
+    "byEyeAndResolve": [
+      {
+        "samples": 0,
+        "eye": 0,
+        "crossingError": 0.00000762939453125,
+        "crossingPeak": 0.040283203125,
+        "clipDifference": 0,
+        "clippedEnergy": 0.2926647663116455,
+        "behindEnergy": 0,
+        "darkEnergy": 0,
+        "outsideEnergy": 0
+      },
+      {
+        "samples": 0,
+        "eye": 1,
+        "crossingError": 0.00000762939453125,
+        "crossingPeak": 0.02984619140625,
+        "clipDifference": 4.76837158203125e-7,
+        "clippedEnergy": 0.2081276774406433,
+        "behindEnergy": 0,
+        "darkEnergy": 0,
+        "outsideEnergy": 0
+      },
+      {
+        "samples": 4,
+        "eye": 0,
+        "crossingError": 0.00000762939453125,
+        "crossingPeak": 0.040283203125,
+        "clipDifference": 0,
+        "clippedEnergy": 0.2926647663116455,
+        "behindEnergy": 0,
+        "darkEnergy": 0,
+        "outsideEnergy": 0
+      },
+      {
+        "samples": 4,
+        "eye": 1,
+        "crossingError": 0.00000762939453125,
+        "crossingPeak": 0.02984619140625,
+        "clipDifference": 4.76837158203125e-7,
+        "clippedEnergy": 0.2081276774406433,
+        "behindEnergy": 0,
+        "darkEnergy": 0,
+        "outsideEnergy": 0
+      }
+    ],
+    "twoEyeRenderRedChannelMismatch": [
+      {
+        "samples": 0,
+        "mismatchedChannels": 0
+      },
+      {
+        "samples": 4,
+        "mismatchedChannels": 0
+      }
+    ],
+    "notes": "Crossings retain additive blending. Manual near clipping agrees with homogeneous clipping. Rear and zero-gain segments stay dark. The browser ILDA and built Desktop checks also cover scan blanking and preview blackout."
+  },
+  "existingPaths": {
+    "proceduralMaxAbsoluteDutyError": {
+      "sheet": 0.00008056640624999611,
+      "cone": 0.00005493164062500555
+    },
+    "coverage": "The shader sweep measured whole-period energy for positive and negative phase under 0x and 4x MSAA. Fan, wave, tunnel and dual-cone captures checked the visible hull edges and seam. Optional ribbon allocation, legacy fallback and its XR exclusion remain in the existing code paths."
+  },
+  "artifacts": {
+    "localDirectory": "%LOCALAPPDATA%/stageforge-overnight/look/sprint-91/",
+    "standardReference": "standard-reference/receipt.json",
+    "standardCandidate": "standard-candidate/receipt.json",
+    "standardImageComparison": "standard-candidate/comparison.png",
+    "isolated": [
+      "A-base/isolated-lines.png",
+      "B-candidate/isolated-lines.png"
+    ],
+    "isolatedFullMeasurements": [
+      "A-base/isolated-lines.json",
+      "B-candidate/isolated-lines.json"
+    ],
+    "motionManifest": [
+      "A-base/laser-tunnel-motion.json",
+      "B-candidate/laser-tunnel-motion.json"
+    ],
+    "timing": "frame-timing.json"
+  },
+  "standardSheet": {
+    "drawingBufferSize": {
+      "width": 1920,
+      "height": 1080
+    },
+    "seed": 600886014,
+    "showTimeMs": 24000,
+    "exactParticleFreeFrames": 13,
+    "totalFrames": 14,
+    "nonidentical": [
+      {
+        "view": "blackout",
+        "changedPixels": 308,
+        "maxChannelLsb": 1
+      }
+    ],
+    "foh": [
+      {
+        "cpuMs": {
+          "p50": 2.300000011920929,
+          "p95": 2.899999976158142,
+          "p99": 6.900000035762787,
+          "samples": 240
+        },
+        "gpuMs": {
+          "p50": 1.797504,
+          "p95": 2.236544,
+          "p99": 2.388928,
+          "samples": 238
+        },
+        "frameIntervalMs": {
+          "p50": 4.200000047683716,
+          "p95": 5.800000011920929,
+          "p99": 8.5,
+          "samples": 240
+        },
+        "counts": {
+          "calls": 232,
+          "triangles": 1100342,
+          "textures": 105
+        }
+      },
+      {
+        "cpuMs": {
+          "p50": 2.100000023841858,
+          "p95": 3,
+          "p99": 7.899999976158142,
+          "samples": 240
+        },
+        "gpuMs": {
+          "p50": 1.95344,
+          "p95": 2.423296,
+          "p99": 3.189408,
+          "samples": 238
+        },
+        "frameIntervalMs": {
+          "p50": 4.300000011920929,
+          "p95": 5.699999988079071,
+          "p99": 10.899999976158142,
+          "samples": 240
+        },
+        "counts": {
+          "calls": 232,
+          "triangles": 1100342,
+          "textures": 105
+        }
+      }
+    ]
+  },
+  "laserTunnel": {
+    "size": [
+      1280,
+      720
+    ],
+    "seed": 600886014,
+    "startMs": 24000,
+    "stepMs": 16.6667,
+    "projectedFractionalOffsetsPx": [
+      -0.45,
+      -0.21,
+      0,
+      0.22,
+      0.47
+    ],
+    "raw": "RGBA16F read immediately after the scene render pass. Final PNG captured with the fixed Balanced bloom, exposure and blend configuration.",
+    "groups": [
+      {
+        "scene": "tunnel",
+        "frames": 5,
+        "identicalRaw": 5,
+        "identicalFinal": 5,
+        "maxCalls": 128,
+        "maxTriangles": 532610,
+        "maxTextures": 45,
+        "ribbons": 0,
+        "legacyProjectors": 0
+      },
+      {
+        "scene": "fan",
+        "frames": 5,
+        "identicalRaw": 5,
+        "identicalFinal": 5,
+        "maxCalls": 128,
+        "maxTriangles": 535286,
+        "maxTextures": 45,
+        "ribbons": 0,
+        "legacyProjectors": 0
+      },
+      {
+        "scene": "wave",
+        "frames": 5,
+        "identicalRaw": 5,
+        "identicalFinal": 5,
+        "maxCalls": 128,
+        "maxTriangles": 535292,
+        "maxTextures": 45,
+        "ribbons": 0,
+        "legacyProjectors": 0
+      },
+      {
+        "scene": "dual_cones",
+        "frames": 5,
+        "identicalRaw": 4,
+        "identicalFinal": 4,
+        "maxCalls": 135,
+        "maxTriangles": 546044,
+        "maxTextures": 45,
+        "ribbons": 0,
+        "legacyProjectors": 0
+      },
+      {
+        "scene": "dim",
+        "frames": 5,
+        "identicalRaw": 5,
+        "identicalFinal": 5,
+        "maxCalls": 128,
+        "maxTriangles": 532612,
+        "maxTextures": 45,
+        "ribbons": 0,
+        "legacyProjectors": 0
+      },
+      {
+        "scene": "dry",
+        "frames": 5,
+        "identicalRaw": 5,
+        "identicalFinal": 5,
+        "maxCalls": 128,
+        "maxTriangles": 532616,
+        "maxTextures": 45,
+        "ribbons": 0,
+        "legacyProjectors": 0
+      },
+      {
+        "scene": "blackout",
+        "frames": 5,
+        "identicalRaw": 4,
+        "identicalFinal": 5,
+        "maxCalls": 108,
+        "maxTriangles": 516872,
+        "maxTextures": 45,
+        "ribbons": 0,
+        "legacyProjectors": 0
+      },
+      {
+        "scene": "tunnel-line",
+        "frames": 5,
+        "identicalRaw": 5,
+        "identicalFinal": 5,
+        "maxCalls": 128,
+        "maxTriangles": 519168,
+        "maxTextures": 45,
+        "ribbons": 0,
+        "legacyProjectors": 7
+      },
+      {
+        "scene": "tunnel-ribbon",
+        "frames": 5,
+        "identicalRaw": 0,
+        "identicalFinal": 0,
+        "maxCalls": 128,
+        "maxTriangles": 519192,
+        "maxTextures": 45,
+        "ribbons": 7,
+        "legacyProjectors": 0
+      },
+      {
+        "scene": "blackout-ribbon",
+        "frames": 5,
+        "identicalRaw": 5,
+        "identicalFinal": 5,
+        "maxCalls": 108,
+        "maxTriangles": 516872,
+        "maxTextures": 45,
+        "ribbons": 0,
+        "legacyProjectors": 0
+      }
+    ],
+    "captureDifferences": [
+      "The first dual-cone frame differed in one pixel, with a 1-LSB maximum display-channel delta and a 0.003235 maximum raw linear-channel delta.",
+      "The first procedural blackout frame differed in two raw channels, with a maximum of 2.39e-7 and identical final pixels. All five opted-in ribbon blackout captures had identical raw and final frames and zero visible ribbons."
+    ],
+    "frameTimings": {
+      "adapter": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+      "warmupFrames": 60,
+      "measuredFrames": 240,
+      "order": [
+        "A1",
+        "B1",
+        "B2",
+        "A2"
+      ],
+      "legs": {
+        "A1-legacy": {
+          "cpu": {
+            "count": 240,
+            "p50": 1.300000011920929,
+            "p95": 1.800000011920929,
+            "p99": 2.099999964237213
+          },
+          "gpu": {
+            "count": 238,
+            "p50": 0.696448,
+            "p95": 1.606688,
+            "p99": 5.50384
+          },
+          "frame": {
+            "count": 240,
+            "p50": 4.399999976158142,
+            "p95": 5.199999988079071,
+            "p99": 5.599999964237213
+          },
+          "gpuStatus": "ok",
+          "calls": 129,
+          "triangles": 519240.23333333334,
+          "textures": 45,
+          "adapter": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+          "ribbons": 0
+        },
+        "A1-ribbon": {
+          "cpu": {
+            "count": 240,
+            "p50": 0.9000000357627869,
+            "p95": 1.5,
+            "p99": 2
+          },
+          "gpu": {
+            "count": 238,
+            "p50": 1.103328,
+            "p95": 1.544576,
+            "p99": 3.985888
+          },
+          "frame": {
+            "count": 240,
+            "p50": 4.300000011920929,
+            "p95": 5.199999988079071,
+            "p99": 5.800000011920929
+          },
+          "gpuStatus": "ok",
+          "calls": 129,
+          "triangles": 520118.7,
+          "textures": 45,
+          "adapter": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+          "ribbons": 7
+        },
+        "B1-legacy": {
+          "cpu": {
+            "count": 240,
+            "p50": 1.199999988079071,
+            "p95": 1.600000023841858,
+            "p99": 1.800000011920929
+          },
+          "gpu": {
+            "count": 238,
+            "p50": 0.853408,
+            "p95": 1.39296,
+            "p99": 2.536192
+          },
+          "frame": {
+            "count": 240,
+            "p50": 4.300000011920929,
+            "p95": 5.199999988079071,
+            "p99": 5.700000047683716
+          },
+          "gpuStatus": "ok",
+          "calls": 129,
+          "triangles": 519240.0833333333,
+          "textures": 45,
+          "adapter": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+          "ribbons": 0
+        },
+        "B1-ribbon": {
+          "cpu": {
+            "count": 240,
+            "p50": 1,
+            "p95": 1.600000023841858,
+            "p99": 1.899999976158142
+          },
+          "gpu": {
+            "count": 238,
+            "p50": 0.75232,
+            "p95": 1.421024,
+            "p99": 5.26352
+          },
+          "frame": {
+            "count": 240,
+            "p50": 4.300000011920929,
+            "p95": 5.400000035762787,
+            "p99": 5.900000035762787
+          },
+          "gpuStatus": "ok",
+          "calls": 129,
+          "triangles": 520118.64166666666,
+          "textures": 45,
+          "adapter": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+          "ribbons": 7
+        },
+        "B2-legacy": {
+          "cpu": {
+            "count": 240,
+            "p50": 1.199999988079071,
+            "p95": 1.7999999523162842,
+            "p99": 3.199999988079071
+          },
+          "gpu": {
+            "count": 238,
+            "p50": 0.681152,
+            "p95": 1.469184,
+            "p99": 3.198624
+          },
+          "frame": {
+            "count": 240,
+            "p50": 4.399999976158142,
+            "p95": 5.399999976158142,
+            "p99": 6.799999952316284
+          },
+          "gpuStatus": "ok",
+          "calls": 129,
+          "triangles": 519235.85833333334,
+          "textures": 45,
+          "adapter": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+          "ribbons": 0
+        },
+        "B2-ribbon": {
+          "cpu": {
+            "count": 240,
+            "p50": 1.100000023841858,
+            "p95": 1.800000011920929,
+            "p99": 3.099999964237213
+          },
+          "gpu": {
+            "count": 237,
+            "p50": 1.006016,
+            "p95": 1.884192,
+            "p99": 5.139232
+          },
+          "frame": {
+            "count": 240,
+            "p50": 4.200000047683716,
+            "p95": 5.399999976158142,
+            "p99": 6.099999964237213
+          },
+          "gpuStatus": "ok",
+          "calls": 129,
+          "triangles": 520121.10833333334,
+          "textures": 45,
+          "adapter": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+          "ribbons": 7
+        },
+        "A2-legacy": {
+          "cpu": {
+            "count": 240,
+            "p50": 1.199999988079071,
+            "p95": 1.800000011920929,
+            "p99": 2.299999952316284
+          },
+          "gpu": {
+            "count": 238,
+            "p50": 0.719584,
+            "p95": 1.380608,
+            "p99": 3.184736
+          },
+          "frame": {
+            "count": 240,
+            "p50": 4.299999952316284,
+            "p95": 5.300000011920929,
+            "p99": 6.199999988079071
+          },
+          "gpuStatus": "ok",
+          "calls": 129,
+          "triangles": 519235.80833333335,
+          "textures": 45,
+          "adapter": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+          "ribbons": 0
+        },
+        "A2-ribbon": {
+          "cpu": {
+            "count": 240,
+            "p50": 1.100000023841858,
+            "p95": 1.7000000476837158,
+            "p99": 2.599999964237213
+          },
+          "gpu": {
+            "count": 238,
+            "p50": 0.889632,
+            "p95": 1.413824,
+            "p99": 3.998304
+          },
+          "frame": {
+            "count": 240,
+            "p50": 4.300000011920929,
+            "p95": 5.400000035762787,
+            "p99": 6.400000035762787
+          },
+          "gpuStatus": "ok",
+          "calls": 129,
+          "triangles": 520121.43333333335,
+          "textures": 45,
+          "adapter": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+          "ribbons": 7
+        }
+      }
+    }
+  },
+  "pendingWitnesses": [
+    "RTX 4060",
+    "Physical Quest 3S",
+    "Pages deployment by the lead after local review"
+  ],
+  "linearCaptureCandidate": "bdc54ae",
+  "directOutputJoins": {
+    "measurement": "Same straight line drawn whole and as twelve connected segments in the MSAA canvas with Neutral tone mapping. Tested two projected angles at seven fractional-pixel offsets.",
+    "beforeCorrectionMaxChannelLsb": 52,
+    "finalMaxChannelLsb": 1,
+    "finalLinearJoinMaxAbsolute": 0.00000762939453125,
+    "artifact": "direct-joins.json"
+  },
+  "review": {
+    "advisor": "Skipped. The changes stay inside the existing preview shader and preserve render-pipeline ownership and the startup budget.",
+    "model": "Claude Sonnet 5.5",
+    "report": "sprint-91-qa-bdc54ae.md",
+    "verdict": {
+      "critical": 0,
+      "high": 0,
+      "medium": 1,
+      "low": 1
+    },
+    "findings": {
+      "M1": "Confirmed. Direct sRGB encoding before additive blending inflated split-cap brightness. b5e614e applies each cap share after encoding and verifies whole-versus-split parity in the actual default framebuffer.",
+      "L1": "Physical Quest GPU time remains pending. The generic XR branches and capped optional allocation remain in source, and browser emulation validates both eye viewports and draw budgets."
+    }
+  },
+  "verification": {
+    "firstGate": "gate-fast-20261213-215402.log",
+    "firstGateFailure": "Realism 7 preview flash test counted four events after floating-point cancellation moved a true 1000 ms span inside its half-open window. Reproduced three times in five on 4dd316f and once in three on the candidate.",
+    "baselineTimestampTraceMs": [
+      2602.666666666667,
+      3002.6666666666656,
+      3102.666666666665,
+      3502.666666666664,
+      3902.6666666666624,
+      4302.666666666661
+    ],
+    "recovery": "8174998 counts elapsed samples on the same fixed 50 ms schedule. The three-rise limit and production governor are unchanged. Five focused production repeats passed.",
+    "verificationCandidate": "8174998",
+    "finalGate": {
+      "log": "gate-fast-20261213-220409.log",
+      "units": 1260,
+      "safetyBrowserPassed": 305,
+      "safetyBrowserSkipped": 7,
+      "serialSafetyPassed": 12,
+      "pages": "pages-bundle-20261213-220409.log",
+      "restoredDefault": "restore-20261213-220409.log"
+    },
+    "desktop": {
+      "log": "sprint-91-final-desktop.log",
+      "safetyPassed": 22,
+      "configuredSkips": 1,
+      "focusedPassed": 2
+    },
+    "focusedBrowser": {
+      "ordinaryPassed": 27,
+      "serialPassed": 4,
+      "desktopAndPhoneLookOutputCpuP50DeltaMs": {
+        "desktop": -0.1,
+        "phone": -0.05
+      },
+      "logs": [
+        "sprint-91-final-browser-focused.log",
+        "sprint-91-final-browser-serial.log",
+        "sprint-91-final-browser-phone.log"
+      ]
+    }
+  }
+}

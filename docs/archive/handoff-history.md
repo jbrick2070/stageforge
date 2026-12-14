@@ -3115,3 +3115,17 @@ Only if the user asks:
 - `gate-wave-20261213-092635.log` passed 1,243 units, 486 browser cases with 11 configured skips, 31 serial cases, and 41 built Desktop cases with 1 configured skip. The focused built Desktop handoff also passed.
 - Startup deltas were −221 B Studio and +1,373 B XR by default, and −122 B Studio and +1,494 B XR on `/stageforge/`. The Pages guard passed and the default build was restored.
 - Final Sonnet review `sprint-75-qa-11a30ce.md` found no Critical, High or Medium defects. Five Low findings cover scenery-load failure and stalls, the pending-admission label and visual recovery after triangle pressure. Integrated Neon review `wave-d-agy-11a30ce.md` found no blockers, flagged 42 B of remaining XR startup headroom, and noted the pending label and lack of a browser base-only refusal case. Unit tests cover base-only refusal. Physical Quest 3S witness remains pending.
+
+
+### 2026-12-13 Sprint 77 — Moving-head housings (Q02)
+
+- Scope `1531813..7bd4f6b` verifies 14 unchanged GLBs, attribution and embedded Meshy XMP. Studio batches the fitted base, clamp, yoke and head with the existing optical transforms. GLB and MVR bytes match with the preview on and off.
+- GPT-6.3 Astra returned APPROVE WITH CHANGES in `sprint-77-design-astra-reply.md`. Verified the load-generation and XR advice in source. The mount keeps the original atlas in the same compound draw.
+- Sonnet 5.5 found 0 Critical, 1 High, 2 Medium and 3 Low in `sprint-77-qa-dea9b36.md`. Fixed picking, height haze, shadow classification, retry and warmed budget sampling. Cold offline web uses the documented procedural fallback, so no extra precache was needed.
+- Sonnet recheck `sprint-77-recheck-6588d12.md` was CLEAN with two Low findings. Fixed premature or skipped gear restoration on failed offline starts and loop restarts. Added repeat-swap and exact warmed XR memory checks.
+- `StageEngine.ts` normalized SHA-256 `718f6af1bffbb4a1f95bd835a1adcfa106760744afccbdaecfd6b337cf1ea48e` → `71ae2c2c01257069955bf2482253f60da3a8abf16e24861fd2c5768cc4e3a032` for housing integration, Studio-only diagnostics and snapshot poses.
+- `gate-fast-20261213-110928.log` passed 1,249 units and 305 four-worker safety cases with seven configured skips. The offline request guard passed typecheck and 13 affected units, and `gate-fast-20261213-111808.log` passed all 12 serial safety cases and Pages.
+- Startup deltas were +1,437 B Studio and +1,369 B XR by default, and +1,536 B Studio and +1,490 B XR on `/stageforge/`. The default build was restored.
+- Focused production browser checks passed nine ordinary and three serial cases. Built Desktop passed 22 safety cases with one configured skip and the dedicated gear-render check.
+- RTX 5080 Laptop GPU FOH A/B/B/A frame-interval p95 measured 6.65→6.45 ms at 168 calls in Signal Tower and 6.45→6.55 ms at 127 calls in Arena. No atlas follow-up was triggered. [Look receipt](docs/receipts/look-sprint-77.json)
+- The Stage side, z-truss and nine head close-ups are in `%LOCALAPPDATA%\stageforge-overnight\look\sprint-77\look-sheet.png`. XR request, precache and Studio lease release checks passed. Repeat them at Look 3 close. The lead's 4060 run and physical Quest 3S witness remain pending. Upstream remains `1531813`.
