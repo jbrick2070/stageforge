@@ -1,4 +1,82 @@
 import { expect, test } from '@playwright/test';
+import { openLegacyArena } from '../support/open-legacy-arena.mjs';
+
+test('the mirror-ball capture keeps the legacy deck, its trim and stairs and restores preview visibility', async ({ page }) => {
+  await page.goto('/?probe&no-sw');
+  await openLegacyArena(page);
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().deckDetailActive)).toBe(true);
+  await page.getByTestId('display-settings-toggle').click();
+  await page.getByTestId('concert-optics-details').locator('summary').click();
+  await page.getByTestId('optics-mirror-ball-checkbox').check();
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().mirrorBall.hasStaticCubemap)).toBe(true);
+
+  const result = await page.evaluate(() => {
+    const engine = window.stageforgeProbe.getOfflineSessionHost();
+    const { scene, renderer, deckAssembly, stageDetail, currentRig, opticsDirector } = engine;
+    const reflection = opticsDirector.reflectionSystem;
+    const fallback = deckAssembly.children[0];
+    const trim = fallback.getObjectByName('Front deck trim');
+    const stairs = fallback.children.filter(node => node.name.startsWith('Stair '));
+    const detail = deckAssembly.getObjectByName('Deck detail');
+    const exclusions = opticsDirector.reflectionCaptureExclusions();
+    const preview = new (fallback.constructor)();
+    preview.userData.exportRole = 'preview';
+    scene.add(preview);
+    const tracked = [fallback, trim, ...stairs, detail, reflection.group, preview, ...exclusions];
+    const snapshot = () => tracked.map(node => node.visible);
+    const render = renderer.render;
+    function capture() {
+      const before = snapshot();
+      const during = { detail: false, deck: false, trim: false, stairs: false, preview: false };
+      renderer.render = function (world, camera) {
+        render.call(this, world, camera);
+        world.traverseVisible(node => {
+          if (node === detail) during.detail = true;
+          if (node === reflection.group || node === preview) during.preview = true;
+          if (node === trim && node.layers.test(camera.layers)) during.trim = true;
+          if (stairs.includes(node) && node.layers.test(camera.layers)) during.stairs = true;
+          if (node === engine.overheadDeck && node.layers.test(camera.layers)) during.deck = true;
+          if (node.name === 'Panelled deck surface' && node.layers.test(camera.layers)) during.deck = true;
+          if (node.name === 'Aluminium deck frame' && node.layers.test(camera.layers)) during.trim = true;
+          if (node.name === 'Stair treads' && node.layers.test(camera.layers)) during.stairs = true;
+          if (node.name.startsWith('Batch: Stair ') && node.layers.test(camera.layers)) during.stairs = true;
+        });
+      };
+      try {
+        reflection.captureStaticProbe(renderer, exclusions);
+        return { during, restored: snapshot().every((visible, index) => visible === before[index]) };
+      } finally {
+        renderer.render = render;
+      }
+    }
+    const detailed = capture();
+    stageDetail.updateDeckDetail(deckAssembly, fallback, currentRig, engine.mats, false, true);
+    try {
+      const procedural = capture();
+      const before = snapshot();
+      const target = renderer.getRenderTarget();
+      renderer.render = () => { throw new Error('capture aborted'); };
+      let failure;
+      try {
+        reflection.captureStaticProbe(renderer, exclusions);
+      } catch (error) {
+        failure = error.message;
+      }
+      return { detailed, procedural, failure,
+        restoredAfterFailure: renderer.getRenderTarget() === target &&
+          snapshot().every((visible, index) => visible === before[index]) };
+    } finally {
+      renderer.render = render;
+      preview.removeFromParent();
+      engine.syncDeckDetail();
+    }
+  });
+  expect(result).toEqual({
+    detailed: { during: { detail: true, deck: true, trim: true, stairs: true, preview: false }, restored: true },
+    procedural: { during: { detail: false, deck: true, trim: true, stairs: true, preview: false }, restored: true },
+    failure: 'capture aborted', restoredAfterFailure: true,
+  });
+});
 
 test('B2: Concert optics & Pixel FX UI persists on ShowState, supports Ctrl+Z/Ctrl+Y undo/redo, keeps glare session-only, and survives local-design v7 recovery', async ({ page }) => {
   const errors = [];

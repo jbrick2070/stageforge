@@ -31,6 +31,14 @@ export type DeckSheenTextureFactory = (
   anisotropy: number,
 ) => THREE.Texture | null;
 
+export function resetDeckSheenMaterial(material: THREE.MeshStandardMaterial) {
+  material.roughnessMap = null;
+  material.normalMap = null;
+  material.roughness = STAGE_DECK_BASE_ROUGHNESS;
+  material.normalScale.set(1, 1);
+  material.needsUpdate = true;
+}
+
 function configureDeckMapTexture(tex: THREE.Texture, name: string, anisotropy: number): THREE.Texture {
   tex.name = name;
   tex.colorSpace = THREE.NoColorSpace;
@@ -79,11 +87,7 @@ export class DeckSheenController {
         material.normalMap !== null ||
         material.roughness !== STAGE_DECK_BASE_ROUGHNESS;
       if (!hadMaps) return;
-      material.roughnessMap = null;
-      material.normalMap = null;
-      material.roughness = STAGE_DECK_BASE_ROUGHNESS;
-      material.normalScale.set(1, 1);
-      material.needsUpdate = true;
+      resetDeckSheenMaterial(material);
       this.releaseOwnedTextures();
       return;
     }
@@ -159,12 +163,7 @@ export class DeckSheenController {
 
   public dispose(material?: THREE.MeshStandardMaterial): void {
     if (this.disposed) return;
-    if (material) {
-      material.roughnessMap = null;
-      material.normalMap = null;
-      material.roughness = STAGE_DECK_BASE_ROUGHNESS;
-      material.normalScale.set(1, 1);
-    }
+    if (material) resetDeckSheenMaterial(material);
     this.releaseOwnedTextures();
     this.requested = false;
     this.disposed = true;

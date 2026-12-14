@@ -129,6 +129,8 @@ export interface EnginePostPipelineLike {
  */
 export interface StageEngineRuntime {
   readonly createGearPreview?: typeof import('./engineStudioKit').createGearPreview;
+  readonly collectLinkedMeshes?: typeof import('./engineStudioKit').collectLinkedMeshes;
+  readonly showProceduralDeck?: typeof import('./engineStudioKit').showProceduralDeck;
   readonly hangDiagnostics?: typeof import('./engineStudioKit').hangDiagnostics;
   readonly missingExportRoles?: typeof import('./engineStudioKit').missingExportRoles;
   readonly laserPreviewColors?: typeof import('./engineStudioKit').laserPreviewColors;

@@ -1,5 +1,6 @@
 import { exportRoleOf, withExportRole, type ExportRole } from './exportRole';
-import { GRID_HEIGHT, stageBayWidth } from '../data/stageEquipment';
+import { DJ_BOOTH_DEPTH, DJ_BOOTH_HEIGHT, DJ_BOOTH_STRIP_DEPTH, DJ_BOOTH_STRIP_Z, DJ_BOOTH_WIDTH,
+  GRID_HEIGHT, stageBayWidth } from '../data/stageEquipment';
 import { hoistPoints } from '../data/hoistPoints';
 import { getTrussProfile, trussAnchorY, trussBraceRadius, trussChordRadius, trussHalfHeight, trussMountY } from '../data/rigCatalog';
 import { trussMounts } from '../data/trussMounts';
@@ -929,17 +930,17 @@ export function createDjBooth(mats: SharedMaterials): { group: THREE.Group; stri
   const group = new THREE.Group();
 
   // Main black acrylic booth riser
-  const table = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(3.8, 1.15, 1.45), mats.fixtureBody), 'stage');
-  table.position.y = 0.575;
+  const table = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(DJ_BOOTH_WIDTH, DJ_BOOTH_HEIGHT, DJ_BOOTH_DEPTH), mats.fixtureBody), 'stage');
+  table.position.y = DJ_BOOTH_HEIGHT / 2;
   group.add(table);
 
   // Illuminated front accent trim strip (reacts to primary show color!)
   const stripMat = new THREE.MeshBasicMaterial({ color: 0x00f0ff });
-  const frontStrip = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(3.62, 0.06, 0.04), stripMat), 'stage');
-  frontStrip.position.set(0, 1.04, 0.74);
+  const frontStrip = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(3.62, 0.06, DJ_BOOTH_STRIP_DEPTH), stripMat), 'stage');
+  frontStrip.position.set(0, 1.04, DJ_BOOTH_STRIP_Z);
   group.add(frontStrip);
-  const bottomStrip = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(3.62, 0.04, 0.04), stripMat), 'stage');
-  bottomStrip.position.set(0, 0.08, 0.74);
+  const bottomStrip = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(3.62, 0.04, DJ_BOOTH_STRIP_DEPTH), stripMat), 'stage');
+  bottomStrip.position.set(0, 0.08, DJ_BOOTH_STRIP_Z);
   group.add(bottomStrip);
 
   // 4 CDJ decks + DJM mixer on top

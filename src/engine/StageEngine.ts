@@ -6,7 +6,7 @@ import {
 } from '../data/concertOptics';
 import { EMPTY_LAYER_VIEW, organizationView, trussOrganizationKey, type LayerView } from '../data/stageOrganization';
 import { linkedLayoutIds, linkedSelectionKey, linkedSelectionObjects, resolveLinkedSelection, type LinkedSelectionTarget } from '../data/linkedSelection';
-import { exportRoleOf, withExportRole } from './exportRole';
+import { withExportRole } from './exportRole';
 import { LED_MODE_INDEX } from './ledModes';
 import { isSignalTower, SIGNAL_TOWER_STAGE } from '../data/signalTower';
 import { LIVE_WALL_URL } from '../data/liveWall';
@@ -2911,48 +2911,10 @@ export class StageEngine {
   }
 
   private getLinkedMeshes() {
-    if (!this.linkedMeshes) {
-      const keys = new Map<THREE.Mesh, string>();
-      const objects = this.getLinkedObjects();
-      const collect = (root: THREE.Object3D, key: string) => {
-        const add = (node: THREE.Object3D) => {
-          const mesh = node as THREE.Mesh;
-          if (mesh.isMesh && exportRoleOf(mesh) === 'stage') keys.set(mesh, key);
-        };
-        if (root === this.platformDeck) root.traverse(add);
-        else root.traverseVisible(add);
-      };
-      for (const [root, key] of this.organizationRoots) {
-        // Pick the authored deck box even when its fallback assembly is hidden under the skirt.
-        if (root.visible && !this.linkedLegacyRoots.has(root) && objects.has(key)) {
-          collect(root === this.deckAssembly ? this.overheadDeck! : root, key);
-        }
-      }
-      for (const [root, key] of this.linkedLegacyRoots) {
-        if (objects.has(key)) collect(root, key);
-      }
-      for (const [id, piece] of this.scenicPieces) {
-        if (objects.has('scenery:' + id)) collect(piece.root, 'scenery:' + id);
-      }
-      for (const [id, root] of this.userModels?.getRoots() ?? []) {
-        if (objects.has('model:' + id)) {
-          root.traverseVisible(node => {
-            const mesh = node as THREE.Mesh;
-            if (mesh.isMesh) keys.set(mesh, 'model:' + id);
-          });
-        }
-      }
-      // The live platform mesh merges neighbouring surfaces. Picking resolves its hit point to a module.
-      if (this.platformDeck) collect(this.platformDeck, 'platforms');
-      const byObject = new Map<string, THREE.Mesh[]>();
-      for (const [mesh, key] of keys) {
-        const meshes = byObject.get(key);
-        if (meshes) meshes.push(mesh);
-        else byObject.set(key, [mesh]);
-      }
-      this.linkedMeshes = { keys, objects: byObject };
-    }
-    return this.linkedMeshes;
+    return this.linkedMeshes ??= this.runtime?.collectLinkedMeshes?.(
+      this.getLinkedObjects(), this.organizationRoots, this.linkedLegacyRoots, this.scenicPieces,
+      this.userModels?.getRoots(), this.deckAssembly, this.overheadDeck, this.platformDeck,
+    ) ?? { keys: new Map(), objects: new Map() };
   }
 
   private linkedObjectFor(target: LinkedSelectionTarget) {
@@ -3125,8 +3087,10 @@ export class StageEngine {
     const prevTarget = this.renderer.getRenderTarget();
     const restoreGear = this.modelCache.gear?.showProcedural();
     let restoreVenue: (() => void) | undefined;
+    let restoreDeck: (() => void) | undefined;
     try {
       restoreVenue = this.spectacle?.showXrBaseVenue();
+      restoreDeck = this.runtime?.showProceduralDeck?.(this.mats.stageDeck, this.stageDetail, this.deckAssembly);
       for (const node of hidden) node!.visible = false;
       this.renderer.setRenderTarget(null);
       this.renderer.info.reset();
@@ -3141,9 +3105,13 @@ export class StageEngine {
         this.renderer.setRenderTarget(prevTarget);
       } finally {
         try {
-          restoreVenue?.();
+          restoreDeck?.();
         } finally {
-          restoreGear?.();
+          try {
+            restoreVenue?.();
+          } finally {
+            restoreGear?.();
+          }
         }
       }
     }
@@ -6407,7 +6375,8 @@ export class StageEngine {
       ...rig, platforms: rig.platforms?.filter(p => !this.layerAccess.hidden.has('deck:' + p.id)),
     } : rig;
     this.stageDetail.updateDeckDetail(assembly, this.platformDeck ?? assembly.children[0], filtered,
-      this.mats, !this.webXrLease, this.renderTier === 'high');
+      this.mats, !this.webXrLease, this.renderTier === 'high', rig);
+    this.linkedMeshes = undefined;
   }
 
   private applyNeonLayout(rig: RigConfig) {
@@ -6622,6 +6591,7 @@ export class StageEngine {
       deck.position.y = rig.stageHeight / 2;
       deck.name = 'Main stage deck';
       const fallback = new THREE.Group();
+      fallback.userData.staticDeck = true;
       deckAssembly.add(fallback);
       fallback.add(deck);
       this.overheadDeck = deck;

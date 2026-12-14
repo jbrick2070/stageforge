@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { getPlatforms } from '../data/stageDesign';
-import { subwooferPositions } from '../data/stageEquipment';
+import { getPlatforms, stageSurfaceHeight } from '../data/stageDesign';
+import { DJ_BOOTH_DEPTH, DJ_BOOTH_HEIGHT, DJ_BOOTH_STRIP_DEPTH, DJ_BOOTH_STRIP_Z, DJ_BOOTH_WIDTH, DJ_BOOTH_Z,
+  subwooferPositions } from '../data/stageEquipment';
 import { SPEAKER_PROFILES } from '../data/speakerProfiles';
 import { AUDIENCE_FRONT_RAILS, computeVenueBounds, VENUE_WALL_THICKNESS } from '../data/venueBounds';
 import type { RigConfig } from '../types/show';
@@ -34,6 +35,14 @@ interface Flight {
   run: number;
 }
 
+function stepCount(edge: Edge) {
+  return Math.max(2, Math.round((edge.top - edge.bottom) / 0.18));
+}
+
+function approachEnd(edge: Edge, run: number) {
+  return edge.fixed + edge.side * (run + 0.22);
+}
+
 function axis(extents: number[]) {
   const values: number[] = [];
   const index = new Map<number, number>();
@@ -45,7 +54,7 @@ function axis(extents: number[]) {
 }
 
 /** A raster of exact rectangle boundaries, with connected walkable levels and merged exposed runs. */
-export function layoutDeckAccess(rig: RigConfig) {
+export function layoutDeckAccess(rig: RigConfig, authoredRig = rig) {
   const platforms = getPlatforms(rig).map(p => ({
     height: p.height, left: p.x - p.width / 2, right: p.x + p.width / 2,
     back: p.z - p.depth / 2, front: p.z + p.depth / 2,
@@ -116,6 +125,14 @@ export function layoutDeckAccess(rig: RigConfig) {
   const flights: Flight[] = [];
   const occupied: Array<{ left: number; right: number; back: number; front: number }> = [];
   const floorObstacles: typeof occupied = [];
+  const booth = rig.audioRig?.djBooth ? {
+    left: -DJ_BOOTH_WIDTH / 2, right: DJ_BOOTH_WIDTH / 2,
+    back: DJ_BOOTH_Z - DJ_BOOTH_DEPTH / 2,
+    front: DJ_BOOTH_Z + DJ_BOOTH_STRIP_Z + DJ_BOOTH_STRIP_DEPTH / 2,
+    y: stageSurfaceHeight(authoredRig, 0, DJ_BOOTH_Z),
+  } : undefined;
+  const boothAtFlight = (edge: Edge) => booth && booth.y < edge.top + EPSILON &&
+    booth.y + DJ_BOOTH_HEIGHT > edge.bottom + EPSILON;
   let apronStart: number | undefined;
   if (rig.audioRig?.subWall) {
     const sub = SPEAKER_PROFILES[rig.audioRig.speakerProfile ?? 'touring'].sub;
@@ -151,10 +168,10 @@ export function layoutDeckAccess(rig: RigConfig) {
     );
   }
   function place(edge: Edge, center: number, stairWidth: number) {
-    const risers = Math.max(2, Math.round((edge.top - edge.bottom) / 0.18));
+    const risers = stepCount(edge);
     const run = (risers - 1) * GOING;
     // Include a short clear approach at the foot of the flight.
-    const foot = edge.fixed + edge.side * (run + 0.22);
+    const foot = approachEnd(edge, run);
     const a = center - stairWidth / 2, b = center + stairWidth / 2;
     const near = Math.min(edge.fixed, foot), far = Math.max(edge.fixed, foot);
     const rect = edge.alongX ? { left: a, right: b, back: near, front: far }
@@ -162,6 +179,7 @@ export function layoutDeckAccess(rig: RigConfig) {
     const intersects = (p: typeof rect) => p.left < rect.right - EPSILON && p.right > rect.left + EPSILON &&
       p.back < rect.front - EPSILON && p.front > rect.back + EPSILON;
     if (platforms.some(p => p.height > edge.bottom + EPSILON && intersects(p)) || occupied.some(intersects)) return false;
+    if (booth && boothAtFlight(edge) && intersects(booth)) return false;
     if (edge.bottom === 0 && floorObstacles.some(intersects)) return false;
     if (edge.bottom > 0) {
       // The approach must end on the same lower walkable region as the shared edge.
@@ -225,17 +243,28 @@ export function layoutDeckAccess(rig: RigConfig) {
   const connected = new Set<string>();
   const transitions = edges.filter(edge => edge.bottom > 0 && edge.top - edge.bottom > 0.4 + EPSILON);
   transitions.sort((a, b) => (b.end - b.start) - (a.end - a.start));
+  function placeAlong(edge: Edge, start: number, end: number) {
+    const stairWidth = Math.min(1.2, end - start - 0.05);
+    if (stairWidth < 0.42) return false;
+    const inset = stairWidth / 2 + 0.02;
+    return [(start + end) / 2, start + inset, end - inset].some(center => place(edge, center, stairWidth));
+  }
   for (const edge of transitions) {
     const key = `${edge.upper}:${edge.lower}`;
     if (connected.has(key)) continue;
-    const stairWidth = Math.min(1.2, edge.end - edge.start - 0.05);
-    if (stairWidth < 0.42) continue;
-    const inset = stairWidth / 2 + 0.02;
-    for (const center of [(edge.start + edge.end) / 2, edge.start + inset, edge.end - inset]) {
-      if (!place(edge, center, stairWidth)) continue;
+    if (placeAlong(edge, edge.start, edge.end)) {
       connected.add(key);
-      break;
+      continue;
     }
+    if (!booth || !boothAtFlight(edge)) continue;
+    const foot = approachEnd(edge, (stepCount(edge) - 1) * GOING);
+    const crossStart = edge.alongX ? booth.back : booth.left;
+    const crossEnd = edge.alongX ? booth.front : booth.right;
+    if (Math.max(edge.fixed, foot) <= crossStart || Math.min(edge.fixed, foot) >= crossEnd) continue;
+    const blockedStart = edge.alongX ? booth.left : booth.back;
+    const blockedEnd = edge.alongX ? booth.right : booth.front;
+    if (placeAlong(edge, edge.start, Math.min(edge.end, blockedStart)) ||
+        placeAlong(edge, Math.max(edge.start, blockedEnd), edge.end)) connected.add(key);
   }
   return { edges, flights };
 }
@@ -451,7 +480,7 @@ const details = new WeakMap<THREE.Group, {
 }>();
 
 export function updateDeckDetail(assembly: THREE.Group, fallback: THREE.Object3D, rig: RigConfig,
-  mats: SharedMaterials, enabled: boolean, desktop: boolean) {
+  mats: SharedMaterials, enabled: boolean, desktop: boolean, authoredRig = rig) {
   if (enabled) registerShaderHook(mats.stageDeck, panelHook);
   else unregisterShaderHook(mats.stageDeck, panelHook.id);
 
@@ -466,11 +495,12 @@ export function updateDeckDetail(assembly: THREE.Group, fallback: THREE.Object3D
     detail = undefined;
   }
   if (!detail && enabled) {
-    const layout = layoutDeckAccess(rig);
+    const layout = layoutDeckAccess(rig, authoredRig);
     if (!layout.edges.length) return;
     const root = new THREE.Group();
     root.name = 'Deck detail';
     root.userData.kind = 'deckDetail';
+    root.userData.staticDeck = true;
     const frame = new Stock();
     for (const edge of layout.edges) {
       const h = Math.min(FRAME_HEIGHT, edge.top - edge.bottom);
@@ -500,4 +530,22 @@ export function updateDeckDetail(assembly: THREE.Group, fallback: THREE.Object3D
     detail.hidden.visible = !enabled;
     detail.root.visible = enabled;
   }
+}
+
+export function showProceduralDeck(assembly: THREE.Group | undefined, material: THREE.MeshStandardMaterial) {
+  const detail = assembly && details.get(assembly);
+  const restorePanels = unregisterShaderHook(material, panelHook.id);
+  const detailVisible = detail?.root.visible;
+  const fallbackVisible = detail?.hidden.visible;
+  if (detail) {
+    detail.root.visible = false;
+    detail.hidden.visible = true;
+  }
+  return () => {
+    if (detail) {
+      detail.root.visible = detailVisible!;
+      detail.hidden.visible = fallbackVisible!;
+    }
+    if (restorePanels) registerShaderHook(material, panelHook);
+  };
 }

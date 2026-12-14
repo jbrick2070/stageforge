@@ -40,6 +40,7 @@ function buildStageSnapshot(rig: RigConfig, roots: THREE.Object3D[], mats: Share
     name: 'LED display surface', color: 0x26292e, roughness: 0.64, side: THREE.DoubleSide,
   });
   let cabinetBackNodes = 0;
+  let deck: THREE.Object3D | undefined;
 
   function geometryFor(source: THREE.BufferGeometry) {
     let geometry = geometries.get(source);
@@ -143,7 +144,8 @@ function buildStageSnapshot(rig: RigConfig, roots: THREE.Object3D[], mats: Share
     }
     node.name = source.name || `${source instanceof THREE.Mesh ? (names.get(source.material) || 'Mesh') : 'Assembly'} ${index + 1}`;
     // Strip runtime-only scenery LOD metadata so low-tier and high-tier exports produce identical glTF extras.
-    const { exportRole: _exportRole, scenicProp: _scenicProp, scenicTier: _scenicTier, ...cleanUserData } = source.userData;
+    const { exportRole: _exportRole, scenicProp: _scenicProp, scenicTier: _scenicTier,
+      staticDeck: _staticDeck, ...cleanUserData } = source.userData;
     node.userData = cleanUserData;
     node.scale.copy(source.scale);
     if (authoredProp?.root === source) {
@@ -165,6 +167,7 @@ function buildStageSnapshot(rig: RigConfig, roots: THREE.Object3D[], mats: Share
       if (copy) node.add(copy);
     });
     if (node instanceof THREE.Group && node.children.length === 0) return;
+    if (source.userData.kind === 'deckAssembly') deck = node;
     return node;
   }
 
@@ -172,7 +175,7 @@ function buildStageSnapshot(rig: RigConfig, roots: THREE.Object3D[], mats: Share
     const copy = copyNode(root, i);
     if (copy) scene.add(copy);
   });
-  return { scene, copyNode };
+  return { scene, copyNode, deck };
 }
 
 export function stageSnapshot(rig: RigConfig, roots: THREE.Object3D[], mats: SharedMaterials,
@@ -182,11 +185,10 @@ export function stageSnapshot(rig: RigConfig, roots: THREE.Object3D[], mats: Sha
 
 export async function exportStageGlb(rig: RigConfig, roots: THREE.Object3D[], mats: SharedMaterials,
   authoredProp?: AuthoredPropTransform, focusedFixture?: AuthoredFixturePose): Promise<Blob> {
-  const { scene, copyNode } = buildStageSnapshot(rig, roots, mats, authoredProp, focusedFixture);
-  const deck = scene.getObjectByName('Stage deck');
+  const { scene, copyNode, deck } = buildStageSnapshot(rig, roots, mats, authoredProp, focusedFixture);
   const [{ GLTFExporter }, detail] = await Promise.all([
     import('three/examples/jsm/exporters/GLTFExporter.js'),
-    deck?.userData.kind === 'deckAssembly' ? import('./stageDetail') : undefined,
+    deck ? import('./stageDetail') : undefined,
   ]);
   if (detail && deck) {
     const access = copyNode(detail.buildDeckAccess(rig, mats), deck.children.length);

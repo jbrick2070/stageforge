@@ -72,7 +72,7 @@ async function placeCustomModel(page, name) {
   await expect(designer).toBeHidden();
 }
 
-test('Editor-VR admits a custom GLB against procedural gear and restores loaded Studio housings', async ({ page }) => {
+test('Editor-VR admits a custom GLB against the procedural deck and gear and restores Studio', async ({ page }) => {
   await installFakeWebXr(page);
   const gearRequests = [];
   page.on('request', request => {
@@ -96,11 +96,20 @@ test('Editor-VR admits a custom GLB against procedural gear and restores loaded 
   });
   await expect.poll(studio).toMatchObject({ phase: 'ready', loaded: 1, admission: null });
   await expect.poll(async () => (await studio()).gear).toBeGreaterThan(0);
+  await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ deckSheen: true }));
+  await expect.poll(() => page.evaluate(() => {
+    const { deckDetailActive, deckSheen } = window.stageforgeProbe.graphicsProbe();
+    return [deckDetailActive, deckSheen.active];
+  })).toEqual([true, true]);
   const studioGear = (await studio()).gear;
   const requestsBeforeProbe = gearRequests.length;
   const probeResults = await page.evaluate(() => {
     const engine = window.stageforgeProbe.getOfflineSessionHost();
-    const { renderer, scene } = engine;
+    const { renderer, scene, deckAssembly, mats } = engine;
+    const deckDetail = deckAssembly.getObjectByName('Deck detail');
+    const fallback = deckAssembly.children[0];
+    const hiddenDeck = engine.platformDeck ? fallback.getObjectByName('Deck fascia') : fallback;
+    const material = mats.stageDeck;
     const hiddenLayer = (1 << 31) >>> 0;
     const subjects = [];
     scene.traverse(node => {
@@ -112,12 +121,24 @@ test('Editor-VR admits a custom GLB against procedural gear and restores loaded 
     const snapshot = () => ({
       masks: subjects.map(node => [scene.getObjectById(node.id) === node, node.layers.mask]),
       batches: engine.batcher.stats(),
+      deck: {
+        detailed: deckDetail.visible, procedural: hiddenDeck.visible,
+        geometry: deckDetail.getObjectByName('Stair treads').geometry.uuid,
+        maps: [material.roughnessMap?.uuid, material.normalMap?.uuid],
+        roughness: material.roughness,
+        normalScale: material.normalScale.toArray(),
+        shader: material.customProgramCacheKey(),
+      },
     });
     const before = snapshot();
     const hiddenOriginals = subjects.filter(node => node.userData.exportRole !== 'preview' && node.layers.mask === hiddenLayer).length;
     const render = renderer.render;
     let failure;
-    renderer.render = () => { throw new Error('Admission render failed'); };
+    let duringProbe;
+    renderer.render = () => {
+      duringProbe = snapshot().deck;
+      throw new Error('Admission render failed');
+    };
     try {
       engine.applyXrModelBudgetAdmission('editor-vr');
     } catch (error) {
@@ -129,22 +150,37 @@ test('Editor-VR admits a custom GLB against procedural gear and restores loaded 
     const { admittedIds, projectedCalls, projectedTriangles } = engine.applyXrModelBudgetAdmission('editor-vr');
     engine.clearXrModelBudgetAdmission();
     const afterSuccess = snapshot();
-    return { before, afterFailure, afterSuccess, failure, hiddenOriginals, admitted: admittedIds.size, projectedCalls, projectedTriangles };
+    return { before, duringProbe, afterFailure, afterSuccess, failure, hiddenOriginals, admitted: admittedIds.size,
+      projectedCalls, projectedTriangles };
   });
   expect(probeResults.failure).toBe('Admission render failed');
   expect(probeResults.hiddenOriginals).toBeGreaterThan(0);
   expect(probeResults.afterFailure).toEqual(probeResults.before);
   expect(probeResults.afterSuccess).toEqual(probeResults.before);
+  expect(probeResults.before.deck.shader).toContain('stageforge-deck-panels');
+  expect(probeResults.before.deck.maps[0]).toBeTruthy();
+  expect(probeResults.duringProbe).toMatchObject({ detailed: false, procedural: true, maps: [undefined, undefined] });
+  expect(probeResults.duringProbe.shader).not.toContain('stageforge-deck-panels');
   expect(gearRequests).toHaveLength(requestsBeforeProbe);
 
   const base = await page.evaluate(() => {
     const engine = window.stageforgeProbe.getOfflineSessionHost();
     const gear = engine.modelCache.gear;
     const preview = engine.measureBaseVenueCostForXrAdmission();
+    const { stageDetail, deckAssembly, mats, currentRig } = engine;
+    const fallback = deckAssembly.children[0];
+    stageDetail.updateDeckDetail(deckAssembly, fallback, currentRig, mats, false, true);
+    engine.stageDetail = null;
+    engine.deckSheen.apply(mats.stageDeck, false);
     gear.suspend();
-    const procedural = engine.measureBaseVenueCostForXrAdmission();
-    gear.setTargets(engine.movingFixtures);
-    return { preview, procedural };
+    try {
+      return { preview, procedural: engine.measureBaseVenueCostForXrAdmission() };
+    } finally {
+      engine.stageDetail = stageDetail;
+      engine.deckSheen.apply(mats.stageDeck, true);
+      engine.syncDeckDetail();
+      gear.setTargets(engine.movingFixtures);
+    }
   });
   expect(base.preview).toEqual(base.procedural);
   expect(probeResults.admitted, JSON.stringify(base)).toBe(1);

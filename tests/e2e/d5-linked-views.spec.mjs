@@ -111,7 +111,7 @@ async function expectSelection(page, id) {
   }).toEqual([id, id]);
 }
 
-test('deck detail preserves viewport picking on a platform fascia and the legacy deck top', async ({ page }) => {
+test('deck detail preserves viewport picking on a platform fascia, legacy deck top and its stairs', async ({ page }) => {
   await openDesk(page);
   await enablePlan(page);
   await page.getByRole('button', { name: /Arena Rock/ }).first().click();
@@ -125,6 +125,27 @@ test('deck detail preserves viewport picking on a platform fascia and the legacy
   await pick('p-apron', [0.85, 0.9, 6], [0.85, 1.2, 9]);
   await openLegacyArena(page);
   await pick('main-deck', [0.2, 1.8, 3.2], [0.2, 5, 8.5]);
+  const tread = await page.evaluate(() => {
+    const { deckAssembly, overheadDeck } = window.stageforgeProbe.getOfflineSessionHost();
+    const mesh = deckAssembly.getObjectByName('Stair treads');
+    const position = mesh.geometry.getAttribute('position');
+    const point = mesh.position.clone();
+    // The first stock box has 24 vertices. Aim at the centre of its top surface.
+    for (let i = 0; i < 24; i++) {
+      point.x += position.getX(i) / 24;
+      point.y = Math.max(point.y, position.getY(i));
+      point.z += position.getZ(i) / 24;
+    }
+    return { surface: mesh.localToWorld(point).toArray(),
+      deckWidth: overheadDeck.geometry.parameters.width, deckDepth: overheadDeck.geometry.parameters.depth };
+  });
+  const [x, y, z] = tread.surface;
+  expect(Math.abs(x) > tread.deckWidth / 2 || Math.abs(z) > tread.deckDepth / 2).toBe(true);
+  await pick('main-deck', tread.surface, [x + Math.sign(x), y + 4, z + 2]);
+  expect(await page.evaluate(surface => {
+    const { linkedHighlight } = window.stageforgeProbe.getOfflineSessionHost();
+    return linkedHighlight.box.containsPoint(linkedHighlight.position.clone().fromArray(surface));
+  }, tread.surface)).toBe(true);
 });
 
 test('linked plan and real 3D picking share a durable fixture through editing, history, reopening and layers @safety', async ({ page }) => {

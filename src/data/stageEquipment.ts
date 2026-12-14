@@ -8,6 +8,11 @@ export const GRID_HEIGHT: Record<VenueType, number> = {
 };
 
 export const DJ_BOOTH_Z = 0.6;
+export const DJ_BOOTH_WIDTH = 3.8;
+export const DJ_BOOTH_DEPTH = 1.45;
+export const DJ_BOOTH_HEIGHT = 1.15;
+export const DJ_BOOTH_STRIP_Z = 0.74;
+export const DJ_BOOTH_STRIP_DEPTH = 0.04;
 
 export function subwooferPositions(rig: RigConfig) {
   if (!rig.audioRig.subWall) return [];

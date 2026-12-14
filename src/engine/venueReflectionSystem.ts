@@ -781,7 +781,9 @@ export class VenueReflectionSystem {
     // Exclude EVERY preview-tagged additive/volumetric emitter (beams, lasers, particles, ILDA, glare, shadows)
     // while keeping scene lights enabled so the venue stays properly lit without shader light-hash recompiles.
     this.scene.traverse((obj) => {
-      if (obj.visible && obj.userData?.exportRole === 'preview' && !(obj as THREE.Light).isLight) hide(obj);
+      if (obj.userData.exportRole === 'preview' && !(obj as THREE.Light).isLight && !obj.parent?.userData.staticDeck) {
+        hide(obj);
+      }
     });
 
     try {

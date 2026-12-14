@@ -11,6 +11,74 @@ import type { GearModels } from './gearModels';
 import { exportRoleOf, requiresExportRole } from './exportRole';
 import type { RenderBatcher } from './renderBatcher';
 import type { LaserUnitInstance } from './StageEngine';
+import { resetDeckSheenMaterial } from './deckSheen';
+
+export function collectLinkedMeshes(
+  objects: ReadonlyMap<string, unknown>,
+  organizationRoots: ReadonlyMap<THREE.Object3D, string>,
+  linkedLegacyRoots: ReadonlyMap<THREE.Object3D, string>,
+  scenicPieces: ReadonlyMap<string, { root: THREE.Object3D }>,
+  modelRoots: ReadonlyMap<string, THREE.Object3D> | undefined,
+  deckAssembly: THREE.Group | undefined,
+  overheadDeck: THREE.Object3D | undefined,
+  platformDeck: THREE.Group | undefined,
+) {
+  const keys = new Map<THREE.Mesh, string>();
+  const collect = (root: THREE.Object3D, key: string) => {
+    const add = (node: THREE.Object3D) => {
+      const mesh = node as THREE.Mesh;
+      if (mesh.isMesh && exportRoleOf(mesh) === 'stage') keys.set(mesh, key);
+    };
+    if (root === platformDeck) root.traverse(add);
+    else root.traverseVisible(add);
+  };
+  for (const [root, key] of organizationRoots) {
+    if (!root.visible || linkedLegacyRoots.has(root) || !objects.has(key)) continue;
+    collect(root, key);
+    // The authored box provides deck hits when the visible stairs and panelled top replace it.
+    if (root === deckAssembly && overheadDeck && !overheadDeck.parent?.visible) collect(overheadDeck, key);
+  }
+  for (const [root, key] of linkedLegacyRoots) {
+    if (objects.has(key)) collect(root, key);
+  }
+  for (const [id, piece] of scenicPieces) {
+    if (objects.has('scenery:' + id)) collect(piece.root, 'scenery:' + id);
+  }
+  for (const [id, root] of modelRoots ?? []) {
+    const key = 'model:' + id;
+    if (!objects.has(key)) continue;
+    root.traverseVisible(node => {
+      const mesh = node as THREE.Mesh;
+      if (mesh.isMesh) keys.set(mesh, key);
+    });
+  }
+  // The live platform mesh merges neighbouring surfaces. The hit point resolves to a module.
+  if (platformDeck) collect(platformDeck, 'platforms');
+  const byObject = new Map<string, THREE.Mesh[]>();
+  for (const [mesh, key] of keys) {
+    const meshes = byObject.get(key);
+    if (meshes) meshes.push(mesh);
+    else byObject.set(key, [mesh]);
+  }
+  return { keys, objects: byObject };
+}
+
+export function showProceduralDeck(material: THREE.MeshStandardMaterial,
+  detail: typeof import('./stageDetail') | null | undefined, assembly: THREE.Group | undefined) {
+  const restoreDetail = detail?.showProceduralDeck(assembly, material);
+  const { roughnessMap, normalMap, roughness } = material;
+  if (!roughnessMap && !normalMap) return restoreDetail;
+  const normalScale = material.normalScale.clone();
+  resetDeckSheenMaterial(material);
+  return () => {
+    material.roughnessMap = roughnessMap;
+    material.normalMap = normalMap;
+    material.roughness = roughness;
+    material.normalScale.copy(normalScale);
+    material.needsUpdate = true;
+    restoreDetail?.();
+  };
+}
 
 export function laserPreviewColors(units: readonly LaserUnitInstance[]) {
   return units.map(unit => ({
@@ -114,6 +182,8 @@ export interface StudioEngineRuntimeOptions {
 export function createStudioEngineRuntime(options?: StudioEngineRuntimeOptions): StageEngineRuntime {
   return {
     createGearPreview,
+    collectLinkedMeshes,
+    showProceduralDeck,
     hangDiagnostics,
     missingExportRoles,
     laserPreviewColors,

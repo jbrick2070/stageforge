@@ -15,7 +15,8 @@ const { createBlankDesign } = await load('data/stageDesign');
 const { SIGNAL_TOWER } = await load('data/signalTower');
 const { RIG_TEMPLATES } = await load('data/presets');
 const { AUDIENCE_FRONT_RAILS, computeVenueBounds, VENUE_WALL_THICKNESS } = await load('data/venueBounds');
-const { buildPlatformDeck } = await load('engine/geometryBuilders');
+const { buildPlatformDeck, createDjBooth } = await load('engine/geometryBuilders');
+const { DJ_BOOTH_Z } = await load('data/stageEquipment');
 const { buildDeckAccess, layoutDeckAccess, updateDeckDetail } = await load('engine/stageDetail');
 const { listShaderHooks } = await load('engine/shaderHookRegistry');
 const { setWetDeckMaterial } = await load('engine/wetDeck');
@@ -28,8 +29,18 @@ const mats = {
   fixtureBody: new THREE.MeshStandardMaterial(),
   aluminumTruss: new THREE.MeshStandardMaterial(),
   darkSteel: new THREE.MeshStandardMaterial(),
+  chrome: new THREE.MeshStandardMaterial(),
 };
 const around = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-5, `${actual} ≈ ${expected}`);
+const boothDeck = rigWith(platform('main', 0, 0, 8, 6, 1.2), platform('raiser', 0, -2.25, 4.8, 1.5, 2.4));
+boothDeck.audioRig.djBooth = true;
+boothDeck.venue = 'club';
+
+function boothBounds() {
+  const { group } = createDjBooth(mats);
+  group.position.set(0, 1.2, DJ_BOOTH_Z);
+  return new THREE.Box3().setFromObject(group);
+}
 
 test('two corner flights meet floor and landing across deck dimensions and heights', () => {
   for (const [width, depth, height] of [[2, 1, 0.2], [4, 3, 0.39], [8, 4, 1], [40, 20, 3]]) {
@@ -139,6 +150,28 @@ test('tall theatre flights turn within the apron without crossing the pit rail o
   assert.ok(treads.max.z < pitEdge);
 });
 
+test('a centred raiser leaves a reachable lower landing clear of the elevated DJ booth', () => {
+  const booth = boothBounds();
+  const withoutBooth = { ...boothDeck, audioRig: { ...boothDeck.audioRig, djBooth: false } };
+  const straight = layoutDeckAccess(withoutBooth).flights.find(flight => flight.edge.bottom === 1.2);
+  assert.equal(straight.center, 0);
+  assert.equal(straight.edge.fixed, -1.5);
+  assert.ok(straight.edge.fixed + straight.run + 0.22 > booth.min.z);
+
+  for (const raiserWidth of [4.8, 3.8]) {
+    const rig = { ...boothDeck, platforms: [boothDeck.platforms[0], { ...boothDeck.platforms[1], width: raiserWidth }] };
+    const flights = layoutDeckAccess(rig).flights.filter(flight => flight.edge.bottom === 1.2);
+    assert.equal(flights.length, 1);
+    const [{ edge, center, width, run }] = flights;
+    const end = edge.fixed + edge.side * (run + 0.22);
+    const along = [center - width / 2, center + width / 2];
+    const across = [Math.min(edge.fixed, end), Math.max(edge.fixed, end)];
+    const [[left, right], [back, front]] = edge.alongX ? [along, across] : [across, along];
+    assert.ok(right < booth.min.x || left > booth.max.x || front < booth.min.z || back > booth.max.z);
+    assert.equal(edge.alongX, raiserWidth === 4.8);
+  }
+});
+
 test('enabling detail preserves deck tops and destroys stale detail on a filtered rebuild', () => {
   const assembly = new THREE.Group();
   const rig = rigWith(platform('deck', 0, 0, 8, 6, 1.6), platform('riser', 0, -1.5, 4, 3, 2.5));
@@ -177,7 +210,7 @@ test('enabling detail preserves deck tops and destroys stale detail on a filtere
   assert.equal(assembly.getObjectByName('Deck detail'), undefined);
 });
 
-test('GLB reopens with stage access and the authored platforms regardless of preview visibility', async t => {
+async function withGlbReader(t) {
   const previousFileReader = globalThis.FileReader;
   globalThis.FileReader = class {
     readAsArrayBuffer(blob) {
@@ -188,6 +221,12 @@ test('GLB reopens with stage access and the authored platforms regardless of pre
     }
   };
   t.after(() => { globalThis.FileReader = previousFileReader; });
+  const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
+  return new GLTFLoader();
+}
+
+test('GLB reopens with stage access and the authored platforms regardless of preview visibility', async t => {
+  const reader = await withGlbReader(t);
   const assembly = new THREE.Group();
   assembly.name = 'Stage deck';
   assembly.userData.kind = 'deckAssembly';
@@ -203,8 +242,7 @@ test('GLB reopens with stage access and the authored platforms regardless of pre
   const bytes = Buffer.from(await blob.arrayBuffer());
   const json = JSON.parse(bytes.toString('utf8', 20, 20 + bytes.readUInt32LE(12)));
   assert.equal(json.materials.filter(material => material.name === 'aluminumTruss').length, 1);
-  const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
-  const scene = (await new GLTFLoader().parseAsync(await blob.arrayBuffer(), '')).scene;
+  const scene = (await reader.parseAsync(await blob.arrayBuffer(), '')).scene;
   const names = [];
   scene.traverse(node => names.push(node.name));
   for (const platform of SIGNAL_TOWER.platforms) assert.ok(names.includes(THREE.PropertyBinding.sanitizeNodeName(platform.name)));
@@ -212,4 +250,30 @@ test('GLB reopens with stage access and the authored platforms regardless of pre
   assert.ok(names.includes('Deck_guard_rails'));
   assert.ok(!names.includes('Pleated_deck_skirt'));
   assert.ok(!names.includes('Aluminium_deck_frame'));
+});
+
+test('standalone main deck and centred raiser GLBs contain clear generated access', async t => {
+  const reader = await withGlbReader(t);
+  const booth = boothBounds();
+  for (const platforms of [boothDeck.platforms.slice(0, 1), boothDeck.platforms]) {
+    const rig = { ...boothDeck, name: 'Stage deck', platforms };
+    const assembly = new THREE.Group();
+    assembly.name = 'Stage deck';
+    assembly.userData.kind = 'deckAssembly';
+    const deck = buildPlatformDeck(rig, mats);
+    deck.userData.kind = 'platforms';
+    assembly.add(deck);
+    const blob = await exportStageGlb(rig, [assembly], mats);
+    const { scene } = await reader.parseAsync(await blob.arrayBuffer(), '');
+    for (const platform of platforms) assert.ok(scene.getObjectByName(platform.name));
+    const treads = scene.getObjectByName('Stair_treads').geometry.attributes.position;
+    const point = new THREE.Vector3();
+    const elevated = [];
+    for (let i = 0; i < treads.count; i++) {
+      point.fromBufferAttribute(treads, i);
+      if (point.y > 1.2) elevated.push(point.clone());
+    }
+    assert.equal(elevated.length > 0, platforms.length === 2);
+    if (elevated.length) assert.equal(new THREE.Box3().setFromPoints(elevated).intersectsBox(booth), false);
+  }
 });
