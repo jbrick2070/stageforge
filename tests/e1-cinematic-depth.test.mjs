@@ -350,6 +350,34 @@ describe('Wave E1: XR Diet, Cinematic Depth Core & Guards (EL1-EL5, EL8)', () =>
     batcher.dispose();
   });
 
+  it('refreshes pruned Cinematic FX membership after a nested fixture is replaced inside the throttle window', () => {
+    const scene = new THREE.Scene();
+    const rig = new THREE.Group();
+    const truss = new THREE.Group();
+    const detached = new THREE.Group();
+    const installed = new THREE.Group();
+    const makeFx = () => new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ transparent: true }));
+    const oldMesh = makeFx();
+    const newMesh = makeFx();
+    detached.add(oldMesh);
+    installed.add(newMesh);
+    scene.add(rig);
+    rig.add(truss);
+    truss.add(detached);
+
+    const splitter = new fxLayerSplit.FxLayerSplitter();
+    assert.equal(splitter.refreshIfNeeded(scene, null, 1000), true);
+    assert.deepEqual(splitter.objects, [oldMesh]);
+    truss.remove(detached);
+    truss.add(installed);
+    assert.equal(splitter.refreshIfNeeded(scene, null, 1001), false);
+    assert.equal(oldMesh.parent, detached);
+    splitter.pruneDetachedObjects(scene);
+    assert.deepEqual(splitter.objects, []);
+    assert.equal(splitter.refreshIfNeeded(scene, null, 1002), true);
+    assert.deepEqual(splitter.objects, [newMesh]);
+  });
+
   it('EL5: depthAwareFx verifies exact beam & vapor anchors, patches atomically, and no-ops safely on missing anchor', () => {
     // Exact anchor cardinality === 1 on every real shader string
     for (const [name, src, fadeAnchor] of [

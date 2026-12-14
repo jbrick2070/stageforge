@@ -12,6 +12,13 @@ export const FX_VOLUMETRIC_BEAM_VARIANT = 'volumetricBeam';
 
 const REFRESH_THROTTLE_MS = 500;
 
+export function belongsToScene(object: THREE.Object3D, scene: THREE.Scene): boolean {
+  for (let parent = object.parent; parent; parent = parent.parent) {
+    if (parent === scene) return true;
+  }
+  return false;
+}
+
 /**
  * Returns `true` when `material` belongs in the Cinematic FX pass (Pass D) rather than the
  * opaque depth-writing pass (Pass A). Covers transparent meshes, additive non-depth-writing
@@ -131,6 +138,17 @@ export class FxLayerSplitter {
 
   public markDirty(): void {
     this.dirty = true;
+  }
+
+  public pruneDetachedObjects(scene: THREE.Scene): void {
+    const objects = this.fxObjects;
+    let live = 0;
+    for (const object of objects) {
+      if (belongsToScene(object, scene)) objects[live++] = object;
+    }
+    if (live === objects.length) return;
+    objects.length = live;
+    this.markDirty();
   }
 
   public refreshIfNeeded(scene: THREE.Scene, batchGroup: THREE.Group | null, nowMs: number): boolean {

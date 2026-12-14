@@ -17,7 +17,7 @@ import type {
   PostPipelineCreateOptions,
 } from './engineRuntime';
 import { ScaledBloomPass, STAGEFORGE_FXAA_SHADER } from './enginePost';
-import { FxLayerSplitter } from './fxLayerSplit';
+import { FX_LAYER_MASK, FxLayerSplitter } from './fxLayerSplit';
 import { BeamVolumeCoverage } from './beamVolume';
 import {
   disableDepthFxUniforms,
@@ -1014,10 +1014,7 @@ export class CinematicPostPipeline {
       this.precompileRerunQueued = true;
       return;
     }
-    const compileAsync = (this.renderer as THREE.WebGLRenderer & {
-      compileAsync?: (scene: THREE.Object3D, camera: THREE.Camera) => Promise<THREE.Object3D>;
-    }).compileAsync;
-    if (typeof compileAsync !== 'function') return;
+    if (typeof this.renderer.compileAsync !== 'function') return;
 
     this.precompileInFlight = true;
     this.precompileRerunQueued = false;
@@ -1025,7 +1022,7 @@ export class CinematicPostPipeline {
       this.precompileToastShown = true;
       this.options.onToast?.('Preparing cinematic shaders…');
     }
-    void compileAsync.call(this.renderer, this.scene, camera)
+    void this.renderer.compileAsync(this.scene, camera)
       .catch(() => { /* ignore compileAsync cancellation during disposal/context loss */ })
       .finally(() => {
         this.precompileInFlight = false;
@@ -1034,6 +1031,24 @@ export class CinematicPostPipeline {
           this.triggerAsyncPrecompile(this.activeCamera);
         }
       });
+  }
+
+  private compileBeamVariants(group: THREE.Group, camera: THREE.Camera, target: THREE.WebGLRenderTarget): Promise<unknown> {
+    const renderer = this.renderer;
+    const previousTarget = renderer.getRenderTarget();
+    const previousMask = camera.layers.mask;
+    try {
+      // compileAsync starts compilation synchronously. Match Pass D's lights and offscreen
+      // colour space/tone mapping, then restore state before its readiness polling runs.
+      camera.layers.mask = FX_LAYER_MASK;
+      renderer.setRenderTarget(target);
+      return renderer.compileAsync(group, camera, this.scene);
+    } catch (error) {
+      return Promise.reject(error);
+    } finally {
+      renderer.setRenderTarget(previousTarget);
+      camera.layers.mask = previousMask;
+    }
   }
 
   public render(deltaTime?: number): void {
@@ -1061,6 +1076,7 @@ export class CinematicPostPipeline {
     this.splitter.refreshIfNeeded(this.scene, batchGroup, nowMs);
 
     if (this.effectiveDepthFx) {
+      this.splitter.pruneDetachedObjects(this.scene);
       const hookStats = syncDepthFxMaterials(this.splitter.objects);
       this.hookedMaterialCount = hookStats.totalHooked;
       if (hookStats.newlyHooked > 0) {
@@ -1079,11 +1095,17 @@ export class CinematicPostPipeline {
     const near = Number.isFinite(typedCam.near) && typedCam.near > 0 ? typedCam.near : 0.18;
     const far = Number.isFinite(typedCam.far) && typedCam.far > near ? typedCam.far : 220;
     const activeSceneRT = this.fxRT ?? this.sceneRT;
+    // Leave room for the instancing, cell, gobo and interval varyings together.
+    const useBeamIntervals = this.effectiveDepthFx && this.linDepthRT && !isOrtho && !renderer.xr.isPresenting &&
+      renderer.clippingPlanes.length === 0 && renderer.capabilities.maxVaryings >= 24;
 
     try {
       this.splitter.withSplitLayers(
         cam,
         () => {
+          if (useBeamIntervals && typeof renderer.compileAsync === 'function') {
+            void this.beamVolume.prepare(this.scene, this.splitter.objects, group => this.compileBeamVariants(group, cam, activeSceneRT));
+          }
           // Pass 0 + Pass A: Hero Shadows (EL7, skipped on dark/blackout) + Opaque (L0 only -> sceneRT).
           // Run shadowMap.render inside WebGLRenderer.render so currentRenderState, RenderBatcher.sync(),
           // and clipping.beginShadows()/endShadows() stay 100% native, while timing shadows & opaque separately.
@@ -1189,10 +1211,8 @@ export class CinematicPostPipeline {
           renderer.setRenderTarget(activeSceneRT);
           this.passTimer.begin('fx');
           try {
-            // Leave room for the instancing, cell, gobo and interval varyings together.
-            if (this.effectiveDepthFx && this.linDepthRT && !isOrtho && !renderer.xr.isPresenting &&
-                renderer.clippingPlanes.length === 0 && renderer.capabilities.maxVaryings >= 24) {
-              this.beamVolume.render(this.splitter.objects, () => renderer.render(this.scene, cam));
+            if (useBeamIntervals) {
+              this.beamVolume.render(this.scene, this.splitter.objects, () => renderer.render(this.scene, cam));
             } else {
               renderer.render(this.scene, cam);
             }
@@ -1303,6 +1323,7 @@ export class CinematicPostPipeline {
 
   public releaseLostContextBindings(): void {
     disableDepthFxUniforms();
+    this.beamVolume.dispose();
     this.passTimer.onContextLost();
     this.heroShadows.releaseLostContextBindings();
     this.contactAoStage?.releaseLostContextBindings?.();

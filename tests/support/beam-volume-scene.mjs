@@ -3,10 +3,10 @@ import { BEAM_INTERVAL_GLSL } from '../../src/engine/beamIntervalGlsl.ts';
 import { attachBeamFieldProfileHook, volumetricBeamProxy } from '../../src/engine/beamProxy.ts';
 import { BeamVolumeCoverage } from '../../src/engine/beamVolume.ts';
 import { attachDepthFxHook, disableDepthFxUniforms, updateDepthFxUniforms } from '../../src/engine/depthAwareFx.ts';
-import { createGoboTextures } from '../../src/engine/goboAtlas.ts';
+import { createGoboTextures, evaluateGoboPatternCpu } from '../../src/engine/goboAtlas.ts';
 import { CinematicPostPipeline } from '../../src/engine/cinematicPipeline.ts';
 import { DEFAULT_RENDER_SETTINGS } from '../../src/engine/renderSettings.ts';
-import { BEAM_VOLUME_HOOK_ID, hasShaderHook } from '../../src/engine/shaderHookRegistry.ts';
+import { BEAM_VOLUME_HOOK_ID, cloneMaterialWithHooks, hasShaderHook } from '../../src/engine/shaderHookRegistry.ts';
 import { VOLUMETRIC_BEAM_FRAG, VOLUMETRIC_BEAM_VERT } from '../../src/engine/shaders.ts';
 
 export function sampleShader(cases) {
@@ -66,7 +66,59 @@ export function sampleShader(cases) {
 const SIZE = 96;
 const lens = 0.25;
 
-export function renderShafts(goboMode, check = 'optics') {
+// An independent ray/cylinder and bilinear atlas reference for the concentric-ring view.
+function ringReference(camera, x, y, steps, mode) {
+  const ray = new THREE.Vector3(2 * (x + 0.5) / SIZE - 1, 2 * (y + 0.5) / SIZE - 1, 0)
+    .unproject(camera).sub(camera.position).normalize();
+  const a = ray.x ** 2 + ray.z ** 2;
+  const b = camera.position.z * ray.z;
+  const root = Math.sqrt(b ** 2 - a * (camera.position.z ** 2 - Math.cos(Math.PI / 20) ** 2));
+  const mid = -b / a;
+  const half = root / a;
+  const fract = n => n - Math.floor(n);
+  const jitter = fract(52.9829189 * fract((x + 0.5 + 17.31) * 0.06711056 + (y + 0.5 + 43.17) * 0.00583715));
+  const size = mode === 'array' ? 128 : 112;
+  const sample = distance => {
+    const px = ray.x * distance;
+    const pz = camera.position.z + ray.z * distance;
+    const c = Math.cos(0.25), s = Math.sin(0.25);
+    const tx = (0.5 + 0.5 * (px * c + pz * s)) * size - 0.5;
+    const ty = (0.5 + 0.5 * (-px * s + pz * c)) * size - 0.5;
+    let transmission = 0;
+    for (let j = 0; j <= 1; j++) {
+      for (let i = 0; i <= 1; i++) {
+        const u = 2 * (Math.floor(tx) + i + 0.5) / size - 1;
+        const v = 2 * (Math.floor(ty) + j + 0.5) / size - 1;
+        transmission += Math.round(255 * evaluateGoboPatternCpu(7, u, v)) / 255
+          * (i ? fract(tx) : 1 - fract(tx)) * (j ? fract(ty) : 1 - fract(ty));
+      }
+    }
+    const edge = THREE.MathUtils.smoothstep(Math.hypot(px, pz), 0.92, 1);
+    return transmission * (1 - edge);
+  };
+  let mean = 0;
+  for (let i = 0; i < steps; i++) mean += sample(mid + half * (2 * (i + jitter) / steps - 1)) / steps;
+  return { multiple: 0.14 + 0.96 * mean, midpoint: 0.14 + 0.96 * sample(mid) };
+}
+
+function ringImage(pixels) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = SIZE;
+  const ctx = canvas.getContext('2d');
+  const image = ctx.createImageData(SIZE, SIZE);
+  for (let y = 0; y < SIZE; y++) {
+    for (let x = 0; x < SIZE; x++) {
+      const i = (y * SIZE + x) * 4;
+      const red = pixels[((SIZE - 1 - y) * SIZE + x) * 4];
+      image.data[i] = image.data[i + 1] = image.data[i + 2] = 255 * Math.sqrt(Math.max(0, red) * 4);
+      image.data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+  return canvas.toDataURL().split(',')[1];
+}
+
+export async function renderShafts(goboMode, check = 'optics') {
   const camera = new THREE.PerspectiveCamera(48, 1, 0.18, 220);
   camera.up.set(0, 0, -1);
   const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true });
@@ -81,8 +133,11 @@ export function renderShafts(goboMode, check = 'optics') {
   const goboTexture = goboMode && createGoboTextures({ gl: renderer.getContext(), forcePackedFallback: goboMode === 'packed' });
   const depthValues = new Float32Array(4);
   const depth = new THREE.DataTexture(depthValues, 2, 2, THREE.RedFormat, THREE.FloatType);
-  const sourceGeometry = new THREE.CylinderGeometry(2, 0.6, 6, 20, 1, true).translate(0, 3 + lens, 0);
-  for (let i = 0; i < sourceGeometry.attributes.uv.count; i++) {
+  const sideRing = typeof check === 'number';
+  const hung = check === 'hung';
+  const sourceGeometry = new THREE.CylinderGeometry(sideRing ? 1 : hung ? 0.6 : 2, sideRing ? 1 : hung ? 2 : 0.6, 6, 20, 1, true)
+    .translate(0, hung ? -(3 + lens) : 3 + lens, 0);
+  for (let i = 0; !hung && i < sourceGeometry.attributes.uv.count; i++) {
     sourceGeometry.attributes.uv.setY(i, 1 - sourceGeometry.attributes.uv.getY(i));
   }
   const sourceMaterial = new THREE.ShaderMaterial({
@@ -120,6 +175,7 @@ export function renderShafts(goboMode, check = 'optics') {
   if (goboTexture) {
     const array = goboTexture.mode === 'array';
     sourceMaterial.defines[array ? 'USE_GOBO_ARRAY' : 'USE_GOBO_PACKED'] = 1;
+    if (check === 2) sourceMaterial.defines.GOBO_LOW_TIER = 1;
     sourceMaterial.uniforms[array ? 'uGoboArray' : 'uGoboAtlas'] = { value: goboTexture.texture };
     sourceMaterial.uniforms.uGoboAverages = { value: goboTexture.layerAverages };
   }
@@ -127,7 +183,7 @@ export function renderShafts(goboMode, check = 'optics') {
   attachBeamFieldProfileHook(sourceMaterial);
   const batchMaterial = volumetricBeamProxy.createMaterial(sourceMaterial);
   const beam = new THREE.Mesh(sourceGeometry, sourceMaterial);
-  beam.scale.set(0.85, 1, 1.25);
+  if (!sideRing) beam.scale.set(0.85, 1, 1.25);
   const batchGeometry = sourceGeometry.clone();
   for (const attribute of volumetricBeamProxy.attributes) {
     batchGeometry.setAttribute(attribute.name, new THREE.InstancedBufferAttribute(new Float32Array(2 * attribute.itemSize), attribute.itemSize));
@@ -162,7 +218,7 @@ export function renderShafts(goboMode, check = 'optics') {
     depth.needsUpdate = true;
     sourceMaterial.uniforms.uHaze.value = haze;
     sourceMaterial.uniforms.uPrism.value = prism;
-    sourceMaterial.uniforms.uGobo.value.set(gobo ? 4 : 0, 0.25, 0, gobo ? 1 : 0);
+    sourceMaterial.uniforms.uGobo.value.set(gobo ? (sideRing ? 7 : 4) : 0, 0.25, 0, gobo ? 1 : 0);
     sourceMaterial.uniforms.uEndRadiusDelta.value = taper;
     batchMaterial.uniforms.uHaze.value = haze;
     for (const material of [sourceMaterial, batchMaterial]) {
@@ -185,7 +241,7 @@ export function renderShafts(goboMode, check = 'optics') {
     renderer.setRenderTarget(direct ? null : target);
     const render = () => renderer.render(scene, camera);
     if (legacy) render();
-    else coverage.render([multiMaterialFx, instanced ? batch : beam], render);
+    else coverage.render(scene, [multiMaterialFx, instanced ? batch : beam], render);
     const pixels = direct ? new Uint8Array(SIZE * SIZE * 4) : new Float32Array(SIZE * SIZE * 4);
     if (direct) {
       const gl = renderer.getContext();
@@ -199,12 +255,20 @@ export function renderShafts(goboMode, check = 'optics') {
     return { pixels, center: Array.from(pixels.slice(center, center + 3)), calls };
   };
 
+  const prepareCoverage = () => {
+    renderer.setRenderTarget(target);
+    return coverage.prepare(scene, [multiMaterialFx, beam, batch], group => renderer.compileAsync(group, camera, scene));
+  };
+
   const redDiff = (a, b) => {
     let max = 0;
     for (let i = 0; i < a.pixels.length; i += 4) max = Math.max(max, Math.abs(a.pixels[i] - b.pixels[i]));
     return max;
   };
   try {
+    if (check === 'precompile') {
+      return await checkPrecompile(renderer, scene, camera, beam, batch, occluder);
+    }
     if (check === 'section') {
       const pipeline = new CinematicPostPipeline(renderer, scene, camera, 1);
       pipeline.applySettings(SIZE, SIZE, 1, { ...DEFAULT_RENDER_SETTINGS, bloom: 'off', aa: 'none' },
@@ -226,19 +290,24 @@ export function renderShafts(goboMode, check = 'optics') {
       };
       try {
         const before = captureSection(true, true);
-        const firstSectionHook = hasShaderHook(sourceMaterial, BEAM_VOLUME_HOOK_ID);
+        const firstSectionHook = pipeline.beamVolume.variants.size > 0;
         captureSection(false, true);
-        const normalHook = hasShaderHook(sourceMaterial, BEAM_VOLUME_HOOK_ID);
+        await pipeline.beamVolume.pending;
+        captureSection(false, true);
+        const normalVariant = pipeline.beamVolume.variants.get(beam);
+        const normalHook = normalVariant?.ready && pipeline.beamVolume.covers.size > 0;
         const after = captureSection(true, true);
         const legacy = captureSection(true, false);
         return { firstSectionHook, normalHook, before: before.center, after: after.center,
           initialError: redDiff(before, legacy), returnError: redDiff(after, legacy),
-          geometryRestored: beam.geometry === sourceGeometry, shapeDisabled: sourceMaterial.uniforms.uSfBeamShape.value.w === 0 };
+          geometryRestored: beam.geometry === sourceGeometry && beam.material === sourceMaterial,
+          shapeDisabled: normalVariant.material.uniforms.uSfBeamShape.value.w === 0 };
       } finally {
         renderer.clippingPlanes = [];
         pipeline.dispose();
       }
     }
+    await prepareCoverage();
     if (check === 'buffers') {
       const gl = renderer.getContext();
       const bufferData = gl.bufferData;
@@ -258,6 +327,8 @@ export function renderShafts(goboMode, check = 'optics') {
         const initial = capture({ instanced: 1 });
         coverage.dispose();
         const deletedOnQualityExit = deletedBuffers.size;
+        beam.visible = batch.visible = true;
+        await prepareCoverage();
         const restored = capture({ instanced: 1 });
         batchGeometry.dispose();
         return { sharedBuffers: sharedBuffers.size, deletedOnQualityExit,
@@ -269,17 +340,55 @@ export function renderShafts(goboMode, check = 'optics') {
     }
     if (check === 'stale') {
       capture({ instanced: 1 });
+      const fixture = new THREE.Group();
+      const head = new THREE.Group();
+      fixture.add(head);
+      head.add(beam);
+      scene.add(fixture);
+      capture();
       const allocated = coverage.covers.size;
       scene.remove(batch);
+      scene.remove(fixture);
+      const staleObjects = [batch, beam];
+      let detachedWasSwapped = false;
+      coverage.render(scene, staleObjects, () => {
+        detachedWasSwapped = batch.geometry !== batchGeometry || beam.geometry !== sourceGeometry;
+      });
       batchGeometry.dispose();
       batchMaterial.dispose();
-      coverage.render([batch], () => {});
+      sourceGeometry.dispose();
+      sourceMaterial.dispose();
+      let staleCompile = false;
+      await coverage.prepare(scene, staleObjects, async () => { staleCompile = true; });
+      coverage.render(scene, staleObjects, () => {});
       return {
         allocated,
+        beamStillParented: beam.parent === head,
+        detachedWasSwapped,
+        staleCompile,
         coversAfterStaleList: coverage.covers.size,
-        hooksAfterStaleList: coverage.releaseHooks.size,
-        disposedMaterialRehooked: hasShaderHook(batchMaterial, BEAM_VOLUME_HOOK_ID),
+        hooksAfterStaleList: coverage.variants.size,
+        disposedMaterialRehooked: [sourceMaterial, batchMaterial].some(material => hasShaderHook(material, BEAM_VOLUME_HOOK_ID)),
       };
+    }
+    if (sideRing) {
+      const open = capture();
+      const ring = capture({ gobo: true });
+      const batchRing = capture({ gobo: true, instanced: 1 });
+      const samples = [];
+      for (const y of [35, 48, 60]) {
+        for (let x = 42; x < 54; x++) {
+          const i = (y * SIZE + x) * 4;
+          samples.push({ x, y, observed: ring.pixels[i] / open.pixels[i], ...ringReference(camera, x, y, check, goboTexture.mode) });
+        }
+      }
+      return { samples, batchError: redDiff(ring, batchRing), image: ringImage(ring.pixels) };
+    }
+    if (hung) {
+      const pose = { position: [0, -3, 7], look: [0, -3, 0] };
+      const single = capture(pose);
+      const instanced = capture({ ...pose, instanced: 1 });
+      return { lit: single.center[0], batchError: redDiff(single, instanced) };
     }
     if (goboTexture) {
       const pose = { position: [0, 9, 0], look: [0, 1, 0] };
@@ -291,7 +400,7 @@ export function renderShafts(goboMode, check = 'optics') {
     const beforeHook = volumetricBeamProxy.key(sourceMaterial, beam);
     const side = capture();
     const afterHook = volumetricBeamProxy.key(sourceMaterial, beam);
-    const disabledAfterPass = sourceMaterial.uniforms.uSfBeamShape.value.w === 0;
+    const disabledAfterPass = coverage.variants.get(beam).material.uniforms.uSfBeamShape.value.w === 0;
     const legacySide = capture({ legacy: true });
     const instanced = capture({ instanced: 1 });
     const crossings = capture({ instanced: 2 });
@@ -318,7 +427,8 @@ export function renderShafts(goboMode, check = 'optics') {
       position: [0, 6.1 + i * 0.02, 0], look: [0, 1, 0],
     }).center[0]);
     coverage.dispose();
-    const released = !sourceMaterial.uniforms.uSfBeamShape && !batchMaterial.uniforms.uSfBeamShape;
+    const released = coverage.variants.size === 0 && !sourceMaterial.uniforms.uSfBeamShape && !batchMaterial.uniforms.uSfBeamShape;
+    await prepareCoverage();
     const reopened = capture();
     return {
       side: side.center, axial: axial.center, axialLegacy: axialLegacy.center, dry: dry.center,
@@ -347,5 +457,117 @@ export function renderShafts(goboMode, check = 'optics') {
     depth.dispose();
     target.dispose();
     renderer.dispose();
+  }
+}
+
+async function checkPrecompile(renderer, scene, camera, beam, batch, occluder) {
+  const pipeline = new CinematicPostPipeline(renderer, scene, camera, 1);
+  const original = beam.material;
+  const originalGeometry = beam.geometry;
+  const nextGeometry = originalGeometry.clone();
+  original.uniforms.uScrimNormalT.value.w = 0;
+  const replacement = cloneMaterialWithHooks(original);
+  batch.visible = occluder.visible = false;
+  camera.position.set(0, 3, 7);
+  camera.up.set(0, 1, 0);
+  camera.lookAt(0, 3, 0);
+  const settings = depthFx => pipeline.applySettings(SIZE, SIZE, 1, { ...DEFAULT_RENDER_SETTINGS, bloom: 'off', aa: 'none' },
+    'high', false, 0, { depthFx, contactAo: false, heroShadows: false });
+  settings(true);
+
+  const compile = renderer.compileAsync.bind(renderer);
+  const warmed = new Map();
+  let release;
+  let hold;
+  const pause = () => { hold = new Promise(resolve => { release = resolve; }); };
+  const transitions = [];
+  const submittedTargets = [];
+  renderer.compileAsync = (group, cam, targetScene) => {
+    if (group === scene) return compile(group, cam, targetScene);
+    const start = performance.now();
+    submittedTargets.push(renderer.getRenderTarget() !== null && targetScene === scene && cam.layers.mask === (1 << 30));
+    const result = compile(group, cam, targetScene);
+    const record = { submitMs: performance.now() - start };
+    transitions.push(record);
+    for (const mesh of group.children) warmed.set(mesh.material, renderer.properties.get(mesh.material).currentProgram.id);
+    return result.then(() => {
+      record.readyMs = performance.now() - start;
+      return hold;
+    });
+  };
+  let draws;
+  let liveGeometry = originalGeometry;
+  beam.onAfterRender = (_renderer, _scene, _camera, geometry, material) => {
+    if (hasShaderHook(material, BEAM_VOLUME_HOOK_ID)) {
+      draws.push(warmed.get(material) === renderer.properties.get(material).currentProgram.id && geometry !== liveGeometry);
+    } else {
+      draws.push('legacy');
+    }
+  };
+  const render = () => {
+    draws = [];
+    const start = performance.now();
+    pipeline.render();
+    return { draws, cpuMs: performance.now() - start };
+  };
+
+  try {
+    const maxVaryings = renderer.capabilities.maxVaryings;
+    renderer.capabilities.maxVaryings = 23;
+    const low = render().draws;
+    renderer.capabilities.maxVaryings = maxVaryings;
+    pipeline.camera = new THREE.OrthographicCamera(-4, 4, 4, -4, 0.18, 220);
+    pipeline.camera.position.copy(camera.position);
+    pipeline.camera.lookAt(0, 3, 0);
+    const ortho = render().draws;
+    pipeline.camera = camera;
+    renderer.xr.isPresenting = true;
+    const xr = render().draws;
+    renderer.xr.isPresenting = false;
+    const gatedCompiles = transitions.length;
+
+    pause();
+    const first = render();
+    const waiting = render().draws;
+    release();
+    await pipeline.beamVolume.pending;
+    const activated = render();
+    original.uniforms.uScrimNormalT.value.w = 0.4;
+    const scrim = render().draws;
+    original.uniforms.uScrimNormalT.value.w = 0;
+    original.uniforms.uHaze.value = 0;
+    const dry = render().draws;
+    original.uniforms.uHaze.value = 0.8;
+    const wet = render().draws;
+
+    pause();
+    beam.geometry = liveGeometry = nextGeometry;
+    const changedGeometry = render().draws;
+    // Change the material while the replacement geometry's variant is still in flight.
+    beam.material = replacement;
+    const changedMaterial = render().draws;
+    release();
+    await pipeline.beamVolume.pending;
+    const nextPending = render().draws;
+    await pipeline.beamVolume.pending;
+    const nextActive = render().draws;
+    const restored = beam.geometry === nextGeometry && beam.material === replacement;
+
+    settings(false);
+    const exited = render().draws;
+    settings(true);
+    const reentered = render().draws;
+    await pipeline.beamVolume.pending;
+    const reenabled = render().draws;
+    return {
+      gatedCompiles, low, ortho, xr, first, waiting, activated, scrim, dry, wet, changedGeometry, changedMaterial,
+      nextPending, nextActive, restored, exited, reentered, reenabled, submittedTargets, transitions,
+    };
+  } finally {
+    beam.onAfterRender = () => {};
+    renderer.xr.isPresenting = false;
+    pipeline.dispose();
+    nextGeometry.dispose();
+    replacement.dispose();
   }
 }

@@ -249,7 +249,7 @@ export const VOLUMETRIC_BEAM_FRAG = /* glsl */ `
     return min(BEAM_SCATTER_CAP, pMix / p90);
   }
 
-  float beamProfile(float across, float fieldRadius, float reach, float wash, vec3 p, vec3 radial, float radius, bool integrated) {
+  float beamProfile(float across, float fieldRadius, float reach, float wash, vec3 p, vec3 radial, float radius, bool integrated, vec4 goboSpan) {
     float chord = sqrt(max(0.0, 1.0 - across * across));
     float profileChord = sqrt(max(0.0, 1.0 - fieldRadius * fieldRadius));
     // Dual-zone aerial profile: crisp central shaft + broad atmospheric sheath for beams,
@@ -274,7 +274,7 @@ export const VOLUMETRIC_BEAM_FRAG = /* glsl */ `
 
 #if defined(USE_GOBO_ARRAY) || defined(USE_GOBO_PACKED)
     if (uGobo.x >= 0.5 && uGobo.w > 0.001 && wash < 0.5) {
-      // Shared optical projection basis (O, D, X, Y) integrated across the beam chord
+      // Shared optical projection basis (O, D, X, Y) sampled along the visible ray (or legacy chord)
       // using static seed + fragCoord jitter (never time) and analytic LOD (zero post-discard derivatives).
       vec3 chordDir = cross(vCrossAndAzimuth.xyz, vAxis);
       chordDir /= max(length(chordDir), 0.0001);
@@ -292,18 +292,18 @@ export const VOLUMETRIC_BEAM_FRAG = /* glsl */ `
       vec3 axisCenter = p - radial * coneR;
       vec3 acrossVec = vCrossAndAzimuth.xyz * (across * coneR);
       for (int s = 0; s < GOBO_STEPS; s++) {
-        if (integrated && s > 0) break;
         float frac = ((float(s) + jitter) * invSteps) * 2.0 - 1.0;
-        vec3 sampleWorld = integrated ? p : axisCenter + acrossVec + chordDir * (frac * chord * coneR);
+        vec3 sampleWorld = integrated ? p + goboSpan.xyz * frac : axisCenter + acrossVec + chordDir * (frac * chord * coneR);
+        float sampleRadius = integrated ? max(radius + goboSpan.w * frac, 0.01) : coneR;
         vec3 deltaG = sampleWorld - vGoboLens;
         float zG = dot(deltaG, vAxis);
         vec3 radialG = deltaG - zG * vAxis;
-        vec2 qG = vec2(dot(radialG, vGoboBasisX), dot(radialG, vGoboBasisY)) / coneR;
+        vec2 qG = vec2(dot(radialG, vGoboBasisX), dot(radialG, vGoboBasisY)) / sampleRadius;
         vec2 rotG = goboRotateUv(qG, uGobo.y);
         vec2 goboUv = 0.5 + 0.5 * rotG;
         goboAccum += sampleGoboPattern(goboUv, uGobo.x, analyticLod, uGobo.z);
       }
-      float goboFactor = integrated ? goboAccum : goboAccum * invSteps;
+      float goboFactor = goboAccum * invSteps;
       profile *= mix(1.0, 0.14 + 0.96 * goboFactor, clamp(uGobo.w, 0.0, 1.0));
     }
 #endif
@@ -353,7 +353,7 @@ export const VOLUMETRIC_BEAM_FRAG = /* glsl */ `
 #if defined(USE_GOBO_ARRAY) || defined(USE_GOBO_PACKED)
     radius = vGoboConeRadius;
 #endif
-    float profile = beamProfile(across, abs(across), reach, wash, vWorld, vRadial, radius, false);
+    float profile = beamProfile(across, abs(across), reach, wash, vWorld, vRadial, radius, false, vec4(0.0));
     float attenuation = beamAttenuation(reach, wash);
     float scatter = 0.80 * beamHazeScatter(clamp(dot(eye, vAxis), -1.0, 1.0));
     float edgeSoft = smoothstep(0.0, BEAM_EDGE_SOFTNESS, chord);

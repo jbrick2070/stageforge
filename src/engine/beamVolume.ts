@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { BEAM_INTERVAL_GLSL } from './beamIntervalGlsl';
 import { DEPTH_FX_HOOK_ID } from './depthAwareFx';
-import { BATCH_HIDDEN_MASK } from './fxLayerSplit';
-import { applyAtomicShaderPatch, BEAM_VOLUME_HOOK_ID, hasShaderHook, registerShaderHook, unregisterShaderHook, type ShaderHookDescriptor } from './shaderHookRegistry';
+import { BATCH_HIDDEN_MASK, belongsToScene } from './fxLayerSplit';
+import { applyAtomicShaderPatch, BEAM_VOLUME_HOOK_ID, cloneMaterialWithHooks, hasShaderHook, registerShaderHook, type ShaderHookDescriptor } from './shaderHookRegistry';
 const RING_SIZE = 20;
 
 const RAY_VARYINGS = /* glsl */ `
@@ -78,7 +78,7 @@ const FRAGMENT_OUTPUT = 'gl_FragColor = vec4(uColor, clamp((body + lens) * uInte
 
 const INTERVAL_HOOK: ShaderHookDescriptor = {
   id: BEAM_VOLUME_HOOK_ID,
-  cacheKey: '|sf.beamInterval2',
+  cacheKey: '|sf.beamInterval3',
   order: 60,
   patch(shader) {
     applyAtomicShaderPatch(shader, BEAM_VOLUME_HOOK_ID, {
@@ -132,7 +132,11 @@ const INTERVAL_HOOK: ShaderHookDescriptor = {
         vec2 projectionAxis = vec2(cos(angle), sin(angle));
         float signedAcross = clamp(dot(localPoint.xz, projectionAxis) / coneR, -1.0, 1.0)
           * min(1.0, length(vCrossAndAzimuth.xyz));
-        float shape = beamProfile(signedAcross, fieldRadius, axial, wash, point, vRadial, worldRadius, true);
+        float halfLength = (sfInterval.y - sfInterval.x) * 0.5;
+        float axialSpan = (sfBeamLocal.y - sfBeamEye.y) * halfLength / (worldDistance * uSfBeamShape.z);
+        float radiusSpan = (sfBeamFarRadius.x - uSfBeamShape.x) * axialSpan * (radius / footprint);
+        vec4 goboSpan = vec4(-eye * halfLength, radiusSpan);
+        float shape = beamProfile(signedAcross, fieldRadius, axial, wash, point, vRadial, worldRadius, true, goboSpan);
         float density = uHaze * airDensityVariation(point, uTime);
         float integrated = sfUniformBeamScatter(density, sfInterval.y - sfInterval.x);
         air = mix(0.25, 0.13, wash) * integrated * beamAttenuation(axial, wash) * shape * scatter
@@ -154,6 +158,24 @@ type Coverage = {
   shape: THREE.Vector4;
   release: (sourceDisposed?: boolean) => void;
 };
+
+type BeamMesh = THREE.Mesh<THREE.CylinderGeometry, THREE.ShaderMaterial>;
+type BeamVariant = {
+  sourceMaterial: THREE.ShaderMaterial;
+  sourceGeometry: THREE.CylinderGeometry;
+  version: number;
+  material: THREE.ShaderMaterial;
+  ready: boolean;
+  release: () => void;
+};
+
+function isRoundBeam(object: THREE.Object3D): object is BeamMesh {
+  const mesh = object as BeamMesh;
+  const material = mesh.material;
+  return mesh.isMesh && mesh.visible && (mesh.layers.mask >>> 0) !== BATCH_HIDDEN_MASK &&
+    material instanceof THREE.ShaderMaterial && material.userData.roundBeamVolume &&
+    mesh.geometry instanceof THREE.CylinderGeometry && hasShaderHook(material, DEPTH_FX_HOOK_ID);
+}
 
 function makeCoverage(source: THREE.CylinderGeometry): Omit<Coverage, 'release'> | null {
   const { radiusTop, radiusBottom, height, radialSegments, heightSegments, openEnded } = source.parameters;
@@ -195,19 +217,71 @@ function makeCoverage(source: THREE.CylinderGeometry): Omit<Coverage, 'release'>
 /** Supply the closed shell only during the existing Cinematic FX draw. */
 export class BeamVolumeCoverage {
   private readonly covers = new Map<THREE.CylinderGeometry, Coverage>();
-  private readonly releaseHooks = new Map<THREE.ShaderMaterial, () => void>();
-  private readonly active: { mesh: THREE.Mesh; source: THREE.CylinderGeometry; uniform: THREE.IUniform<THREE.Vector4> }[] = [];
+  private readonly variants = new Map<BeamMesh, BeamVariant>();
+  private readonly active: { mesh: BeamMesh; variant: BeamVariant }[] = [];
   private readonly disabledShape = new THREE.Vector4(0, 0, 0, 0);
+  private pending: Promise<void> | undefined;
 
-  public render(objects: readonly THREE.Object3D[], renderFx: () => void): void {
+  public prepare(
+    scene: THREE.Scene,
+    objects: readonly THREE.Object3D[],
+    compile: (group: THREE.Group) => Promise<unknown>,
+  ): Promise<void> | undefined {
+    for (const [mesh, variant] of this.variants) {
+      if (!belongsToScene(mesh, scene) || mesh.material !== variant.sourceMaterial ||
+          mesh.geometry !== variant.sourceGeometry || mesh.material.version !== variant.version) variant.release();
+    }
+    if (this.pending) return this.pending;
+
+    let compileGroup: THREE.Group | undefined;
+    const prepared: BeamVariant[] = [];
+    for (const mesh of objects) {
+      if (!isRoundBeam(mesh) || !belongsToScene(mesh, scene) || this.variants.has(mesh)) continue;
+      const sourceMaterial = mesh.material;
+      const sourceGeometry = mesh.geometry;
+      const material = cloneMaterialWithHooks(sourceMaterial);
+      // Only the shape belongs to the variant. Runtime optics still update the original uniforms.
+      material.uniforms = { ...sourceMaterial.uniforms, uSfBeamShape: { value: this.disabledShape } };
+      registerShaderHook(material, INTERVAL_HOOK);
+      const release = () => {
+        sourceGeometry.removeEventListener('dispose', release);
+        sourceMaterial.removeEventListener('dispose', release);
+        this.variants.delete(mesh);
+        material.dispose();
+      };
+      sourceGeometry.addEventListener('dispose', release);
+      sourceMaterial.addEventListener('dispose', release);
+      const variant = { sourceMaterial, sourceGeometry, version: sourceMaterial.version, material, ready: false, release };
+      this.variants.set(mesh, variant);
+      prepared.push(variant);
+      // Three's compileAsync polls the material's current program. Keep pending variants
+      // off the live meshes so a legacy/direct draw cannot change the program it polls.
+      (compileGroup ??= new THREE.Group()).add(mesh instanceof THREE.InstancedMesh
+        ? new THREE.InstancedMesh(sourceGeometry, material, 0)
+        : new THREE.Mesh(sourceGeometry, material));
+    }
+    if (!compileGroup) return;
+
+    const pending = compile(compileGroup).then(() => {
+      for (const variant of prepared) variant.ready = true;
+    }).catch(() => {
+      // Keep the legacy path on compile failure. Disposal or a new source can try again.
+    }).finally(() => {
+      if (this.pending === pending) this.pending = undefined;
+    });
+    this.pending = pending;
+    return pending;
+  }
+
+  public render(scene: THREE.Scene, objects: readonly THREE.Object3D[], renderFx: () => void): void {
     try {
       for (const object of objects) {
-        const mesh = object as THREE.Mesh<THREE.CylinderGeometry, THREE.ShaderMaterial>;
+        if (!isRoundBeam(object) || !belongsToScene(object, scene)) continue;
+        const mesh = object;
+        const variant = this.variants.get(mesh);
         const material = mesh.material;
-        if (!mesh.isMesh || !mesh.parent || !mesh.visible || (mesh.layers.mask >>> 0) === BATCH_HIDDEN_MASK ||
-            !(material instanceof THREE.ShaderMaterial) || !material.userData.roundBeamVolume) continue;
         const source = mesh.geometry;
-        if (!(source instanceof THREE.CylinderGeometry) || !hasShaderHook(material, DEPTH_FX_HOOK_ID) ||
+        if (!variant?.ready || variant.sourceMaterial !== material || variant.sourceGeometry !== source || variant.version !== material.version ||
             !(material.uniforms.uHaze?.value > 0) || material.uniforms.uScrimNormalT?.value.w > 0.001) continue;
         let cover = this.covers.get(source);
         if (!cover) {
@@ -231,34 +305,25 @@ export class BeamVolumeCoverage {
           cover = { ...shell, release };
           this.covers.set(source, cover);
         }
-        if (!this.releaseHooks.has(material)) {
-          registerShaderHook(material, INTERVAL_HOOK);
-          const release = () => {
-            material.removeEventListener('dispose', release);
-            unregisterShaderHook(material, BEAM_VOLUME_HOOK_ID);
-            delete material.uniforms.uSfBeamShape;
-            this.releaseHooks.delete(material);
-          };
-          material.addEventListener('dispose', release);
-          this.releaseHooks.set(material, release);
-        }
-        const uniform = material.uniforms.uSfBeamShape ??= { value: this.disabledShape };
-        this.active.push({ mesh, source, uniform });
-        uniform.value = cover.shape;
+        this.active.push({ mesh, variant });
+        variant.material.uniforms.uSfBeamShape.value = cover.shape;
+        mesh.material = variant.material;
         mesh.geometry = cover.geometry as THREE.CylinderGeometry;
       }
       renderFx();
     } finally {
-      for (const { mesh, source, uniform } of this.active) {
-        uniform.value = this.disabledShape;
-        mesh.geometry = source;
+      for (const { mesh, variant } of this.active) {
+        variant.material.uniforms.uSfBeamShape.value = this.disabledShape;
+        mesh.geometry = variant.sourceGeometry;
+        mesh.material = variant.sourceMaterial;
       }
       this.active.length = 0;
     }
   }
 
   public dispose(): void {
+    this.pending = undefined;
     for (const cover of this.covers.values()) cover.release();
-    for (const release of this.releaseHooks.values()) release();
+    for (const variant of this.variants.values()) variant.release();
   }
 }

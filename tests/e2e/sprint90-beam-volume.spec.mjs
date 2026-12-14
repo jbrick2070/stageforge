@@ -97,6 +97,25 @@ test('head-on single scattering projects gobos in both atlas modes and through i
   }
 });
 
+test('side-view gobo rings match ray-interval projection in both atlases and sample tiers', async ({ page }, testInfo) => {
+  await page.addScriptTag({ content: harness });
+  const results = [];
+  for (const mode of ['array', 'packed']) {
+    for (const steps of [2, 4]) {
+      const { image, ...observed } = await page.evaluate(([mode, steps]) => window.beamVolumeTest.renderShafts(mode, steps), [mode, steps]);
+      await testInfo.attach(`side-ring-${mode}-${steps}`, { body: Buffer.from(image, 'base64'), contentType: 'image/png' });
+      results.push({ mode, steps, ...observed });
+    }
+  }
+  await testInfo.attach('ring-reference', { body: JSON.stringify(results, null, 2), contentType: 'application/json' });
+  for (const { mode, steps, samples, batchError } of results) {
+    const error = key => samples.reduce((sum, p) => sum + Math.abs(p.observed - p[key]), 0) / samples.length;
+    expect(batchError).toBeLessThan(0.00002);
+    expect(error('multiple'), `${mode} atlas, ${steps} ray samples`).toBeLessThan(0.015);
+    expect(error('midpoint'), `${mode} atlas, ${steps} ray samples versus the midpoint`).toBeGreaterThan(0.2);
+  }
+});
+
 test('Cinematic section cuts keep the surviving shaft lit before and after interval rendering', async ({ page }) => {
   await page.addScriptTag({ content: harness });
   const observed = await page.evaluate(() => window.beamVolumeTest.renderShafts(undefined, 'section'));
@@ -110,10 +129,35 @@ test('Cinematic section cuts keep the surviving shaft lit before and after inter
   expect(observed.shapeDisabled).toBe(true);
 });
 
-test('stale splitter membership cannot recreate coverage for a removed and disposed beam batch', async ({ page }) => {
+test('Cinematic draws only asynchronously prepared interval variants across renderer and fixture transitions', async ({ page }, testInfo) => {
+  await page.addScriptTag({ content: harness });
+  const observed = await page.evaluate(() => window.beamVolumeTest.renderShafts(undefined, 'precompile'));
+  await testInfo.attach('shader-transition', { body: JSON.stringify(observed, null, 2), contentType: 'application/json' });
+  expect(observed.gatedCompiles).toBe(0);
+  for (const key of ['low', 'ortho', 'xr', 'waiting', 'scrim', 'dry', 'changedGeometry', 'changedMaterial', 'nextPending', 'exited', 'reentered']) {
+    expect(observed[key], key).toEqual(['legacy']);
+  }
+  expect(observed.first.draws).toEqual(['legacy']);
+  expect(observed.activated.draws).toEqual([true]);
+  for (const key of ['wet', 'nextActive', 'reenabled']) expect(observed[key], key).toEqual([true]);
+  expect(observed.restored).toBe(true);
+  expect(observed.submittedTargets).toEqual([true, true, true, true]);
+});
+
+test('hung tapered shafts retain individual and instanced interval coverage', async ({ page }) => {
+  await page.addScriptTag({ content: harness });
+  const observed = await page.evaluate(() => window.beamVolumeTest.renderShafts(undefined, 'hung'));
+  expect(observed.lit).toBeGreaterThan(0.02);
+  expect(observed.batchError).toBeLessThan(0.00002);
+});
+
+test('stale splitter membership cannot prepare or draw disposed batches or detached nested beams', async ({ page }) => {
   await page.addScriptTag({ content: harness });
   const observed = await page.evaluate(() => window.beamVolumeTest.renderShafts(undefined, 'stale'));
-  expect(observed.allocated).toBeGreaterThan(0);
+  expect(observed.allocated).toBe(2);
+  expect(observed.beamStillParented).toBe(true);
+  expect(observed.detachedWasSwapped).toBe(false);
+  expect(observed.staleCompile).toBe(false);
   expect(observed.coversAfterStaleList).toBe(0);
   expect(observed.hooksAfterStaleList).toBe(0);
   expect(observed.disposedMaterialRehooked).toBe(false);
