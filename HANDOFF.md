@@ -1050,16 +1050,16 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ### 2026-12-14 Sprint 71 — Portable attachments, MVR reconciliation and GDTF optics (Wave C)
 
-- `094bfd2..ffefb2d` closes confirmed repository findings 10, 12 and 23.
+- `094bfd2..75ab68c` closes confirmed repository findings 10, 12 and 23.
 - Finding 10 preserved trajectory and show attachments through rig and MVR changes. Portable saves verify the document's trajectory IDs, digests and bytes. Session and take recovery hydrate by digest, and missing trajectories can be relinked or re-imported. Plain JSON preserves metadata.
 - Finding 12 compares supported scene UUIDs in both directions. Added trusses and screens require preflight review, and duplicate UUIDs cannot drive a truss move.
 - Finding 23 checks the whole GDTF ZIP directory for a unique root description, entry counts and expanded size before inflation. Browser tests verify rejected files leave fixture optics intact.
 - GPT-6.3 Astra returned APPROVE WITH CHANGES for the recovery design. Its sandbox could not read source. Source checks confirmed the lease is captured before asynchronous work and restored only after the existing epoch and consent gates.
 - Sonnet 5.5 reported C1, H1 and M1 plus three Lows in `sprint-71-qa-59ed73e.md`. Fixed those findings with recovery, JSON relinking, AI approval and MVR coverage. The single recheck `sprint-71-recheck-dba9f11.md` was CLEAN with two Lows.
-- Recheck L1 deferred. `spectacle.assets` remains authored inventory after a swarm is deleted. Plain JSON remains available when the original bytes are missing.
-- Recheck L2 deferred. The existing `payload-damaged` warning already requires preflight for an unreadable v1–v3 stage. That fallback can omit added-fixture detail.
+- `sprint-71-qa-876e9bd.md` found zero Critical or High issues. `75ab68c` fixes Medium M1 with exact-source repair at 12 and 1,100 drones, restores added-fixture warnings for unreadable legacy stages (L2), and rejects same-size relinks with the wrong digest. The temporary worktree and its dependency junction were removed (L3).
+- Sonnet 5.5's full-diff `sprint-71-follow-up-qa-75ab68c.md` from `094bfd2` was CLEAN. L1 stays deferred because unused declarations remain authored inventory. **Restore missing trajectories** attaches bytes to that inventory, and a subsequent normal import can place a swarm. Plain JSON remains available when bytes are missing.
 - `gate-fast-20261214-140945.log` retained the initial PWA activation timeout. Fixed-affinity checks passed all six PWA cases on both base and candidate in `sprint-71-pwa-base.log` and `sprint-71-pwa-candidate.log`.
-- `gate-fast-20261214-143247.log` passed typecheck, 1,228 general units plus 58 drone units, 305 parallel safety cases with seven configured skips, and all 12 serial safety cases.
-- Focused production passed 20 cases. Built Desktop passed 22 safety cases with one configured skip and 16 focused cases, including a new-profile reopen preserving the trajectory bytes.
-- Default startup deltas are +634 B Studio and +1,414 B XR. Pages measured +733 B Studio and +1,535 B XR, one byte inside the cap. The PowerShell Pages check restored the default build.
-- Pending witnesses are the manual third-party MVR/GDTF peer fixtures. The temporary base checkout remains available for PWA diagnosis. Automatic approval review blocked removal of its dependency junction.
+- Final `gate-fast-20261214-145943.log` passed typecheck, 1,228 general units plus 58 drone units, 305 parallel safety cases with seven configured skips, and all 12 serial safety cases.
+- Final focused production passed 21 cases. Built Desktop passed 22 safety cases with one configured skip and the fresh-profile trajectory reopen. The earlier built Desktop run also passed 15 focused native file cases.
+- Default startup deltas are +666 B Studio and +1,414 B XR. Pages measured +765 B Studio and +1,535 B XR, one byte inside the cap. The PowerShell Pages check restored the default build.
+- Pending witnesses are the manual third-party MVR/GDTF peer fixtures.
