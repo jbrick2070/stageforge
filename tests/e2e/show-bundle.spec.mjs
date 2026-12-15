@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { unzipSync, zipSync, strFromU8 } from 'fflate';
 
@@ -24,6 +24,15 @@ test('a native v3 show bundles secondary-only files, verifies integrity and reop
   await panel.getByLabel('Relink media files').setInputFiles([upload('guest-surface.mp4'),upload('blue-raster.mp4')]);
   await expect(missing).toHaveText('Files to relink: amber-clouds.mp4');
   await panel.getByLabel('Relink media files').setInputFiles(upload('amber-clouds.mp4'));
+  await page.evaluate(() => {
+    const arrayBuffer = Blob.prototype.arrayBuffer;
+    window.bundleReads = 0;
+    Blob.prototype.arrayBuffer = function () {
+      if (this.type === 'application/zip') window.bundleReads++;
+      return arrayBuffer.call(this);
+    };
+    window.showSaveFilePicker = undefined;
+  });
   const transfer = page.waitForEvent('download');
   await panel.getByRole('button',{name:'Save show bundle'}).click();
   const download = await transfer;
@@ -34,6 +43,27 @@ test('a native v3 show bundles secondary-only files, verifies integrity and reop
   const manifest = JSON.parse(strFromU8(entries['manifest.json']));
   expect(manifest.media).toHaveLength(3);
   expect(manifest.media.every(e => e.durationSec > 0 && e.sha256.length === 64)).toBe(true);
+  expect(await page.evaluate(() => window.bundleReads)).toBe(0);
+
+  await page.evaluate(() => {
+    window.showSaveFilePicker = async () => ({
+      name: 'picked.stageforge.zip',
+      createWritable: async () => {
+        let chunk;
+        return {
+          write: async value => { chunk = value; },
+          close: async () => {
+            window.pickedBundle = { blob: chunk instanceof Blob, type: chunk.type, size: chunk.size };
+          },
+        };
+      },
+    });
+  });
+  await panel.getByRole('button',{name:'Save show bundle'}).click();
+  await expect.poll(() => page.evaluate(() => window.pickedBundle)).toEqual({
+    blob: true, type: 'application/zip', size: (await stat(saved)).size,
+  });
+  expect(await page.evaluate(() => window.bundleReads)).toBe(0);
 
   const fresh = await browser.newContext({baseURL: test.info().project.use.baseURL, acceptDownloads:true});
   try {

@@ -64,34 +64,13 @@ function findCueShotById(cues: readonly CameraTrackCueLike[] | undefined, cueId:
   return null;
 }
 
-/**
- * Pure, allocation-free camera pose solver shared by Studio Director View (E3) and Offline Export (E4b).
- *
- * - Evaluates timeline events up to `timeMs` in chronological order, honoring both direct
- *   `event.shot` bindings and cue-bound `cue.shot` bindings (with direct `event.shot` taking priority
- *   when both appear on the same event).
- * - Handles scrubbing forwards/backwards, overlapping transitions (starting the new move cleanly
- *   from the exact interpolated pose at `event.atMs`), and cuts (`moveMs <= 0` or `ease === 'cut'`).
- * - Writes strictly into `out` (0 heap allocations when caller reuses a `createCameraPoseScratch()`).
- */
-export function resolveCameraPose(
-  timeMs: number,
-  show: CameraTrackShowLike,
-  out: ResolvedCameraPose = createCameraPoseScratch(),
-  fallbackPose?: CameraTrackFallbackPose,
-): ResolvedCameraPose {
-  const shots = show.cameraShots;
-  const events = show.timeline?.events;
-  if (!shots || shots.length === 0 || !events || events.length === 0) {
-    out.hasPose = false;
-    out.activeShotId = null;
-    out.fromShotId = null;
-    out.transitionT = 1;
-    return out;
-  }
+function cameraTrackTime(timeMs: number): number {
+  return Number.isFinite(timeMs) ? Math.max(0, timeMs) : 0;
+}
 
-  const tNow = Number.isFinite(timeMs) ? Math.max(0, timeMs) : 0;
-
+// Keep the current transition endpoints so forward frames only process newly crossed events.
+function createCameraPoseReader() {
+  let eventIndex = 0;
   let hasPose = false;
   let fromPosX = 0;
   let fromPosY = 0;
@@ -115,92 +94,133 @@ export function resolveCameraPose(
   let activeShotId: string | null = null;
   let fromShotId: string | null = null;
 
-  for (let i = 0; i < events.length; i++) {
-    const ev = events[i];
-    if (ev.atMs > tNow) break;
+  return (
+    tNow: number, show: CameraTrackShowLike, out: ResolvedCameraPose,
+    fallbackPose: CameraTrackFallbackPose | undefined, restart: boolean,
+  ): ResolvedCameraPose => {
+    if (restart) {
+      eventIndex = 0;
+      hasPose = false;
+    }
+    const shots = show.cameraShots;
+    const events = show.timeline?.events;
+    while (shots?.length && events && eventIndex < events.length) {
+      const ev = events[eventIndex];
+      if (ev.atMs > tNow) break;
+      eventIndex += 1;
 
-    const binding: CameraShotBinding | null = ev.shot
-      ?? (typeof ev.cueId === 'string' ? findCueShotById(show.cues, ev.cueId) : null);
-    if (!binding) continue;
+      const binding: CameraShotBinding | null = ev.shot
+        ?? (typeof ev.cueId === 'string' ? findCueShotById(show.cues, ev.cueId) : null);
+      if (!binding) continue;
 
-    const targetShot = findShotById(shots, binding.id);
-    if (!targetShot) continue;
+      const targetShot = findShotById(shots, binding.id);
+      if (!targetShot) continue;
 
-    // Evaluate the current pose at `ev.atMs` so overlapping transitions begin seamlessly without snapping.
-    if (hasPose) {
-      const k = moveDurationMs <= 0 || moveEase === 'cut'
-        ? 1
-        : easeCameraShotT((ev.atMs - moveStartMs) / moveDurationMs, moveEase);
-      fromPosX = fromPosX + (toPosX - fromPosX) * k;
-      fromPosY = fromPosY + (toPosY - fromPosY) * k;
-      fromPosZ = fromPosZ + (toPosZ - fromPosZ) * k;
-      fromTgtX = fromTgtX + (toTgtX - fromTgtX) * k;
-      fromTgtY = fromTgtY + (toTgtY - fromTgtY) * k;
-      fromTgtZ = fromTgtZ + (toTgtZ - fromTgtZ) * k;
-      fromFov = fromFov + (toFov - fromFov) * k;
-      fromShotId = activeShotId;
-    } else if (fallbackPose && binding.ease !== 'cut' && binding.moveMs > 0) {
-      fromPosX = fallbackPose.position[0];
-      fromPosY = fallbackPose.position[1];
-      fromPosZ = fallbackPose.position[2];
-      fromTgtX = fallbackPose.target[0];
-      fromTgtY = fallbackPose.target[1];
-      fromTgtZ = fallbackPose.target[2];
-      fromFov = fallbackPose.fov;
-      fromShotId = null;
-      hasPose = true;
-    } else {
-      // First shot with no prior pose cuts directly to the target shot.
-      fromPosX = targetShot.position[0];
-      fromPosY = targetShot.position[1];
-      fromPosZ = targetShot.position[2];
-      fromTgtX = targetShot.target[0];
-      fromTgtY = targetShot.target[1];
-      fromTgtZ = targetShot.target[2];
-      fromFov = targetShot.fov;
-      fromShotId = targetShot.id;
-      hasPose = true;
+      // Evaluate the current pose at `ev.atMs` so overlapping transitions begin seamlessly without snapping.
+      if (hasPose) {
+        const k = moveDurationMs <= 0 || moveEase === 'cut'
+          ? 1
+          : easeCameraShotT((ev.atMs - moveStartMs) / moveDurationMs, moveEase);
+        fromPosX = fromPosX + (toPosX - fromPosX) * k;
+        fromPosY = fromPosY + (toPosY - fromPosY) * k;
+        fromPosZ = fromPosZ + (toPosZ - fromPosZ) * k;
+        fromTgtX = fromTgtX + (toTgtX - fromTgtX) * k;
+        fromTgtY = fromTgtY + (toTgtY - fromTgtY) * k;
+        fromTgtZ = fromTgtZ + (toTgtZ - fromTgtZ) * k;
+        fromFov = fromFov + (toFov - fromFov) * k;
+        fromShotId = activeShotId;
+      } else if (fallbackPose && binding.ease !== 'cut' && binding.moveMs > 0) {
+        fromPosX = fallbackPose.position[0];
+        fromPosY = fallbackPose.position[1];
+        fromPosZ = fallbackPose.position[2];
+        fromTgtX = fallbackPose.target[0];
+        fromTgtY = fallbackPose.target[1];
+        fromTgtZ = fallbackPose.target[2];
+        fromFov = fallbackPose.fov;
+        fromShotId = null;
+        hasPose = true;
+      } else {
+        // First shot with no prior pose cuts directly to the target shot.
+        fromPosX = targetShot.position[0];
+        fromPosY = targetShot.position[1];
+        fromPosZ = targetShot.position[2];
+        fromTgtX = targetShot.target[0];
+        fromTgtY = targetShot.target[1];
+        fromTgtZ = targetShot.target[2];
+        fromFov = targetShot.fov;
+        fromShotId = targetShot.id;
+        hasPose = true;
+      }
+
+      toPosX = targetShot.position[0];
+      toPosY = targetShot.position[1];
+      toPosZ = targetShot.position[2];
+      toTgtX = targetShot.target[0];
+      toTgtY = targetShot.target[1];
+      toTgtZ = targetShot.target[2];
+      toFov = targetShot.fov;
+
+      moveStartMs = ev.atMs;
+      moveDurationMs = binding.ease === 'cut' ? 0 : clampCameraShotMoveMs(binding.moveMs);
+      moveEase = isCameraShotEase(binding.ease) ? binding.ease : 'smooth';
+      activeShotId = targetShot.id;
     }
 
-    toPosX = targetShot.position[0];
-    toPosY = targetShot.position[1];
-    toPosZ = targetShot.position[2];
-    toTgtX = targetShot.target[0];
-    toTgtY = targetShot.target[1];
-    toTgtZ = targetShot.target[2];
-    toFov = targetShot.fov;
+    if (!hasPose || activeShotId === null) {
+      out.hasPose = false;
+      out.activeShotId = null;
+      out.fromShotId = null;
+      out.transitionT = 1;
+      return out;
+    }
 
-    moveStartMs = ev.atMs;
-    moveDurationMs = binding.ease === 'cut' ? 0 : clampCameraShotMoveMs(binding.moveMs);
-    moveEase = isCameraShotEase(binding.ease) ? binding.ease : 'smooth';
-    activeShotId = targetShot.id;
-  }
+    const rawT = moveDurationMs <= 0 || moveEase === 'cut'
+      ? 1
+      : Math.max(0, Math.min(1, (tNow - moveStartMs) / moveDurationMs));
+    const k = easeCameraShotT(rawT, moveEase);
 
-  if (!hasPose || activeShotId === null) {
-    out.hasPose = false;
-    out.activeShotId = null;
-    out.fromShotId = null;
-    out.transitionT = 1;
+    out.position[0] = fromPosX + (toPosX - fromPosX) * k;
+    out.position[1] = fromPosY + (toPosY - fromPosY) * k;
+    out.position[2] = fromPosZ + (toPosZ - fromPosZ) * k;
+    out.target[0] = fromTgtX + (toTgtX - fromTgtX) * k;
+    out.target[1] = fromTgtY + (toTgtY - fromTgtY) * k;
+    out.target[2] = fromTgtZ + (toTgtZ - fromTgtZ) * k;
+    out.fov = fromFov + (toFov - fromFov) * k;
+    out.activeShotId = activeShotId;
+    out.fromShotId = rawT >= 1 ? activeShotId : fromShotId;
+    out.transitionT = rawT;
+    out.hasPose = true;
     return out;
+  };
+}
+
+// Retain only numeric transition state for callers that already reuse an output scratch.
+const cameraPoseReaders = new WeakMap<ResolvedCameraPose, ReturnType<typeof createCameraPoseReader>>();
+
+export function resolveCameraPose(
+  timeMs: number,
+  show: CameraTrackShowLike,
+  out: ResolvedCameraPose = createCameraPoseScratch(),
+  fallbackPose?: CameraTrackFallbackPose,
+): ResolvedCameraPose {
+  let read = cameraPoseReaders.get(out);
+  if (!read) {
+    read = createCameraPoseReader();
+    cameraPoseReaders.set(out, read);
   }
+  return read(cameraTrackTime(timeMs), show, out, fallbackPose, true);
+}
 
-  const rawT = moveDurationMs <= 0 || moveEase === 'cut'
-    ? 1
-    : Math.max(0, Math.min(1, (tNow - moveStartMs) / moveDurationMs));
-  const k = easeCameraShotT(rawT, moveEase);
-
-  out.position[0] = fromPosX + (toPosX - fromPosX) * k;
-  out.position[1] = fromPosY + (toPosY - fromPosY) * k;
-  out.position[2] = fromPosZ + (toPosZ - fromPosZ) * k;
-  out.target[0] = fromTgtX + (toTgtX - fromTgtX) * k;
-  out.target[1] = fromTgtY + (toTgtY - fromTgtY) * k;
-  out.target[2] = fromTgtZ + (toTgtZ - fromTgtZ) * k;
-  out.fov = fromFov + (toFov - fromFov) * k;
-  out.activeShotId = activeShotId;
-  out.fromShotId = rawT >= 1 ? activeShotId : fromShotId;
-  out.transitionT = rawT;
-  out.hasPose = true;
-  return out;
+export function createCameraPoseCursor(show: CameraTrackShowLike, fallbackPose?: CameraTrackFallbackPose) {
+  const read = createCameraPoseReader();
+  let previousMs = 0;
+  const out = createCameraPoseScratch();
+  return (timeMs: number): ResolvedCameraPose => {
+    const atMs = cameraTrackTime(timeMs);
+    const pose = read(atMs, show, out, fallbackPose, atMs < previousMs);
+    previousMs = atMs;
+    return pose;
+  };
 }
 
 /** True when the show's timeline actually references at least one valid camera shot (direct or via a cue). */

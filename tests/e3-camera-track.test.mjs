@@ -248,7 +248,7 @@ describe('Sprint E3: Show v23 schema & strict write-lowest', () => {
 });
 
 describe('Sprint E3: Pure resolveCameraPose solver, trimTake & marker helpers', () => {
-  it('solves cut, linear, smooth easing, overlapping moves, cue bindings, scrubbing, and allocates 0 objects', () => {
+  it('solves cut, linear, smooth easing, overlapping moves, cue bindings, and scrubbing with reusable output', () => {
     const { cues, look } = makeBaseRigAndCues();
     const shotA = makeSampleShot('sA', 'A', [0, 4, 20], [0, 2, 0], 50);
     const shotB = makeSampleShot('sB', 'B', [10, 6, 10], [0, 3, -2], 40);
@@ -307,12 +307,34 @@ describe('Sprint E3: Pure resolveCameraPose solver, trimTake & marker helpers', 
     assert.equal(res.activeShotId, 'sA');
     assert.deepEqual(res.position, [0, 4, 20]);
 
-    // Scrub backward to 1750ms -> bit-identical to forward pass and still zero new objects!
+    // Scrub backward to 1750ms -> bit-identical to forward pass, using the same output.
     res = cameraTrack.resolveCameraPose(1750, show, out);
     assert.strictEqual(res, out);
     assert.strictEqual(res.position, posRef);
     assert.strictEqual(res.target, tgtRef);
     assert.deepEqual([...res.position, ...res.target, res.fov], snapForward);
+
+    // Offline frames can start mid-move and revisit timestamps after a backward clock jump.
+    const fallback = { position: [1, 2, 3], target: [0, 1, 0], fov: 45 };
+    const simultaneous = { ...show, timeline: { ...timeline, events: [
+      ...timeline.events.slice(1, 3),
+      { atMs: 1500, shot: { id: shotA.id, moveMs: 500, ease: 'linear' } },
+      timeline.events[3],
+    ] } };
+    const readPose = cameraTrack.createCameraPoseCursor(simultaneous, fallback);
+    const scratch = readPose(1250);
+    for (const ms of [1250, 1500, 1750, 2000, 3000, 1750, 500, 999, 1000, NaN, 3000]) {
+      const actual = readPose(ms);
+      const expected = cameraTrack.resolveCameraPose(ms, simultaneous, out, fallback);
+      assert.strictEqual(actual, scratch);
+      assert.deepEqual({ hasPose: actual.hasPose, activeShotId: actual.activeShotId, fromShotId: actual.fromShotId, transitionT: actual.transitionT },
+        { hasPose: expected.hasPose, activeShotId: expected.activeShotId, fromShotId: expected.fromShotId, transitionT: expected.transitionT });
+      if (expected.hasPose) assert.deepEqual(actual, expected);
+    }
+    const movedFallback = { ...fallback, position: [9, 4, 3] };
+    assert.deepEqual(cameraTrack.resolveCameraPose(1000, simultaneous, out, movedFallback).position, movedFallback.position);
+    assert.equal(cameraTrack.resolveCameraPose(3000, { ...show, timeline: undefined }, out).hasPose, false);
+    assert.deepEqual(cameraTrack.resolveCameraPose(1000, simultaneous, out, fallback).position, fallback.position);
   });
 
   it('trimTake resolves cue-bound shots with resolveCameraPose precedence (M1/L3) and shifts subsequent markers', () => {

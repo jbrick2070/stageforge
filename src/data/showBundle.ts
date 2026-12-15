@@ -54,8 +54,7 @@ export async function serializeShowSave(
   reference?: AssetBundleReference,
 ) {
   if (format === 'sfshow' || format === 'bundle') {
-    const blob = await createShowBundle(show, media, reference);
-    return { blob, bytes: new Uint8Array(await blob.arrayBuffer()) };
+    return { blob: await createShowBundle(show, media, reference) };
   }
   return { text: format === 'loose-show' ? serializeLooseShow(show, entries) : serializeShowJson(show) };
 }

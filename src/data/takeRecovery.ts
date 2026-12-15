@@ -343,6 +343,7 @@ function resolveSurvivingPair(
 }
 
 export class TakeRecoveryStore {
+  private readonly rejectedFileLimits = new WeakMap<File, number>();
   private opQueue: Promise<unknown> = Promise.resolve();
 
   constructor(
@@ -425,6 +426,15 @@ export class TakeRecoveryStore {
     try {
       for (const item of input.mediaFiles ?? []) {
         try {
+          const mime = item.file.type || (item.kind === 'file' ? 'audio/mpeg' : 'application/octet-stream');
+          const maxFileBytes = item.kind === 'file' ? MAX_AUDIO_MEDIA_BYTES : undefined;
+          const limit = this.mediaPool.fileSizeLimit(mime, maxFileBytes);
+          const rejectedLimit = this.rejectedFileLimits.get(item.file) ?? -1;
+          if (rejectedLimit >= limit || item.file.size > limit) {
+            if (rejectedLimit < limit) this.rejectedFileLimits.set(item.file, limit);
+            missingMedia.push(item.file.name);
+            continue;
+          }
           const cached = fileDigestCache.get(item.file);
           if (
             cached
@@ -447,9 +457,9 @@ export class TakeRecoveryStore {
           const putRes = await this.mediaPool.put({
             bytes: raw,
             name: item.file.name,
-            mime: item.file.type || (item.kind === 'file' ? 'audio/mpeg' : 'application/octet-stream'),
+            mime,
             pin: stagingPin,
-            maxFileBytes: item.kind === 'file' ? MAX_AUDIO_MEDIA_BYTES : undefined,
+            maxFileBytes,
           });
           if (putRes.ok) {
             fileDigestCache.set(item.file, {

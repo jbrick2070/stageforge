@@ -15,6 +15,7 @@ const {
   AUDIO_DRIFT_CHECK_INTERVAL_MS,
 } = await server.ssrLoadModule('/src/input/showTransport.ts');
 const { INITIAL_SHOW_STATE } = await server.ssrLoadModule('/src/data/showSeed.ts');
+const { createTakeFrameCursor, resolveTakeFrame } = await server.ssrLoadModule('/src/data/showClock.ts');
 const { EMPTY_BUMP_STATE } = await server.ssrLoadModule('/src/input/bumpLedger.ts');
 const { DocumentHistory } = await server.ssrLoadModule('/src/data/documentHistory.ts');
 const { normalizeMediaOffset, mediaDriftSeconds } = await server.ssrLoadModule('/src/audio/AudioEngine.ts');
@@ -32,6 +33,31 @@ function makeFrame(overrides = {}) {
     ...overrides,
   };
 }
+
+test('take frame cursor folds forward events once and reconstructs seeks from the take start', () => {
+  const base = makeFrame({
+    music: { kind: 'demo', name: 'Demo Score', playing: true, demoStep: 12 },
+    screen: { target: 'main-led', kind: 'video', name: 'wall.mp4', playing: true, offsetSeconds: 2 },
+  });
+  const events = [
+    { atMs: 0, look: { bpm: 120 } },
+    { atMs: 100, look: { bpm: 150, concertOptics: { confetti: { enabled: true } } }, bump: { ...EMPTY_BUMP_STATE, blinder: true } },
+    { atMs: 100, cueId: 'repeated', volume: 0.4 },
+    { atMs: 500, look: { concertOptics: undefined }, screen: { ...base.screen, offsetSeconds: 10 } },
+    { atMs: 700, cueId: 'repeated', look: { concertOptics: { confetti: { enabled: true } } } },
+    { atMs: 800, music: { kind: 'file', name: 'track.mp3', playing: true, offsetSeconds: 1 } },
+  ];
+  const take = { durationMs: 1000, events };
+  let applied = 0;
+  const tracked = events.map(event => ({ ...event, get volume() { applied++; return event.volume; } }));
+  const read = createTakeFrameCursor({ ...take, events: tracked }, base);
+  const check = (ms, running = true) => assert.deepEqual(read(ms, running), resolveTakeFrame(take, ms, base, running));
+  for (const ms of [99.4, 99.5, 100, 100, 200, 499, 500, 700, 900, Infinity]) check(ms);
+  assert.equal(applied, events.length + 1); // Only the event with a volume value reads the getter twice.
+  for (const ms of [800, 100, 100, NaN, -1, 900, 1000]) check(ms, false);
+  check(900);
+  assert.deepEqual(createTakeFrameCursor(take, base)(700, true), resolveTakeFrame(take, 700, base, true));
+});
 
 test('ShowTransport dispatches monotonically, clamps UI timeMs, and stops once at durationMs', () => {
   let now = 1000;

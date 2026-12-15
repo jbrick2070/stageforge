@@ -4,9 +4,8 @@ import type { AudioLtcConfig } from '../types/spectacleTypes';
 import type { BeatGrid } from '../audio/tempoEngine';
 import type { DemoTrackMap } from '../data/demoTrack';
 import {
-  createCameraPoseScratch,
+  createCameraPoseCursor,
   hasAuthoredCameraTrack,
-  resolveCameraPose,
   type CameraTrackShowLike,
 } from '../data/cameraTrack';
 import {
@@ -2642,7 +2641,7 @@ async function executeOfflineFramePump(params: SharedOfflineFramePumpParams): Pr
       : restoreCtx.origCamPose
         ? { position: restoreCtx.origCamPose.position, target: restoreCtx.origCamPose.target, fov: restoreCtx.origCamPose.fov }
         : { position: [0, 8, 26] as [number, number, number], target: [0, 4, 0] as [number, number, number], fov: 50 };
-    const cameraOutScratch = createCameraPoseScratch();
+    const readCameraPose = useCameraTrack && cameraTrack && createCameraPoseCursor(cameraTrack, fallbackPose);
     const preEncodePixels = onPreEncodeFrame ? new Uint8Array(width * height * 4) : null;
     const gl = onPreEncodeFrame ? stillHost.renderer.getContext() : null;
     const silentAudio = makeSilentAudioMetrics(silentLabel);
@@ -2709,8 +2708,8 @@ async function executeOfflineFramePump(params: SharedOfflineFramePumpParams): Pr
         host.markLedVideoTextureDirty?.();
       }
 
-      if (useCameraTrack && cameraTrack && camBindings) {
-        const pose = resolveCameraPose(showMs, cameraTrack, cameraOutScratch, fallbackPose);
+      if (readCameraPose && camBindings) {
+        const pose = readCameraPose(showMs);
         if (pose.hasPose) {
           applyEngineCameraShotPose(camBindings, {
             position: pose.position,

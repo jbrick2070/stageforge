@@ -29,8 +29,8 @@ test('file-open dispatch reads BOM-prefixed shows and rigs, and the save dispatc
   assert.deepEqual(await serializeShowSave('loose-show', show, media, []), { text: serializeLooseShow(show, []) });
   for (const format of ['sfshow', 'bundle']) {
     const result = await serializeShowSave(format, show, media, []);
-    assert.deepEqual(result.bytes, await bytes(result.blob));
-    assert.deepEqual((await openShowBundle(result.bytes)).show, show);
+    assert.deepEqual(Object.keys(result), ['blob']);
+    assert.deepEqual((await openShowBundle(await bytes(result.blob))).show, show);
   }
 });
 

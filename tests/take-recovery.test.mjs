@@ -132,6 +132,37 @@ test('TakeRecoveryStore preserves committed previous slot, strips blob URLs, ver
   assert.equal(await store.readLatest(), null);
 });
 
+test('take checkpoints skip permanently oversized files and retain their relink names', async () => {
+  const pool = new MediaPool(createMemoryMediaPoolBackend(), 20 * 1024 * 1024);
+  const store = new TakeRecoveryStore(createMemoryTakeRecoveryBackend(), pool);
+  const oversized = (name, size, type) => {
+    const file = new File([], name, { type });
+    let sizeChecks = 0;
+    let reads = 0;
+    Object.defineProperty(file, 'size', { get: () => { sizeChecks++; return size; } });
+    file.arrayBuffer = async () => { reads++; throw new Error('unexpected media read'); };
+    return { file, counts: () => ({ sizeChecks, reads }) };
+  };
+  const audio = oversized('long.mp3', MAX_AUDIO_MEDIA_BYTES + 1, '');
+  const video = oversized('wall.mp4', 20 * 1024 * 1024 + 1, 'video/mp4');
+  const mediaFiles = [{ kind: 'file', file: audio.file }, { kind: 'video', file: video.file }];
+  for (const revision of [1, 2, 3]) {
+    const result = await store.save({ showJson: '{}', revision, isDraft: true, mediaFiles });
+    assert.equal(result.ok, true);
+    const envelope = await store.readLatest();
+    assert.deepEqual(envelope.mediaRefs, []);
+    assert.deepEqual(await store.hydrateMediaFiles(envelope), { files: [], missing: ['long.mp3', 'wall.mp4'] });
+  }
+  assert.deepEqual(audio.counts(), { sizeChecks: 1, reads: 0 });
+  assert.deepEqual(video.counts(), { sizeChecks: 1, reads: 0 });
+
+  const relinked = new File([Uint8Array.of(1, 2, 3)], 'long.mp3', { type: 'audio/mpeg' });
+  assert.equal((await store.save({ showJson: '{}', mediaFiles: [{ kind: 'file', file: relinked }] })).ok, true);
+  const hydrated = await store.hydrateMediaFiles(await store.readLatest());
+  assert.deepEqual(hydrated.missing, []);
+  assert.deepEqual(new Uint8Array(await hydrated.files[0].file.arrayBuffer()), Uint8Array.of(1, 2, 3));
+});
+
 test('TakeRecoveryStore.discardDraft restores committed prior take into current and skips re-hashing cached files', async () => {
   let now = 50_000;
   const recoveryBackend = createMemoryTakeRecoveryBackend();

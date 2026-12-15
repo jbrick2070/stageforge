@@ -56,7 +56,7 @@ import { useShowControl } from './showControl/useShowControl';
 import { useShowGamepad } from './input/useShowGamepad';
 import { BumpLedger, EMPTY_BUMP_STATE as EMPTY_BUMP, sameBumpState, type BumpSourceClass } from './input/bumpLedger';
 import { applyTimelineLookPatch, cueLook, differsFromCue, isFullLookSnapshot } from './data/cueLook';
-import { resolveTakeFrame, type ResolvedTakeFrame } from './data/showClock';
+import { createTakeFrameCursor, resolveTakeFrame, type ResolvedTakeFrame } from './data/showClock';
 import type { OfflineExportHost, OfflineExportOptions } from './capture/offlineExport';
 import {
   cueFadeLevels,
@@ -5543,6 +5543,8 @@ export const App: React.FC = () => {
 
   function createOfflineExportHost(overrides?: Partial<OfflineExportHost>): OfflineExportHost {
     let baseLookSnapshot: ShowState | null = null;
+    let exportTake: ShowTimeline | undefined;
+    let readExportFrame: ReturnType<typeof createTakeFrameCursor> | undefined;
     const baseFrame = (look: ShowState, volume = 0.72) => ({
       cueId: '', camera: 'foh' as const, volume, bump: EMPTY_BUMP, look, music: NO_MUSIC,
       screen: { target: 'main-led' as const, kind: 'none' as const, name: '', playing: false, offsetSeconds: 0 },
@@ -5634,12 +5636,18 @@ export const App: React.FC = () => {
         const take = timelineRef.current.read();
         if (!eng || !take || take.events.length === 0) return;
         if (!baseLookSnapshot) baseLookSnapshot = structuredClone(showStateRef.current);
-        const resolved = resolveTakeFrame(take, nowMs, baseFrame(baseLookSnapshot), true);
+        if (take !== exportTake || !readExportFrame) {
+          exportTake = take;
+          readExportFrame = createTakeFrameCursor(take, baseFrame(baseLookSnapshot));
+        }
+        const resolved = readExportFrame(nowMs, true);
         if (resolved.look) eng.setShowState(applyTimelineLookPatch(baseLookSnapshot, resolved.look));
         eng.setBumpState(resolved.bump);
       },
       restoreShowStateAfterExport: () => {
         baseLookSnapshot = null;
+        exportTake = undefined;
+        readExportFrame = undefined;
         const eng = engineRef.current;
         if (!eng) return;
         eng.setShowState(showStateRef.current);
@@ -8223,18 +8231,21 @@ export const App: React.FC = () => {
       const format = (docState?.canDirectSave && docState.saveFormat) || requestedFormat;
       const serialized = await serializeCurrentShow(format, isStale);
       if (!serialized || isStale()) return null;
+      const { blob, text, file, rigName } = serialized;
+      const bytes = blob ? new Uint8Array(await blob.arrayBuffer()) : undefined;
+      if (isStale()) return null;
       const result = bridge.documentAction({
         type,
         format,
         suggestedName: saveCopy
-          ? stageDownloadFilename(serialized.rigName.slice(0, 224), stageArchiveExtension(format))
-          : serialized.rigName.slice(0, 128),
-        title: serialized.rigName.slice(0, 128),
+          ? stageDownloadFilename(rigName.slice(0, 224), stageArchiveExtension(format))
+          : rigName.slice(0, 128),
+        title: rigName.slice(0, 128),
         documentRevision,
         expectedDocGeneration: docState?.canDirectSave ? (docState.docGeneration ?? null) : null,
-        ...(serialized.bytes ? { bytes: serialized.bytes } : { text: serialized.text }),
+        ...(bytes ? { bytes } : { text }),
       });
-      return { format, serialized, result };
+      return { format, file, rigName, result };
     });
     desktopSavePreparationRef.current = preparation.then(() => {}, () => {});
     if (!saveCopy) desktopBindingSavesRef.current += 1;
@@ -8252,9 +8263,9 @@ export const App: React.FC = () => {
         if (!saveCopy || (copyCanConfirm && desktopSaveRequestRef.current === saveRequest)) {
           markConfirmedDiskSave(save.ownership);
         }
-        const { format, serialized } = submitted;
-        const saved = `Saved ${res.displayName || serialized.rigName}.`;
-        showToast(format === 'show' && serialized.file.stage?.layout?.models?.length
+        const { format, file, rigName } = submitted;
+        const saved = `Saved ${res.displayName || rigName}.`;
+        showToast(format === 'show' && file.stage?.layout?.models?.length
           ? saved + ' Custom 3D GLB files travel in Show Bundles (.sfshow / .stageforge.zip).'
           : saved);
       }
@@ -8326,7 +8337,7 @@ export const App: React.FC = () => {
       if (webPicker.mode === 'picked') {
         try {
           const writable = await webPicker.handle.createWritable();
-          await writable.write(serialized.bytes ?? serialized.text!);
+          await writable.write(serialized.blob ?? serialized.text!);
           await writable.close();
         } catch (err) {
           if ((err as { name?: string } | null)?.name === 'AbortError') return;

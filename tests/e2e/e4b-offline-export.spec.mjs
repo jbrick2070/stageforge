@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 
 const POLL = { timeout: 25_000 };
 
@@ -17,6 +18,42 @@ async function waitStudioReady(page) {
     POLL,
   ).toBe(true);
 }
+
+test('offline take export restores authored state on cancellation and re-exports from the requested frame', async ({ page }) => {
+  const show = JSON.parse(await readFile(new URL('../fixtures/native-authoring-v3.stageforge.show.json', import.meta.url), 'utf8'));
+  show.look.masterDimmer = 0.9;
+  const opening = show.timeline.events[0];
+  show.timeline.events = [[0, 0.2], [300, 0.4], [300, 0.6], [600, 0.8]]
+    .map(([atMs, masterDimmer]) => ({ ...opening, atMs, look: { ...opening.look, masterDimmer } }));
+  await page.goto('/?probe&no-sw');
+  await waitStudioReady(page);
+  await page.getByRole('button', { name: 'Show files', exact: true }).click();
+  const files = page.getByRole('dialog', { name: 'Show files' });
+  await files.getByLabel('Open show file').setInputFiles({
+    name: 'offline-take.stageforge.show.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(show)),
+  });
+  await expect(files).toBeHidden();
+
+  const result = await page.evaluate(async () => {
+    const probe = window.stageforgeProbe;
+    const session = probe.getOfflineSessionHost();
+    const host = probe.createOfflineExportHostForTest({ getAudioSourceSpec: () => ({ kind: 'none' }) });
+    const options = { resolution: '720p', fpsPreset: '24', includeAudio: false, destination: 'memory-blob', skipAutoDownload: true };
+    const abort = new AbortController();
+    const cancelled = await probe.runOfflineExportForTest({
+      ...options, startMs: 600, durationMs: 500, signal: abort.signal,
+      onProgress: ({ frameIndex }) => { if (frameIndex >= 3) abort.abort(); },
+    }, host);
+    const afterCancel = session.currentState.masterDimmer;
+    const frames = [];
+    const retry = await probe.runOfflineExportForTest({
+      ...options, startMs: 250, durationMs: 250,
+      onPreEncodeFrame: () => { frames.push(session.currentState.masterDimmer); },
+    }, host);
+    return { cancelled: cancelled.canceled, afterCancel, frameCount: retry.frameCount, frames, afterRetry: session.currentState.masterDimmer };
+  });
+  expect(result).toEqual({ cancelled: true, afterCancel: 0.9, frameCount: 6, frames: [0.2, 0.2, 0.6, 0.6, 0.6, 0.6], afterRetry: 0.9 });
+});
 
 test('E4b Offline Export real UI click-through + WebCodecs MP4/WebM export: exact frame count, A/V duration alignment, decoded video & viewport restore @safety', async ({ page }) => {
   test.setTimeout(150_000);

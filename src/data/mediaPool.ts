@@ -223,6 +223,10 @@ export class MediaPool {
     return this.enqueue(() => this.putImpl(input));
   }
 
+  public fileSizeLimit(mime: string, maxFileBytes?: number): number {
+    return Math.min(this.maxBytes, maxFileBytes ?? (mime.startsWith('audio/') ? MAX_AUDIO_MEDIA_BYTES : this.maxBytes));
+  }
+
   private async putImpl(input: {
     bytes: Uint8Array;
     name: string;
@@ -231,8 +235,8 @@ export class MediaPool {
     maxFileBytes?: number;
   }): Promise<PutMediaResult> {
     const size = input.bytes.byteLength;
-    const fileCap = input.maxFileBytes ?? (input.mime.startsWith('audio/') ? MAX_AUDIO_MEDIA_BYTES : this.maxBytes);
-    if (size > fileCap || size > this.maxBytes) {
+    const fileCap = this.fileSizeLimit(input.mime, input.maxFileBytes);
+    if (size > fileCap) {
       return {
         ok: false,
         reason: 'too-large',
