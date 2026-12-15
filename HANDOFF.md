@@ -985,20 +985,6 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ## Overnight log
 
-### 2026-12-14 Sprint 79 — Recording, recovery and export overhead
-
-- `576e1c8..7b6d963` confirms Findings 26 and 27. Recovery rejects oversized File identities before reading and retains relink names. Browser downloads and file-picker writes use the archive Blob. Desktop alone materializes bundle IPC bytes.
-- Offline take and camera cursors fold forward events once, replay on backward seeks and release state on restore. Simultaneous event order, cancellation and re-export have regression coverage.
-- GPT-6.3 Astra advised session-owned cursors and backward reset. APPROVE WITH CHANGES. Windows blocked its direct source inspection. The implementation and tests verify the advice locally.
-- Sonnet 5.5 `sprint-79-qa-576e1c8.md` returned CLEAN. Fixed its one Low by reusing Director scratch state, with a changed-fallback and changed-source regression. Rejected-file identity caching satisfies the explicit brief.
-- Synthetic ten-minute take using the native show fixture, 6,000 take events and 18,000 frames at 30 fps. Median take and camera evaluation fell from 1,047 to 3.32 ms. Median sampled heap growth fell from 63.97 to 12.71 MiB. The frame checksums matched.
-- The 101,123,990 B archive serialized in 342 → 278 ms median and saved one 96.44 MiB archive copy. Six checkpoints with a 64 MiB file fell from 210 to 7.41 ms and from 384 MiB of reads to zero. Inputs and logs are in the temp Sprint 79 benchmark.
-- `gate-fast-20261214-185328.log` passed typecheck, 1,295 units, build and bundle. `190455` passed 305 parallel safety cases with seven skips. `192030` passed all 12 serial safety cases and the Pages check.
-- Restored the default build after a Pages probe broke unit discovery. The ILDA parity case passed twice in isolation and in the repeated safety cohort. The known PWA activation timeout recurred in `190455` and `191436`. The exact base serial control `191815` and final candidate serial cohort passed.
-- Focused hardware production passed seven browser cases and one serial case. Built Desktop passed 22 safety cases with one configured skip and all 12 focused native file cases.
-- Default Studio/XR startup deltas +1,296 B/−1,786 B. Pages +1,395 B/−1,665 B, with 141 B of Studio headroom. The default build was restored.
-- Wave F Q17–Q19 witnesses, integrated review and deployment are pending. Local main, upstream `576e1c8`. No stray StageForge test processes.
-
 ### 2026-12-14 Sprint 80 — Offline wall media and cue-preview parity
 
 - `990f50d..af5947f` closes Findings 15 and 16. Capture resolves the recorded binding, fractional clip time and pauses, and waits for video frames and image textures at cuts.
@@ -1059,3 +1045,17 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - The ILDA restoration check measured 2 against 1. `sprint-52-e4b-ilda-focus-68a1c2c.log` passed the focused video and ILDA cases. Both the focused and final wave checks measured 1 with blackout parity 0. All budgets and baselines are unchanged.
 - `gate-wave-20261215-112107.log` resumed at browser after the test-only fix. Passed 533 browser cases with 11 configured skips, all 32 serial cases and 49 built Desktop cases with one configured skip. Mocks and loopback only.
 - Default Studio/XR startup deltas −1,957/−541 B. PowerShell Pages deltas −1,858/−420 B. Default dist restored. Lit guest capture in `%LOCALAPPDATA%/stageforge-overnight/look/sprint-52/`. Physical Quest 3S qualification remains pending.
+
+### 2026-12-15 Sprint 47 - D4 custom fields and drawing exports
+
+- `b5df438..175fce3` adds typed custom fields for scenery and per-unit fixtures, plus layer-parent editing with cycle prevention.
+- Removing the last field-only member restores the minimum show writer. Earlier truss deletions and conversions preserve protected span geometry and IDs.
+- Show Files defaults to Full show. Visible-only CSV, SVG, DXF and MVR honor inherited visibility. Filtered MVR records its scope in scene XML and omits the native payload and opaque passthrough.
+- Sprint 40 confirmed the v20 contract covers the data. No schema bump or advisor needed.
+- Sonnet 5.5 `sprint-47-qa-1c167d1.md` found zero Critical, High or Medium issues and four Lows. No recheck required.
+- Fixed unused layer and class definitions in filtered drawings, scoped expanded formula guarding to the fields CSV, and rejected lone surrogates in field edits.
+- Kept the specified full DXF scope title and model footprints. MVR retains the model UUID seed and resolves collisions with reserved or emitted IDs.
+- `gate-fast-20261215-120707.log` passed typecheck, 1,314 units, build, bundle, 305 parallel browser safety tests with seven skips, and all 12 serial safety tests.
+- Final hardware browser run passed eight focused cases. Built Desktop passed 22 safety tests with one skip and four final focused file tests, including both new save dialogs.
+- Studio/XR startup deltas were -6,230/-404 B by default and -6,131/-283 B on Pages. The final `/stageforge/` check passed and restored the default build.
+- Wave H Q22-Q23 witnesses and integrated review remain pending for Sprint 48. Local main, upstream `b5df438`. No stray StageForge test processes.
