@@ -3311,3 +3311,18 @@ Only if the user asks:
 - At Festival wide the fix restored 67 near figures from two, against 75 at baseline. RTX 5080 p95 went from 5.60 to 5.30 ms. All three feature-off frames match exactly. [Capture and timing receipt](docs/receipts/look-sprint-87.json)
 - Simulated stereo peaks were 143 calls and 390,924 triangles per eye for Signal Tower, and 148 and 406,252 for Detroit. Both requested zero crowd GLBs. Owner look review and physical Quest 3S are pending. Upstream remains `d8c1601`.
 - The physical RTX 4060 signed-in session passed the matched Festival wide benchmark. The p95 frame interval went from 11.65 to 11.80 ms (+1.29%) against the existing 10% limit. The near-detail limit stayed at its existing value.
+
+
+### 2026-12-14 Sprint 88 — Crowd poses, seating, sky and curtains (Q13)
+
+- Generated standing crowds use concert poses, tints and response phases. Authored and seated casts retain their placements. Detroit restores its cast synchronously.
+- Arena retains the 1,768-triangle seat-bank batch with row tints, corner AO and aisle lights. Curtain fold roots darken. Festival gets a gradient behind the seeded stars with house fade, venue masking and bounded orbit coverage.
+- Signal Tower retains 590 figures. Exactly 321 switch from 264 to 224 triangles, saving 12,840 triangles per eye (390,854 to 378,014) at 141 calls. Production XR checks cover a failed chunk and a late successful chunk.
+- Studio boots before requesting poses. Pose application waits for drag, transform, spotlight, recording, timeline, output, WebXR and Detroit activity to clear. The bundle guard checks every released public schema.
+- Sonnet 5.5 identified Ballad Phones, Detroit restore and Lagoon masking defects. Its final source recheck at 006eb96 reported CLEAN. Neon reviewed 5695f39..edc1764 and reported NO BLOCKERS on the corrected range. d215493 fixes its idle tool finding.
+- Full units, typecheck and default bundle passed. Browser passed 509 cases with 11 configured skips. The five cases sampling during a venue rebuild passed focused retests on the stabilized scene. Recording, spotlight and idle gizmo retests passed.
+- All 28 serial cases, controlled look output and the positive control passed. The wet-deck phone A/A run was inconclusive. The warmed focused run passed at −0.10 ms with the original 0.30 ms limit. Built Desktop passed 44 cases with one configured skip.
+- PowerShell Pages startup deltas are −844 B Studio and +1,535 B XR, leaving 1 B of XR headroom. The default build was restored.
+- Cumulative Look 4 used four matched RTX 5080 legs from deployed 5695f39. Across five views p95 frame intervals changed −4.5% to +0.9%. Rare p99 intervals increased 0.90 to 3.90 ms. All five rendered fewer triangles.
+- Normalized StageEngine SHA-256 changed from 1775e905a25a2b8cd199143a8058c716266dcc35c5b890cc4180dc7043a72b50 to b27315e85844e8bef359b11a44164e1c6c11bb0f1c5a07b06bbee745a78edde0 for pose admission and Detroit restore.
+- Owner look review and physical Quest 3S qualification remain pending. [Visual and gate evidence](docs/receipts/look-sprint-88.json)

@@ -983,20 +983,6 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ## Overnight log
 
-### 2026-12-14 Sprint 88 — Crowd poses, seating, sky and curtains (Q13)
-
-- Generated standing crowds use concert poses, tints and response phases. Authored and seated casts retain their placements. Detroit restores its cast synchronously.
-- Arena retains the 1,768-triangle seat-bank batch with row tints, corner AO and aisle lights. Curtain fold roots darken. Festival gets a gradient behind the seeded stars with house fade, venue masking and bounded orbit coverage.
-- Signal Tower retains 590 figures. Exactly 321 switch from 264 to 224 triangles, saving 12,840 triangles per eye (390,854 to 378,014) at 141 calls. Production XR checks cover a failed chunk and a late successful chunk.
-- Studio boots before requesting poses. Pose application waits for drag, transform, spotlight, recording, timeline, output, WebXR and Detroit activity to clear. The bundle guard checks every released public schema.
-- Sonnet 5.5 identified Ballad Phones, Detroit restore and Lagoon masking defects. Its final source recheck at 006eb96 reported CLEAN. Neon reviewed 5695f39..edc1764 and reported NO BLOCKERS on the corrected range. d215493 fixes its idle tool finding.
-- Full units, typecheck and default bundle passed. Browser passed 509 cases with 11 configured skips. The five cases sampling during a venue rebuild passed focused retests on the stabilized scene. Recording, spotlight and idle gizmo retests passed.
-- All 28 serial cases, controlled look output and the positive control passed. The wet-deck phone A/A run was inconclusive. The warmed focused run passed at −0.10 ms with the original 0.30 ms limit. Built Desktop passed 44 cases with one configured skip.
-- PowerShell Pages startup deltas are −844 B Studio and +1,535 B XR, leaving 1 B of XR headroom. The default build was restored.
-- Cumulative Look 4 used four matched RTX 5080 legs from deployed 5695f39. Across five views p95 frame intervals changed −4.5% to +0.9%. Rare p99 intervals increased 0.90 to 3.90 ms. All five rendered fewer triangles.
-- Normalized StageEngine SHA-256 changed from 1775e905a25a2b8cd199143a8058c716266dcc35c5b890cc4180dc7043a72b50 to b27315e85844e8bef359b11a44164e1c6c11bb0f1c5a07b06bbee745a78edde0 for pose admission and Detroit restore.
-- Owner look review and physical Quest 3S qualification remain pending. [Visual and gate evidence](docs/receipts/look-sprint-88.json)
-
 ### 2026-12-14 Sprint 71 — Portable attachments, MVR reconciliation and GDTF optics (Wave C)
 
 - `094bfd2..75ab68c` closes confirmed repository findings 10, 12 and 23.
@@ -1061,3 +1047,16 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - Focused hardware production passed seven browser cases and one serial case. Built Desktop passed 22 safety cases with one configured skip and all 12 focused native file cases.
 - Default Studio/XR startup deltas +1,296 B/−1,786 B. Pages +1,395 B/−1,665 B, with 141 B of Studio headroom. The default build was restored.
 - Wave F Q17–Q19 witnesses, integrated review and deployment are pending. Local main, upstream `576e1c8`. No stray StageForge test processes.
+
+### 2026-12-14 Sprint 80 — Offline wall media and cue-preview parity
+
+- `990f50d..af5947f` closes Findings 15 and 16. Capture resolves the recorded binding, fractional clip time and pauses, and waits for video frames and image textures at cuts.
+- Preview fades sample the take clock. Success, cancellation and frame failure restore the desk, including newer desk edits and hidden-video play intent.
+- GPT-6.3 Astra returned APPROVE WITH CHANGES for lazy ownership and ordered restoration. Its source inspection could not initialize, so the advice was checked locally.
+- Sonnet 5.5 `sprint-80-qa-990f50d.md` reported one High, two Medium and one Low. The single recheck, `sprint-80-recheck-990f50d.md`, cleared the High. Regressions cover its fractional seek and desk rebinding findings.
+- Mid-decode source replacements fail before that frame is captured and restore the latest desk. The Act 5 benchmark caller passed its three-resolution RTX 5080 smoke check.
+- `gate-fast-20261214-202241.log` passed typecheck, 1,300 units, production build and default bundle. `gate-fast-20261214-203042.log` passed 305 parallel safety cases with seven skips, all 12 serial cases and Pages.
+- Signal Tower’s 28-program result against 27 also occurred in two of three untouched-base runs. The retry passed at 27. The earlier `201530` run was stopped for the recheck fixes.
+- Nine focused hardware browser cases and the built Desktop video check passed. Desktop also passed 22 safety cases with one configured skip.
+- Default Studio/XR deltas +1,279 B/−1,786 B. Pages +1,378 B/−1,665 B, leaving 158 B of Studio headroom. The default build was restored.
+- Wave F Q17–Q19 witnesses, integrated review and deployment remain pending. Local main, upstream `990f50d`. No stray StageForge test processes.
