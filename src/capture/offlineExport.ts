@@ -1,5 +1,8 @@
 import type * as THREE from 'three';
-import type { AudioMetrics } from '../types/show';
+import type { AudioMetrics, ScreenRef, ShowState } from '../types/show';
+import type { ShowTimeline } from '../data/showFile';
+import { createTakeFrameCursor, type ResolvedTakeFrame, type TransportFrame } from '../data/showClock';
+import type { StageEngine } from '../engine/StageEngine';
 import type { AudioLtcConfig } from '../types/spectacleTypes';
 import type { BeatGrid } from '../audio/tempoEngine';
 import type { DemoTrackMap } from '../data/demoTrack';
@@ -74,6 +77,7 @@ export const OFFLINE_VIDEO_MAX_QUEUE_SIZE = 3;
 export const OFFLINE_AUDIO_MAX_QUEUE_SIZE = 8;
 export const OFFLINE_KEYFRAME_INTERVAL_SEC = 2;
 export const OFFLINE_LED_VIDEO_SEEK_TIMEOUT_MS = 1_500;
+const OFFLINE_LED_IMAGE_LOAD_TIMEOUT_MS = 1_500;
 export const OFFLINE_MIN_DURATION_MS = 250;
 export const OFFLINE_MAX_DURATION_MS = 60 * 60 * 1000; // 60 min streaming ceiling
 
@@ -201,6 +205,7 @@ export interface OfflineExportHost {
   readonly getCameraTrack?: () => CameraTrackShowLike | null;
   readonly getLiveInputBlockingReason: () => string | null;
   readonly getAudioSourceSpec: (atMs?: number) => OfflineAudioSourceSpec;
+  readonly getTakeVisuals?: () => OfflineTakeVisuals | undefined;
   readonly applyShowStateAtMs?: (nowMs: number, dtSec: number) => void;
   readonly restoreShowStateAfterExport?: () => void;
   readonly getLedVideoElement?: () => HTMLVideoElement | null;
@@ -216,6 +221,94 @@ export interface OfflineExportHost {
     readonly timecodeOffsetMs?: number;
     readonly freewheelMs?: number;
   } | undefined;
+}
+
+interface OfflineTakeVisuals {
+  readonly engine: Pick<StageEngine, 'getOfflineSessionHost' | 'setShowState' | 'setBumpState' | 'setCuePreviewLevels' | 'clearCuePreviewLevels' | 'setMissingScreen'>;
+  readonly take?: ShowTimeline | null;
+  readonly readDesk: (sampleScreen?: boolean) => TransportFrame;
+  readonly wallLook: (look: ShowState, screen: ScreenRef) => ShowState;
+  readonly suspendCuePreview: () => () => void;
+}
+
+export function beginOfflineTakeVisuals(input: OfflineTakeVisuals) {
+  const { engine, take, readDesk, wallLook } = input;
+  const desk = readDesk();
+  const screen = readDesk(true).screen;
+  // A running desk clip starts at show zero. A paused clip keeps its held position.
+  const base = { ...desk, screen: screen.playing ? { ...screen, offsetSeconds: 0 } : screen };
+  const readFrame = take?.events.length ? createTakeFrameCursor(take, base) : null;
+  const media = engine.getOfflineSessionHost() as OfflineSessionHost & {
+    customTex?: THREE.Texture | null;
+    lastCustomUrl?: string | null;
+    currentState?: ShowState;
+  };
+  const restorePreview = input.suspendCuePreview();
+  let renderLook = base.look;
+  let frame: ResolvedTakeFrame | undefined;
+  const applyFrameLevels = () => {
+    if (!frame) return;
+    engine.setBumpState(frame.bump);
+    const levels = frame.resolvedCuePreview?.levels;
+    if (levels) engine.setCuePreviewLevels(levels.beamIntensity, levels.washIntensity);
+    else engine.clearCuePreviewLevels();
+  };
+  const setMissingScreen = (look: ShowState, screen: ScreenRef) => {
+    engine.setMissingScreen(screen.kind !== 'none' && !look.led.customMediaUrl ? screen.name : null);
+  };
+  return {
+    apply(showMs: number) {
+      frame = readFrame?.(showMs, true);
+      const screen = frame?.screen ?? base.screen;
+      renderLook = frame ? wallLook(frame.look, screen) : base.look;
+      if (media.currentState !== renderLook) engine.setShowState(renderLook);
+      if (frame) {
+        setMissingScreen(renderLook, screen);
+        applyFrameLevels();
+      }
+      const { led } = renderLook;
+      if (!led.enabled || led.visualMode !== 'custom' || !led.customMediaUrl) return;
+      if (led.customMediaType === 'image') return { imageUrl: led.customMediaUrl };
+      if (led.customMediaType !== 'video') return;
+      const video = media.customVideoEl;
+      if (!video) throw new Error('The bound LED wall video could not open for offline export.');
+      // The take cursor resolves event ordering at integer milliseconds. Keep the
+      // fractional interval when seeking decoded video between those events.
+      const clipDeltaMs = frame && take ? Math.min(showMs, take.durationMs) - frame.atMs : showMs;
+      const clipMs = (screen.offsetSeconds ?? 0) * 1000 + (screen.playing ? clipDeltaMs : 0);
+      return { video, clipMs };
+    },
+    markVideoTextureDirty(video: HTMLVideoElement) {
+      if (media.customVideoEl !== video) throw new Error('The LED wall video changed during offline export.');
+      if (media.customTex) media.customTex.needsUpdate = true;
+    },
+    finishMediaFrame() {
+      // A controller can update the desk while the current frame waits for decoding.
+      if (media.currentState !== renderLook) engine.setShowState(renderLook);
+      applyFrameLevels();
+    },
+    async waitForImage(url: string, signal?: AbortSignal) {
+      const deadline = performance.now() + OFFLINE_LED_IMAGE_LOAD_TIMEOUT_MS;
+      while (true) {
+        throwIfAborted(signal);
+        if (media.lastCustomUrl !== url) throw new Error('The LED wall image changed during offline export.');
+        if (media.customTex) return;
+        if (performance.now() >= deadline) throw new Error('Timed out loading the LED wall image during offline export.');
+        await new Promise<void>((resolve) => setTimeout(resolve, 10));
+      }
+    },
+    restore() {
+      try {
+        const latest = readDesk();
+        engine.setShowState(latest.look);
+        engine.setBumpState(latest.bump);
+        setMissingScreen(wallLook(latest.look, latest.screen), latest.screen);
+        if (latest.screen !== desk.screen || latest.look.led.customMediaUrl !== desk.look.led.customMediaUrl) return latest.screen;
+      } finally {
+        restorePreview();
+      }
+    },
+  };
 }
 
 /**
@@ -371,69 +464,64 @@ export async function seekLedVideoToFrame(
   signal?: AbortSignal,
 ): Promise<void> {
   throwIfAborted(signal);
-  if (video.readyState < 1) {
-    throw new Error('LED wall video is not ready for frame-accurate offline export.');
-  }
-  const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
   const rawSec = Math.max(0, nowMs / 1000);
-  const targetSec = duration > 0
-    ? (video.loop ? rawSec % duration : Math.min(rawSec, Math.max(0, duration - 1e-3)))
-    : rawSec;
-
   if (!video.paused) video.pause();
-  if (Math.abs(video.currentTime - targetSec) <= 0.002 && video.readyState >= 2) {
-    return;
-  }
+  const clipTime = () => {
+    const duration = video.duration;
+    return Number.isFinite(duration) && duration > 0
+      ? (video.loop ? rawSec % duration : Math.min(rawSec, Math.max(0, duration - 1e-3)))
+      : rawSec;
+  };
+  if (video.readyState >= 2 && !video.seeking && !video.error && Math.abs(video.currentTime - clipTime()) <= 0.002) return;
 
   await new Promise<void>((resolve, reject) => {
-    let settled = false;
-    let rvfcId: number | null = null;
-    const vWithRvfc = video as HTMLVideoElement & {
-      requestVideoFrameCallback?: (cb: () => void) => number;
-      cancelVideoFrameCallback?: (id: number) => void;
-    };
-    const cleanup = () => {
-      if (timer !== null) clearTimeout(timer);
-      video.removeEventListener('seeked', onSeeked);
+    const readyEvents = ['loadedmetadata', 'loadeddata', 'seeked'];
+    let targetSec: number | undefined;
+    let awaitingSeek = false;
+    let seekCompleted = false;
+    let presentationTimer: ReturnType<typeof setTimeout> | undefined;
+    let frameCallback: number | undefined;
+    const finish = (error?: unknown) => {
+      clearTimeout(timer);
+      clearTimeout(presentationTimer);
+      for (const event of readyEvents) video.removeEventListener(event, checkReady);
       video.removeEventListener('error', onError);
       signal?.removeEventListener('abort', onAbort);
-      if (rvfcId !== null && typeof vWithRvfc.cancelVideoFrameCallback === 'function') {
-        try {
-          vWithRvfc.cancelVideoFrameCallback(rvfcId);
-        } catch {
-          // ignore
-        }
-      }
-    };
-    const finish = (err?: unknown) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      if (err) reject(err);
+      if (frameCallback !== undefined) video.cancelVideoFrameCallback?.(frameCallback);
+      if (error) reject(error);
       else resolve();
     };
     const onAbort = () => finish(new DOMException('Offline export canceled.', 'AbortError'));
-    const onError = () => finish(new Error('LED wall video failed while seeking during offline export.'));
-    const onSeeked = () => {
-      if (typeof vWithRvfc.requestVideoFrameCallback === 'function') {
-        // Wait for the decoded video frame callback or settle quickly if Chromium already presented it.
-        const rvfcTimer = setTimeout(() => finish(), 120);
-        rvfcId = vWithRvfc.requestVideoFrameCallback(() => {
-          clearTimeout(rvfcTimer);
-          finish();
-        });
-      } else {
-        finish();
+    const onError = () => finish(new Error('LED wall video failed to load or seek during offline export.'));
+    const checkReady = (event?: Event) => {
+      if (video.error) return onError();
+      if (event?.type === 'seeked') seekCompleted = true;
+      if (video.readyState < 1) return;
+      if (targetSec === undefined) {
+        targetSec = clipTime();
+        if (Math.abs(video.currentTime - targetSec) > 0.002) {
+          awaitingSeek = true;
+          try { video.currentTime = targetSec; } catch (error) { finish(error); }
+          return;
+        }
+        awaitingSeek = video.seeking;
       }
+      if (video.seeking || video.readyState < 2 || frameCallback !== undefined) return;
+      if (awaitingSeek && !seekCompleted) return;
+      if (awaitingSeek && video.requestVideoFrameCallback) {
+        // A detached LED video may have already presented its decoded frame.
+        presentationTimer = setTimeout(() => finish(), 120);
+        frameCallback = video.requestVideoFrameCallback(() => finish());
+      } else finish();
     };
     const timer = setTimeout(() => {
-      finish(new Error(`Timed out seeking LED wall video to ${targetSec.toFixed(2)}s during offline export.`));
+      finish(new Error(`Timed out preparing LED wall video at ${(targetSec ?? rawSec).toFixed(2)}s during offline export.`));
     }, timeoutMs);
 
-    video.addEventListener('seeked', onSeeked, { once: true });
+    for (const event of readyEvents) video.addEventListener(event, checkReady);
     video.addEventListener('error', onError, { once: true });
     signal?.addEventListener('abort', onAbort, { once: true });
-    video.currentTime = targetSec;
+    checkReady();
   });
 }
 
@@ -2592,6 +2680,8 @@ async function executeOfflineFramePump(params: SharedOfflineFramePumpParams): Pr
   const { cameraTrack, useCameraTrack } = resolveOfflineCameraTrackOption(host, camBindings, useShowCameraTrack);
 
   let offlineSession: ReturnType<typeof beginOfflineRenderSession> | null = null;
+  let takeVisuals: ReturnType<typeof beginOfflineTakeVisuals> | undefined;
+  let screenOverride: ScreenRef | undefined;
   let restoreCtx: ExportViewportSnapshot | null = null;
   let timeMapInstalled = false;
 
@@ -2617,6 +2707,8 @@ async function executeOfflineFramePump(params: SharedOfflineFramePumpParams): Pr
     // R4-M10: Seed engine `elapsed` / `lastPoolTime` / `ildaPlayTime` at the opening show timestamp so
     // StageEngine time-driven animation matches the corresponding frame of a full-show export.
     offlineSession = beginOfflineRenderSession(sessionHost, { initialElapsedSec: initialShowMs / 1000 });
+    const visualsInput = host.getTakeVisuals?.();
+    if (visualsInput) takeVisuals = beginOfflineTakeVisuals(visualsInput);
     restoreCtx = configureExportViewportAndCamera(stillHost, camBindings, width, height, ledger, useCameraTrack);
 
     if (effectiveTimeMapHook && isSpectacleActive()) {
@@ -2699,13 +2791,22 @@ async function executeOfflineFramePump(params: SharedOfflineFramePumpParams): Pr
       }
       prevShowMs = showMs;
 
+      const frameVideo = takeVisuals?.apply(showMs);
+      // Alternate hosts can supply their own look and media transport.
       host.applyShowStateAtMs?.(showMs, renderDtSec);
-
-      // M4: Seek LED-wall video element at exact show/range time `showMs`.
-      const ledVideo = host.getLedVideoElement?.() ?? null;
-      if (ledVideo && ledVideo.readyState >= 1) {
-        await seekLedVideoToFrame(ledVideo, showMs, OFFLINE_LED_VIDEO_SEEK_TIMEOUT_MS, signal);
-        host.markLedVideoTextureDirty?.();
+      if (frameVideo?.video) {
+        await seekLedVideoToFrame(frameVideo.video, frameVideo.clipMs, OFFLINE_LED_VIDEO_SEEK_TIMEOUT_MS, signal);
+        takeVisuals!.markVideoTextureDirty(frameVideo.video);
+        takeVisuals!.finishMediaFrame();
+      } else if (frameVideo?.imageUrl) {
+        await takeVisuals!.waitForImage(frameVideo.imageUrl, signal);
+        takeVisuals!.finishMediaFrame();
+      } else if (!takeVisuals) {
+        const video = host.getLedVideoElement?.();
+        if (video) {
+          await seekLedVideoToFrame(video, showMs, OFFLINE_LED_VIDEO_SEEK_TIMEOUT_MS, signal);
+          host.markLedVideoTextureDirty?.();
+        }
       }
 
       if (readCameraPose && camBindings) {
@@ -2786,13 +2887,14 @@ async function executeOfflineFramePump(params: SharedOfflineFramePumpParams): Pr
       if (timeMapInstalled) {
         try { sessionHost.spectacle?.setTimeMapHook?.(null); } catch { /* ignore */ }
       }
+      try { screenOverride = takeVisuals?.restore(); } catch { /* ignore */ }
       try { host.restoreShowStateAfterExport?.(); } catch { /* ignore */ }
       if (restoreCtx) {
         restoreExportViewportAndCamera(restoreCtx);
       }
     } finally {
       if (offlineSession?.active) {
-        try { offlineSession.end(); } catch { /* ignore */ }
+        try { offlineSession.end(screenOverride); } catch { /* ignore */ }
       }
     }
   }

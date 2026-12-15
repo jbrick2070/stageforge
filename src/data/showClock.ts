@@ -25,6 +25,8 @@ export interface ResolvedConfettiBurst {
 
 export interface ResolvedTakeFrame extends TimelineEvent {
   bump: BumpState;
+  look: ShowState;
+  screen: ScreenRef;
   /** Runtime-only marker distinguishing reconstructed take frames from raw timeline delta events. Never serialized. */
   readonly resolvedTake: true;
   /** Runtime-only preview state. Never serialized into a show file. */

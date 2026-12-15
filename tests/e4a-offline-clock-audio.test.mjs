@@ -18,6 +18,169 @@ let opticsModel;
 let flashGov;
 let crowdDance;
 
+it('waits for LED video metadata and decoded seeks, and releases readiness listeners on abort', async () => {
+  const { seekLedVideoToFrame } = await server.ssrLoadModule('/src/capture/offlineExport.ts');
+  const listeners = new Map();
+  let target;
+  const video = {
+    duration: NaN, readyState: 0, currentTime: 0, paused: false, seeking: false, loop: true,
+    pause() { this.paused = true; },
+    addEventListener(event, listener) { listeners.set(event, listener); },
+    removeEventListener(event) { listeners.delete(event); },
+  };
+  Object.defineProperty(video, 'currentTime', {
+    get: () => target ?? 0,
+    set: value => { target = value; video.seeking = true; },
+  });
+  let finished = false;
+  const pending = seekLedVideoToFrame(video, 6000).then(() => { finished = true; });
+  assert.equal(video.paused, true);
+  assert.equal(target, undefined);
+  video.duration = 4;
+  video.readyState = 1;
+  listeners.get('loadedmetadata')(new Event('loadedmetadata'));
+  assert.equal(target, 2);
+  video.seeking = false;
+  listeners.get('seeked')(new Event('seeked'));
+  await Promise.resolve();
+  assert.equal(finished, false);
+  video.readyState = 2;
+  listeners.get('loadeddata')(new Event('loadeddata'));
+  await pending;
+  assert.equal(listeners.size, 0);
+
+  await seekLedVideoToFrame(video, 6000, 10); // Same paused frame emits no seeked event.
+  video.readyState = 0;
+  const controller = new AbortController();
+  const aborted = seekLedVideoToFrame(video, 400, 1500, controller.signal);
+  controller.abort();
+  await assert.rejects(aborted, { name: 'AbortError' });
+  assert.equal(listeners.size, 0);
+  await assert.rejects(seekLedVideoToFrame(video, 400, 10), /Timed out preparing LED wall video/);
+  assert.equal(listeners.size, 0);
+});
+
+it('reconstructs LED binding and preview from the same take after a backward export clock jump', async () => {
+  const { beginOfflineTakeVisuals } = await server.ssrLoadModule('/src/capture/offlineExport.ts');
+  const { INITIAL_SHOW_STATE } = await server.ssrLoadModule('/src/data/showSeed.ts');
+  const levels = (beamIntensity, washIntensity) => ({ beamIntensity, washIntensity });
+  const deskLook = { ...INITIAL_SHOW_STATE, led: { ...INITIAL_SHOW_STATE.led, enabled: true, visualMode: 'custom' } };
+  const deskScreen = { kind: 'none', name: '', playing: false };
+  const deskPreview = levels(0.3, 0.1);
+  const first = { kind: 'video', name: 'first', playing: true };
+  const paused = { kind: 'video', name: 'second', playing: false, offsetSeconds: 0.5 };
+  const resumed = { ...paused, playing: true };
+  const media = { customVideoEl: null };
+  let look = deskLook;
+  let preview = deskPreview;
+  let bump;
+  let desk = { look: deskLook, screen: deskScreen, music: { kind: 'none', playing: false } };
+  const engine = {
+    getOfflineSessionHost: () => media,
+    setShowState(next) {
+      if (look.led.customMediaUrl !== next.led.customMediaUrl) {
+        media.customVideoEl = next.led.customMediaUrl ? { src: next.led.customMediaUrl } : null;
+      }
+      look = next;
+    },
+    setBumpState(next) { bump = next; }, setMissingScreen() {},
+    setCuePreviewLevels: (beam, wash) => { preview = levels(beam, wash); },
+    clearCuePreviewLevels: () => { preview = null; },
+  };
+  const visuals = beginOfflineTakeVisuals({
+    engine, readDesk: () => desk,
+    take: { durationMs: 16000, events: [
+      { atMs: 10000, screen: first, cueFade: { durationMs: 4000, from: levels(0, 0), to: levels(1, 1) } },
+      { atMs: 12500, screen: paused },
+      { atMs: 13000, screen: resumed },
+    ] },
+    wallLook: (state, screen) => ({ ...state, led: { ...state.led, customMediaUrl: screen.name || null, customMediaType: screen.kind } }),
+    suspendCuePreview: () => () => { preview = deskPreview; },
+  });
+
+  assert.deepEqual(visuals.apply(12000), { video: { src: 'first' }, clipMs: 2000 });
+  assert.deepEqual(preview, levels(0.5, 0.5));
+  assert.ok(Math.abs(visuals.apply(12000 + 1000 / 30).clipMs - (2000 + 1000 / 30)) < 1e-9);
+  assert.deepEqual(visuals.apply(12900), { video: { src: 'second' }, clipMs: 500 });
+  assert.deepEqual(visuals.apply(14000), { video: { src: 'second' }, clipMs: 1500 });
+  assert.equal(preview, null);
+  assert.deepEqual(visuals.apply(12000), { video: { src: 'first' }, clipMs: 2000 });
+  assert.deepEqual(preview, levels(0.5, 0.5));
+  assert.equal(visuals.apply(9000), undefined);
+  const latestLook = { ...deskLook, masterDimmer: 0.4 };
+  desk = { ...desk, look: latestLook, bump: { blinder: false }, screen: paused };
+  assert.equal(visuals.restore(), paused);
+  assert.equal(look, latestLook);
+  assert.deepEqual(bump, { blinder: false });
+  assert.equal(preview, deskPreview);
+});
+
+it('uses a repeatable desk video origin for a running clip, and holds the paused offset', async () => {
+  const { beginOfflineTakeVisuals } = await server.ssrLoadModule('/src/capture/offlineExport.ts');
+  const { INITIAL_SHOW_STATE } = await server.ssrLoadModule('/src/data/showSeed.ts');
+  const look = { ...INITIAL_SHOW_STATE, led: { enabled: true, visualMode: 'custom', customMediaType: 'video', customMediaUrl: 'desk' } };
+  const media = { customVideoEl: { src: 'desk' }, currentState: look };
+  const engine = {
+    getOfflineSessionHost: () => media,
+    setShowState(next) {
+      media.currentState = next;
+      media.customVideoEl = { src: next.led.customMediaUrl };
+    },
+    setBumpState() {}, setMissingScreen() {}, clearCuePreviewLevels() {},
+  };
+  for (const [playing, offsetSeconds, startMs, expected] of [
+    [true, 0.7, 0, 0], [true, 2.3, 0, 0], [true, 2.3, 12000, 12000], [false, 1.25, 12000, 1250],
+  ]) {
+    const screen = { kind: 'video', name: 'desk', playing, offsetSeconds };
+    const input = {
+      engine, readDesk: () => ({ look, screen, music: { kind: 'none', playing: false } }),
+      wallLook: state => state, suspendCuePreview: () => () => {},
+    };
+    for (const take of [undefined, { durationMs: 14000, events: [{ atMs: 13000, screen }] }]) {
+      const visuals = beginOfflineTakeVisuals({ ...input, take });
+      engine.setShowState({ ...look, led: { ...look.led, customMediaUrl: 'operator-cut' } });
+      assert.equal(visuals.apply(startMs).clipMs, expected);
+      assert.equal(media.customVideoEl.src, 'desk');
+      visuals.restore();
+    }
+  }
+});
+
+it('waits for the newly bound wall image and stops waiting on cancellation', async () => {
+  const { beginOfflineTakeVisuals } = await server.ssrLoadModule('/src/capture/offlineExport.ts');
+  const { INITIAL_SHOW_STATE } = await server.ssrLoadModule('/src/data/showSeed.ts');
+  const look = { ...INITIAL_SHOW_STATE, led: { enabled: true, visualMode: 'custom', customMediaType: 'image', customMediaUrl: 'first' } };
+  const media = { customTex: { image: 'first' }, lastCustomUrl: 'first' };
+  const engine = {
+    getOfflineSessionHost: () => media,
+    setShowState(next) {
+      if (media.lastCustomUrl === next.led.customMediaUrl) return;
+      media.lastCustomUrl = next.led.customMediaUrl;
+      media.customTex = null;
+    },
+    setBumpState() {}, setMissingScreen() {}, clearCuePreviewLevels() {},
+  };
+  const screen = { kind: 'image', name: 'first', playing: false };
+  const visuals = beginOfflineTakeVisuals({
+    engine, readDesk: () => ({ look, screen, music: { kind: 'none', playing: false } }),
+    take: { durationMs: 2000, events: [{ atMs: 1000, screen: { ...screen, name: 'second' } }] },
+    wallLook: (state, screen) => ({ ...state, led: { ...state.led, customMediaUrl: screen.name } }),
+    suspendCuePreview: () => () => {},
+  });
+  await visuals.waitForImage(visuals.apply(0).imageUrl);
+  let ready = false;
+  const pending = visuals.waitForImage(visuals.apply(1000).imageUrl).then(() => { ready = true; });
+  await Promise.resolve();
+  assert.equal(ready, false);
+  media.customTex = { image: 'second' };
+  await pending;
+  const controller = new AbortController();
+  const aborted = visuals.waitForImage(visuals.apply(0).imageUrl, controller.signal);
+  controller.abort();
+  await assert.rejects(aborted, { name: 'AbortError' });
+  visuals.restore();
+});
+
 before(async () => {
   server = await createServer({
     configFile: false,
@@ -517,6 +680,16 @@ describe('Sprint E4a: OfflineRenderSession isolation, in-place governor preserva
     assert.equal(fx.getStartLoopCalls(), 1);
   });
 
+  it('preserves hidden video play intent and honors a changed desk transport on restore', () => {
+    const fx = makeMockHost();
+    fx.host.screenWantsPlay = true;
+    fx.host.screenTransport = () => ({ playing: false, offsetSeconds: 12.5 });
+    offlineSession.beginOfflineRenderSession(fx.host).end();
+    assert.deepEqual(fx.getRestoredScreen(), { playing: true, offsetSeconds: 12.5 });
+    offlineSession.beginOfflineRenderSession(fx.host).end({ playing: false, offsetSeconds: 0.4 });
+    assert.deepEqual(fx.getRestoredScreen(), { playing: false, offsetSeconds: 0.4 });
+  });
+
   it('M1: rolls back all snapshotted fields on partial startup failure and allows a subsequent export', () => {
     const fx = makeMockHost();
     const { host } = fx;
@@ -805,7 +978,7 @@ describe('Sprint E4a: OfflineRenderSession isolation, in-place governor preserva
       pause() {},
       _t: 0,
       get currentTime() { return this._t; },
-      set currentTime(v) { this._t = v; seekedTimes.push(v); this._onSeeked?.(); },
+      set currentTime(v) { this._t = v; seekedTimes.push(v); this._onSeeked?.(new Event('seeked')); },
       addEventListener(ev, fn) { if (ev === 'seeked') this._onSeeked = fn; },
       removeEventListener() {},
     };

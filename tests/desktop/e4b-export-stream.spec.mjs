@@ -4,11 +4,39 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { _electron as electron, expect, test } from '@playwright/test';
+import { exportOfflineVideoTake, loadOfflineVideoTake, readOfflineVideoFrame, seekOfflineVideoTake } from '../support/offline-take-video.mjs';
 
 const require = createRequire(import.meta.url);
 const electronPath = require('electron');
 const desktopRoot = fileURLToPath(new URL('../../desktop/build/app', import.meta.url));
 const POLL = { timeout: 25_000 };
+
+test('built Desktop decodes take clips across a cut and restores the paused Studio preview', async () => {
+  test.setTimeout(75_000);
+  const userDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sf-e4b-take-video-'));
+  try {
+    const app = await electron.launch({ executablePath: electronPath, args: [desktopRoot, `--user-data-dir=${userDataDir}`] });
+    try {
+      const page = await app.firstWindow();
+      await page.goto('stageforge://app/?probe');
+      await expect.poll(() => page.evaluate(() => Boolean(window.stageforgeProbe?.runOfflineExportForTest)), POLL).toBe(true);
+      await loadOfflineVideoTake(page);
+      const first = await seekOfflineVideoTake(page, 12000, 2);
+      const cut = await seekOfflineVideoTake(page, 12100, 0.375);
+      const desk = await seekOfflineVideoTake(page, 9000, 0.4);
+      const completed = await exportOfflineVideoTake(page);
+      expect(completed).toMatchObject({ canceled: false, count: 15 });
+      expect(completed.frames[0]).toEqual(first);
+      expect(completed.frames[6]).toEqual(cut);
+      await expect.poll(() => readOfflineVideoFrame(page)).toEqual(desk);
+    } finally {
+      await app.evaluate(({ dialog }) => { dialog.showMessageBoxSync = () => 1; });
+      await app.close();
+    }
+  } finally {
+    await fs.rm(userDataDir, { recursive: true, force: true });
+  }
+});
 
 test('E4b Desktop positional-write streaming IPC: real offline export atomic finalize, abort unlink, and security rejections @safety', async () => {
   test.setTimeout(120_000);

@@ -56,7 +56,7 @@ import { useShowControl } from './showControl/useShowControl';
 import { useShowGamepad } from './input/useShowGamepad';
 import { BumpLedger, EMPTY_BUMP_STATE as EMPTY_BUMP, sameBumpState, type BumpSourceClass } from './input/bumpLedger';
 import { applyTimelineLookPatch, cueLook, differsFromCue, isFullLookSnapshot } from './data/cueLook';
-import { createTakeFrameCursor, resolveTakeFrame, type ResolvedTakeFrame } from './data/showClock';
+import { resolveTakeFrame, type ResolvedTakeFrame } from './data/showClock';
 import type { OfflineExportHost, OfflineExportOptions } from './capture/offlineExport';
 import {
   cueFadeLevels,
@@ -5542,9 +5542,6 @@ export const App: React.FC = () => {
   }
 
   function createOfflineExportHost(overrides?: Partial<OfflineExportHost>): OfflineExportHost {
-    let baseLookSnapshot: ShowState | null = null;
-    let exportTake: ShowTimeline | undefined;
-    let readExportFrame: ReturnType<typeof createTakeFrameCursor> | undefined;
     const baseFrame = (look: ShowState, volume = 0.72) => ({
       cueId: '', camera: 'foh' as const, volume, bump: EMPTY_BUMP, look, music: NO_MUSIC,
       screen: { target: 'main-led' as const, kind: 'none' as const, name: '', playing: false, offsetSeconds: 0 },
@@ -5631,32 +5628,31 @@ export const App: React.FC = () => {
           ...(applied ? { rangeOffsetApplied: true } : {}),
         } : { kind: 'none' };
       },
-      applyShowStateAtMs: (nowMs) => {
-        const eng = engineRef.current;
-        const take = timelineRef.current.read();
-        if (!eng || !take || take.events.length === 0) return;
-        if (!baseLookSnapshot) baseLookSnapshot = structuredClone(showStateRef.current);
-        if (take !== exportTake || !readExportFrame) {
-          exportTake = take;
-          readExportFrame = createTakeFrameCursor(take, baseFrame(baseLookSnapshot));
-        }
-        const resolved = readExportFrame(nowMs, true);
-        if (resolved.look) eng.setShowState(applyTimelineLookPatch(baseLookSnapshot, resolved.look));
-        eng.setBumpState(resolved.bump);
-      },
-      restoreShowStateAfterExport: () => {
-        baseLookSnapshot = null;
-        exportTake = undefined;
-        readExportFrame = undefined;
-        const eng = engineRef.current;
-        if (!eng) return;
-        eng.setShowState(showStateRef.current);
-        eng.setBumpState(EMPTY_BUMP);
-      },
-      getLedVideoElement: () => engineRef.current?.getOfflineSessionHost().customVideoEl ?? null,
-      markLedVideoTextureDirty: () => {
-        const eng = engineRef.current as unknown as { customTex?: { needsUpdate: boolean } | null } | null;
-        if (eng?.customTex) eng.customTex.needsUpdate = true;
+      getTakeVisuals: () => {
+        const engine = engineRef.current;
+        if (!engine) return;
+        return {
+          engine, take: timelineRef.current.read(), wallLook,
+          readDesk: (sampleScreen) => ({ ...baseFrame(showStateRef.current),
+            screen: sampleScreen ? readScreenRef.current() : screenRef.current, bump: liveBumpRef.current }),
+          suspendCuePreview: () => {
+            const preview = cuePreviewRef.current;
+            const levels = engine.getCuePreviewLevels();
+            const now = performance.now();
+            cancelAnimationFrame(cuePreviewRafRef.current);
+            return () => {
+              if (engineRef.current !== engine) return;
+              const active = cuePreviewRef.current;
+              if (active === preview && active?.kind === 'running') {
+                installCuePreview(active.descriptor, now - active.startedAt, true);
+              } else {
+                const current = active === preview ? levels : active && currentCuePreviewLevels();
+                if (current) engine.setCuePreviewLevels(current.beamIntensity, current.washIntensity);
+                else engine.clearCuePreviewLevels();
+              }
+            };
+          },
+        };
       },
       // Wave F (FL11/FL15): runtime ready with the latest doc, LTC audio prep, governor prewarm, show-time map.
       prepareSpectacleReady: syncSpectacle,

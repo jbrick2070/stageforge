@@ -171,8 +171,9 @@ async function openLagoonNocturneAct5(page) {
   const verifiedAct5 = await page.evaluate(async () => {
     const engine = window.stageforgeProbe.getOfflineSessionHost();
     await engine.spectacle.ready();
+    const { offlineExport } = await window.stageforgeProbe.loadOfflineExportKit();
     const host = window.stageforgeProbe.createOfflineExportHostForTest();
-    host.applyShowStateAtMs?.(320_000, 1 / 60);
+    offlineExport.beginOfflineTakeVisuals(host.getTakeVisuals()).apply(320_000);
     const baseClock = engine.spectacleShowClock?.current;
     engine.spectacleShowClock = {
       current: {

@@ -329,14 +329,15 @@ flagshipTest('F6 Flagship Lagoon Nocturne (360 s): 5 acts render, FL4 blackout =
     const pass2 = await captureProdOfflinePass(false);
 
     // Verify authored cue-final-blackout at 358,000 ms produces exact 0,0,0 pixels across the COMPLETE full scene
-    // via production OfflineRenderSession + applyShowStateAtMs (no forced dark flag!).
+    // via the production offline session and take look (no forced dark flag!).
     const { session } = await window.stageforgeProbe.loadOfflineAudioKit();
     const hostAuthored = window.stageforgeProbe.createOfflineExportHostForTest();
     await hostAuthored.prepareSpectacleReady();
     const offSess = session.beginOfflineRenderSession(engine);
+    const takeVisuals = offlineExport.beginOfflineTakeVisuals(hostAuthored.getTakeVisuals());
     let authoredBlackoutSum = -1;
     try {
-      hostAuthored.applyShowStateAtMs(359_000, 1 / 60);
+      takeVisuals.apply(359_000);
       const silent = {
         bass: 0, mid: 0, high: 0, energy: 0, peak: 0, beat: false, beatPhase: 0, bpm: 120,
         source: 'none', playing: false, trackName: 'Blackout Check',
@@ -349,8 +350,8 @@ flagshipTest('F6 Flagship Lagoon Nocturne (360 s): 5 acts render, FL4 blackout =
       authoredBlackoutSum = 0;
       for (let i = 0; i < px.length; i += 4) authoredBlackoutSum += px[i] + px[i + 1] + px[i + 2];
     } finally {
+      takeVisuals.restore();
       offSess.end();
-      hostAuthored.restoreShowStateAfterExport();
     }
 
     return {

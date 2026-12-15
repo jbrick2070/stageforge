@@ -106,6 +106,7 @@ export interface OfflineSessionHost {
     group: { position: { y: number }; rotation: { z: number; x: number } };
   }>;
   customVideoEl?: HTMLVideoElement | null;
+  screenWantsPlay?: boolean;
   screenTransport?(includeSuspended?: boolean, now?: number): { playing: boolean; offsetSeconds: number };
   restoreScreenTransport?(playing: boolean, offsetSeconds?: number, now?: number): void;
   isContextLost(): boolean;
@@ -146,7 +147,7 @@ export const OFFLINE_HOST_REQUIRED_METHODS = [
 export interface OfflineRenderSession {
   readonly active: boolean;
   renderFrame(nowMs: number, audio: AudioMetrics, dtSec?: number): boolean;
-  end(): void;
+  end(screenOverride?: { playing: boolean; offsetSeconds?: number }): void;
 }
 
 /** Validate every bridged StageEngine property upfront so any future field rename fails fast and loudly. */
@@ -483,6 +484,8 @@ export function beginOfflineRenderSession(
     savedCrowd = host.crowdDanceTransport ? structuredClone(host.crowdDanceTransport) : null;
     savedAtmosphere = host.atmosphereLook ? structuredClone(host.atmosphereLook) : null;
     savedScreen = host.customVideoEl && host.screenTransport ? host.screenTransport(false) : null;
+    // Hidden video can be paused by wall visibility while still set to resume on reveal.
+    if (savedScreen && host.screenWantsPlay !== undefined) savedScreen.playing = host.screenWantsPlay;
     savedShowFillValue = host.showFillEnvelope ? (host.showFillEnvelope as { value?: number }).value : undefined;
     savedFadeState = {
       manualFadeStart: host.manualFadeStart,
@@ -625,15 +628,16 @@ export function beginOfflineRenderSession(
     throw err;
   }
 
-  const end = (): void => {
+  const end: OfflineRenderSession['end'] = (screenOverride) => {
     if (ended) return;
     ended = true;
     activeHosts.delete(host);
     try {
       restoreAllState();
       host.offlineSession = false;
-      if (savedScreen && host.restoreScreenTransport) {
-        host.restoreScreenTransport(savedScreen.playing, savedScreen.offsetSeconds);
+      const screen = screenOverride ?? savedScreen;
+      if (screen && host.restoreScreenTransport) {
+        host.restoreScreenTransport(screen.playing, screen.offsetSeconds);
       }
     } finally {
       if (detailedSuspended) {

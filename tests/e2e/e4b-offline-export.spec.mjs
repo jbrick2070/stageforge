@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
+import { exportOfflineVideoTake, loadOfflineVideoTake, readOfflineVideoFrame, seekOfflineVideoTake } from '../support/offline-take-video.mjs';
 
 const POLL = { timeout: 25_000 };
 
@@ -18,6 +19,83 @@ async function waitStudioReady(page) {
     POLL,
   ).toBe(true);
 }
+
+test('offline video matches Studio clip and cue fade samples, then restores the desk on every exit', async ({ page }) => {
+  test.setTimeout(75_000);
+  await page.goto('/?probe&no-sw');
+  await waitStudioReady(page);
+  await loadOfflineVideoTake(page);
+  const first = await seekOfflineVideoTake(page, 12000, 2);
+  const held = await seekOfflineVideoTake(page, 12100, 0.375);
+  const afterFade = await seekOfflineVideoTake(page, 12200, 0.375);
+  expect(await seekOfflineVideoTake(page, 12000, 2)).toEqual(first);
+  const desk = await seekOfflineVideoTake(page, 9000, 0.4);
+  expect(first.src).not.toBe(held.src);
+  expect(first.pixels).not.toEqual(held.pixels);
+  expect(desk.src).not.toBe(first.src);
+  expect(first.preview).toEqual({ beamIntensity: 0.5, washIntensity: 0.5 });
+  expect(held.preview).not.toBeNull();
+  expect(afterFade.preview).toBeNull();
+  expect(desk.preview).not.toBeNull();
+
+  const completed = await exportOfflineVideoTake(page);
+  expect(completed).toMatchObject({ canceled: false, count: 15 });
+  expect(completed.frames[0]).toEqual(first);
+  expect(completed.frames[6]).toEqual(held);
+  expect(completed.frames[12]).toEqual(afterFade);
+  expect(completed.frames[14]).toEqual(afterFade);
+  await expect.poll(() => readOfflineVideoFrame(page)).toEqual(desk);
+
+  const cancelled = await exportOfflineVideoTake(page, 'cancel');
+  expect(cancelled.canceled).toBe(true);
+  expect(cancelled.frames[6]).toEqual(held);
+  await expect.poll(() => readOfflineVideoFrame(page)).toEqual(desk);
+  const failed = await exportOfflineVideoTake(page, 'fail');
+  expect(failed.error).toBe('Injected frame failure');
+  await expect.poll(() => readOfflineVideoFrame(page)).toEqual({ ...desk, preview: null });
+  expect(await page.evaluate(() => window.stageforgeProbe.getOfflineSessionHost().currentState.masterDimmer)).toBe(0.377);
+});
+
+test('offline export renders the new image on the first frame at the cut', async ({ page }) => {
+  await page.goto('/?probe&no-sw');
+  await waitStudioReady(page);
+  await loadOfflineVideoTake(page);
+  const sources = await page.evaluate(async () => {
+    const probe = window.stageforgeProbe;
+    const engine = probe.getOfflineSessionHost();
+    const sources = [];
+    await probe.runOfflineExportForTest({
+      resolution: '720p', fpsPreset: '60', startMs: 13150, durationMs: 250, includeAudio: false,
+      destination: 'memory-blob', skipAutoDownload: true,
+      onPreEncodeFrame: () => sources.push({ decoded: engine.customTex?.image?.src, bound: engine.currentState.led.customMediaUrl }),
+    }, { getAudioSourceSpec: () => ({ kind: 'none' }) });
+    return sources;
+  });
+  expect(sources).toHaveLength(15);
+  expect(sources[3].bound).not.toBe(sources[2].bound);
+  for (const source of sources) {
+    expect(source.bound).toMatch(/^blob:/);
+    expect(source.decoded).toBe(source.bound);
+  }
+});
+
+test('playing desk video range exports repeat from the show clock across different desk positions', async ({ page }) => {
+  await page.goto('/?probe&no-sw');
+  await waitStudioReady(page);
+  await loadOfflineVideoTake(page, { withTake: false });
+  const results = [];
+  for (const position of [0.5, 2.5]) {
+    await page.evaluate(seconds => window.stageforgeProbe.getOfflineSessionHost().restoreScreenTransport(true, seconds), position);
+    await expect.poll(async () => {
+      const video = await readOfflineVideoFrame(page);
+      return video && !video.paused && video.seconds >= position - 0.05 && video.seconds < position + 0.8;
+    }).toBe(true);
+    results.push(await exportOfflineVideoTake(page, 'complete', 1000));
+  }
+  expect(results[0]).toMatchObject({ canceled: false, count: 15 });
+  expect(results[0].frames[0].seconds).toBe(1);
+  expect(results[1]).toEqual(results[0]);
+});
 
 test('offline take export restores authored state on cancellation and re-exports from the requested frame', async ({ page }) => {
   const show = JSON.parse(await readFile(new URL('../fixtures/native-authoring-v3.stageforge.show.json', import.meta.url), 'utf8'));
