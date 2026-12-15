@@ -985,24 +985,6 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ## Overnight log
 
-### 2026-12-14 Sprint 46 — Local Quest GLB codecs (Wave C)
-
-- `88daddd..69edf98` closes Q14–Q16 with lazy Basis KTX2 and Meshopt decoding, bounded expansion, measured geometry, and offline XR precaching. Basis was rebuilt with dynamic JavaScript execution disabled.
-- GPT-6.3 Astra returned APPROVE WITH CHANGES. Its sandbox could not inspect source. The implemented validation checks decoded geometry and applies RGBA and block-byte limits before upload.
-- Sonnet 5.5 found H1 and two Low findings in `sprint-46-qa-6081ee1.md`. `cdbc491` fixes embedded KTX2 errors, covered by corrupt-mip and silent-worker regressions. `sprint-46-recheck-cdbc491.md` verified H1 and returned CLEAN. `e8fcabb` adds codec notices and pins the Basis build hashes and test encoder.
-- The full read-only review `sprint-46-qa-3b98ba4.md` covered `88daddd..3b98ba4` and found zero Critical and High. M1 removed the quantizing Meshopt command from the KTX2 recipe. L1 was refuted by the base validator’s declared-buffer check. L2 wording is deferred and timeouts release the reservation. L3 already discloses omitted models in the preview and enforces budgets at runtime.
-- `gate-fast-20261214-170325.log` passed 305 parallel and 12 serial safety cases with seven skips. Final wave typecheck, 1,292 units, and default build and bundle guard passed in `gate-wave-20261214-171212.log`.
-- The cold-XR relink timed out once with the authored Studio tab still rendering. `69edf98` closes it after saving. `gate-wave-20261214-172527.log` passed 522 browser cases with 11 skips, including relink in 18.8 s.
-- The same wave measured +0.20 ms in Sprint 23D desktop atmosphere. Affined base/candidate/candidate/base deltas were −0.10/−0.10/0.00/−0.10 ms. `gate-wave-20261214-174248.log` passed all 31 performance cases at the original limits.
-- The built Electron suite passed 46 cases with one skip, including the follow-up `gate-wave-20261214-180232.log`. Desktop served the exact CSP and decoded both codecs, reloaded the model, and made zero network requests during the import check.
-- Default startup deltas were +565 B Studio and −1,786 B XR. PowerShell Pages passed at +664 B Studio and −1,665 B XR. The default build was restored.
-- Previous CSP `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'`
-- Served CSP `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'`
-- `src/engine/StageEngine.ts` passes the active renderer to select supported texture formats. Normalized SHA-256 `b27315e85844e8bef359b11a44164e1c6c11bb0f1c5a07b06bbee745a78edde0` → `5e190c5a4dc351de43956dc799e0c0e80e7430bbe94dd90c1e54d9ddc6334a42`.
-- Physical Quest 3S validation is pending. Upstream is `88daddd`. No StageForge Vite, Playwright or Electron processes remained.
-- Wave C follow-up `95b60ac` addresses all three Low findings in `wave-c-agy-1b02c62.md`. The held worker terminates before the next transcode, the Windows `app.asar` carries the full verified codec notices, and cold standalone XR admits the compressed GLB offline using both precached codecs. Focused Sonnet 5.5 review `wave-c-follow-up-recheck-95b60ac.md` was CLEAN for `1b02c62..95b60ac`.
-- Follow-up receipts in `%TEMP%\stageforge-qa` include `wave-c-follow-up-typecheck-unit.log` (1,293 passes), `wave-c-follow-up-verified-browser.log` (7 passes), `wave-c-follow-up-desktop.log` (3 passes), and `wave-c-follow-up-packaged-notices.log`. PowerShell Pages passed at +664 B Studio and −1,665 B XR in `wave-c-follow-up-pages-bundle.log`. `wave-c-follow-up-default-restore.log` verifies restored default `dist`. Earlier unaffected wave sections were reused.
-
 ### 2026-12-14 Sprint 79 — Recording, recovery and export overhead
 
 - `576e1c8..7b6d963` confirms Findings 26 and 27. Recovery rejects oversized File identities before reading and retains relink names. Browser downloads and file-picker writes use the archive Blob. Desktop alone materializes bundle IPC bytes.
@@ -1062,3 +1044,16 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - `gate-fast-20261215-091148.log` passed typecheck, 1,308 units, production build, bundle, 305 browser safety cases with seven configured skips, and all 12 serial safety cases. PWA teardown passed in isolation and in the final serial run after a timeout.
 - Additional `sprint-51-304b3f9` production tests passed 27 browser and two serial cases (`090719`), plus 22 built Desktop safety cases with one configured skip and four focused cases (`090852`). Mocks and loopback only.
 - Studio/XR startup deltas were −5,457/−1,145 B by default and −5,358/−1,024 B on Pages. PowerShell verified `/stageforge/` and restored default dist. Physical Quest 3S qualification remains pending. Wave G review follows Sprint 52.
+
+### 2026-12-15 Sprint 52 — Custom audience members (Wave G)
+
+- `a70dba8..a59e1a3` adds standing audience GLB import in Stage Designer, with authored placement, removal, Undo/Redo and crowd lighting.
+- Show v26 keeps the existing near/far reference contract. Show Bundles carry both digests, and Desktop restores cached bytes on reload. Loose JSON warns about missing GLBs.
+- Optional far GLBs are limited to 700 triangles and 256 px. Studio uses the procedural placement when detailed geometry is unavailable. Both XR paths use procedural figures.
+- GPT-6.3 Astra returned APPROVE WITH CHANGES (`sprint-52-design-astra-reply.md`). Its repo access failed. Verified the retention, LOD admission and XR cancellation advice against source.
+- Sonnet 5.5 (`sprint-52-qa-a70dba8.md`) reported 0 Critical, 0 High, 1 Medium and 2 Low. M1 declined because custom placement always supplies the v1 human, so the v1 upgrade prompt is unreachable. Fixed L1 loose-file notices and L2 caching before placement.
+- Updated the normalized `src/engine/StageEngine.ts` SHA-256 for custom crowd binding from `e38c1bcf448884a23d61fc90f472415708f95e28c521f6ad09f83b618326c10e` to `97b5ca364b3f69a3bff1804ea2de003dbfaa608f6edc5986177863b1597639c5`.
+- Verified typecheck and 1,309 units (`gate-wave-20261215-100620.log`). After the two Low fixes, focused production browser and built Desktop checks passed and the wave resumed at build.
+- `gate-wave-20261215-101027.log` passed 532 browser cases (11 configured skips), all 32 serial performance cases and 49 built Desktop cases (one configured skip). The focused browser also checked lighting in blackout, fallback and cold bundle reopen.
+- Studio/XR startup deltas were −2,920/−590 B by default and −2,821/−469 B on Pages. PowerShell verified `/stageforge/` and restored the default build.
+- Lit guest capture saved under `%LOCALAPPDATA%/stageforge-overnight/look/sprint-52/`. Physical Quest 3S qualification and lead Wave G review remain pending. Local commits only.
