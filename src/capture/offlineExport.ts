@@ -235,21 +235,22 @@ export function beginOfflineTakeVisuals(input: OfflineTakeVisuals) {
   const { engine, take, readDesk, wallLook } = input;
   const desk = readDesk();
   const screen = readDesk(true).screen;
-  // A running desk clip starts at show zero. A paused clip keeps its held position.
-  const base = { ...desk, screen: screen.playing ? { ...screen, offsetSeconds: 0 } : screen };
-  const readFrame = take?.events.length ? createTakeFrameCursor(take, base) : null;
   const media = engine.getOfflineSessionHost() as OfflineSessionHost & {
     customTex?: THREE.Texture | null;
     lastCustomUrl?: string | null;
     currentState?: ShowState;
   };
+  const hidden = !desk.look.led.enabled || desk.look.led.visualMode !== 'custom';
+  const playing = screen.playing || (screen.kind === 'video' && hidden && media.customVideoEl && media.screenWantsPlay);
+  // A running desk clip starts at show zero. A paused clip keeps its held position.
+  const base = { ...desk, screen: playing ? { ...screen, playing: true, offsetSeconds: 0 } : screen };
+  const readFrame = take?.events.length ? createTakeFrameCursor(take, base) : null;
   const restorePreview = input.suspendCuePreview();
   let renderLook = base.look;
   let frame: ResolvedTakeFrame | undefined;
   const applyFrameLevels = () => {
-    if (!frame) return;
-    engine.setBumpState(frame.bump);
-    const levels = frame.resolvedCuePreview?.levels;
+    if (frame) engine.setBumpState(frame.bump);
+    const levels = frame?.resolvedCuePreview?.levels;
     if (levels) engine.setCuePreviewLevels(levels.beamIntensity, levels.washIntensity);
     else engine.clearCuePreviewLevels();
   };
@@ -262,10 +263,8 @@ export function beginOfflineTakeVisuals(input: OfflineTakeVisuals) {
       const screen = frame?.screen ?? base.screen;
       renderLook = frame ? wallLook(frame.look, screen) : base.look;
       if (media.currentState !== renderLook) engine.setShowState(renderLook);
-      if (frame) {
-        setMissingScreen(renderLook, screen);
-        applyFrameLevels();
-      }
+      if (frame) setMissingScreen(renderLook, screen);
+      applyFrameLevels();
       const { led } = renderLook;
       if (!led.enabled || led.visualMode !== 'custom' || !led.customMediaUrl) return;
       if (led.customMediaType === 'image') return { imageUrl: led.customMediaUrl };

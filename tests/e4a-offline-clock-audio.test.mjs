@@ -144,6 +144,22 @@ it('uses a repeatable desk video origin for a running clip, and holds the paused
       visuals.restore();
     }
   }
+
+  const hiddenLook = { ...look, led: { ...look.led, enabled: false } };
+  const hiddenScreen = { kind: 'video', name: 'desk', playing: false, offsetSeconds: 0.4 };
+  const reveal = { durationMs: 3000, events: [{ atMs: 1000, look: { led: look.led } }] };
+  for (const [intent, expected] of [[true, 2000], [false, 400]]) {
+    engine.setShowState(hiddenLook);
+    media.screenWantsPlay = intent;
+    const visuals = beginOfflineTakeVisuals({
+      engine, take: reveal,
+      readDesk: () => ({ look: hiddenLook, screen: hiddenScreen, music: { kind: 'none', playing: false } }),
+      wallLook: state => state, suspendCuePreview: () => () => {},
+    });
+    assert.equal(visuals.apply(500), undefined);
+    assert.equal(visuals.apply(2000).clipMs, expected);
+    visuals.restore();
+  }
 });
 
 it('waits for the newly bound wall image and stops waiting on cancellation', async () => {

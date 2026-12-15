@@ -97,6 +97,42 @@ test('playing desk video range exports repeat from the show clock across differe
   expect(results[1]).toEqual(results[0]);
 });
 
+test('an export without a take uses the authored levels and resumes the running desk fade', async ({ page }) => {
+  const show = JSON.parse(await readFile(new URL('../fixtures/native-authoring-v3.stageforge.show.json', import.meta.url), 'utf8'));
+  show.version = 9;
+  show.$schema = show.$schema.replace('show-v3.', 'show-v9.');
+  show.cues[1].fadeSeconds = 60;
+  show.stage.screenEvents = [];
+  delete show.timeline;
+
+  await page.goto('/?probe&no-sw');
+  await waitStudioReady(page);
+  await page.getByRole('button', { name: 'Show files', exact: true }).click();
+  const files = page.getByRole('dialog', { name: 'Show files' });
+  await files.getByLabel('Open show file').setInputFiles({
+    name: 'desk-fade.stageforge.show.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(show)),
+  });
+  await expect(files).toBeHidden();
+  await page.getByRole('button', { name: 'Show cues', exact: true }).click();
+  await page.getByRole('button', { name: 'Cue 2, Drummer in amber' }).press('Enter');
+  const readFade = () => page.evaluate(() => window.stageforgeProbe.cuePreview()?.washIntensity);
+  await expect.poll(readFade).toBeGreaterThan(0);
+
+  const exported = await page.evaluate(async () => {
+    const probe = window.stageforgeProbe;
+    const previews = [];
+    await probe.runOfflineExportForTest({
+      resolution: '720p', fpsPreset: '24', durationMs: 250, includeAudio: false,
+      destination: 'memory-blob', skipAutoDownload: true,
+      onPreEncodeFrame: () => previews.push(probe.cuePreview()),
+    }, { getAudioSourceSpec: () => ({ kind: 'none' }) });
+    return { previews, restored: probe.cuePreview()?.washIntensity };
+  });
+  expect(exported.previews).toEqual(Array(6).fill(null));
+  expect(exported.restored).toBeGreaterThan(0);
+  await expect.poll(readFade).toBeGreaterThan(exported.restored);
+});
+
 test('offline take export restores authored state on cancellation and re-exports from the requested frame', async ({ page }) => {
   const show = JSON.parse(await readFile(new URL('../fixtures/native-authoring-v3.stageforge.show.json', import.meta.url), 'utf8'));
   show.look.masterDimmer = 0.9;
