@@ -27,7 +27,8 @@ const xrVerifyMod = await compiler.ssrLoadModule('/src/xr/xrHandoffVerify.ts');
 const { RIG_TEMPLATES } = await compiler.ssrLoadModule('/src/data/presets.ts');
 const { INITIAL_SHOW_STATE, SHOW_CUES } = await compiler.ssrLoadModule('/src/data/showSeed.ts');
 const { LEGACY_CROWD_CHARACTER_IDS } = await compiler.ssrLoadModule('/src/data/crowdCharacterIds.ts');
-const { makeDefaultCrowd, enableCrowdSettings, resolveCrowdLayout } = await compiler.ssrLoadModule('/src/data/crowdPlacement.ts');
+const { makeDefaultCrowd, enableCrowdSettings, resolveCrowdLayout, withCrowdModelMix } =
+  await compiler.ssrLoadModule('/src/data/crowdPlacement.ts');
 const { cloneConcertOptics } = await compiler.ssrLoadModule('/src/data/concertOptics.ts');
 const lagoonShowMod = await compiler.ssrLoadModule('/src/spectacle/shows/lagoonNocturne/lagoonShow.ts');
 const { exportMvr } = await compiler.ssrLoadModule('/src/interchange/mvr/exportMvr.ts');
@@ -830,6 +831,7 @@ test('QA regressions (C1, H1, M1, L3, L4, L5): cold MVR import & MVR-xchange v1.
 test('performer roles select v26 and survive cold local-design recovery', async (t) => {
   t.after(() => __resetShowSchemaStoreForTests(null));
   const fixture = fixturesByVersion.get(26);
+  const old = fixturesByVersion.get(25).show;
   const { stage, rig, crowd } = fixture.show;
   const design = { current: { stage, rig, crowd } };
   let stored;
@@ -844,6 +846,8 @@ test('performer roles select v26 and survive cold local-design recovery', async 
   await ensureShowSchemas([26]);
   assert.deepEqual(showFileMod.readSavedDesign(storage), { status: 'ready', record: { ...design, previous: undefined } });
 
+  const oldPerformerShow = { ...fixture.show, version: old.version, $schema: old.$schema };
+  await assert.rejects(() => parseShowFileAsync(JSON.stringify(oldPerformerShow)), /models\[1\]\.role/);
   const variant = structuredClone(fixture.show);
   variant.stage.layout.models[1].role = 'unsupported';
   await assert.rejects(() => parseShowFileAsync(JSON.stringify(variant)), /models\[1\]\.role/);
@@ -865,12 +869,13 @@ test('performer roles select v26 and survive cold local-design recovery', async 
     id: 'guest-audience', modelId: 'stageforge-human-v1', yaw: 0, pose: 'standing',
     position: { x: floor.x, y: 0, z: floor.z }, customPerson,
   });
-  args[9] = audience;
+  const editedAudience = withCrowdModelMix(audience, 'original-trio');
+  assert.notDeepEqual(editedAudience.zones, audience.zones);
+  args[9] = editedAudience;
   const audienceShow = await makeShowFileAsync(...args);
   assert.equal(audienceShow.version, 26);
   assert.deepEqual((await parseShowFileAsync(JSON.stringify(audienceShow))).crowd.placements[0].customPerson, customPerson);
   assert.deepEqual(showFileMod.savedDesignRecordSchemaVersions({ current: { rig, crowd: audience } }), [26]);
-  const old = fixturesByVersion.get(25).show;
   const withOldVersion = { ...audienceShow, version: old.version, $schema: old.$schema };
   await assert.rejects(() => parseShowFileAsync(JSON.stringify(withOldVersion)), /customPerson/);
   audienceShow.crowd.placements[0].customPerson.farAssetSha256 = 'invalid';
