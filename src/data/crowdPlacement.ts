@@ -77,9 +77,10 @@ export interface CrowdLayout {
   placements: CrowdExplicitPlacement[];
 }
 
-export function addCrowdAssetDigests(digests: Set<string>, crowd?: CrowdLayout): Set<string> {
-  for (const { customPerson } of crowd?.placements ?? []) {
-    if (!customPerson) continue;
+export function addCrowdAssetDigests(digests: Set<string>, crowd?: CrowdLayout, pose?: CrowdPose): Set<string> {
+  for (const placement of crowd?.placements ?? []) {
+    const { customPerson } = placement;
+    if (!customPerson || (pose && placement.pose !== pose)) continue;
     digests.add(customPerson.assetSha256);
     if (customPerson.farAssetSha256) digests.add(customPerson.farAssetSha256);
   }
@@ -492,7 +493,7 @@ export function resolveCrowdLayout(rig: Pick<RigConfig, 'venue' | 'stageWidth' |
     if (exclusions.some((item) => circleHitsRect(x, z, radius, item.rect))) fail(`crowd.placements.${placement.id}`, 'conflicts with an exclusion');
     const next = resolved(layout, `explicit:${placement.id}`, 'explicit', placement.modelId, placement.pose, x, y, z, placement.yaw * Math.PI / 180);
     if (placements.some((other) => collides(geometry, next, other))) fail(`crowd.placements.${placement.id}`, 'collides with another deliberate placement');
-    if (placement.customPerson) next.phone = false;
+    if (placement.pose === 'standing' && placement.customPerson) next.phone = false;
     placements.push(next);
   }
 

@@ -405,14 +405,102 @@ test('an XR lease releases detailed batches and restores the saved desktop prefe
   await expect(page.getByTestId('render-detailed-humans-checkbox')).toBeChecked();
 });
 
+const audienceGlb = async lod => {
+  const name = `button-up-relaxed-${lod}.glb`;
+  const buffer = await readFile(new URL(`../../public/models/humans/${name}`, import.meta.url));
+  return { file: { name, mimeType: 'model/gltf-binary', buffer }, digest: createHash('sha256').update(buffer).digest('hex') };
+};
+
+test('custom audience placement waits for both recovery writes and keeps the GLBs if storage fails', async ({ page }) => {
+  const [near, far] = await Promise.all(['near', 'far'].map(audienceGlb));
+  const show = await detailedHumanShow();
+  show.crowd.placements = [];
+  await openFixture(page, show);
+  const localDesign = () => page.evaluate(() => localStorage.getItem('stageforge.design.v1'));
+  const before = await localDesign();
+  const designer = await openDesigner(page);
+  await designer.getByLabel('Crowd floor X').fill('-2');
+  await designer.getByLabel('Crowd floor Z').fill('13');
+  await designer.getByLabel('Near audience GLB').setInputFiles(near.file);
+  await designer.getByLabel('Far audience GLB (optional)').setInputFiles(far.file);
+  const place = designer.getByRole('button', { name: 'Place custom audience member', exact: true });
+  await expect(place).toBeEnabled();
+  await page.evaluate(([nearDigest, farDigest]) => {
+    const digests = new Set([nearDigest, farDigest]);
+    const held = new Map();
+    const saved = [];
+    const digest = SubtleCrypto.prototype.digest;
+    SubtleCrypto.prototype.digest = async function (...args) {
+      const result = await digest.apply(this, args);
+      const key = Array.from(new Uint8Array(result), byte => byte.toString(16).padStart(2, '0')).join('');
+      if (digests.delete(key)) await new Promise(resolve => held.set(key, resolve));
+      return result;
+    };
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, ...args) {
+      if (this.name === 'assets' && value.sha256 === farDigest) throw new DOMException('Test quota failure', 'QuotaExceededError');
+      const request = put.call(this, value, ...args);
+      if (this.name === 'assets' && value.sha256 === nearDigest) {
+        this.transaction.addEventListener('complete', () => saved.push(nearDigest), { once: true });
+      }
+      return request;
+    };
+    window.audienceRecoveryWrites = {
+      held, saved,
+      restore() {
+        SubtleCrypto.prototype.digest = digest;
+        IDBObjectStore.prototype.put = put;
+      },
+    };
+  }, [near.digest, far.digest]);
+
+  await place.click();
+  const apply = designer.getByRole('button', { name: 'Apply design', exact: true });
+  await expect(apply).toBeDisabled();
+  await expect.poll(() => page.evaluate(() => [...window.audienceRecoveryWrites.held.keys()].sort()))
+    .toEqual([near.digest, far.digest].sort());
+  await expect(designer.getByText('Saving custom audience GLBs for local recovery…')).toBeVisible();
+  await designer.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(apply).toBeEnabled();
+  await designer.getByRole('button', { name: 'Redo', exact: true }).click();
+  await expect(apply).toBeDisabled();
+
+  const release = digest => page.evaluate(key => window.audienceRecoveryWrites.held.get(key)(), digest);
+  await release(near.digest);
+  await expect.poll(() => page.evaluate(() => window.audienceRecoveryWrites.saved)).toEqual([near.digest]);
+  await expect(apply).toBeDisabled();
+  expect(await localDesign()).toBe(before);
+  await release(far.digest);
+  await expect(designer.getByRole('alert')).toContainText('Save a Show Bundle before reloading');
+  await expect(apply).toBeDisabled();
+  expect(await localDesign()).toBe(before);
+  await page.evaluate(() => window.audienceRecoveryWrites.restore());
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const acknowledge = designer.getByRole('button', { name: 'Continue without local recovery', exact: true });
+  await expect(acknowledge).toBeVisible();
+  const bounds = await acknowledge.boundingBox();
+  expect(bounds.x).toBeGreaterThanOrEqual(0);
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);
+  await acknowledge.click();
+  await expect(apply).toBeEnabled();
+  await apply.click();
+  await expect(designer).toBeHidden();
+
+  const customPerson = { assetSha256: near.digest, farAssetSha256: far.digest };
+  await expect.poll(async () => JSON.parse(await localDesign())?.current?.crowd?.placements[0]?.customPerson).toEqual(customPerson);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.getByRole('button', { name: 'Show files', exact: true }).click();
+  const files = page.getByRole('dialog', { name: 'Show files' });
+  const download = page.waitForEvent('download');
+  await files.getByRole('button', { name: 'Save show bundle', exact: true }).click();
+  const entries = unzipSync(await readFile(await (await download).path()));
+  for (const { digest, file } of [near, far]) expect(Buffer.from(entries[`assets/${digest}`])).toEqual(file.buffer);
+});
+
 test('custom audience GLBs round-trip with crowd lighting and per-placement distance fallbacks', async ({ page, browser, baseURL }, info) => {
   test.setTimeout(120_000);
-  const asset = async lod => {
-    const name = `button-up-relaxed-${lod}.glb`;
-    const buffer = await readFile(new URL(`../../public/models/humans/${name}`, import.meta.url));
-    return { file: { name, mimeType: 'model/gltf-binary', buffer }, digest: createHash('sha256').update(buffer).digest('hex') };
-  };
-  const [near, far] = await Promise.all(['near', 'far'].map(asset));
+  const [near, far] = await Promise.all(['near', 'far'].map(audienceGlb));
   const show = await detailedHumanShow();
   show.crowd.placements = [];
   await installFakeWebXr(page);

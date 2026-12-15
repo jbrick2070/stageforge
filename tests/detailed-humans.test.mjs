@@ -1135,6 +1135,76 @@ test('performer admission checks real geometry and the bundled human caps withou
   }
 });
 
+test('refreshing missing and pending custom audience GLBs preserves a ready built-in mesh and shared atlas', async t => {
+  const { bytes, measured } = humanFixture();
+  const pendingDigest = await humanSha256(bytes);
+  const missingBytes = humanFixture(doc => { doc.asset.generator = 'second fixture'; }).bytes;
+  const missingDigest = await humanSha256(missingBytes);
+  const builtIn = asset('far', { ...measured, sha256: pendingDigest });
+  const fetch = t.mock.method(globalThis, 'fetch', async url => new Response(url.endsWith('manifest.json')
+    ? JSON.stringify({ variants: [builtIn] }) : bytes));
+  const errors = t.mock.method(console, 'error', () => {});
+  const bitmap = { width: 256, height: 256, close: t.mock.fn() };
+  const decode = t.mock.fn(async () => bitmap);
+  Object.defineProperty(globalThis, 'createImageBitmap', { value: decode, configurable: true });
+  Object.defineProperty(globalThis, 'window', { value: { location: { href: 'https://example.invalid/' } }, configurable: true });
+  const unbind = t.mock.fn();
+  const controller = new DetailedHumans(() => {}, unbind, () => {});
+  t.after(() => {
+    controller.clearVenue();
+    delete globalThis.window;
+    delete globalThis.createImageBitmap;
+  });
+
+  let deliverOld;
+  const pending = new Promise(resolve => { deliverOld = resolve; });
+  let resolve = digest => digest === pendingDigest ? pending : undefined;
+  const group = new THREE.Group();
+  controller.setVenue(group, [
+    person('built-in', 0, 4, { rotY: 0 }),
+    person('pending', 2, 4, { rotY: 0, customPerson: { assetSha256: '1'.repeat(64), farAssetSha256: pendingDigest } }),
+    person('missing', -2, 4, { rotY: 0, customPerson: { assetSha256: '2'.repeat(64), farAssetSha256: missingDigest } }),
+  ], 0, clearance, 0, digest => resolve(digest));
+  controller.setPolicy(true, null);
+  const camera = new THREE.Vector3(0, 1, -20);
+  let now = 0;
+  const evaluate = () => controller.evaluate(now += 250, camera);
+  const waitFor = async predicate => {
+    for (let attempt = 0; attempt < 200 && !predicate(); attempt++) {
+      evaluate();
+      await new Promise(resolve => attempt < 20 ? setImmediate(resolve) : setTimeout(resolve, 10));
+    }
+    assert.ok(predicate());
+    evaluate();
+  };
+  const active = () => controller.diagnostics();
+  await waitFor(() => active().versions[builtIn.id] === 'ready' && active().warning);
+  assert.equal(errors.mock.callCount(), 1);
+  assert.ok(Object.values(active().versions).includes('loading'));
+  const [builtInMesh] = group.children;
+  assert.equal(builtInMesh.visible, true);
+  const atlas = builtInMesh.material.map;
+
+  resolve = digest => digest === pendingDigest ? bytes : missingBytes;
+  controller.refreshCustomAssets();
+  assert.equal(group.children[0], builtInMesh);
+  assert.equal(builtInMesh.visible, true);
+  await waitFor(() => active().promotions.length === 3);
+
+  deliverOld(undefined);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(errors.mock.callCount(), 1);
+  assert.equal(active().warning, false);
+  assert.equal(fetch.mock.callCount(), 2);
+  assert.equal(decode.mock.callCount(), 1);
+  assert.equal(bitmap.close.mock.callCount(), 0);
+  assert.equal(unbind.mock.callCount(), 0);
+  assert.equal(group.children[0], builtInMesh);
+  assert.equal(group.children.length, 3);
+  assert.ok(group.children.every(mesh => mesh.material.map === atlas));
+  assert.equal(active().textureBytes, humanMipBytes(256, 256));
+});
+
 test('custom audience LODs enforce far caps and discard pending bytes on XR entry', async t => {
   const root = new URL('../public/models/humans/', import.meta.url);
   const near = new Uint8Array(await readFile(new URL('button-up-relaxed-near.glb', root)));
@@ -1163,6 +1233,9 @@ test('custom audience LODs enforce far caps and discard pending bytes on XR entr
   controller.evaluate(250, new THREE.Vector3(0, 1, 4));
   assert.equal(resolve.mock.callCount(), 1);
   assert.equal(resolve.mock.calls[0].arguments[0], digest);
+  controller.refreshCustomAssets();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(resolve.mock.callCount(), 2);
   controller.setPolicy(true, 'xr');
   deliver(near);
   await new Promise(resolve => setImmediate(resolve));

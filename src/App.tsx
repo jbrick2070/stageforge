@@ -6912,7 +6912,7 @@ export const App: React.FC = () => {
       const baseToast = `Opened ${file.rig.name} · ${file.cues.length} cues${warning}.${warnings.length ? ' ' + warnings.join(' ') : ''}`;
       showToast(baseToast);
       const mdls = file.stage?.layout?.models;
-      const audienceDigests = addCrowdAssetDigests(new Set(), file.crowd);
+      const audienceDigests = addCrowdAssetDigests(new Set(), file.crowd, 'standing');
       if (mdls?.length || audienceDigests.size) {
         const ep = sessionEpochRef.current;
         const request = openRequestRef.current;
@@ -10936,6 +10936,11 @@ export const App: React.FC = () => {
         {!cinemaMode && detailedHumanDisplay.warning && !detailedHumanDisplay.suppression && (
           <div role="status" data-testid="detailed-humans-warning" className="px-3 py-1 text-xs text-amber-200 bg-zinc-950">
             Some detailed human assets are unavailable. Affected audience members use procedural figures.
+          </div>
+        )}
+        {!cinemaMode && studioCrowd?.placements.some(person => person.pose === 'seated' && person.customPerson) && (
+          <div role="status" className="px-3 py-1 text-xs text-amber-200 bg-zinc-950">
+            Custom audience GLBs require standing positions. Seated audience members use their built-in figures.
           </div>
         )}
 

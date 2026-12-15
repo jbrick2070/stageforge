@@ -12,7 +12,7 @@ after(() => compiler.close());
 const load = name => compiler.ssrLoadModule(`/src/data/${name}.ts`);
 const { makeShowFile, parseShowFile, parseDesignContent } = await load('showFile');
 const { createShowBundle, openShowBundle } = await load('showBundle');
-const { makeDefaultCrowd, defaultAudienceCrowd, enableCrowdSettings, resolveCrowdLayout, planCrowdPlacement } = await load('crowdPlacement');
+const { addCrowdAssetDigests, makeDefaultCrowd, defaultAudienceCrowd, enableCrowdSettings, resolveCrowdLayout, planCrowdPlacement, theatreSeatAnchors } = await load('crowdPlacement');
 const { STEAMBOAT_DEFAULT_PLACEMENT_MODEL_IDS } = await load('crowdFilmCast');
 const { CROWD_COSTUME_MODELS, worldwideCrowdWeights } = await load('crowdSettings');
 const { CROWD_CHARACTER_IDS, LEGACY_CROWD_CHARACTER_IDS } = await load('crowdCharacterIds');
@@ -170,6 +170,28 @@ test('early v16 saves with a v1 header can place a cast character without upgrad
   assert.equal(result.upgradedFromV1, false);
   assert.equal(result.layout.generatorVersion, 2);
   assert.deepEqual(result.layout.placements[0], layout.placements[0]);
+});
+
+test('v26 seated custom references remain readable without changing the built-in seat', () => {
+  const theatre = { ...rig, venue: 'theatre', stageWidth: 12, stageDepth: 7 };
+  const layout = { ...makeDefaultCrowd(theatre), zones: [] };
+  const seat = theatreSeatAnchors(theatre).find(anchor => anchor.row === 3 && Math.abs(anchor.x) < 1);
+  const target = { pose: 'seated', seatId: seat.id };
+  const modelId = 'stageforge-human-v1';
+  const customPerson = { assetSha256: '1'.repeat(64), farAssetSha256: '2'.repeat(64) };
+  const request = { kind: 'single', modelId, target };
+  const blocked = planCrowdPlacement(theatre, layout, { ...request, customPerson });
+  assert.equal(blocked.reason, 'invalid-target');
+
+  const builtIn = planCrowdPlacement(theatre, layout, request);
+  assert.equal(builtIn.status, 'added', builtIn.message);
+  const saved = { ...builtIn.layout, placements: [{ ...builtIn.layout.placements[0], customPerson }] };
+  const show = parse(write({ ...p2Rehearsal(), rig: theatre, crowd: saved }));
+  assert.equal(show.version, 26);
+  assert.deepEqual(show.crowd, saved);
+  assert.deepEqual(resolveCrowdLayout(theatre, show.crowd), resolveCrowdLayout(theatre, builtIn.layout));
+  assert.deepEqual([...addCrowdAssetDigests(new Set(), show.crowd)], Object.values(customPerson));
+  assert.equal(addCrowdAssetDigests(new Set(), show.crowd, 'standing').size, 0);
 });
 
 test('legacy standing theatre zones migrate with valid shares and keep a standing audience', () => {

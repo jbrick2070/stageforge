@@ -427,6 +427,9 @@
 .sd-footer button {
   white-space: nowrap;
 }
+.sd-footer .sd-recovery-ack {
+  white-space: normal;
+}
 .sd-footer .sd-apply {
   color: #14251d;
   background: #b3dfc2;

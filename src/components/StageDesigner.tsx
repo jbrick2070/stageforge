@@ -37,6 +37,7 @@ import type { PlanPoint, RigConfig, ShowState, StagePlatform, TrussPodConfig } f
 import type { IldaClip } from '../data/ilda';
 import type { NativeStage, StageLayoutModel } from '../data/showFile';
 import { MAX_RETAINED_BUNDLE_ASSET_BYTES, type BundleAssetInput } from '../data/bundleAssets';
+import { putCachedAsset } from '../data/assetCache';
 import type { AutoPlacePreview } from '../data/fixtureAutoPlace';
 import {
   commitDraggedFixturePose,
@@ -158,6 +159,7 @@ type Drag = {
 };
 /** One undoable state: the rig plus the native stage overlay (walls, hangs, layout, wall cues). */
 type Draft = { rig: RigConfig; stage?: NativeStage; crowd?: CrowdLayout };
+type CrowdAssetWrite = 'pending' | 'saved' | 'failed' | 'acknowledged';
 type EditorProps = {
   rig: RigConfig;
   stage?: NativeStage;
@@ -557,6 +559,8 @@ export function StageDesigner({
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
   const [applying, setApplying] = useState(false);
   const applyGateRef = useRef<DesignerApplyGate | null>(null);
+  const crowdAssetWrites = useRef(new Map<string, CrowdAssetWrite>());
+  const [, setCrowdAssetWriteRevision] = useState(0);
   if (!applyGateRef.current) applyGateRef.current = createDesignerApplyGate();
   const cancelPendingApply = () => {
     applyGateRef.current?.invalidate();
@@ -564,6 +568,7 @@ export function StageDesigner({
   };
   useEffect(() => () => {
     applyGateRef.current?.invalidate();
+    crowdAssetWrites.current.clear();
   }, []);
   const keepEditingRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -860,6 +865,36 @@ export function StageDesigner({
   const commit = (next: RigConfig, replacing = false) => commitDraft({ ...history.now, rig: next }, replacing);
   const commitStage = (next: NativeStage | undefined) => commitDraft({ ...history.now, stage: next });
   const commitCrowd = (next: CrowdLayout | undefined) => commitDraft({ ...history.now, crowd: next });
+  // A write follows its digest through undo and redo. Only the current draft can block Apply.
+  const crowdAssetDigests = useMemo(() => addCrowdAssetDigests(new Set(), crowdDraft, 'standing'), [crowdDraft]);
+  const crowdAssetRecovery = () => {
+    const writes = [...crowdAssetDigests].map(digest => crowdAssetWrites.current.get(digest));
+    const unacknowledged = writes.includes('failed');
+    return { pending: writes.includes('pending'), unacknowledged, failed: unacknowledged || writes.includes('acknowledged') };
+  };
+  const recovery = crowdAssetRecovery();
+  const acknowledgeCrowdAssetFailures = () => {
+    for (const digest of crowdAssetDigests) {
+      if (crowdAssetWrites.current.get(digest) === 'failed') crowdAssetWrites.current.set(digest, 'acknowledged');
+    }
+    setCrowdAssetWriteRevision(revision => revision + 1);
+  };
+  const cachePlacedCrowdAssets = (imports: readonly BundleAssetInput[]) => {
+    const writes = crowdAssetWrites.current;
+    for (const { entry, data } of imports) {
+      const digest = entry.sha256;
+      const prior = writes.get(digest);
+      if (prior === 'pending' || prior === 'saved') continue;
+      writes.set(digest, 'pending');
+      const settle = (saved: boolean) => {
+        if (writes.get(digest) !== 'pending') return;
+        writes.set(digest, saved ? 'saved' : 'failed');
+        setCrowdAssetWriteRevision(revision => revision + 1);
+      };
+      const cache = data ? putCachedAsset(digest, data, { mime: entry.mime, name: entry.name }) : Promise.resolve(false);
+      void cache.then(settle, () => settle(false));
+    }
+  };
   const activateCrowdSettings = () => {
     try {
       commitCrowd(enableCrowdSettings(draft, crowdDraft));
@@ -878,7 +913,6 @@ export function StageDesigner({
       setMessage(result.message);
       return;
     }
-    setPendingCrowdUpgrade(undefined);
     if (result.status === 'added') {
       const newBytes = imports.reduce((bytes, asset) =>
         bytes + (allAvailableDigests.includes(asset.entry.sha256) ? 0 : asset.entry.bytes), 0);
@@ -886,17 +920,19 @@ export function StageDesigner({
         setMessage('Adding these GLBs exceeds the 256 MiB retained bundle asset budget.');
         return;
       }
+      setPendingCrowdUpgrade(undefined);
       if (!commitCrowd(result.layout)) return;
       if (imports.length) {
         setStagedAssets(previous => [
           ...previous.filter(asset => !imports.some(item => item.entry.sha256 === asset.entry.sha256)), ...imports,
         ]);
-        void import('../data/showBundle').then(({ cacheOpenedVenueProps }) => cacheOpenedVenueProps(imports)).catch(() => {});
+        cachePlacedCrowdAssets(imports);
       }
       setMessage(request.kind === 'cast'
         ? `Placed ${result.addedIds.length} cast members.`
         : request.customPerson ? 'Placed custom audience member.' : `Placed ${crowdModel(request.modelId).label}.`);
     } else {
+      setPendingCrowdUpgrade(undefined);
       setMessage(result.message);
     }
   };
@@ -1415,7 +1451,8 @@ export function StageDesigner({
     return ticks;
   };
   const apply = () => {
-    if (applying || glbPreview.pendingPreview || glbPreview.placing) return;
+    const { pending, unacknowledged } = crowdAssetRecovery();
+    if (applying || glbPreview.pendingPreview || glbPreview.placing || pending || unacknowledged) return;
     const invalid = dialog.current?.querySelector<HTMLInputElement>(
       'input:invalid, input[aria-invalid="true"]',
     );
@@ -1440,6 +1477,8 @@ export function StageDesigner({
       if (!gate.isActive(token)) return;
       gate.invalidate();
       if (!warm) setApplying(false);
+      const { pending, unacknowledged } = crowdAssetRecovery();
+      if (pending || unacknowledged) return;
       let nextStage: NativeStage | undefined;
       let nextCrowd: CrowdLayout | undefined;
       try {
@@ -2726,11 +2765,21 @@ export function StageDesigner({
           </aside>
         </div>
         <footer className="sd-footer">
-          <p role="status">{message || context}</p>
+          <div className="mr-auto">
+            <p role="status">{message || context}</p>
+            {recovery.pending && <p role="status">Saving custom audience GLBs for local recovery…</p>}
+            {recovery.failed && (
+              <p role="alert">Could not save some custom audience GLBs to local storage. Save a Show Bundle before reloading to keep these audience members.</p>
+            )}
+            {recovery.unacknowledged && (
+              <button type="button" className="sd-recovery-ack" onClick={acknowledgeCrowdAssetFailures}>Continue without local recovery</button>
+            )}
+          </div>
           <button disabled={glbPreview.placing} onClick={requestClose}>Cancel</button>
           <button
             className="sd-apply"
-            disabled={applying || !!drag || points.length > 0 || Boolean(glbPreview.pendingPreview) || glbPreview.placing}
+            disabled={applying || !!drag || points.length > 0 || Boolean(glbPreview.pendingPreview) || glbPreview.placing ||
+              recovery.pending || recovery.unacknowledged}
             onClick={apply}
           >
             <Check />

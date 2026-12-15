@@ -98,6 +98,7 @@ async function readAsset(url: string, limit: number, signal: AbortSignal) {
 
 export class DetailedHumans {
   private cycle: AbortController | null = null;
+  private customReadCycle = new Set<() => void>();
   private versions = new Map<string, Version>();
   private atlases = new Map<string, Atlas>();
   private planningAtlases = { far: 0, near: 0 };
@@ -115,7 +116,7 @@ export class DetailedHumans {
   private offlineSuspended = false;
   /** M4: re-suppress preserved live promotions on the first live frame after offline export without re-running hysteresis. */
   private resumeSync = false;
-  private warning = false;
+  private failures = new Set<string>();
   private lastEval = -Infinity;
   private promotion = new Map<string, HumanPromotion>();
   private members = new Map<string, Array<{ person: Person; promotion: HumanPromotion }>>();
@@ -165,15 +166,26 @@ export class DetailedHumans {
   }
 
   public refreshCustomAssets() {
-    if (![...this.versions.values()].some(version => version.custom &&
-      (version.state === 'missing' || version.state === 'loading'))) return;
-    this.resetAssets();
-    this.startIfEligible();
+    this.cancelCustomReads();
+    for (const version of this.versions.values()) {
+      if (!version.custom || version.state !== 'missing') continue;
+      version.asset = null;
+      version.atlasKey = undefined;
+      version.state = 'unrequested';
+      this.invalidate();
+    }
+  }
+
+  private cancelCustomReads() {
+    const reads = this.customReadCycle;
+    this.customReadCycle = new Set();
+    for (const cancel of reads) cancel();
   }
 
   private resetAssets() {
     this.cycle?.abort();
     this.cycle = null;
+    this.cancelCustomReads();
     const hadMeshes = this.batches.length > 0;
     if (hadMeshes) this.unbindLighting();
     for (const version of this.versions.values()) {
@@ -194,7 +206,7 @@ export class DetailedHumans {
     this.sharedPoses.clear();
     this.manifest = 'unrequested';
     if (this.warning) this.onDisplay({ warning: false, suppression: this.suppression });
-    this.warning = false;
+    this.failures.clear();
     this.promotion.clear();
     this.members.clear();
     this.summary = null;
@@ -270,13 +282,16 @@ export class DetailedHumans {
     return humanAssetUrl(import.meta.env.BASE_URL, window.location.href, file);
   }
 
+  private get warning() {
+    return this.failures.size > 0;
+  }
+
   private failed(label: string, state: 'missing' | 'invalid') {
     this.invalidate();
     console.error(`Detailed human asset ${label} is ${state}`);
-    if (!this.warning) {
-      this.warning = true;
-      this.onDisplay({ warning: true, suppression: this.suppression });
-    }
+    const hadWarning = this.warning;
+    this.failures.add(label);
+    if (!hadWarning) this.onDisplay({ warning: true, suppression: this.suppression });
   }
 
   private async loadManifest(signal: AbortSignal) {
@@ -450,8 +465,21 @@ export class DetailedHumans {
     const { custom, asset, file } = version;
     const source = custom ?? asset!;
     try {
-      const bytes = custom ? await this.readCustomBytes(custom.sha256, signal)
-        : await readAsset(this.url(file!), asset!.byteLength, signal);
+      let bytes: Uint8Array<ArrayBuffer> | null | undefined;
+      if (custom) {
+        // Refreshes supersede byte lookups. Verified decodes still belong to the venue cycle.
+        while (!signal.aborted) {
+          const reads = this.customReadCycle;
+          try {
+            bytes = await this.readCustomBytes(custom.sha256, reads);
+          } catch (error) {
+            if (reads === this.customReadCycle) throw error;
+          }
+          if (reads === this.customReadCycle) break;
+        }
+      } else {
+        bytes = await readAsset(this.url(file!), asset!.byteLength, signal);
+      }
       if (signal.aborted) return;
       if (!bytes) {
         version.state = 'missing';
@@ -478,13 +506,29 @@ export class DetailedHumans {
     }
   }
 
-  private async readCustomBytes(digest: string, signal: AbortSignal) {
-    const attached = await this.resolveBytes?.(digest);
-    if (signal.aborted) return;
-    const bytes = attached ?? (await getCachedAsset(digest))?.bytes;
-    if (signal.aborted || !bytes) return;
-    if (bytes.byteLength > MAX_HUMAN_GLB_BYTES) throw new Error('Custom audience GLB exceeds the byte limit');
-    return new Uint8Array(bytes);
+  private async readCustomBytes(digest: string, reads: Set<() => void>) {
+    let canceled = false;
+    const read = async () => {
+      const attached = await this.resolveBytes?.(digest);
+      if (canceled) return;
+      const bytes = attached ?? (await getCachedAsset(digest))?.bytes;
+      if (canceled || !bytes) return;
+      if (bytes.byteLength > MAX_HUMAN_GLB_BYTES) throw new Error('Custom audience GLB exceeds the byte limit');
+      return new Uint8Array(bytes);
+    };
+    let cancel!: () => void;
+    const interrupted = new Promise<undefined>(resolve => {
+      cancel = () => {
+        canceled = true;
+        resolve(undefined);
+      };
+    });
+    reads.add(cancel);
+    try {
+      return await Promise.race([read(), interrupted]);
+    } finally {
+      reads.delete(cancel);
+    }
   }
 
   private async loadVersion(version: Version, signal: AbortSignal) {
@@ -516,6 +560,9 @@ export class DetailedHumans {
       version.atlas = atlas;
       version.state = 'ready';
       scene = undefined;
+      if (version.custom && this.failures.delete(asset.id) && !this.warning) {
+        this.onDisplay({ warning: false, suppression: this.suppression });
+      }
       if (!this.offlineSuspended) this.rebindLighting();
       this.invalidate();
     } catch {
