@@ -983,23 +983,6 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ## Overnight log
 
-### 2026-12-14 Sprint 71 — Portable attachments, MVR reconciliation and GDTF optics (Wave C)
-
-- `094bfd2..75ab68c` closes confirmed repository findings 10, 12 and 23.
-- Finding 10 preserved trajectory and show attachments through rig and MVR changes. Portable saves verify the document's trajectory IDs, digests and bytes. Session and take recovery hydrate by digest, and missing trajectories can be relinked or re-imported. Plain JSON preserves metadata.
-- Finding 12 compares supported scene UUIDs in both directions. Added trusses and screens require preflight review, and duplicate UUIDs cannot drive a truss move.
-- Finding 23 checks the whole GDTF ZIP directory for a unique root description, entry counts and expanded size before inflation. Browser tests verify rejected files leave fixture optics intact.
-- GPT-6.3 Astra returned APPROVE WITH CHANGES for the recovery design. Its sandbox could not read source. Source checks confirmed the lease is captured before asynchronous work and restored only after the existing epoch and consent gates.
-- Sonnet 5.5 reported C1, H1 and M1 plus three Lows in `sprint-71-qa-59ed73e.md`. Fixed those findings with recovery, JSON relinking, AI approval and MVR coverage. The single recheck `sprint-71-recheck-dba9f11.md` was CLEAN with two Lows.
-- `sprint-71-qa-876e9bd.md` found zero Critical or High issues. `75ab68c` fixes Medium M1 with exact-source repair at 12 and 1,100 drones, restores added-fixture warnings for unreadable legacy stages (L2), and rejects same-size relinks with the wrong digest. The temporary worktree and its dependency junction were removed (L3).
-- Sonnet 5.5's full-diff `sprint-71-follow-up-qa-75ab68c.md` was CLEAN with one Low. `d2e89b7` keeps unused declarations as authored inventory, requires bytes for referenced trajectories, and imports an orphaned source as a new swarm in one action. The targeted Sonnet 5.5 recheck `sprint-71-inventory-release-recheck-d2e89b7.md` was CLEAN. Its optional-entry case is covered by preserving declared metadata while allowing absent bytes for unused trajectories.
-- `gate-fast-20261214-140945.log` retained the initial PWA activation timeout. Fixed-affinity checks passed all six PWA cases on both base and candidate in `sprint-71-pwa-base.log` and `sprint-71-pwa-candidate.log`.
-- Final `gate-fast-20261214-145943.log` passed typecheck, 1,228 general units plus 58 drone units, 305 parallel safety cases with seven configured skips, and all 12 serial safety cases.
-- The runner's focused production passed 21 cases. Built Desktop passed 22 safety cases with one configured skip. The lead's final typecheck, portable save unit, three production browser cases and two built Desktop file cases passed, including the clean-profile reopens. The final optional-entry regression passed all 11 portable bundle units and the matching production browser case.
-- Default startup deltas are +666 B Studio and +1,414 B XR. Pages measured +765 B Studio and +1,535 B XR, one byte inside the cap. The PowerShell Pages check restored the default build.
-- Pages run 49418405031 caught an import from the drone preview editor into bundle file I/O. The correction restores preview isolation. All 1,228 general units, the three affected production cases and the PowerShell Pages limits passed again on the corrected source.
-- Pending witnesses are the manual third-party MVR/GDTF peer fixtures.
-
 ### 2026-12-14 Sprint 72 — Content-addressed GLBs and Quest texture admission (Wave C)
 
 - `24a5ca7..42a267e` closes confirmed findings 11, 22 and 24 for V2/V3.
@@ -1062,3 +1045,18 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - Automatic Sonnet 5.5 `sprint-80-qa-56ff329.md` found zero Critical or High issues. The follow-up fixes both remaining findings. No-take frames use authored cue levels and the desk fade resumes. Look-only takes honor hidden-video play intent. `sprint-80-follow-up-qa-56ff329.md` returned CLEAN on the full diff plus these fixes.
 - Final `gate-fast-20261214-205516.log` passed typecheck, 1,300 units, build, default bundle and 305 parallel safety cases with seven skips. `gate-fast-20261214-210544.log` passed all 12 serial cases and Pages after the known PWA teardown timeout. Ten focused hardware browser tests, 22 Desktop safety tests and one Desktop video test passed. Pages Studio headroom was 158 B.
 - Wave F Q17–Q19 witnesses, integrated review and deployment remain pending. Local main, upstream `990f50d`. No stray StageForge test processes.
+
+### 2026-12-14 Sprint 81 — OSC shutdown, feedback consent and controller completeness
+
+- `5322b79..ff2b31d` implements Findings 20 and 21. An explicit native OSC stop closes the owned listener even when feedback validation fails, and retired sockets and queued IPC events cannot drive the desk.
+- Desktop shows confirmed receiver state. Loopback checks cover invalid feedback, a busy port, a late event and a native stop followed by feedback edits.
+- Browser input loads the OSC codec on Connect. Feedback has separate, default-off consent that clears on disconnect. Production mocks verify input and fresh consent after local and remote closes.
+- Akai's mkII protocol table lists Stop at note 92 (`0x5C`). Its front panel has Play/pause, Clip Stop and Stop All Clips. The existing mapping covers the physical controls.
+- Mock MIDI exercised all 147 bindings, learn, held releases, replacement and Resolume forwarding. Master dimmer, Clear to dark and both blackouts stayed in StageForge.
+- Sonnet 5.5 `sprint-81-qa-ba9aa5f.md` found zero Critical or High issues, one Medium and one Low. `8dcd75d` fixed M1 and added the native-stop regression. No recheck was needed.
+- L1 deferred. The existing Art-Net TC receiver still shares full configuration validation, and the Sprint 81 rejection path closes only OSC UDP.
+- `gate-wave-20261214-215410.log` passed typecheck, 1,244 units plus 58 drone units, build and bundle. The production service worker exposed a test timing assumption. `ff2b31d` fixed the test, which passed three focused production runs and the resumed sweep.
+- Full browser gate remains blocked. `gate-wave-20261214-220433.log` passed 528 cases with 11 configured skips and recorded 28 Signal Tower phone shader programs against the cap of 27. The isolated sprint build repeated 28, and four exact-base samples reported 27. The prior same-build sweep also reported 27.
+- `gate-wave-20261214-221559.log` from `perf` passed 32 serial performance cases and 47 built Desktop cases with one configured skip. Pages passed and restored the default build.
+- Wave F startup deltas were −6,750 B Studio and −1,786 B XR by default. Pages measured −6,651 B Studio and −1,665 B XR. No stray StageForge test processes.
+- Pending Wave F Q17–Q19 witnesses, integrated review and deployment. The physical APC40, other-controller and Resolume checks are in the [Deep House hardware checklist](docs/apc40-deep-house.md#remaining-hardware-checks).

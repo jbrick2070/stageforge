@@ -3326,3 +3326,20 @@ Only if the user asks:
 - Cumulative Look 4 used four matched RTX 5080 legs from deployed 5695f39. Across five views p95 frame intervals changed −4.5% to +0.9%. Rare p99 intervals increased 0.90 to 3.90 ms. All five rendered fewer triangles.
 - Normalized StageEngine SHA-256 changed from 1775e905a25a2b8cd199143a8058c716266dcc35c5b890cc4180dc7043a72b50 to b27315e85844e8bef359b11a44164e1c6c11bb0f1c5a07b06bbee745a78edde0 for pose admission and Detroit restore.
 - Owner look review and physical Quest 3S qualification remain pending. [Visual and gate evidence](docs/receipts/look-sprint-88.json)
+
+### 2026-12-14 Sprint 71 — Portable attachments, MVR reconciliation and GDTF optics (Wave C)
+
+- `094bfd2..75ab68c` closes confirmed repository findings 10, 12 and 23.
+- Finding 10 preserved trajectory and show attachments through rig and MVR changes. Portable saves verify the document's trajectory IDs, digests and bytes. Session and take recovery hydrate by digest, and missing trajectories can be relinked or re-imported. Plain JSON preserves metadata.
+- Finding 12 compares supported scene UUIDs in both directions. Added trusses and screens require preflight review, and duplicate UUIDs cannot drive a truss move.
+- Finding 23 checks the whole GDTF ZIP directory for a unique root description, entry counts and expanded size before inflation. Browser tests verify rejected files leave fixture optics intact.
+- GPT-6.3 Astra returned APPROVE WITH CHANGES for the recovery design. Its sandbox could not read source. Source checks confirmed the lease is captured before asynchronous work and restored only after the existing epoch and consent gates.
+- Sonnet 5.5 reported C1, H1 and M1 plus three Lows in `sprint-71-qa-59ed73e.md`. Fixed those findings with recovery, JSON relinking, AI approval and MVR coverage. The single recheck `sprint-71-recheck-dba9f11.md` was CLEAN with two Lows.
+- `sprint-71-qa-876e9bd.md` found zero Critical or High issues. `75ab68c` fixes Medium M1 with exact-source repair at 12 and 1,100 drones, restores added-fixture warnings for unreadable legacy stages (L2), and rejects same-size relinks with the wrong digest. The temporary worktree and its dependency junction were removed (L3).
+- Sonnet 5.5's full-diff `sprint-71-follow-up-qa-75ab68c.md` was CLEAN with one Low. `d2e89b7` keeps unused declarations as authored inventory, requires bytes for referenced trajectories, and imports an orphaned source as a new swarm in one action. The targeted Sonnet 5.5 recheck `sprint-71-inventory-release-recheck-d2e89b7.md` was CLEAN. Its optional-entry case is covered by preserving declared metadata while allowing absent bytes for unused trajectories.
+- `gate-fast-20261214-140945.log` retained the initial PWA activation timeout. Fixed-affinity checks passed all six PWA cases on both base and candidate in `sprint-71-pwa-base.log` and `sprint-71-pwa-candidate.log`.
+- Final `gate-fast-20261214-145943.log` passed typecheck, 1,228 general units plus 58 drone units, 305 parallel safety cases with seven configured skips, and all 12 serial safety cases.
+- The runner's focused production passed 21 cases. Built Desktop passed 22 safety cases with one configured skip. The lead's final typecheck, portable save unit, three production browser cases and two built Desktop file cases passed, including the clean-profile reopens. The final optional-entry regression passed all 11 portable bundle units and the matching production browser case.
+- Default startup deltas are +666 B Studio and +1,414 B XR. Pages measured +765 B Studio and +1,535 B XR, one byte inside the cap. The PowerShell Pages check restored the default build.
+- Pages run 49418405031 caught an import from the drone preview editor into bundle file I/O. The correction restores preview isolation. All 1,228 general units, the three affected production cases and the PowerShell Pages limits passed again on the corrected source.
+- Pending witnesses are the manual third-party MVR/GDTF peer fixtures.
