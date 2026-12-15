@@ -1047,16 +1047,15 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ### 2026-12-15 Sprint 52 — Custom audience members (Wave G)
 
-- `a70dba8..a59e1a3` adds standing audience GLB import in Stage Designer, with authored placement, removal, Undo/Redo and crowd lighting.
-- Show v26 keeps the existing near/far reference contract. Show Bundles carry both digests, and Desktop restores cached bytes on reload. Loose JSON warns about missing GLBs.
-- Optional far GLBs are limited to 700 triangles and 256 px. Studio uses the procedural placement when detailed geometry is unavailable. Both XR paths use procedural figures.
-- GPT-6.3 Astra returned APPROVE WITH CHANGES (`sprint-52-design-astra-reply.md`). Its repo access failed. Verified the retention, LOD admission and XR cancellation advice against source.
-- Sonnet 5.5 (`sprint-52-qa-a70dba8.md`) reported 0 Critical, 0 High, 1 Medium and 2 Low. M1 declined because custom placement always supplies the v1 human, so the v1 upgrade prompt is unreachable. Fixed L1 loose-file notices and L2 caching before placement.
+- `a70dba8..f2e6574` adds standing audience GLB placement, crowd lighting, removal, Undo/Redo and Show Bundle round trips. v26 retains near and optional far GLBs. Far limits are 700 triangles and 256 px. Studio falls back to built-in figures and both XR paths use them.
+- Astra approved with changes in `sprint-52-design-astra-reply.md` and `sprint-52-recovery-astra-reply.md`. Its source access was blocked. Verified retention, cancellation and recovery behavior locally.
+- Sonnet 5.5 found two issues with loose-file notices and premature cache writes, now fixed. The v1 upgrade path does not apply to the built-in human used for custom placements. Measured clearance scales wide guests or keeps the fallback.
 - Updated the normalized `src/engine/StageEngine.ts` SHA-256 for custom crowd binding from `e38c1bcf448884a23d61fc90f472415708f95e28c521f6ad09f83b618326c10e` to `97b5ca364b3f69a3bff1804ea2de003dbfaa608f6edc5986177863b1597639c5`.
-- Verified typecheck and 1,309 units (`gate-wave-20261215-100620.log`). After the two Low fixes, focused production browser and built Desktop checks passed and the wave resumed at build.
-- `gate-wave-20261215-101027.log` passed 532 browser cases (11 configured skips), all 32 serial performance cases and 49 built Desktop cases (one configured skip). The focused browser also checked lighting in blackout, fallback and cold bundle reopen.
-- Studio/XR startup deltas were −2,920/−590 B by default and −2,821/−469 B on Pages. PowerShell verified `/stageforge/` and restored the default build.
-- Automatic read-only Sonnet 5.5 (`sprint-52-qa-2aa5856.md`) reviewed `a70dba8..2aa5856` and reported 0 Critical, 0 High, 0 Medium and 3 Low. L1 overlap was unconfirmed because the renderer checks measured clearance and fits the model or falls back.
-- L2 renderer reload and L3 prompt dismissal on budget rejection were confirmed and deferred. Source review also confirmed standalone XR retains the authored placements and renders them procedurally.
-- The unchanged code passed the follow-up Desktop and Pages checks (`gate-wave-20261215-103343.log` and `pages-bundle-20261215-103343.log`). Desktop passed 49 cases with one configured skip. Pages deltas matched the original wave.
-- Lit guest capture saved under `%LOCALAPPDATA%/stageforge-overnight/look/sprint-52/`. Physical Quest 3S qualification and lead Wave G review remain pending. Local commits only.
+- Integrated Neon review `wave-g-agy-96ce2f4.md` covered `7bac9e4..96ce2f4` and returned NO BLOCKERS. `68a1c2c` resolves its recovery race, preserves seated v26 references with a visible fallback notice and updates the format guide.
+- Apply waits for referenced near and far writes. If storage fails, the user acknowledges the warning and can save both GLBs in a bundle. Browser tests cover pending writes, Undo/Redo, partial failure and acknowledgement at 390 px. Desktop verifies reload.
+- `68a1c2c` also fixes the two confirmed Sonnet lows. Resolver refresh preserves ready crowd meshes and shared textures. Budget rejection keeps the previous upgrade prompt. The temporary `sprint-52-budget-probe` and `sprint-52-recovery-probe` reproduced both UI problems before correction and passed afterward.
+- Full Sonnet `sprint-52-qa-68a1c2c.md` found only three Lows. Production resolvers read synchronously and IndexedDB errors return null, which can be retried. The acknowledged warning remains intentional. Browser regression covers the actual state transitions.
+- `gate-wave-20261215-110846.log` passed typecheck, 1,311 units including cold v1–v26, build and bundle. Two paused video samples shared the same clip time. The test now waits for the requested take position too. Sonnet `sprint-52-video-seek-qa-f2e6574.md` noted that both clocks matter. Both are asserted.
+- The ILDA restoration check measured 2 against 1. `sprint-52-e4b-ilda-focus-68a1c2c.log` passed the focused video and ILDA cases. Both the focused and final wave checks measured 1 with blackout parity 0. All budgets and baselines are unchanged.
+- `gate-wave-20261215-112107.log` resumed at browser after the test-only fix. Passed 533 browser cases with 11 configured skips, all 32 serial cases and 49 built Desktop cases with one configured skip. Mocks and loopback only.
+- Default Studio/XR startup deltas −1,957/−541 B. PowerShell Pages deltas −1,858/−420 B. Default dist restored. Lit guest capture in `%LOCALAPPDATA%/stageforge-overnight/look/sprint-52/`. Physical Quest 3S qualification remains pending.
