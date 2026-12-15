@@ -1095,6 +1095,7 @@ test('performer GLB validates, round-trips in a cold bundle and stays out of Sta
 
   await input.setInputFiles(upload(bytes));
   await expect(preview.getByText('Preview performer: guest-performer')).toBeVisible();
+  await expect(preview.getByTestId('glb-preview-quest-report')).toHaveCount(0);
   await input.setInputFiles(upload(Buffer.alloc(3 * 1024 * 1024 + 1)));
   await expect(designer.getByText(/exceeds the 3 MiB per-model limit/)).toBeVisible();
   await expect(preview.getByText('Preview performer: guest-performer')).toBeVisible();
@@ -1102,6 +1103,9 @@ test('performer GLB validates, round-trips in a cold bundle and stays out of Sta
   await preview.getByRole('button', { name: 'Place performer' }).click();
   await expect(designer.getByTestId('selected-model-inspector')).toContainText('Performer ·');
   await designer.getByLabel('Model X (m)').fill('2');
+  await designer.getByLabel('Upload custom GLB 3D model').setInputFiles(upload(buildTexturedTestGlb()));
+  await expect(preview.getByTestId('glb-preview-quest-scene-note')).toContainText('Custom models use 1 of 165 draw calls and 1 of 420,000 triangles per view');
+  await preview.getByRole('button', { name: 'Cancel import' }).click();
   await designer.getByRole('button', { name: 'Apply design', exact: true }).click();
   await expect.poll(() => status(page)).toMatchObject({ settled: true, loaded: 1, fallbackMaterials: 0 });
 

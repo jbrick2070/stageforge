@@ -281,19 +281,18 @@ export function useGlbImportPreview({
       const budget = checkSceneModelBudgets([...liveModels.map(stageModelTemplateKey), key], statsCacheRef.current);
       if (budget.error) throw new Error(budget.error);
 
-      const xrModels = liveModels.filter(m => m.role !== 'performer');
-      const existingEntries = xrModels.map(m => statsCacheRef.current.get(stageModelTemplateKey(m)));
-      const placements = [
-        ...existingEntries.filter((entry): entry is NonNullable<typeof entry> => entry !== undefined),
-        rawStats,
-      ];
-      const omittedExisting = existingEntries.filter(entry => entry === undefined).length;
-      const previewReport = evaluateQuestAssetProfile(rawStats, {
-        customModelsTotals: sumCustomModelsSceneTotals(placements, omittedExisting),
-      });
-      const questStatusSuffix = role === 'performer' ? '' : previewReport.questOk
-        ? ` (${previewReport.desktopBadge} · ${previewReport.questBadge})`
-        : ` (${previewReport.desktopBadge} · ${previewReport.questHeadline})`;
+      let questStatusSuffix = '';
+      if (role !== 'performer') {
+        const xrModels = liveModels.filter(m => m.role !== 'performer');
+        const entries = xrModels.map(m => statsCacheRef.current.get(stageModelTemplateKey(m)));
+        const known = entries.filter((entry): entry is NonNullable<typeof entry> => entry !== undefined);
+        const previewReport = evaluateQuestAssetProfile(rawStats, {
+          customModelsTotals: sumCustomModelsSceneTotals([...known, rawStats], entries.length - known.length),
+        });
+        questStatusSuffix = previewReport.questOk
+          ? ` (${previewReport.desktopBadge} · ${previewReport.questBadge})`
+          : ` (${previewReport.desktopBadge} · ${previewReport.questHeadline})`;
+      }
 
       setPendingPreview({
         fileName: file.name,
@@ -408,7 +407,7 @@ export function useGlbImportPreview({
   };
 
   const previewSceneTotals: CustomModelsSceneTotals | undefined = (() => {
-    if (!pendingPreview) return undefined;
+    if (!pendingPreview || pendingPreview.role === 'performer') return undefined;
     const entries = models.filter(m => m.role !== 'performer').map(m => statsCacheRef.current.get(stageModelTemplateKey(m)));
     const known = entries.filter((entry): entry is NonNullable<typeof entry> => entry !== undefined);
     const omitted = entries.length - known.length;
