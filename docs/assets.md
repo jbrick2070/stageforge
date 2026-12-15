@@ -102,18 +102,17 @@ Use `@gltf-transform/cli` (MIT, for example `@gltf-transform/cli@4.3.0`) offline
    npx @gltf-transform/cli@4.3.0 webp step5-resized.glb prop-ready.glb
    ```
 
-3. **Quest KTX2 + Meshopt compression recipe (requires KTX-Software 4.4.0+ with `ktx` on `PATH`):**
+3. **Quest KTX2 texture compression (requires KTX-Software 4.4.0+ with `ktx` on `PATH`):**
 
    ```sh
    # UASTC for normal and linear ORM maps; ETC1S for remaining baseColor/emissive maps
    npx @gltf-transform/cli@4.3.0 uastc step5-resized.glb step6-uastc.glb \
      --slots "{normalTexture,occlusionTexture,metallicRoughnessTexture}" \
      --level 4 --rdo --rdo-lambda 4 --zstd 18
-   npx @gltf-transform/cli@4.3.0 etc1s step6-uastc.glb step7-ktx2.glb --quality 255
-   npx @gltf-transform/cli@4.3.0 meshopt step7-ktx2.glb prop-quest.glb --level medium
+   npx @gltf-transform/cli@4.3.0 etc1s step6-uastc.glb prop-quest.glb --quality 255
    ```
 
-   > User GLBs support embedded PNG, JPEG, WebP (`EXT_texture_webp`), and 2D Basis KTX2 (`KHR_texture_basisu`) textures, plus `EXT_meshopt_compression` on geometry. The existing geometry and texture limits apply after expansion. Keep POSITION as float32. Tools such as `gltf-transform meshopt` can also add `KHR_mesh_quantization`, which StageForge rejects.
+   > Import `prop-quest.glb` after the texture steps. StageForge also supports `EXT_meshopt_compression` on geometry exported with float32 POSITION attributes. The glTF Transform 4.3.0 `meshopt` command quantizes geometry and can add `KHR_mesh_quantization`, which StageForge rejects. [glTF Transform 4.3.0 Meshopt implementation](https://github.com/donmccurdy/glTF-Transform/blob/v4.3.0/packages/functions/src/meshopt.ts)
 
 4. **Important `gltf-transform` caveats:**
    - **Never run `gltf-transform instance`:** it emits `EXT_mesh_gpu_instancing`, which StageForge rejects on user GLBs.
