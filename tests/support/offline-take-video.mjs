@@ -68,6 +68,7 @@ export async function readOfflineVideoFrame(page) {
 
 export async function seekOfflineVideoTake(page, atMs, clipSeconds) {
   await page.getByRole('slider', { name: 'Take position' }).fill(String(atMs));
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.takeState().timeMs)).toBe(atMs);
   await expect.poll(async () => (await readOfflineVideoFrame(page))?.seconds).toBeCloseTo(clipSeconds, 2);
   return readOfflineVideoFrame(page);
 }
