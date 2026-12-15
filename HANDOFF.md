@@ -983,24 +983,6 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ## Overnight log
 
-### 2026-12-14 Sprint 85 — Touring truss and venue reflections (Q10)
-
-- `bf8f3ca..ce74a02` adds spigot couplers, braced corner blocks, bolted end frames, round 76 mm Festival chords and four tower bases with four distinct outriggers each. Studio uses the existing brushed hardware atlas and one venue-shaped wet-deck PMREM.
-- All twelve matched Studio views kept their draw counts. The Festival venue gained 4,456 triangles and the Festival wide frame gained 5,008. Exact Arena consolidated geometry remains at 1,768 triangles. [Comparison and timings](docs/receipts/look-sprint-85.json)
-- Both XR paths retain the legacy truss geometry. Editor-VR admission renders that geometry and restores the Studio batches even on render failure. Mounts, hoist anchors and authored GLB geometry remain stable.
-- GPT-6.3 Astra returned APPROVE WITH CHANGES. The implementation keeps the variant builders lazy and validates geometry ownership and batching locally.
-- Sonnet 5.5 found H1 and L1 in `sprint-85-qa-bf8f3ca.md`. Both were fixed and covered by the touring-wing lease test. The single recheck found M1 with no Critical or High findings. The custom-GLB admission test passed with the M1 fix.
-- `gate-wave-20261214-052904.log` passed typecheck, 1,273 units and the default build. Browser recorded 506 passes and 11 skips. The two corrected tests passed eight flash-count runs and four durable take-promotion runs.
-- `gate-wave-20261214-054047.log` passed 27 serial cases and the phone positive control. Its original phone noise and neon failure are retained. The fixed-affinity isolated runs passed at −0.05 ms look output, +0.20 ms neon and −0.10 ms wet deck.
-- `gate-wave-20261214-054622.log` passed 44 built Desktop cases with one configured skip. The three focused Desktop cases also passed.
-- Startup deltas are −2,237 B Studio and +1,362 B XR by default, and −2,138 B Studio and +1,483 B XR on Pages. The Pages guard passed with 53 B of XR headroom and restored the default build.
-- Normalized `StageEngine.ts` digest changed from `4b33a55470932fbdecdbe44c1b5a9efffa33509b67bdaef22a02fb66a92eeb48` to `1ed933d7dfe354348ea2f79cfe02157fd660f0ece621e5d2833b67cf9e0afada` for lazy detail and XR admission. Released schemas remain frozen.
-- Neon reviewed Look 2 from `c7445cf` through `79f577d` and caught duplicated Festival outriggers and a missing bundle sentinel. `ce74a02` fixes both. The pad test reproduced the duplicate before the fix, all 17 targeted units passed afterwards, and the sentinel caught deliberately added eager code in both entry points. Sonnet 5.5 confirmed the fixes with no Critical, High or Medium findings. Its only Low finding was the old validation record.
-- At `ce74a02`, 1,274 units, 508 production browser cases and 44 packaged Desktop cases passed, with 11 browser and one Desktop configured skips. The deterministic APC40 test also passed all six focused repeats. The `/stageforge/` bundle passed with 53 B of XR headroom and the script restored the default build.
-- The combined performance run passed 27 serial cases and detected the deliberate phone regression. Isolated phone checks passed at −0.30 ms twice for atmosphere, 0 ms for wet deck, and 0, 0 and −0.05 ms for look output. The receipt retains the earlier overrun and inconclusive runs alongside the passing results.
-- Look 2's matched front-of-house, truss, deck and Festival views added three to four desktop draws. Median steady-state frame intervals changed by at most 0.10 ms. The corrected Festival wide view and cumulative CPU, GPU and rebuild timings are in the receipt.
-- Owner look review, physical Quest 3S and RTX 4060 remain pending.
-
 ### 2026-12-14 Sprint 78 — Rebuilt crowd figures (Q11)
 
 - `5695f39..223b5c5` integrates 21 costumes and 13 ordinary-people rebuilds, retains 3 MPFB figures, and updates 13 thumbnails at 112 × 144.
@@ -1064,3 +1046,17 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - Default startup deltas are +666 B Studio and +1,414 B XR. Pages measured +765 B Studio and +1,535 B XR, one byte inside the cap. The PowerShell Pages check restored the default build.
 - Pages run 49418405031 caught an import from the drone preview editor into bundle file I/O. The correction restores preview isolation. All 1,228 general units, the three affected production cases and the PowerShell Pages limits passed again on the corrected source.
 - Pending witnesses are the manual third-party MVR/GDTF peer fixtures.
+
+### 2026-12-14 Sprint 72 — Content-addressed GLBs and Quest texture admission (Wave C)
+
+- `24a5ca7..42a267e` closes confirmed findings 11, 22 and 24 for V2/V3.
+- Show Files offers exact-SHA-256 relinking for GLBs. Stage Designer imports new content and can restore a missing attachment. Cold Studio and standalone XR reopened both placements of the repaired prop.
+- Opened bundle aliases share one byte copy and cache write per digest. Writes run serially and the queue continues after a failed write.
+- The XR loader reserves the 64 MiB decoded texture budget in stage order before decode, counts each digest once, and holds cancelled reservations until late bitmaps are disposed. Overflow shares the instanced placeholder batch.
+- Covered qa-85 R1–R4 and qa-89 R1–R2 with availability checks, session-scoped notices, model-status snapshots, declared BIN bounds, cancelled preview coverage and explicit Quest role labels.
+- GPT-6.3 Astra returned APPROVE WITH CHANGES. Its sandbox could not inspect source. The implemented serial queue preserves cancellation, digest ownership and the existing frame gate.
+- Sonnet 5.5 reported M1 and L1 in `sprint-72-qa-24a5ca7.md`, with zero Critical or High findings. M1 was fixed and covered by legacy and mixed-cache tests. L1 keeps authored texture priority because frame admission runs after decode, as documented in the V3 ledger.
+- The initial `gate-fast-20261214-154042.log` caught the legacy notice race. After the fix, typecheck and `gate-fast-20261214-155008.log` passed 1,289 units, 305 parallel safety cases with seven skips, and all 12 serial safety cases.
+- Focused validation passed 40 units, 16 production browser cases, nine serial cases, 22 built Electron safety cases with one configured skip, and eight additional Electron file cases.
+- Default startup deltas were −696 B Studio and −3,081 B XR. Pages passed at −597 B Studio and −2,960 B XR. The final PowerShell check restored the default build.
+- Physical Quest 3S validation remains pending. The commits are local, upstream remains `24a5ca7`, and no StageForge Vite, Playwright or Electron processes remained.
