@@ -145,6 +145,21 @@ test('Basis KTX2 and Meshopt preserve validation limits and measure decoded geom
   }
 });
 
+test('a Meshopt decoder outage does not cache an invalid verdict for a valid GLB digest', async () => {
+  const { summarizeStageModelsHealth } = await compiler.ssrLoadModule('/src/data/userGlbLoader.ts');
+  const { MeshoptDecoder } = await import('three/examples/jsm/libs/meshopt_decoder.module.js');
+  const bytes = await buildCompressedUserGlb();
+  const models = [{ name: 'Meshopt prop', assetSha256: 'b'.repeat(64) }];
+  const supported = MeshoptDecoder.supported;
+  try {
+    MeshoptDecoder.supported = false;
+    assert.match(await summarizeStageModelsHealth(models, () => bytes), /Meshopt GLB decoding requires WebAssembly/);
+  } finally {
+    MeshoptDecoder.supported = supported;
+  }
+  assert.equal(await summarizeStageModelsHealth(models, () => bytes), null);
+});
+
 function makeMinimalGlb(mutate = () => {}, extraBin = new Uint8Array(0)) {
   const verts = new Float32Array([
     -1, 0, -0.5,

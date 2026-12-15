@@ -1,17 +1,23 @@
 /** Dedicated dynamic-import facade so offline XR PWA precaches userGlb validation and parser without pulling them into startup. */
 import { getCachedAsset } from './assetCache';
-import { validateUserGlb, type ModelSourceUnit } from './userGlb';
+import { UserGlbDecoderUnavailable, validateUserGlb, type ModelSourceUnit, type ValidatedUserGlb } from './userGlb';
 import { collectAndCalibrateTemplate, type CachedTemplate } from '../engine/userGlbTemplate';
 import { parseUserGlbScene } from '../engine/userGlbParse';
 import type { WebGLRenderer } from 'three';
 import type { ModelBytesResolver } from '../engine/userModels';
 export { validateUserGlb };
 
+async function decodeCompressedGeometry(bytes: Uint8Array, views: ValidatedUserGlb['meshoptViews']) {
+  const { decodeMeshoptViews } = await import('../engine/userGlbMeshopt').catch(cause => {
+    throw new UserGlbDecoderUnavailable('The local Meshopt decoder could not load.', { cause });
+  });
+  return decodeMeshoptViews(bytes, views);
+}
+
 export async function inspectUserGlb(bytes: Uint8Array, unit: ModelSourceUnit = 'm') {
   const stats = validateUserGlb(bytes, unit);
   if (!stats.meshoptViews.length) return stats;
-  const { decodeMeshoptViews } = await import('../engine/userGlbMeshopt');
-  const decodedViews = await decodeMeshoptViews(bytes, stats.meshoptViews);
+  const decodedViews = await decodeCompressedGeometry(bytes, stats.meshoptViews);
   return validateUserGlb(bytes, unit, decodedViews);
 }
 
@@ -80,8 +86,7 @@ export async function loadUserGlbTemplate(
   }
   let decodedViews: ReadonlyMap<number, Uint8Array<ArrayBuffer>> | undefined;
   if (stats.meshoptViews.length) {
-    const { decodeMeshoptViews } = await import('../engine/userGlbMeshopt');
-    decodedViews = await decodeMeshoptViews(bytes, stats.meshoptViews);
+    decodedViews = await decodeCompressedGeometry(bytes, stats.meshoptViews);
     stats = validateUserGlb(bytes, 'm', decodedViews);
   }
   if (signal.aborted) return null;
@@ -89,7 +94,8 @@ export async function loadUserGlbTemplate(
   return collectAndCalibrateTemplate(digest, scene, stats.triangles, stats.decodedTextureBytes, stats.fallbackMaterialIndices.length);
 }
 
-const validatedDigestHealthCache = new Map<string, { fallback: boolean; invalid: boolean }>();
+type ModelHealth = { fallback: boolean; error?: string };
+const validatedDigestHealthCache = new Map<string, ModelHealth>();
 
 export async function summarizeStageModelsHealth(
   models: ReadonlyArray<{ name: string; assetSha256: string; sourceUnit?: ModelSourceUnit }>,
@@ -100,7 +106,7 @@ export async function summarizeStageModelsHealth(
     if (!models.length) return null;
     const placeholderNames: string[] = [];
     const fallbackNames: string[] = [];
-    const observed = new Map<string, { fallback: boolean; invalid: boolean } | null>();
+    const observed = new Map<string, ModelHealth | null>();
     for (const m of models) {
       if (loadErrors?.[m.assetSha256]) {
         placeholderNames.push(`${m.name} (${loadErrors[m.assetSha256]})`);
@@ -111,25 +117,32 @@ export async function summarizeStageModelsHealth(
         const bytes = resolveBytes?.(digest) ?? (await getCachedAsset(digest))?.bytes;
         let verdict = bytes ? validatedDigestHealthCache.get(digest) : undefined;
         if (bytes && !verdict) {
+          let retryable = false;
           try {
             const stats = await inspectUserGlb(bytes);
-            verdict = { fallback: stats.fallbackMaterialIndices.length > 0, invalid: false };
-          } catch {
-            verdict = { fallback: false, invalid: true };
+            verdict = { fallback: stats.fallbackMaterialIndices.length > 0 };
+          } catch (error) {
+            retryable = error instanceof UserGlbDecoderUnavailable;
+            verdict = {
+              fallback: false,
+              error: error instanceof UserGlbDecoderUnavailable ? error.message : 'exceeds current GLB limits',
+            };
           }
-          if (validatedDigestHealthCache.size >= 128) {
-            const oldest = validatedDigestHealthCache.keys().next().value;
-            if (oldest !== undefined) validatedDigestHealthCache.delete(oldest);
+          if (!retryable) {
+            if (validatedDigestHealthCache.size >= 128) {
+              const oldest = validatedDigestHealthCache.keys().next().value;
+              if (oldest !== undefined) validatedDigestHealthCache.delete(oldest);
+            }
+            validatedDigestHealthCache.set(digest, verdict);
           }
-          validatedDigestHealthCache.set(digest, verdict);
         }
         observed.set(digest, verdict ?? null);
       }
       const verdict = observed.get(digest);
       if (!verdict) {
         placeholderNames.push(`${m.name} (not cached)`);
-      } else if (verdict.invalid) {
-        placeholderNames.push(`${m.name} (exceeds current GLB limits)`);
+      } else if (verdict.error) {
+        placeholderNames.push(`${m.name} (${verdict.error})`);
       } else if (verdict.fallback) {
         fallbackNames.push(m.name);
       }

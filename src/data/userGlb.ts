@@ -42,6 +42,8 @@ export const MAX_USER_GLB_SCENE_NODE_VISITS = 8192;
 export const MAX_USER_GLB_ACCESSOR_BYTES = MAX_USER_GLB_BYTES * 2; // 30 MiB decoded geometry buffer budget
 export const MAX_USER_GLB_JSON_DEPTH = 32;
 
+export class UserGlbDecoderUnavailable extends Error {}
+
 const GLB_MAGIC = 0x46546c67; // "glTF"
 const GLB_VERSION = 2;
 const CHUNK_JSON = 0x4e4f534a; // "JSON"

@@ -16,6 +16,7 @@ import {
   MAX_USER_GLB_BYTES,
   MODEL_SOURCE_UNITS,
   scaleBoundsByUnit,
+  UserGlbDecoderUnavailable,
   type ModelSourceUnit,
   type ValidatedUserGlb,
 } from '../data/userGlb';
@@ -89,6 +90,7 @@ async function validateUserGlbCached(digest: string, bytes: Uint8Array, unit: Mo
     validatedGlbByDigest.set(digest, parsedM);
     return unit === 'm' ? parsedM : { ...parsedM, bounds: scaleBoundsByUnit(parsedM.rawBounds, unit) };
   } catch (err) {
+    if (err instanceof UserGlbDecoderUnavailable) throw err;
     const errorObj = err instanceof Error ? err : new Error('Stored GLB exceeds current validation limits.');
     if (validatedGlbByDigest.size >= MAX_VALIDATED_GLB_CACHE) {
       const oldest = validatedGlbByDigest.keys().next().value;
@@ -692,7 +694,7 @@ export function StageModelInspector({
       } catch (err) {
         if (cancelled) return;
         setAssetHealth({
-          status: 'invalid',
+          status: err instanceof UserGlbDecoderUnavailable ? 'load-failed' : 'invalid',
           error: err instanceof Error ? err.message : 'Stored GLB exceeds current validation limits.',
         });
         return;

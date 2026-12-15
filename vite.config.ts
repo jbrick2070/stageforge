@@ -18,10 +18,10 @@ function localBasisTranscoder(): Plugin {
     enforce: 'pre',
     transform(source, id) {
       if (!id.replaceAll('\\', '/').endsWith('/three/examples/jsm/loaders/KTX2Loader.js')) return;
-      return source.replace(
-        /new URL\( '\.\.\/libs\/basis\/(basis_transcoder\.(?:js|wasm))', import\.meta\.url \)\.toString\(\)/g,
-        "'stageforge-basis:$1'",
-      );
+      const defaultAssets = /new URL\( '\.\.\/libs\/basis\/(basis_transcoder\.(?:js|wasm))', import\.meta\.url \)\.toString\(\)/g;
+      const urls = [...source.matchAll(defaultAssets)];
+      if (urls.length !== 2) this.error('Update the StageForge Basis asset mapping for this Three.js KTX2Loader.');
+      return source.replace(defaultAssets, "'stageforge-basis:$1'");
     },
   };
 }

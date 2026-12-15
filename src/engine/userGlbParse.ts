@@ -124,6 +124,6 @@ export async function parseUserGlbScene(
     }
     return scene;
   } finally {
-    basis?.dispose();
+    if (basis) await basis.dispose();
   }
 }

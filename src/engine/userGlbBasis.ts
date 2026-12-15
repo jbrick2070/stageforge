@@ -36,18 +36,43 @@ export function createUserGlbBasisLoader(renderer: WebGLRenderer) {
     }
   };
 
-  const load = loader.load.bind(loader);
+  const parse = loader.parse.bind(loader);
+  const pending = new Set<Promise<void>>();
   let failed = false;
-  loader.load = (url, onLoad, onProgress, onError) => {
-    load(url, onLoad, onProgress, error => {
+  let closing = false;
+  loader.parse = (buffer, onLoad, onError) => {
+    if (closing) {
+      onError?.(new Error('The Basis Universal loader has closed.'));
+      return;
+    }
+    let resolveJob!: () => void;
+    const job = new Promise<void>(resolve => { resolveJob = resolve; });
+    pending.add(job);
+    const finish = () => {
+      pending.delete(job);
+      resolveJob();
+    };
+    const reject = (error: unknown) => {
       failed = true;
+      finish();
       onError?.(error);
-    });
+    };
+    try {
+      // GLTFLoader calls parse directly for images embedded in a GLB bufferView.
+      parse(buffer, texture => {
+        finish();
+        onLoad?.(texture);
+      }, reject);
+    } catch (error) {
+      reject(error);
+    }
   };
   return {
     loader,
     failed: () => failed,
-    dispose() {
+    async dispose() {
+      closing = true;
+      await Promise.all(pending);
       if (loader.transcoderPending) loader.dispose();
       URL.revokeObjectURL(jsUrl);
       URL.revokeObjectURL(wasmUrl);

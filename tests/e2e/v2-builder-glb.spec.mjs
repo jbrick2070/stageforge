@@ -285,6 +285,55 @@ test('compressed GLB lazily decodes Meshopt geometry and transcodes UASTC textur
   expect(requests.filter(url => /\/basis_transcoder[.-]/.test(url))).toEqual([]);
 });
 
+for (const failure of ['corrupt mip bytes', 'no worker reply']) {
+  test(`a compressed GLB stays a placeholder on Basis failure (${failure})`, async ({ page }) => {
+    const stall = failure === 'no worker reply';
+    if (stall) {
+      await page.addInitScript(() => {
+        let lostReply = false;
+        const post = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function (message, ...args) {
+          if (message.type === 'transcode') {
+            lostReply = true;
+            return;
+          }
+          return post.call(this, message, ...args);
+        };
+        const schedule = window.setTimeout.bind(window);
+        window.setTimeout = (callback, delay, ...args) =>
+          schedule(callback, lostReply && delay === 30_000 ? 100 : delay, ...args);
+      });
+    }
+    await openDesk(page);
+    const dialog = await openDesigner(page);
+    await dialog.getByLabel('Upload custom GLB 3D model').setInputFiles({
+      name: 'basis-failure.glb',
+      mimeType: 'model/gltf-binary',
+      buffer: await buildCompressedUserGlb({
+        uastc: true,
+        mutate(doc, bin) {
+          if (stall) return;
+          const start = doc.bufferViews[3].byteOffset;
+          const mipOffset = Number(bin.readBigUInt64LE(start + 80));
+          const mipLength = Number(bin.readBigUInt64LE(start + 88));
+          bin.fill(0, start + mipOffset, start + mipOffset + mipLength);
+        },
+      }),
+    });
+    await expect(dialog.getByTestId('glb-import-preview')).toBeVisible();
+    await dialog.getByRole('button', { name: 'Place model', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Apply design', exact: true }).click();
+    await expect.poll(() => page.evaluate(() => {
+      const { userModels, userModelStatus } = window.stageforgeProbe.bundleAssetsDiagnostics();
+      return { userModels, settled: userModelStatus.settled, errors: Object.values(userModelStatus.loadErrors) };
+    })).toEqual({
+      userModels: { entries: 1, cachedTemplates: 0 },
+      settled: true,
+      errors: ['This GLB has unreadable Basis Universal KTX2 texture data.'],
+    });
+  });
+}
+
 test('custom 3D GLB drop-in survives reload, exports in Show Bundle v21, falls back to placeholder when bytes missing, and cleans GPU memory on delete', async ({ page }) => {
   await openDesk(page);
   const glbBuffer = buildTexturedTestGlb();
