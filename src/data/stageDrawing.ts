@@ -29,7 +29,7 @@ export function exportStageFieldsCsv(rig: RigConfig, stage?: NativeStage, scope?
     }
   }
   if (rows.length === 1) rows.push([label, '', '', '', '', '', '', '']);
-  return formatCsv(rows);
+  return formatCsv(rows, { guardFreeText: true });
 }
 
 /** Standalone top plan with object titles and authored layer IDs, using X/Z in metres. */

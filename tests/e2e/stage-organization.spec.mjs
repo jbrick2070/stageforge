@@ -51,7 +51,7 @@ test('authors typed fields and acyclic parents, then exports full and visible-on
   const objects = designer.getByLabel('Organization object', { exact: true });
   const key = designer.getByLabel('Field key', { exact: true });
   const value = designer.getByLabel('Field value', { exact: true });
-  const type = designer.getByLabel('Field type', { exact: true });
+  const type = designer.getByRole('combobox', { name: 'Field type', exact: true });
   const addField = designer.getByRole('button', { name: 'Add field', exact: true });
   await objects.selectOption('wall:side-led');
   await key.fill('constructor');
@@ -79,7 +79,7 @@ test('authors typed fields and acyclic parents, then exports full and visible-on
   expect(fixtureKey.slice('fixture:'.length)).toMatch(uuid);
   await key.fill('spare');
   await type.selectOption('boolean');
-  await value.selectOption('true');
+  await designer.getByRole('combobox', { name: 'Field value', exact: true }).selectOption('true');
   await addField.click();
   await key.fill('temporary');
   await addField.click();
@@ -90,7 +90,7 @@ test('authors typed fields and acyclic parents, then exports full and visible-on
     await designer.getByRole('button', { name: 'Add layer', exact: true }).click();
   }
   const manage = designer.getByLabel('Manage layer or class');
-  const parent = designer.getByLabel('Parent layer');
+  const parent = designer.getByRole('combobox', { name: 'Parent layer', exact: true });
   await manage.selectOption({ label: 'Screens (2)' });
   await parent.selectOption({ label: 'Tour (1)' });
   await parent.selectOption('');
@@ -115,7 +115,7 @@ test('authors typed fields and acyclic parents, then exports full and visible-on
   await expect.poll(async () => (await state(page)).stage.organization).toEqual(edited);
 
   const files = await filesDialog(page);
-  const scope = files.getByLabel('Drawing export scope');
+  const scope = files.getByRole('combobox', { name: 'Drawing export scope', exact: true });
   await expect(scope).toHaveValue('full');
   expect(await downloadText(page, files, /Custom fields/)).toContain('=SCREEN<&');
   expect(await downloadText(page, files, /Stage plan SVG/)).toContain('=SCREEN&lt;&amp;');

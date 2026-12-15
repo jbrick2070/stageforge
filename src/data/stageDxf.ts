@@ -1,6 +1,6 @@
 import { exchangeOrganizationName, orderedOrganizationEntries, trussOrganizationKey } from './stageOrganization';
 import { modelPlanFootprint, modelWorldY } from './stageModels';
-import { stageExportScopeLabel, type StageExportScope } from './stageExportScope';
+import { stageExportOrganization, stageExportScopeLabel, type StageExportScope } from './stageExportScope';
 import { planWalls } from './stagePlan';
 import { DxfWriter, LWPolylineFlags, Units, point2d, point3d } from '@tarikjabiri/dxf';
 import type { DxfBlock, ExtendedData } from '@tarikjabiri/dxf';
@@ -90,7 +90,7 @@ export function exportStageDxf(sourceRig: RigConfig, stage?: NativeStage, scope?
   for (const [name, color] of [['DECKS',4],['TRUSSES',2],['FIXTURES',1],['PROPS',3],['LABELS',7],['PATCH_TAGS',-7]] as const) {
     drawing.addLayer(name, color, 'Continuous');
   }
-  const organization = stage?.organization;
+  const organization = stageExportOrganization(stage?.organization, scope);
   const members = new Map(organization?.members.map(member => [member.object, member]));
   const layers = new Map(orderedOrganizationEntries(organization?.layers ?? []).map(entry => [entry.id, exchangeOrganizationName('SF_LAYER', entry)]));
   const classes = new Map(organization?.classes.map(entry => [entry.id, exchangeOrganizationName('SF_CLASS', entry)]));

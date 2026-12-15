@@ -1,17 +1,18 @@
 /**
  * RFC 4180 CSV serialization helpers with spreadsheet formula-injection neutralization.
  *
- * Prefix string formulas with a single quote, including when whitespace or format
- * characters precede the formula. Also neutralize leading tabs and line breaks.
+ * Prefix leading formula characters and tabs or returns with a single quote.
+ * Free-form text exports can also guard formulas preceded by whitespace or format characters.
  */
 
-const FORMULA_START = /^(?:[\t\r\n]|[\s\p{Cf}]*[=+@-])/u;
+const FORMULA_START = /^[=+@\-\t\r]/;
+const FREE_TEXT_FORMULA_START = /^(?:[\t\r\n]|[\s\p{Cf}]*[=+@-])/u;
 
 export type CsvValue = string | number | null | undefined;
 
 /** Quote every value (matching legacy patchCsv.ts byte-for-byte). */
-export function csvQuotedCell(value: string | number): string {
-  const text = typeof value === 'string' && FORMULA_START.test(value) ? `'${value}` : String(value);
+export function csvQuotedCell(value: string | number, formulaStart = FORMULA_START): string {
+  const text = typeof value === 'string' && formulaStart.test(value) ? `'${value}` : String(value);
   return `"${text.replaceAll('"', '""')}"`;
 }
 
@@ -21,12 +22,12 @@ export function csvQuotedCell(value: string | number): string {
  * - finite numbers -> unquoted numeric literal (preserves numeric sorting & negative numbers)
  * - strings -> formula-neutralized and RFC 4180 quoted when needed (or always quoted for text)
  */
-export function csvCell(value: CsvValue): string {
+export function csvCell(value: CsvValue, formulaStart = FORMULA_START): string {
   if (value === null || value === undefined || value === '') return '';
   if (typeof value === 'number') {
     return Number.isFinite(value) ? String(value) : '';
   }
-  const safe = FORMULA_START.test(value) ? `'${value}` : value;
+  const safe = formulaStart.test(value) ? `'${value}` : value;
   if (/[",\r\n]/.test(safe) || safe !== value) {
     return `"${safe.replaceAll('"', '""')}"`;
   }
@@ -35,11 +36,12 @@ export function csvCell(value: CsvValue): string {
 
 export function formatCsv(
   rows: readonly (readonly CsvValue[])[],
-  options: { bom?: boolean; quoteAll?: boolean } = {},
+  options: { bom?: boolean; quoteAll?: boolean; guardFreeText?: boolean } = {},
 ): string {
+  const formulaStart = options.guardFreeText ? FREE_TEXT_FORMULA_START : FORMULA_START;
   const encode = options.quoteAll
-    ? (v: CsvValue) => csvQuotedCell(v === null || v === undefined ? '' : v)
-    : csvCell;
+    ? (v: CsvValue) => csvQuotedCell(v ?? '', formulaStart)
+    : (v: CsvValue) => csvCell(v, formulaStart);
   const body = rows.map((row) => row.map(encode).join(',')).join('\r\n') + '\r\n';
   return options.bom ? `\uFEFF${body}` : body;
 }

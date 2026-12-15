@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import type { StageMembership } from '../data/stageOrganization';
 
 const FIELD_KEY = /^(?!(?:constructor|prototype)(?![\s\S]))[A-Za-z][A-Za-z0-9_.-]{0,31}(?![\s\S])/;
-const INVALID_TEXT = /[\u0000-\u001f\u007f-\u009f\ufffe\uffff]/u;
+const INVALID_TEXT = /[\u0000-\u001f\u007f-\u009f\ud800-\udfff\ufffe\uffff]/u;
 const LIMIT = 16;
 type FieldValue = NonNullable<StageMembership['fields']>[string];
 type FieldType = 'string' | 'number' | 'boolean';

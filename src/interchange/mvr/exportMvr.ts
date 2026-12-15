@@ -1,5 +1,5 @@
 import { exchangeOrganizationName, orderedOrganizationEntries, trussOrganizationKey } from '../../data/stageOrganization';
-import { stageExportScopeLabel, type StageExportScope } from '../../data/stageExportScope';
+import { stageExportOrganization, stageExportScopeLabel, type StageExportScope } from '../../data/stageExportScope';
 import { fixtureInterchangeKey, fixtureScope } from '../../data/dmxPatch';
 import {
   normalizeInterchange,
@@ -301,7 +301,7 @@ export function exportMvrDocument(
   })();
   const overrideLevel = fixtureUnitOverrideLevel(sourceRig);
   const layoutIds = new Set(layoutObjects(payloadStage?.layout).flatMap(item => item.id ? [item.id] : []));
-  const organization = stage?.organization;
+  const organization = stageExportOrganization(stage?.organization, scope);
   const payloadVersion = organization ? 6 : layoutIds.size ? 5 : overrideLevel === 2 ? 4 : overrideLevel === 1 ? 3 : hasExtendedDmx(sourceRig) ? 2 : 1;
   const { rig, props: layoutProps } = resolveStudioGeometry(sourceRig, stage?.layout);
   const files = new Map<string, Uint8Array>();

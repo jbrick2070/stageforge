@@ -236,8 +236,11 @@ test('D4 drops field-only organization and lowers the writer version when its la
 });
 
 test('D4 filtered drawing files preserve visible world geometry and omit hidden models and MVR passthrough', () => {
-  const { rig, show } = setup();
+  const { rig: initialRig, show } = setup();
   const stage = show.stage;
+  const hiddenFixture = placeFixtures(initialRig).find(unit => unit.unitId === id(1));
+  assert.ok(hiddenFixture);
+  const rig = editFixtureUnit(initialRig, hiddenFixture, { focusMarkId: 'audience' });
   const model = {
     id: id(70), name: 'Ghost <mesh>', assetSha256: 'a'.repeat(64), x: 4, y: 0, z: 2, yaw: 45, pitch: 0, roll: 0, scale: 1,
     sourceUnit: 'm', autoGround: true,
@@ -266,7 +269,9 @@ test('D4 filtered drawing files preserve visible world geometry and omit hidden 
   assert.match(exportStageSvg(rig, stage), /Ghost &lt;mesh&gt;/);
   const dxf = exportStageDxf(rig, stage, scope);
   assert.match(dxf, /Visible only/);
-  assert.match(dxf, /World positions are preserved/);
+  const hiddenLayer = exchangeOrganizationName('SF_LAYER', stage.organization.layers[1]);
+  assert.ok(!dxf.includes(hiddenLayer) && exportStageDxf(rig, stage).includes(hiddenLayer));
+  assert.match(exportStageDxf(rig, stage), /World positions are preserved/);
   assert.ok(!dxf.includes('Ghost <mesh>') && exportStageDxf(rig, stage).includes('Ghost <mesh>'));
 
   const interchange = { mvr: { uuids: {}, passthrough: { userData: ['<Data provider="Private"/>'] } } };
@@ -283,7 +288,9 @@ test('D4 filtered drawing files preserve visible world geometry and omit hidden 
   assert.match(filteredXml, /<!-- Export scope: Visible only -->/);
   assert.match(fullXml, /provider="Private"/);
   assert.match(fullXml, /Ghost &lt;mesh&gt;/);
-  assert.doesNotMatch(filteredXml, /Ghost|Private|<UserData>/);
+  assert.match(fullXml, /<FocusPoint [^>]*name="Audience"/);
+  assert.doesNotMatch(filteredXml, /Ghost|Private|<UserData>|<FocusPoint [^>]*name="Audience"/);
+  assert.ok(!filteredXml.includes(hiddenLayer) && fullXml.includes(hiddenLayer));
   assert.ok(!filteredXml.includes(id(1)));
   assert.ok(!readArchive(filtered.bytes).has(PAYLOAD_FILE.toLowerCase()));
   assert.ok(readArchive(full.bytes).has(PAYLOAD_FILE.toLowerCase()));
