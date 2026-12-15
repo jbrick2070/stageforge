@@ -496,6 +496,7 @@ export function XrShowApp() {
         return;
       }
       const decision = engine.applyXrModelBudgetAdmission('xr-show');
+      const loadErrors = new Set(Object.values(engine.userModelLoadStatus().loadErrors ?? {}));
       xrAdmissionDecision = {
         entryAllowed: decision.entryAllowed,
         admittedCount: decision.admittedIds.size,
@@ -505,7 +506,7 @@ export function XrShowApp() {
         projectedTriangles: decision.projectedTriangles,
         maxCalls: decision.maxCalls,
         maxTriangles: decision.maxTriangles,
-        notice: decision.notice,
+        notice: [decision.notice, ...loadErrors].filter(Boolean).join(' ') || null,
       };
     }
 

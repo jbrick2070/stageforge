@@ -99,7 +99,7 @@ export class UserModelManager {
   private readonly entries = new Map<string, ActiveModelEntry>();
   private orderedIds: string[] = [];
   private readonly templates = new Map<string, CachedTemplate>();
-  private readonly inflightTemplates = new Map<string, Promise<CachedTemplate | null>>();
+  private readonly inflightTemplates = new Map<string, { promise: Promise<CachedTemplate | null>; controller: AbortController }>();
   private readonly pendingWaiters = new Map<string, number>();
   private loadErrors: Record<string, string> = {};
   private syncGeneration = 0;
@@ -389,6 +389,7 @@ export class UserModelManager {
   }
 
   private invalidateModelLoads(): void {
+    for (const { controller } of this.inflightTemplates.values()) controller.abort();
     this.inflightTemplates.clear();
     for (const entry of this.entries.values()) {
       if (entry.loading) {
@@ -430,6 +431,11 @@ export class UserModelManager {
     this.lastResolver = resolveBytes;
     if (resolverChanged) this.invalidateModelLoads();
     const digests = new Set(models.map(m => m.assetSha256));
+    for (const [digest, request] of this.inflightTemplates) {
+      if (digests.has(digest)) continue;
+      this.inflightTemplates.delete(digest);
+      request.controller.abort();
+    }
     for (const digest of Object.keys(this.loadErrors)) {
       if (!digests.has(digest)) delete this.loadErrors[digest];
     }
@@ -651,13 +657,14 @@ export class UserModelManager {
     const existing = this.templates.get(digest);
     if (existing) return existing;
     const inflight = this.inflightTemplates.get(digest);
-    if (inflight) return inflight;
+    if (inflight) return inflight.promise;
+    const controller = new AbortController();
 
     const priority = () => this.orderedIds.findIndex(id => {
       const entry = this.entries.get(id);
       return entry?.digest === digest && entry.loading;
     });
-    const isCurrent = () => this.inflightTemplates.get(digest) === promise && priority() >= 0;
+    const isCurrent = () => !controller.signal.aborted && priority() >= 0;
     const remainingTextureBytes = () => {
       let remaining = MAX_TOTAL_USER_GLB_TEXTURE_BYTES;
       for (const template of this.templates.values()) remaining -= template.decodedTextureBytes;
@@ -668,9 +675,18 @@ export class UserModelManager {
         if (!isCurrent()) return null;
         delete this.loadErrors[digest];
         try {
-          const template = await loader.loadUserGlbTemplate(digest, resolveBytes, isCurrent, remainingTextureBytes);
+          const template = await loader.loadUserGlbTemplate(digest, resolveBytes, controller.signal, remainingTextureBytes);
           if (!template) return null;
           if (!isCurrent()) {
+            template.dispose();
+            return null;
+          }
+          // A desktop template that cannot mount should free its texture allowance
+          // before the next queued model checks available memory.
+          if (!this.deferMountForXrAdmission && this.xrAdmissionMode === null && !this.canFitSceneBudget(template)) {
+            for (const entry of this.entries.values()) {
+              if (entry.digest === digest) entry.root.userData.budgetExceeded = true;
+            }
             template.dispose();
             return null;
           }
@@ -685,10 +701,10 @@ export class UserModelManager {
       if (isCurrent()) this.loadErrors[digest] = (err as Error)?.message || 'Load failed';
       return null;
     }).finally(() => {
-      if (this.inflightTemplates.get(digest) === promise) this.inflightTemplates.delete(digest);
+      if (this.inflightTemplates.get(digest)?.promise === promise) this.inflightTemplates.delete(digest);
     });
 
-    this.inflightTemplates.set(digest, promise);
+    this.inflightTemplates.set(digest, { promise, controller });
     return promise;
   }
 
@@ -741,7 +757,7 @@ export class UserModelManager {
       template.dispose();
     }
     this.templates.clear();
-    this.inflightTemplates.clear();
+    this.invalidateModelLoads();
     this.loadErrors = {};
     this.group.clear();
   }

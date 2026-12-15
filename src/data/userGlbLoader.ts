@@ -34,16 +34,35 @@ export function queueUserGlbLoad(owner: object, priority: TemplateLoad['priority
   return new Promise<CachedTemplate | null>((resolve, reject) => queue.push({ priority, run, resolve, reject }));
 }
 
+async function readTemplateBytes(
+  digest: string,
+  resolveBytes: ModelBytesResolver,
+  signal: AbortSignal,
+): Promise<Uint8Array | undefined> {
+  if (signal.aborted) return undefined;
+  let cancelRead = () => {};
+  const cancelled = new Promise<undefined>(resolve => { cancelRead = () => resolve(undefined); });
+  signal.addEventListener('abort', cancelRead, { once: true });
+  try {
+    const read = async () => {
+      const bytes = await resolveBytes(digest);
+      if (signal.aborted) return undefined;
+      return bytes ?? (await getCachedAsset(digest))?.bytes;
+    };
+    return await Promise.race([read(), cancelled]);
+  } finally {
+    signal.removeEventListener('abort', cancelRead);
+  }
+}
+
 export async function loadUserGlbTemplate(
   digest: string,
   resolveBytes: ModelBytesResolver,
-  isCurrent: () => boolean,
+  signal: AbortSignal,
   remainingTextureBytes: () => number,
 ): Promise<CachedTemplate | null> {
-  const liveBytes = await resolveBytes(digest);
-  if (!isCurrent()) return null;
-  const bytes = liveBytes ?? (await getCachedAsset(digest))?.bytes;
-  if (!bytes || !isCurrent()) return null;
+  const bytes = await readTemplateBytes(digest, resolveBytes, signal);
+  if (!bytes || signal.aborted) return null;
   const stats = validateUserGlb(bytes, 'm');
   // This serial job reserves its decoded bytes until the template is retained or disposed.
   if (stats.decodedTextureBytes > remainingTextureBytes()) {

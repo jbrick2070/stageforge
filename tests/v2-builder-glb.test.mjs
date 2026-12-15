@@ -744,6 +744,65 @@ test('standalone XR budgets deferred textures before decode, sharing admission a
       manager.dispose();
     }
   }
+
+  const indices = new Uint16Array(150_000 * 3);
+  for (let i = 0; i < indices.length; i++) indices[i] = i % 3;
+  const indexedBytes = new Uint8Array(indices.buffer);
+  const makeLarge = withTexture => {
+    const extra = new Uint8Array(indexedBytes.length + (withTexture ? png.length : 0));
+    extra.set(indexedBytes);
+    if (withTexture) extra.set(png, indexedBytes.length);
+    return makeMinimalGlb((doc, _bin, offset) => {
+      doc.bufferViews.push({ buffer: 0, byteOffset: offset, byteLength: indexedBytes.length });
+      doc.accessors.push({ bufferView: 1, componentType: 5123, count: indices.length, type: 'SCALAR' });
+      doc.meshes[0].primitives[0].indices = 1;
+      if (withTexture) {
+        doc.bufferViews.push({ buffer: 0, byteOffset: offset + indexedBytes.length, byteLength: png.length });
+        doc.images = [{ bufferView: 2, mimeType: 'image/png' }];
+        doc.textures = [{ source: 0 }];
+        doc.materials = [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 } } }];
+        doc.meshes[0].primitives[0].material = 0;
+      }
+    }, extra);
+  };
+  const large = await model('Large mesh', makeLarge(false));
+  const largeAlias = createStageModel({ name: 'Large alias', assetSha256: large.assetSha256, bounds: large.bounds });
+  const rejected = await model('Large textured mesh', makeLarge(true));
+  const desktop = new UserModelManager();
+  try {
+    desktop.sync(rig, [large, largeAlias, rejected, a], d => inputs.get(d));
+    await desktop.waitForModelsSettled();
+    assert.equal(desktop.getRoots().get(rejected.id).userData.budgetExceeded, true);
+    assert.equal(desktop.getRoots().get(a.id).userData.placeholder, undefined);
+    assert.deepEqual(desktop.getLoadStatus().loadErrors, {});
+  } finally {
+    desktop.dispose();
+  }
+
+  for (const replaceResolver of [false, true]) {
+    const manager = new UserModelManager();
+    const beganReading = Promise.withResolvers();
+    const finishReading = Promise.withResolvers();
+    const read = d => {
+      if (d !== a.assetSha256) return inputs.get(d);
+      beganReading.resolve();
+      return finishReading.promise;
+    };
+    try {
+      manager.sync(rig, [a], read);
+      await beganReading.promise;
+      manager.sync(rig, [small], replaceResolver ? d => inputs.get(d) : read);
+      const current = await manager.waitForModelsSettled(AbortSignal.timeout(3000));
+      assert.equal(current.loaded, 1, 'a stale byte read must not block the current model');
+      finishReading.resolve(inputs.get(a.assetSha256));
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(manager.getEntryCount(), 1);
+      assert.equal(manager.getCachedTemplateCount(), 1);
+    } finally {
+      finishReading.resolve();
+      manager.dispose();
+    }
+  }
 });
 
 test('validateUserGlb computes bounds from binary float32 vertices over spoofed accessor min/max and rejects non-finite vertices', () => {
