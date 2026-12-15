@@ -1048,15 +1048,15 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ### 2026-12-14 Sprint 81 — OSC shutdown, feedback consent and controller completeness
 
-- `5322b79..ff2b31d` implements Findings 20 and 21. An explicit native OSC stop closes the owned listener even when feedback validation fails, and retired sockets and queued IPC events cannot drive the desk.
+- `5322b79..b0c7716` implements Findings 20 and 21. An explicit native OSC stop closes the owned listener even when feedback validation fails, and retired sockets and queued IPC events cannot drive the desk.
 - Desktop shows confirmed receiver state. Loopback checks cover invalid feedback, a busy port, a late event and a native stop followed by feedback edits.
 - Browser input loads the OSC codec on Connect. Feedback has separate, default-off consent that clears on disconnect. Production mocks verify input and fresh consent after local and remote closes.
 - Akai's mkII protocol table lists Stop at note 92 (`0x5C`). Its front panel has Play/pause, Clip Stop and Stop All Clips. The existing mapping covers the physical controls.
 - Mock MIDI exercised all 147 bindings, learn, held releases, replacement and Resolume forwarding. Master dimmer, Clear to dark and both blackouts stayed in StageForge.
-- Sonnet 5.5 `sprint-81-qa-ba9aa5f.md` found zero Critical or High issues, one Medium and one Low. `8dcd75d` fixed M1 and added the native-stop regression. No recheck was needed.
-- L1 deferred. The existing Art-Net TC receiver still shares full configuration validation, and the Sprint 81 rejection path closes only OSC UDP.
-- `gate-wave-20261214-215410.log` passed typecheck, 1,244 units plus 58 drone units, build and bundle. The production service worker exposed a test timing assumption. `ff2b31d` fixed the test, which passed three focused production runs and the resumed sweep.
-- Full browser gate remains blocked. `gate-wave-20261214-220433.log` passed 528 cases with 11 configured skips and recorded 28 Signal Tower phone shader programs against the cap of 27. The isolated sprint build repeated 28, and four exact-base samples reported 27. The prior same-build sweep also reported 27.
-- `gate-wave-20261214-221559.log` from `perf` passed 32 serial performance cases and 47 built Desktop cases with one configured skip. Pages passed and restored the default build.
+- Sonnet 5.5 verified `5322b79..2c7af78` in `sprint-81-qa-2c7af78.md`. `b0c7716` fixed the invalid replacement URL finding with an OSC socket and consent regression. The Art-Net TC validation Low was deferred because it predates the OSC UDP shutdown change.
+- Read-only Sonnet 5.5 reviewed the full code diff `5322b79..b0c7716` in `sprint-81-qa-b0c7716.md` and found zero Critical, High or Medium issues. The native-stop regression remains covered by built Desktop.
+- Final QA Lows reviewed. Main-frame navigation already shuts down show control. The browser test holds the lazy chunk request and the bundle gate enforces startup size. Additional suggested cases are deferred given the client unit test, Electron rejection and lifecycle checks, and the service's config shape validation.
+- The earlier browser runs exposed a service-worker test timing assumption and a 28-program Signal Tower sample. The test setup fix is `ff2b31d`. Isolated rebuilds at `ba9aa5f`, `8dcd75d` and `b0c7716` measured 27 programs in 11 total samples, and the final four-worker run met the unchanged cap of 27.
+- `gate-wave-20261214-223041.log` passed typecheck, 1,303 units, production build and bundle, 529 browser cases with 11 configured skips, 32 serial performance cases and 47 built Desktop cases with one configured skip. Pages passed and restored the default build.
 - Wave F startup deltas were −6,750 B Studio and −1,786 B XR by default. Pages measured −6,651 B Studio and −1,665 B XR. No stray StageForge test processes.
 - Pending Wave F Q17–Q19 witnesses, integrated review and deployment. The physical APC40, other-controller and Resolume checks are in the [Deep House hardware checklist](docs/apc40-deep-house.md#remaining-hardware-checks).
