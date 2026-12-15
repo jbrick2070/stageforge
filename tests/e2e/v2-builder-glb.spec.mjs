@@ -450,6 +450,8 @@ test('content-addressed GLB relink preserves both placements and reopens from a 
   expect(authoredShow.stage.layout.models.map(m => m.assetSha256)).toEqual([digest, digest]);
   expect(Buffer.from(archive[assetPath])).toEqual(bytes);
   delete archive[assetPath];
+  // Release the authored Studio renderer before opening each cold profile.
+  await page.close();
 
   const cold = await browser.newContext({ baseURL, acceptDownloads: true });
   let restored;
