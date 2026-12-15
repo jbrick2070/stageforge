@@ -7,6 +7,8 @@ import { extname, join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { build } from 'vite';
 import { installFakeWebXr } from '../support/fake-webxr.mjs';
+import { buildCompressedUserGlb, observeBasisWorker } from '../support/compressed-user-glb.mjs';
+import { openDesk, openDesigner } from '../support/stage-designer.mjs';
 
 const mount = '/stageforge/';
 const xrUrl = 'xr-show.html?probe';
@@ -801,6 +803,72 @@ siteTest('Sprint 43: cold Studio startup fetches 0 schema chunks, and offline sa
 
   expect(site.offlineBlockedRequests().filter((p) => p !== `${mount}sw.js`)).toEqual([]);
   expect(failures).toEqual([]);
+});
+
+siteTest('cold standalone XR admits a Meshopt and Basis GLB offline using precached lazy codecs @serial-perf', async ({ page, browser, site }) => {
+  test.setTimeout(120_000);
+  await openDesk(page, site.url + '?probe&no-sw');
+  const designer = await openDesigner(page);
+  await designer.getByLabel('Design name').fill('Offline compressed XR show');
+  await designer.getByLabel('Upload custom GLB 3D model').setInputFiles({
+    name: 'compressed-xr.glb',
+    mimeType: 'model/gltf-binary',
+    buffer: await buildCompressedUserGlb({ uastc: true }),
+  });
+  await expect(designer.getByTestId('glb-preview-dimensions')).toContainText('2 m W × 1 m D × 2 m H');
+  await designer.getByRole('button', { name: 'Place model', exact: true }).click();
+  await designer.getByRole('button', { name: 'Apply design', exact: true }).click();
+  await page.getByRole('button', { name: 'Show files', exact: true }).click();
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Save show bundle', exact: true }).click();
+  const buffer = await readFile(await (await download).path());
+  await page.close();
+
+  const xr = await browser.newContext();
+  try {
+    await xr.addInitScript(observeBasisWorker);
+    const codecChunk = /\/assets\/userGlb(Meshopt|Basis)-[^/]+\.js$/;
+    const codecRequests = [];
+    // Page requests exclude the service worker's own precache downloads.
+    const install = await xr.newPage();
+    install.on('request', request => {
+      if (codecChunk.test(request.url())) codecRequests.push(request.url());
+    });
+    await install.goto(site.url + xrUrl);
+    await expectController(install, firstInstallTimeout);
+    await expect.poll(() => workerPrecacheReady(install), pollOptions).toBe(true);
+    expect(codecRequests).toEqual([]);
+    await install.close();
+
+    site.setServerOffline(true);
+    await xr.setOffline(true);
+    const standalone = await xr.newPage();
+    const deliveredCodecs = new Map();
+    standalone.on('response', response => {
+      const codec = response.url().match(codecChunk)?.[1];
+      if (codec) deliveredCodecs.set(codec, { cached: response.fromServiceWorker(), ok: response.ok() });
+    });
+    const navigation = await standalone.goto(site.url + xrUrl);
+    expect(navigation?.fromServiceWorker()).toBe(true);
+    expect(deliveredCodecs.size).toBe(0);
+    await expect(standalone.getByTestId('xr-open-bundle-button')).toBeEnabled(pollOptions);
+    await standalone.getByTestId('xr-open-bundle-input').setInputFiles({
+      name: 'compressed-xr.stageforge.zip', mimeType: 'application/zip', buffer,
+    });
+    await expect(standalone).toHaveURL(/xr-show\.html\?walk=/);
+    await expect.poll(() => standalone.evaluate(() => window.stageforgeXrShowProbe?.read()), { timeout: 20_000 }).toMatchObject({
+      title: 'Offline compressed XR show',
+      userModels: { entries: 1, cachedTemplates: 1 },
+      xrAdmission: { admittedCount: 1, placeholderCount: 0, notice: null },
+    });
+    expect(Object.fromEntries(deliveredCodecs)).toEqual({
+      Meshopt: { cached: true, ok: true }, Basis: { cached: true, ok: true },
+    });
+    expect(await standalone.evaluate(() => window.basisWorkerResults)).toEqual([[8, 8, 4]]);
+    expect(site.offlineBlockedRequests().filter(path => path !== `${mount}sw.js`)).toEqual([]);
+  } finally {
+    await xr.close();
+  }
 });
 
 siteTest('XR2 PWA recovers from a stalled HTML response in three seconds @safety @serial-perf', async ({ page, site }) => {

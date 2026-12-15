@@ -195,17 +195,44 @@ describe('Sprint E4b: WebCodecs codecProbe & WAV sidecar serializer (EL10)', () 
 });
 
 describe('Sprint E4b: Vendored MIT license manifest verifier in desktop/prepare.mjs (EL10/EL14)', () => {
-  it('verifies real repo vendored mp4-muxer & webm-muxer MIT manifest and appends to THIRD_PARTY_NOTICES.txt', async () => {
+  it('verifies the shipped muxers and Basis transcoder and includes their notices', async () => {
     const rootDir = path.resolve('.');
-    const verified = await verifyVendoredLicenses(rootDir);
-    assert.equal(verified.length, 2);
+    const verified = await verifyVendoredLicenses(rootDir, { requireManifests: true });
     assert.deepEqual(verified.map((v) => `${v.name}@${v.version}:${v.license}`), [
       'mp4-muxer@5.2.2:MIT',
       'webm-muxer@5.1.4:MIT',
+      'Basis Universal transcoder@v1_50_0_2:Apache-2.0 AND BSD-3-Clause AND MIT',
     ]);
     const notices = await thirdPartyNotices(rootDir);
     assert.match(notices, /mp4-muxer 5\.2\.2 — MIT/);
     assert.match(notices, /webm-muxer 5\.1\.4 — MIT/);
+    const basisNotice = await fs.readFile(path.join(rootDir, 'public', 'licenses', 'basis-universal.txt'), 'utf8');
+    assert.ok(notices.includes(basisNotice.trim()), 'Desktop includes the exact public codec licences');
+  });
+
+  it('rejects tampered Basis source, binary and public notice bytes', async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'sf-basis-vendor-gate-'));
+    const vendor = 'src/engine/vendor/basis';
+    const notice = 'public/licenses/basis-universal.txt';
+    try {
+      await fs.mkdir(path.join(tmpRoot, vendor), { recursive: true });
+      await fs.mkdir(path.join(tmpRoot, 'public/licenses'), { recursive: true });
+      await fs.copyFile(`${vendor}/manifest.json`, path.join(tmpRoot, vendor, 'manifest.json'));
+      const files = [`${vendor}/basis_transcoder.js`, `${vendor}/basis_transcoder.wasm`, notice];
+      for (const file of files) await fs.copyFile(file, path.join(tmpRoot, file));
+      assert.equal((await verifyVendoredLicenses(tmpRoot)).length, 1);
+      for (const file of files) {
+        const target = path.join(tmpRoot, file);
+        const bytes = await fs.readFile(target);
+        const changed = Buffer.from(bytes);
+        changed[0] ^= 1;
+        await fs.writeFile(target, changed);
+        await assert.rejects(() => verifyVendoredLicenses(tmpRoot), /SHA-256 mismatch/);
+        await fs.writeFile(target, bytes);
+      }
+    } finally {
+      await fs.rm(tmpRoot, { recursive: true, force: true });
+    }
   });
 
   it('rejects non-permissive SPDX (MPL-2.0), tampered SHA-256, and unmanifested files in vendor dir', async () => {

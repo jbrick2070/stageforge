@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { unzipSync, zipSync } from 'fflate';
 import { buildCompressedUserGlb, observeBasisWorker } from '../support/compressed-user-glb.mjs';
+import { openDesk, openDesigner } from '../support/stage-designer.mjs';
 
 /** Build a valid binary glTF 2.0 (.glb) 1x2x1 textured box (with an embedded 2x2 PNG in the BIN chunk). */
 function buildTexturedTestGlb() {
@@ -86,26 +87,6 @@ function buildTexturedTestGlb() {
   view.setUint32(binHeader + 4, 0x004e4942, true);
   out.set(bin, binHeader + 8);
   return Buffer.from(out);
-}
-
-async function openDesk(page) {
-  await page.goto('/?probe&no-sw');
-  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.linkedViewDiagnostics)).toBe('function');
-  const showDesk = page.getByTitle('Show desk (H)', { exact: true });
-  const stageBtn = page.getByRole('button', { name: 'Design stage', exact: true });
-  await expect(showDesk.or(stageBtn).filter({ visible: true }).first()).toBeVisible();
-  if (!(await stageBtn.isVisible())) await showDesk.click();
-  expect(await page.evaluate(() => ({
-    live: window.stageforgeProbe.dmxLive(),
-    armed: window.stageforgeProbe.dmxArmed(),
-  }))).toEqual({ live: false, armed: false });
-}
-
-async function openDesigner(page) {
-  await page.getByRole('button', { name: 'Design stage', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Stage designer' });
-  await expect(dialog).toBeVisible();
-  return dialog;
 }
 
 test('2D selection filter, direct fixture click/drag, truss-under-fixture preservation, auto-place and Undo', async ({ page }) => {
@@ -289,20 +270,7 @@ for (const failure of ['corrupt mip bytes', 'no worker reply']) {
   test(`a compressed GLB stays a placeholder on Basis failure (${failure})`, async ({ page }) => {
     const stall = failure === 'no worker reply';
     if (stall) {
-      await page.addInitScript(() => {
-        let lostReply = false;
-        const post = Worker.prototype.postMessage;
-        Worker.prototype.postMessage = function (message, ...args) {
-          if (message.type === 'transcode') {
-            lostReply = true;
-            return;
-          }
-          return post.call(this, message, ...args);
-        };
-        const schedule = window.setTimeout.bind(window);
-        window.setTimeout = (callback, delay, ...args) =>
-          schedule(callback, lostReply && delay === 30_000 ? 100 : delay, ...args);
-      });
+      await page.addInitScript(observeBasisWorker, { holdFirst: true, shortenTimeout: true });
     }
     await openDesk(page);
     const dialog = await openDesigner(page);
@@ -329,10 +297,37 @@ for (const failure of ['corrupt mip bytes', 'no worker reply']) {
     })).toEqual({
       userModels: { entries: 1, cachedTemplates: 0 },
       settled: true,
-      errors: ['This GLB has unreadable Basis Universal KTX2 texture data.'],
+      errors: [stall ? 'The Basis Universal worker did not finish transcoding.' : 'This GLB has unreadable Basis Universal KTX2 texture data.'],
     });
   });
 }
+
+test('removing a compressed GLB terminates its held Basis worker before the next GLB transcodes', async ({ page }) => {
+  await page.addInitScript(observeBasisWorker, { holdFirst: true });
+  await openDesk(page);
+  const designer = await openDesigner(page);
+  const upload = designer.getByLabel('Upload custom GLB 3D model');
+  for (const uastc of [false, true]) {
+    await upload.setInputFiles({
+      name: uastc ? 'next-model.glb' : 'held-model.glb',
+      mimeType: 'model/gltf-binary',
+      buffer: await buildCompressedUserGlb({ uastc }),
+    });
+    await designer.getByRole('button', { name: 'Place model', exact: true }).click();
+  }
+  await designer.getByRole('button', { name: 'Apply design', exact: true }).click();
+  const workerEvents = () => page.evaluate(() => window.basisWorkerEvents);
+  await expect.poll(workerEvents).toEqual(['held transcode']);
+
+  const edit = await openDesigner(page);
+  await edit.getByLabel('Plan objects').selectOption({ label: 'held-model' });
+  await edit.getByRole('button', { name: 'Delete model', exact: true }).click();
+  await edit.getByRole('button', { name: 'Apply design', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.bundleAssetsDiagnostics().userModelStatus), { timeout: 10_000 })
+    .toMatchObject({ settled: true, loaded: 1, placeholder: 0, loadErrors: {} });
+  expect(await workerEvents()).toEqual(['held transcode', 'terminated held transcode', 'posted transcode']);
+  expect(await page.evaluate(() => window.basisWorkerResults)).toEqual([[8, 8, 4]]);
+});
 
 test('custom 3D GLB drop-in survives reload, exports in Show Bundle v21, falls back to placeholder when bytes missing, and cleans GPU memory on delete', async ({ page }) => {
   await openDesk(page);

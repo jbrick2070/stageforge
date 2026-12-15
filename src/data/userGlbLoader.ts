@@ -90,7 +90,8 @@ export async function loadUserGlbTemplate(
     stats = validateUserGlb(bytes, 'm', decodedViews);
   }
   if (signal.aborted) return null;
-  const scene = await parseUserGlbScene(bytes, stats, decodedViews, renderer);
+  const scene = await parseUserGlbScene(bytes, stats, decodedViews, renderer, signal);
+  if (!scene) return null;
   return collectAndCalibrateTemplate(digest, scene, stats.triangles, stats.decodedTextureBytes, stats.fallbackMaterialIndices.length);
 }
 

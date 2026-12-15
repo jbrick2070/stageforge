@@ -92,24 +92,33 @@ async function resolvePackageDir(name, fromDir, rootDir) {
 
 const asciiCompare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
-const VENDOR_DIR_REL = path.join('src', 'capture', 'vendor');
-
 function sha256NormalizedText(text) {
   return createHash('sha256').update(text.replace(/\r\n/g, '\n'), 'utf8').digest('hex');
 }
 
 /**
- * Wave E4b (`EL10` / `EL14`): Verify every file under `src/capture/vendor/` is declared in
- * `manifest.json`, carries an allowlisted permissive SPDX license, includes its license text,
- * and matches its pinned SHA-256 digest (line-ending normalized across Win/macOS/Linux).
+ * Verify the capture muxers and GLB codecs against their manifests. Text hashes
+ * normalize line endings across platforms. Binary hashes cover the exact bytes.
  */
-export async function verifyVendoredLicenses(rootDir) {
-  const vendorDir = path.join(path.resolve(rootDir), VENDOR_DIR_REL);
+export async function verifyVendoredLicenses(rootDir, { requireManifests = false } = {}) {
+  const muxers = await verifyVendorManifest(rootDir, 'src/capture/vendor', { requireManifests });
+  const basis = await verifyVendorManifest(rootDir, 'src/engine/vendor/basis', {
+    requireManifests,
+    licenseDirRel: 'public/licenses',
+    documentation: ['README.md'],
+  });
+  return [...muxers, ...basis];
+}
+
+async function verifyVendorManifest(rootDir, vendorDirRel, {
+  requireManifests, licenseDirRel = vendorDirRel, documentation = [],
+}) {
+  const vendorDir = path.resolve(rootDir, vendorDirRel);
   let dirEntries;
   try {
     dirEntries = await readdir(vendorDir, { withFileTypes: true });
   } catch (err) {
-    if (err && err.code === 'ENOENT') return [];
+    if (err?.code === 'ENOENT' && !requireManifests) return [];
     throw err;
   }
 
@@ -118,13 +127,13 @@ export async function verifyVendoredLicenses(rootDir) {
   try {
     manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
   } catch (err) {
-    throw new Error(`Missing or invalid vendored license manifest at ${VENDOR_DIR_REL}/manifest.json: ${err?.message ?? err}`);
+    throw new Error(`Missing or invalid vendored license manifest at ${vendorDirRel}/manifest.json: ${err?.message ?? err}`);
   }
   if (!manifest || manifest.schemaVersion !== 1 || !Array.isArray(manifest.entries) || manifest.entries.length === 0) {
-    throw new Error(`Vendored license manifest ${VENDOR_DIR_REL}/manifest.json must declare schemaVersion 1 and non-empty entries.`);
+    throw new Error(`Vendored license manifest ${vendorDirRel}/manifest.json must declare schemaVersion 1 and non-empty entries.`);
   }
 
-  const allowedNames = new Set(['manifest.json']);
+  const allowedNames = new Set(['manifest.json', ...documentation]);
   const verified = [];
 
   for (const entry of manifest.entries) {
@@ -133,7 +142,7 @@ export async function verifyVendoredLicenses(rootDir) {
     const license = typeof entry?.license === 'string' ? entry.license.trim() : '';
     const licenseFile = typeof entry?.licenseFile === 'string' ? entry.licenseFile.trim() : '';
     if (!name || !version || !licenseFile || !Array.isArray(entry?.files) || entry.files.length === 0) {
-      throw new Error(`Invalid vendored manifest entry in ${VENDOR_DIR_REL}/manifest.json.`);
+      throw new Error(`Invalid vendored manifest entry in ${vendorDirRel}/manifest.json.`);
     }
     if (!isPermissiveSpdx(license)) {
       throw new Error(`Refusing to vendor ${name}@${version} with non-permissive licence "${license}".`);
@@ -141,35 +150,36 @@ export async function verifyVendoredLicenses(rootDir) {
     if (licenseFile.includes('/') || licenseFile.includes('\\') || licenseFile.includes('..')) {
       throw new Error(`Invalid vendored licenseFile path "${licenseFile}" for ${name}@${version}.`);
     }
-    allowedNames.add(licenseFile);
-    const rawLicenseText = await readFile(path.join(vendorDir, licenseFile), 'utf8');
+    if (licenseDirRel === vendorDirRel) allowedNames.add(licenseFile);
+    const rawLicenseText = await readFile(path.resolve(rootDir, licenseDirRel, licenseFile), 'utf8');
     const licenseText = rawLicenseText.trim();
     if (!licenseText) {
       throw new Error(`Empty vendored license file "${licenseFile}" for ${name}@${version}.`);
     }
     const expectedLicenseHash = typeof entry?.licenseSha256 === 'string' ? entry.licenseSha256.trim().toLowerCase() : '';
     if (!/^[0-9a-f]{64}$/.test(expectedLicenseHash)) {
-      throw new Error(`Missing or invalid licenseSha256 for ${name}@${version} in ${VENDOR_DIR_REL}/manifest.json.`);
+      throw new Error(`Missing or invalid licenseSha256 for ${name}@${version} in ${vendorDirRel}/manifest.json.`);
     }
     const actualLicenseHash = sha256NormalizedText(rawLicenseText);
     if (actualLicenseHash !== expectedLicenseHash) {
       throw new Error(
-        `SHA-256 mismatch for vendored license ${VENDOR_DIR_REL}/${licenseFile} (${name}@${version}): expected ${expectedLicenseHash}, got ${actualLicenseHash}.`,
+        `SHA-256 mismatch for vendored license ${licenseDirRel}/${licenseFile} (${name}@${version}): expected ${expectedLicenseHash}, got ${actualLicenseHash}.`,
       );
     }
 
     for (const fileSpec of entry.files) {
       const rel = typeof fileSpec?.path === 'string' ? fileSpec.path.trim() : '';
       const expectedHash = typeof fileSpec?.sha256 === 'string' ? fileSpec.sha256.trim().toLowerCase() : '';
-      if (!rel || rel.includes('/') || rel.includes('\\') || rel.includes('..') || !/^[0-9a-f]{64}$/.test(expectedHash)) {
-        throw new Error(`Invalid vendored file spec in ${VENDOR_DIR_REL}/manifest.json for ${name}@${version}.`);
+      const binary = fileSpec?.binary ?? false;
+      if (!rel || rel.includes('/') || rel.includes('\\') || rel.includes('..') || !/^[0-9a-f]{64}$/.test(expectedHash) || typeof binary !== 'boolean') {
+        throw new Error(`Invalid vendored file spec in ${vendorDirRel}/manifest.json for ${name}@${version}.`);
       }
       allowedNames.add(rel);
-      const text = await readFile(path.join(vendorDir, rel), 'utf8');
-      const actualHash = sha256NormalizedText(text);
+      const bytes = await readFile(path.join(vendorDir, rel));
+      const actualHash = binary ? createHash('sha256').update(bytes).digest('hex') : sha256NormalizedText(bytes.toString('utf8'));
       if (actualHash !== expectedHash) {
         throw new Error(
-          `SHA-256 mismatch for vendored file ${VENDOR_DIR_REL}/${rel} (${name}@${version}): expected ${expectedHash}, got ${actualHash}.`,
+          `SHA-256 mismatch for vendored file ${vendorDirRel}/${rel} (${name}@${version}): expected ${expectedHash}, got ${actualHash}.`,
         );
       }
     }
@@ -179,7 +189,7 @@ export async function verifyVendoredLicenses(rootDir) {
 
   for (const dirent of dirEntries) {
     if (!dirent.isFile() || !allowedNames.has(dirent.name)) {
-      throw new Error(`Unmanifested entry "${dirent.name}" found in ${VENDOR_DIR_REL}/. Add it to manifest.json with a permissive SPDX license or remove it.`);
+      throw new Error(`Unmanifested entry "${dirent.name}" found in ${vendorDirRel}/. Add it to manifest.json with a permissive SPDX license or remove it.`);
     }
   }
 
@@ -190,7 +200,7 @@ export async function verifyVendoredLicenses(rootDir) {
  * Licence texts of every runtime dependency Vite bundles into the renderer (the production
  * dependency tree), so the desktop build carries the notices MIT, ISC, BSD and Apache-2.0 require.
  */
-export async function thirdPartyNotices(rootDir) {
+export async function thirdPartyNotices(rootDir, options) {
   const resolvedRoot = path.resolve(rootDir);
   const pkg = JSON.parse(await readFile(path.join(resolvedRoot, 'package.json'), 'utf8'));
   const seen = new Map();
@@ -224,7 +234,7 @@ export async function thirdPartyNotices(rootDir) {
   for (const name of Object.keys(pkg.dependencies ?? {})) {
     await visit(name, resolvedRoot, rootOptional.has(name));
   }
-  const vendored = await verifyVendoredLicenses(resolvedRoot);
+  const vendored = await verifyVendoredLicenses(resolvedRoot, options);
   for (const entry of vendored) {
     const key = `vendor:${entry.name}@${entry.version}`;
     if (!seen.has(key)) seen.set(key, entry);
@@ -284,7 +294,7 @@ export async function prepareDesktop(app = path.join(source, 'build', 'app')) {
     copyFile(path.join(source, 'preload.cjs'), path.join(app, 'preload.cjs')),
     copyFile(path.join(source, 'resources', 'icon.png'), path.join(app, 'icon.png')),
     copyFile(path.join(root, 'LICENSE'), path.join(app, 'LICENSE')),
-    thirdPartyNotices(root).then((text) => writeFile(path.join(app, 'THIRD_PARTY_NOTICES.txt'), text)),
+    thirdPartyNotices(root, { requireManifests: true }).then((text) => writeFile(path.join(app, 'THIRD_PARTY_NOTICES.txt'), text)),
   ]);
   await viteBuild({
     configFile: false,

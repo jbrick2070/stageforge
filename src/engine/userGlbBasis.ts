@@ -1,9 +1,10 @@
 import { LoadingManager, type WebGLRenderer } from 'three';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
+import { UserGlbDecoderUnavailable } from '../data/userGlb';
 import basisSource from './vendor/basis/basis_transcoder.js?raw';
 import basisBinary from './vendor/basis/basis_transcoder.wasm?url&inline';
 
-export function createUserGlbBasisLoader(renderer: WebGLRenderer) {
+export function createUserGlbBasisLoader(renderer: WebGLRenderer, signal?: AbortSignal) {
   const manager = new LoadingManager();
   // Serve Three's two fixed bootstrap resources from memory. All other URLs
   // come from GLTFLoader's embedded-image object URLs.
@@ -19,17 +20,43 @@ export function createUserGlbBasisLoader(renderer: WebGLRenderer) {
     throw new Error('External or data URLs are blocked in custom GLB models.');
   });
 
-  // Three's WorkerPool handles replies, but a failed WASM bootstrap may never
-  // send one. Release the import's reservation if the worker stops responding.
+  let stopReason: Error | undefined;
+  let resolveStopped!: (reason: Error) => void;
+  const stopped = new Promise<Error>(resolve => { resolveStopped = resolve; });
+  const stop = (reason: Error) => {
+    if (stopReason) return;
+    stopReason = reason;
+    // WorkerPool.dispose terminates workers and drops queued messages without
+    // settling their promises. Wake our callers only after terminating the pool.
+    loader.workerPool.dispose();
+    resolveStopped(reason);
+  };
+  const abort = () => stop(new DOMException('Basis Universal decoding was cancelled.', 'AbortError'));
+  signal?.addEventListener('abort', abort, { once: true });
+  if (signal?.aborted) abort();
+
+  const init = loader.init.bind(loader);
+  loader.init = async () => {
+    try { await init(); }
+    catch (cause) {
+      throw new UserGlbDecoderUnavailable('The local Basis Universal decoder could not start.', { cause });
+    }
+  };
+
+  // A failed WASM bootstrap may never reply. Stop every job in this pool on timeout.
   const post = loader.workerPool.postMessage.bind(loader.workerPool);
   loader.workerPool.postMessage = async (message, transfer) => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    if (stopReason) throw stopReason;
+    const reply = post(message, transfer).catch(cause => {
+      throw new UserGlbDecoderUnavailable('The local Basis Universal decoder could not start.', { cause });
+    });
+    const timer = setTimeout(() => {
+      stop(new UserGlbDecoderUnavailable('The Basis Universal worker did not finish transcoding.'));
+    }, 30_000);
     try {
       return await Promise.race([
-        post(message, transfer),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error('The Basis Universal worker did not finish transcoding.')), 30_000);
-        }),
+        reply,
+        stopped.then(reason => { throw reason; }),
       ]);
     } finally {
       clearTimeout(timer);
@@ -38,11 +65,11 @@ export function createUserGlbBasisLoader(renderer: WebGLRenderer) {
 
   const parse = loader.parse.bind(loader);
   const pending = new Set<Promise<void>>();
-  let failed = false;
+  let failure: Error | undefined;
   let closing = false;
   loader.parse = (buffer, onLoad, onError) => {
-    if (closing) {
-      onError?.(new Error('The Basis Universal loader has closed.'));
+    if (closing || stopReason) {
+      onError?.(stopReason ?? new Error('The Basis Universal loader has closed.'));
       return;
     }
     let resolveJob!: () => void;
@@ -53,7 +80,10 @@ export function createUserGlbBasisLoader(renderer: WebGLRenderer) {
       resolveJob();
     };
     const reject = (error: unknown) => {
-      failed = true;
+      if (!failure || error instanceof UserGlbDecoderUnavailable) {
+        failure = error instanceof UserGlbDecoderUnavailable ? error :
+          new Error('This GLB has unreadable Basis Universal KTX2 texture data.', { cause: error });
+      }
       finish();
       onError?.(error);
     };
@@ -69,10 +99,11 @@ export function createUserGlbBasisLoader(renderer: WebGLRenderer) {
   };
   return {
     loader,
-    failed: () => failed,
+    failure: () => failure,
     async dispose() {
       closing = true;
       await Promise.all(pending);
+      signal?.removeEventListener('abort', abort);
       if (loader.transcoderPending) loader.dispose();
       URL.revokeObjectURL(jsUrl);
       URL.revokeObjectURL(wasmUrl);

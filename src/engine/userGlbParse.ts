@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { ALLOWED_GLTF_EXTENSIONS, type ValidatedUserGlb } from '../data/userGlb';
+import { ALLOWED_GLTF_EXTENSIONS, UserGlbDecoderUnavailable, type ValidatedUserGlb } from '../data/userGlb';
 import { collectAndCalibrateTemplate } from './userGlbTemplate';
 
 export const USER_GLB_FALLBACK_COLOR = 0xf59e0b;
@@ -42,7 +42,8 @@ export async function parseUserGlbScene(
   stats: Pick<ValidatedUserGlb, 'fallbackMaterialIndices' | 'unsupportedMaterialExtensions' | 'usesBasisTextures'>,
   decodedViews?: ReadonlyMap<number, Uint8Array<ArrayBuffer>>,
   renderer?: THREE.WebGLRenderer,
-): Promise<THREE.Group> {
+  signal?: AbortSignal,
+): Promise<THREE.Group | null> {
   // Defense-in-depth sandboxed LoadingManager: refuse every non-blob: URL even if GLTFLoader ever tried to fetch.
   const manager = new THREE.LoadingManager();
   manager.setURLModifier((url: string) => {
@@ -98,17 +99,22 @@ export async function parseUserGlbScene(
   let basis: ReturnType<typeof import('./userGlbBasis').createUserGlbBasisLoader> | undefined;
   if (stats.usesBasisTextures) {
     if (!renderer) throw new Error('KTX2 GLB decoding requires an active WebGL renderer.');
-    const { createUserGlbBasisLoader } = await import('./userGlbBasis');
-    basis = createUserGlbBasisLoader(renderer);
+    const { createUserGlbBasisLoader } = await import('./userGlbBasis').catch(cause => {
+      throw new UserGlbDecoderUnavailable('The local Basis Universal decoder could not load.', { cause });
+    });
+    if (signal?.aborted) return null;
+    basis = createUserGlbBasisLoader(renderer, signal);
     loader.setKTX2Loader(basis.loader);
   }
   try {
     const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
     const { scene } = await loader.parseAsync(buffer, '');
     if (!scene) throw new Error('This GLB produced no renderable scene.');
-    if (basis?.failed()) {
+    const basisFailure = basis?.failure();
+    if (signal?.aborted || basisFailure) {
       collectAndCalibrateTemplate('', scene, 0, 0).dispose();
-      throw new Error('This GLB has unreadable Basis Universal KTX2 texture data.');
+      if (signal?.aborted) return null;
+      throw basisFailure;
     }
     if (decodedViews) {
       // GLTFLoader seeds culling bounds from authored accessor metadata.

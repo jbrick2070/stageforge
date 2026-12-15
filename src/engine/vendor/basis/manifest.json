@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "entries": [
+    {
+      "name": "Basis Universal transcoder",
+      "version": "v1_50_0_2",
+      "license": "Apache-2.0 AND BSD-3-Clause AND MIT",
+      "licenseFile": "basis-universal.txt",
+      "licenseSha256": "8bdffaa4c038f0c7c28a42e345f19051a031a82213b837773d104b2dc24dfe93",
+      "files": [
+        {
+          "path": "basis_transcoder.js",
+          "sha256": "1d6d414927a8eb553854e8d127643367bbc5105e03867d550f1cbcda2fd69777"
+        },
+        {
+          "path": "basis_transcoder.wasm",
+          "binary": true,
+          "sha256": "cd6ffcaba9c38e6b884fa945b13095de173005281a9a58855d67931562dfa062"
+        }
+      ]
+    }
+  ]
+}

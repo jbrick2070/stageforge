@@ -2,7 +2,7 @@
 
 StageForge 3D bundles the following vendored third-party libraries in addition to the runtime npm dependencies collected into `THIRD_PARTY_NOTICES.txt` during desktop packaging (`desktop/prepare.mjs`).
 
-Every bundled dependency and vendored file must satisfy StageForge's permissive SPDX license allowlist (`MIT`, `ISC`, `BSD-2-Clause`, `BSD-3-Clause`, `0BSD`, `Apache-2.0`). Desktop packaging verifies the capture muxers against `src/capture/vendor/manifest.json`.
+Every bundled dependency and vendored file must satisfy StageForge's permissive SPDX license allowlist (`MIT`, `ISC`, `BSD-2-Clause`, `BSD-3-Clause`, `0BSD`, `Apache-2.0`). Desktop packaging verifies the capture muxers and Basis transcoder against `src/capture/vendor/manifest.json` and `src/engine/vendor/basis/manifest.json`.
 
 ## User GLB codecs supplied by Three.js 0.187.0
 

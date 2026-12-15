@@ -73,11 +73,24 @@ export async function buildCompressedUserGlb({
 }
 
 // Evaluated in the renderer. Observe a successful real Basis worker reply.
-export function observeBasisWorker() {
+export function observeBasisWorker({ holdFirst = false, shortenTimeout = false } = {}) {
   window.basisWorkerResults = [];
+  window.basisWorkerEvents = [];
+  let held;
+  const terminate = Worker.prototype.terminate;
+  Worker.prototype.terminate = function () {
+    terminate.call(this);
+    if (this === held) window.basisWorkerEvents.push('terminated held transcode');
+  };
   const post = Worker.prototype.postMessage;
   Worker.prototype.postMessage = function (data, ...args) {
     if (data.type === 'transcode') {
+      if (holdFirst && !held) {
+        held = this;
+        window.basisWorkerEvents.push('held transcode');
+        return;
+      }
+      window.basisWorkerEvents.push('posted transcode');
       this.addEventListener('message', ({ data: result }) => {
         if (result.type === 'transcode') {
           const { width, height, faces } = result.data;
@@ -87,4 +100,9 @@ export function observeBasisWorker() {
     }
     return post.call(this, data, ...args);
   };
+  if (shortenTimeout) {
+    const schedule = window.setTimeout.bind(window);
+    window.setTimeout = (callback, delay, ...args) =>
+      schedule(callback, held && delay === 30_000 ? 100 : delay, ...args);
+  }
 }
