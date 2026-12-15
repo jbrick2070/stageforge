@@ -983,23 +983,6 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ## Overnight log
 
-### 2026-12-14 Sprint 87 — Expanded detailed crowd (Q12)
-
-- `d8c1601..1502768` adds 26 figures, 104 GLBs and 26 thumbnails. It keeps the three second builds. The alternate sequins await owner selection.
-- Show v25 stores optional weights for the expanded roster. Local recovery uses v8 when needed. The cold writer and reader matrix passed v1–v25, with all v1–v24 hashes intact.
-- `verify:humans` passed 126 pose pairs and 252 GLBs at 101,056,537 bytes. Full generated crowds select all 60 rebuilt figures.
-- GPT-6.3 Astra returned APPROVE WITH CHANGES. Source review supported an additive schema. The existing weight map carries the optional keys, preserving the old required keys.
-- Sonnet 5.5 found H1 on `dfbcb4e`. `1502768` shares poses within each character when a venue has more than 64 assigned pose batches. It also fixes L1’s zero-weight round-trip and L2’s stale docs. The one recheck `sprint-87-recheck-1502768.md` was CLEAN.
-- Recheck Low 1 stays open because lowering the trigger to 48 would change legacy mixes with up to 53 pose batches.
-- Recheck Low 2 stays open because a failed shared pose already warns and falls back for its character. Switching poses during streaming needs separate lifecycle coverage.
-- Recheck Low 3 records the source-folder reference names, hashes and the video named in the owner’s rebuild plan. The original video credit and reference permissions are pending. The v25 precache count is enforced by the Vite build’s exact per-version chunk check.
-- `gate-fast-20261214-090336.log` passed typecheck, 1,279 units, 305 parallel safety cases with seven skips, and all 12 serial safety cases. The earlier unit probe caught stale AI bridge docs, which were updated.
-- Focused production passed 14 browser and three serial cases. Built Desktop passed 22 safety cases with one skip and the offline v25 near/far case.
-- Default startup deltas are −1,197 B Studio and +1,285 B XR. Pages measured −1,098 B Studio and +1,406 B XR, leaving 130 B of XR headroom. The default build was restored.
-- At Festival wide the fix restored 67 near figures from two, against 75 at baseline. RTX 5080 p95 went from 5.60 to 5.30 ms. All three feature-off frames match exactly. [Capture and timing receipt](docs/receipts/look-sprint-87.json)
-- Simulated stereo peaks were 143 calls and 390,924 triangles per eye for Signal Tower, and 148 and 406,252 for Detroit. Both requested zero crowd GLBs. Owner look review and physical Quest 3S are pending. Upstream remains `d8c1601`.
-- The physical RTX 4060 signed-in session passed the matched Festival wide benchmark. The p95 frame interval went from 11.65 to 11.80 ms (+1.29%) against the existing 10% limit. The near-detail limit stayed at its existing value.
-
 ### 2026-12-14 Sprint 88 — Crowd poses, seating, sky and curtains (Q13)
 
 - Generated standing crowds use concert poses, tints and response phases. Authored and seated casts retain their placements. Detroit restores its cast synchronously.
@@ -1064,3 +1047,17 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - Physical Quest 3S validation is pending. Upstream is `88daddd`. No StageForge Vite, Playwright or Electron processes remained.
 - Wave C follow-up `95b60ac` addresses all three Low findings in `wave-c-agy-1b02c62.md`. The held worker terminates before the next transcode, the Windows `app.asar` carries the full verified codec notices, and cold standalone XR admits the compressed GLB offline using both precached codecs. Focused Sonnet 5.5 review `wave-c-follow-up-recheck-95b60ac.md` was CLEAN for `1b02c62..95b60ac`.
 - Follow-up receipts in `%TEMP%\stageforge-qa` include `wave-c-follow-up-typecheck-unit.log` (1,293 passes), `wave-c-follow-up-verified-browser.log` (7 passes), `wave-c-follow-up-desktop.log` (3 passes), and `wave-c-follow-up-packaged-notices.log`. PowerShell Pages passed at +664 B Studio and −1,665 B XR in `wave-c-follow-up-pages-bundle.log`. `wave-c-follow-up-default-restore.log` verifies restored default `dist`. Earlier unaffected wave sections were reused.
+
+### 2026-12-14 Sprint 79 — Recording, recovery and export overhead
+
+- `576e1c8..7b6d963` confirms Findings 26 and 27. Recovery rejects oversized File identities before reading and retains relink names. Browser downloads and file-picker writes use the archive Blob. Desktop alone materializes bundle IPC bytes.
+- Offline take and camera cursors fold forward events once, replay on backward seeks and release state on restore. Simultaneous event order, cancellation and re-export have regression coverage.
+- GPT-6.3 Astra advised session-owned cursors and backward reset. APPROVE WITH CHANGES. Windows blocked its direct source inspection. The implementation and tests verify the advice locally.
+- Sonnet 5.5 `sprint-79-qa-576e1c8.md` returned CLEAN. Fixed its one Low by reusing Director scratch state, with a changed-fallback and changed-source regression. Rejected-file identity caching satisfies the explicit brief.
+- Synthetic ten-minute take using the native show fixture, 6,000 take events and 18,000 frames at 30 fps. Median take and camera evaluation fell from 1,047 to 3.32 ms. Median sampled heap growth fell from 63.97 to 12.71 MiB. The frame checksums matched.
+- The 101,123,990 B archive serialized in 342 → 278 ms median and saved one 96.44 MiB archive copy. Six checkpoints with a 64 MiB file fell from 210 to 7.41 ms and from 384 MiB of reads to zero. Inputs and logs are in the temp Sprint 79 benchmark.
+- `gate-fast-20261214-185328.log` passed typecheck, 1,295 units, build and bundle. `190455` passed 305 parallel safety cases with seven skips. `192030` passed all 12 serial safety cases and the Pages check.
+- Restored the default build after a Pages probe broke unit discovery. The ILDA parity case passed twice in isolation and in the repeated safety cohort. The known PWA activation timeout recurred in `190455` and `191436`. The exact base serial control `191815` and final candidate serial cohort passed.
+- Focused hardware production passed seven browser cases and one serial case. Built Desktop passed 22 safety cases with one configured skip and all 12 focused native file cases.
+- Default Studio/XR startup deltas +1,296 B/−1,786 B. Pages +1,395 B/−1,665 B, with 141 B of Studio headroom. The default build was restored.
+- Wave F Q17–Q19 witnesses, integrated review and deployment are pending. Local main, upstream `576e1c8`. No stray StageForge test processes.
