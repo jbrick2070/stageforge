@@ -16,11 +16,7 @@ import {
   type MidiStatus,
   type TimecodeEvent,
 } from './midiShowControl';
-import {
-  OscWebSocketClient,
-  type NormalizedTriggerEvent,
-  type OscWsState,
-} from './oscCodec';
+import type { NormalizedTriggerEvent, OscWebSocketClient, OscWsState } from './oscCodec';
 import {
   DAY_MS,
   formatSmpte,
@@ -66,6 +62,7 @@ export interface ShowControlRuntime {
   oscRxEnabled: boolean;
   oscTxActive: boolean;
   oscWsState: OscWsState;
+  oscWsFeedbackEnabled: boolean;
   oscWsError: string | null;
   oscWsRxCount: number;
   midiMtcRxEnabled: boolean;
@@ -185,6 +182,7 @@ export interface ShowControlApi {
   setArtnetTcTxEnabled: (enabled: boolean) => Promise<void>;
   connectOscWs: () => void;
   disconnectOscWs: () => void;
+  setOscWsFeedbackEnabled: (enabled: boolean) => void;
   connectMidi: () => Promise<void>;
   setMidiMtcRxEnabled: (enabled: boolean) => void;
   setMidiMscRxEnabled: (enabled: boolean) => void;
@@ -248,7 +246,6 @@ export function useShowControl(
     setEventLog((prev) => [entry, ...prev].slice(0, MAX_LOG_ENTRIES));
   }, []);
 
-  const [oscRxEnabled, setOscRxState] = useState(false);
   const [oscTxActive, setOscTxActive] = useState(false);
   const [artnetTcRxEnabled, setArtnetTcRxState] = useState(false);
   const [artnetTcTxEnabled, setArtnetTcTxState] = useState(false);
@@ -256,6 +253,7 @@ export function useShowControl(
   const [desktopStatus, setDesktopStatus] = useState<ShowControlStatusBridge | null>(null);
 
   const [oscWsState, setOscWsState] = useState<OscWsState>('disconnected');
+  const [oscWsFeedbackEnabled, setOscWsFeedbackState] = useState(false);
   const [oscWsError, setOscWsError] = useState<string | null>(null);
   const [oscWsRxCount, setOscWsRxCount] = useState(0);
 
@@ -282,8 +280,9 @@ export function useShowControl(
   const oscWsConnGenRef = useRef(0);
   const midiRef = useRef<MidiShowControlClient | null>(null);
   const ltcCtrlRef = useRef<LtcLiveController | null>(null);
-  const flagsRef = useRef({ oscRxEnabled, oscTxActive, artnetTcRxEnabled, artnetTcTxEnabled });
-  flagsRef.current = { oscRxEnabled, oscTxActive, artnetTcRxEnabled, artnetTcTxEnabled };
+  const flagsRef = useRef({ oscRxEnabled: false, oscTxActive, artnetTcRxEnabled, artnetTcTxEnabled });
+  const oscRxListeningRef = useRef(false);
+  const desktopConfigGen = useRef(0);
 
   const syncLockState = useCallback((next: ChaseLockState) => {
     if (lockStateRef.current !== next) {
@@ -448,12 +447,19 @@ export function useShowControl(
     }
   }, [appendLog, syncLockState, tcStore]);
 
+  const receiveDesktopStatus = useCallback((st: ShowControlStatusBridge) => {
+    oscRxListeningRef.current = st.oscRxListening;
+    setDesktopStatus(st);
+    if (!st.oscRxListening) cbRef.current.onClearBumpSource?.('osc-udp:');
+  }, []);
+
   // Subscribe to Electron main-process show control events & status.
   useEffect(() => {
     if (!hasDesktopBridge || !enabled) return;
     const bridge = window.stageforgeDesktop!;
     const unsubEvents = bridge.onShowControlEvent((ev) => {
       if (!enabledRef.current) return;
+      if (ev.source === 'osc' && (!flagsRef.current.oscRxEnabled || !oscRxListeningRef.current)) return;
       if (ev.kind === 'timecode') {
         handleIncomingEvent({
           source: ev.source,
@@ -475,20 +481,22 @@ export function useShowControl(
         });
       }
     });
-    const unsubStatus = bridge.onShowControlStatus((st) => {
-      setDesktopStatus(st);
-      if (!st.oscRxListening) cbRef.current.onClearBumpSource?.('osc-udp:');
-    });
-    void bridge.showControl({ type: 'getStatus' }).then(setDesktopStatus).catch(() => {});
+    const unsubStatus = bridge.onShowControlStatus(receiveDesktopStatus);
+    const gen = desktopConfigGen.current;
+    void bridge.showControl({ type: 'getStatus' }).then((st) => {
+      if (desktopConfigGen.current === gen) receiveDesktopStatus(st);
+    }).catch(() => {});
     return () => {
+      desktopConfigGen.current++;
+      oscRxListeningRef.current = false;
       unsubEvents();
       unsubStatus();
       cbRef.current.onClearBumpSource?.('osc-udp:');
       void bridge.showControl({ type: 'stop' }).catch(() => {});
     };
-  }, [hasDesktopBridge, enabled, handleIncomingEvent]);
+  }, [hasDesktopBridge, enabled, handleIncomingEvent, receiveDesktopStatus]);
 
-  // Instantiate browser WS OSC and Web MIDI clients only when showControl capability is enabled.
+  // Web MIDI is available when show control is enabled. The browser OSC client waits for Connect.
   useEffect(() => {
     if (!enabled) {
       oscWsConnGenRef.current++;
@@ -506,7 +514,7 @@ export function useShowControl(
         setClockModeState('master');
       }
       flagsRef.current = { oscRxEnabled: false, oscTxActive: false, artnetTcRxEnabled: false, artnetTcTxEnabled: false };
-      setOscRxState(false);
+      setDesktopStatus(null);
       setOscTxActive(false);
       setArtnetTcRxState(false);
       setArtnetTcTxState(false);
@@ -515,29 +523,13 @@ export function useShowControl(
       setMidiMscRxState(false);
       setMidiMtcTxState(false);
       setOscWsState('disconnected');
+      setOscWsFeedbackState(false);
       setOscWsError(null);
       if (hasDesktopBridge) {
-        void window.stageforgeDesktop?.showControl({ type: 'stop' }).then(setDesktopStatus).catch(() => {});
+        void window.stageforgeDesktop?.showControl({ type: 'stop' }).catch(() => {});
       }
       return;
     }
-    const wsClient = new OscWebSocketClient(
-      (ev) => {
-        if (oscWsRef.current !== wsClient) return;
-        const connId = oscWsConnGenRef.current;
-        handleIncomingEvent({ ...ev, sender: `osc-ws:${connId}` });
-      },
-      (st) => {
-        if (oscWsRef.current !== wsClient) return;
-        setOscWsState(st.state);
-        setOscWsError(st.error);
-        setOscWsRxCount(st.rxCount);
-        if (st.state === 'disconnected' || st.state === 'error') {
-          cbRef.current.onClearBumpSource?.('osc-ws:');
-        }
-      },
-    );
-    oscWsRef.current = wsClient;
     const midiClient = new MidiShowControlClient(
       (ev) => {
         if (midiRef.current !== midiClient) return;
@@ -553,7 +545,7 @@ export function useShowControl(
     return () => {
       oscWsConnGenRef.current++;
       void ltcCtrlRef.current?.stop();
-      wsClient.disconnect();
+      oscWsRef.current?.disconnect();
       midiClient.dispose();
       oscWsRef.current = null;
       midiRef.current = null;
@@ -644,8 +636,10 @@ export function useShowControl(
     nextSettings: ShowControlSettings,
   ) => {
     if (!hasDesktopBridge || !enabledRef.current) return;
+    const bridge = window.stageforgeDesktop!;
+    const gen = ++desktopConfigGen.current;
     try {
-      const st = await window.stageforgeDesktop!.showControl({
+      const st = await bridge.showControl({
         type: 'configure',
         config: {
           oscRxEnabled: nextFlags.oscRxEnabled,
@@ -659,13 +653,20 @@ export function useShowControl(
           artnetTcTxHost: nextSettings.artnetTcTxHost,
         },
       });
-      setDesktopStatus(st);
+      if (desktopConfigGen.current !== gen) return;
+      flagsRef.current.oscRxEnabled = nextFlags.oscRxEnabled && st.oscRxListening;
+      receiveDesktopStatus(st);
       if (st.oscError) cbRef.current.onToast(st.oscError);
       else if (st.artnetTcError) cbRef.current.onToast(st.artnetTcError);
     } catch (err) {
+      if (desktopConfigGen.current !== gen) return;
       cbRef.current.onToast(err instanceof Error ? err.message : 'Show control configuration failed.');
+      const st = await bridge.showControl({ type: 'getStatus' }).catch(() => null);
+      if (desktopConfigGen.current !== gen || !st) return;
+      flagsRef.current.oscRxEnabled = nextFlags.oscRxEnabled && st.oscRxListening;
+      receiveDesktopStatus(st);
     }
-  }, [hasDesktopBridge]);
+  }, [hasDesktopBridge, receiveDesktopStatus]);
 
   const setClockMode = useCallback((nextMode: ClockMode) => {
     if (!enabledRef.current) return;
@@ -709,7 +710,6 @@ export function useShowControl(
     if (!nextEnabled) cbRef.current.onClearBumpSource?.('osc-udp:');
     const nextFlags = { ...flagsRef.current, oscRxEnabled: nextEnabled };
     flagsRef.current = nextFlags;
-    setOscRxState(nextEnabled);
     await applyDesktopConfig(nextFlags, settingsRef.current);
   }, [applyDesktopConfig]);
 
@@ -739,22 +739,55 @@ export function useShowControl(
     await applyDesktopConfig(nextFlags, settingsRef.current);
   }, [applyDesktopConfig]);
 
-  const connectOscWs = useCallback(() => {
+  const connectOscWs = useCallback(async () => {
     if (!enabledRef.current || hasDesktopBridge) return;
     cbRef.current.onClearBumpSource?.('osc-ws:');
-    oscWsConnGenRef.current++;
+    const gen = ++oscWsConnGenRef.current;
+    const url = settingsRef.current.oscWsUrl;
+    setOscWsState('connecting');
+    setOscWsError(null);
     try {
-      oscWsRef.current?.connect(settingsRef.current.oscWsUrl);
+      if (!oscWsRef.current) {
+        const { OscWebSocketClient } = await import('./oscCodec');
+        if (oscWsConnGenRef.current !== gen || !enabledRef.current) return;
+        const client = new OscWebSocketClient(
+          (ev) => {
+            if (oscWsRef.current !== client) return;
+            handleIncomingEvent({ ...ev, sender: `osc-ws:${oscWsConnGenRef.current}` });
+          },
+          (st) => {
+            if (oscWsRef.current !== client) return;
+            setOscWsState(st.state);
+            setOscWsFeedbackState(st.feedbackEnabled);
+            setOscWsError(st.error);
+            setOscWsRxCount(st.rxCount);
+            if (st.state === 'disconnected' || st.state === 'error') {
+              cbRef.current.onClearBumpSource?.('osc-ws:');
+            }
+          },
+        );
+        oscWsRef.current = client;
+      }
+      oscWsRef.current.connect(url);
     } catch (err) {
-      setOscWsError(err instanceof Error ? err.message : 'Invalid WebSocket URL.');
+      if (oscWsConnGenRef.current !== gen || !enabledRef.current) return;
+      setOscWsState('error');
+      setOscWsError(err instanceof Error ? err.message : 'Could not connect to OSC over WebSocket.');
     }
-  }, [hasDesktopBridge]);
+  }, [hasDesktopBridge, handleIncomingEvent]);
 
   const disconnectOscWs = useCallback(() => {
     oscWsConnGenRef.current++;
     cbRef.current.onClearBumpSource?.('osc-ws:');
     oscWsRef.current?.disconnect();
+    setOscWsState('disconnected');
+    setOscWsError(null);
   }, []);
+
+  const setOscWsFeedbackEnabled = useCallback((nextEnabled: boolean) => {
+    if (!enabledRef.current || hasDesktopBridge) return;
+    oscWsRef.current?.setFeedbackEnabled(nextEnabled);
+  }, [hasDesktopBridge]);
 
   const connectMidi = useCallback(async () => {
     if (!enabledRef.current) return;
@@ -817,9 +850,10 @@ export function useShowControl(
     settings,
     updateSettings,
     runtime: {
-      oscRxEnabled: enabled && oscRxEnabled,
+      oscRxEnabled: enabled && desktopStatus?.oscRxListening === true,
       oscTxActive: enabled && oscTxActive,
       oscWsState: enabled ? oscWsState : 'disconnected',
+      oscWsFeedbackEnabled: enabled && oscWsFeedbackEnabled,
       oscWsError: enabled ? oscWsError : null,
       oscWsRxCount,
       midiMtcRxEnabled: enabled && midiMtcRxEnabled,
@@ -839,6 +873,7 @@ export function useShowControl(
     setArtnetTcTxEnabled,
     connectOscWs,
     disconnectOscWs,
+    setOscWsFeedbackEnabled,
     connectMidi,
     setMidiMtcRxEnabled,
     setMidiMscRxEnabled,

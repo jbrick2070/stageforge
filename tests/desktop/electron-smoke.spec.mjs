@@ -1041,6 +1041,9 @@ test('show control boots offline in Master mode, ignores OSC in Master, and trig
       : { executablePath: createRequire(import.meta.url)('electron'), args: [appDir, profile] });
     const scPage = await scApp.firstWindow();
     await scPage.waitForLoadState('domcontentloaded');
+    // A corrupt saved feedback destination reaches main-process validation when TX is requested.
+    await scPage.evaluate(() => localStorage.setItem('stageforge.showControl.v1', JSON.stringify({ oscTxHost: 'invalid' })));
+    await scPage.reload({ waitUntil: 'domcontentloaded' });
     await expect(scPage.getByRole('button', { name: 'Show control', exact: true })).toBeVisible();
 
     // 1. Boots offline in Master mode (no listeners active, ClockBadge absent).
@@ -1054,7 +1057,7 @@ test('show control boots offline in Master mode, ignores OSC in Master, and trig
     const portInput = scPage.getByTestId('sc-osc-port');
     await portInput.fill(String(oscPort));
     await portInput.press('Enter');
-    await scPage.getByTestId('sc-osc-rx-toggle').check();
+    await scPage.getByTestId('sc-osc-rx-toggle').click();
     await expect.poll(
       () => scPage.evaluate(() => window.stageforgeDesktop.showControl({ type: 'getStatus' }).then((s) => s.oscRxListening)),
       { timeout: 5000 },
@@ -1092,9 +1095,51 @@ test('show control boots offline in Master mode, ignores OSC in Master, and trig
     expect(cspErrors).toEqual([]);
     await liveBpmBtn.click();
 
-    // 7. Stop OSC listener cleanly.
+    // 7. Invalid feedback must not leave OSC RX listening after the operator turns RX off.
     await scPage.getByRole('button', { name: 'Show control', exact: true }).click();
-    await scPage.getByTestId('sc-osc-rx-toggle').uncheck();
+    const listen = scPage.getByTestId('sc-osc-rx-toggle');
+    const feedback = scPage.getByRole('checkbox', { name: 'Send OSC state feedback (Master / Caller)' });
+    await feedback.check();
+    await expect(scPage.getByText(/Invalid OSC feedback host IPv4 address/)).toBeVisible();
+    await expect(listen).toBeChecked();
+    await listen.click();
+    await expect(listen).not.toBeChecked();
+    const stopped = await scPage.evaluate(() => window.stageforgeDesktop.showControl({ type: 'getStatus' }));
+    expect(stopped.oscRxListening).toBe(false);
+    expect(stopped.oscRxPort).toBeNull();
+
+    // An IPC event already queued before shutdown can still reach preload afterwards.
+    const log = scPage.getByTestId('sc-event-log');
+    const before = await log.innerText();
+    await scPage.evaluate(() => {
+      const unsubscribe = window.stageforgeDesktop.onShowControlEvent(event => {
+        if (event.sender !== 'sprint81-retired-receiver') return;
+        document.body.dataset.staleOscDelivered = 'true';
+        unsubscribe();
+      });
+    });
+    await scApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send(
+      'stageforge:show-control-event', {
+        source: 'osc', kind: 'trigger', command: 'go', cue: { index: 1 },
+        at: Date.now(), sender: 'sprint81-retired-receiver',
+      },
+    ));
+    await expect(scPage.locator('body')).toHaveAttribute('data-stale-osc-delivered', 'true');
+    await expect(log).toHaveText(before);
+
+    const occupied = dgram.createSocket('udp4');
+    try {
+      await new Promise((resolve, reject) => {
+        occupied.once('error', reject);
+        occupied.bind(oscPort, '127.0.0.1', resolve);
+      });
+      await feedback.uncheck();
+      await listen.click();
+      await expect(scPage.getByRole('alert').filter({ hasText: `OSC port ${oscPort} is busy` })).toBeVisible();
+      await expect(listen).not.toBeChecked();
+    } finally {
+      await new Promise(resolve => occupied.close(resolve));
+    }
   } finally {
     await scApp?.close().catch(() => {});
     await new Promise((resolve) => udp.close(() => resolve()));

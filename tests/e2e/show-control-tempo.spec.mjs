@@ -1,4 +1,59 @@
 import { expect, test } from '@playwright/test';
+import { createRequire } from 'node:module';
+
+const { decodeOscPacket, encodeOscMessage } = createRequire(import.meta.url)('../../desktop/osc-packets.cjs');
+
+test('browser OSC receives with feedback off and requires fresh consent after reconnecting', async ({ page }) => {
+  const connections = [];
+  let finishLoading;
+  const loading = new Promise(resolve => { finishLoading = resolve; });
+  await page.route(/\/(?:src\/showControl\/oscCodec\.ts|assets\/oscCodec-[^/]+\.js)$/, async route => {
+    await loading;
+    await route.continue();
+  });
+  await page.routeWebSocket('ws://127.0.0.1:8080/', socket => {
+    const feedback = [];
+    socket.onMessage(packet => feedback.push(...decodeOscPacket(packet)));
+    connections.push({ socket, feedback });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Show control', exact: true }).click();
+  await page.getByTestId('clock-mode-caller').click();
+  const consent = page.getByRole('checkbox', { name: /Send OSC state feedback over WebSocket/ });
+  const connect = page.getByTestId('sc-osc-ws-connect');
+  const disconnect = page.getByRole('button', { name: 'Disconnect', exact: true });
+  await expect(consent).toBeDisabled();
+  await expect(consent).not.toBeChecked();
+  await connect.click();
+  await disconnect.click();
+  finishLoading();
+  const tempo = page.getByTestId('desk-bpm-readout');
+  const receiveTempo = async (socket, bpm) => {
+    socket.send(encodeOscMessage('/stageforge/tempo/bpm', [{ type: 'f', value: bpm }]));
+    await expect(tempo).toContainText(`${bpm} BPM`);
+  };
+
+  for (const [index, close] of ['local', 'remote', 'local'].entries()) {
+    await connect.click();
+    await expect(consent).toBeEnabled();
+    await expect(consent).not.toBeChecked();
+    const { socket, feedback } = connections[index];
+    const bpm = 130 + 2 * index;
+    await receiveTempo(socket, bpm);
+    await consent.check();
+    await receiveTempo(socket, bpm + 1);
+    await expect.poll(() => feedback.filter(packet => packet.address === '/stageforge/state/bpm')
+      .map(packet => packet.args[0].value)).toEqual([bpm + 1]);
+    expect(feedback.map(packet => packet.address)).toEqual([
+      '/stageforge/state/cue', '/stageforge/state/bpm', '/stageforge/state/clock',
+    ]);
+    expect(connections).toHaveLength(index + 1);
+    if (close === 'local') await disconnect.click();
+    else await socket.close();
+    await expect(consent).toBeDisabled();
+    await expect(consent).not.toBeChecked();
+  }
+});
 
 test('clock owner switching shows ClockBadge (including cinema mode) and gates cue/replay controls cleanly', async ({ page }) => {
   await page.goto('/');

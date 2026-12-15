@@ -460,6 +460,50 @@ test('Main-process Show Control loopback UDP (OSC + Art-Net TC + shared Art-Net 
   }
 });
 
+test('explicit OSC shutdown closes the owned receiver despite invalid feedback and ignores stale datagrams', async t => {
+  const sockets = [];
+  const events = [];
+  const statuses = [];
+  const svc = createShowControlService({
+    dgramModule: { createSocket() {
+      const sock = new EventEmitter();
+      sock.bind = () => queueMicrotask(() => sock.emit('listening'));
+      sock.address = () => ({ port: 8000 });
+      sock.close = callback => { sock.closed = true; queueMicrotask(callback); };
+      sockets.push(sock);
+      return sock;
+    } },
+    onEvent: event => events.push(event),
+    onStatus: (status, owner) => statuses.push({ status, owner }),
+  });
+  t.after(() => svc.shutdown());
+  const start = svc.configure({ oscRxEnabled: true, oscTxEnabled: true }, 42);
+  const invalidFeedback = { oscRxEnabled: false, oscTxEnabled: true, oscTxHost: 'invalid' };
+  await assert.rejects(svc.configure(invalidFeedback, 99), /Invalid OSC feedback host/);
+  assert.equal((await start).oscRxListening, true);
+  assert.equal(svc.getStatus().oscRxListening, true, 'another window cannot stop the receiver');
+
+  const packet = cjsOsc.encodeOscMessage('/stageforge/go', [{ type: 'i', value: 2 }]);
+  const sender = { address: '127.0.0.1' };
+  sockets[0].emit('message', packet, sender);
+  assert.equal(events.length, 1);
+  await assert.rejects(svc.configure(invalidFeedback, 42), /Invalid OSC feedback host/);
+  assert.equal(sockets[0].closed, true);
+  assert.equal(sockets[1].closed, undefined, 'the active feedback socket is preserved');
+  assert.equal(statuses.at(-1).owner, 42);
+  assert.equal(statuses.at(-1).status.oscRxListening, false);
+  assert.equal(statuses.at(-1).status.oscTxEnabled, true);
+  sockets[0].emit('message', packet, sender);
+  assert.equal(events.length, 1);
+
+  const restart = svc.configure({ oscRxEnabled: true }, 42);
+  const stop = svc.configure({ oscRxEnabled: false, oscTxEnabled: true, oscTxPort: 0 }, 42);
+  await restart;
+  await assert.rejects(stop, /OSC feedback port/);
+  assert.equal(svc.getStatus().oscRxListening, false);
+  assert.equal(svc.ownerId, null);
+});
+
 test('Sprint 3 QA regressions: overlapping configure (H1), paused/interleaved chase (H2/M2), dual TC source pin (M5), MIDI flood (M4), and mux re-acquire (L1)', async () => {
   // H1 & L1: Overlapping configure() with Art-Net TC RX must still deliver packets and cleanly re-acquire.
   const artnetRx = createArtNetRxMux();

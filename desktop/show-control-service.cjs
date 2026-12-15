@@ -415,28 +415,46 @@ function createShowControlService({
     });
   }
 
-  async function teardownSockets() {
-    clearTcCoalesce();
+  function closeOscReceiver() {
     const prevOsc = oscRxSocket;
-    const prevTx = txSocket;
-    const prevRelease = artnetTcRelease;
     oscRxSocket = null;
     oscRxBoundPort = null;
     oscRxBindAddress = null;
+    return closeSocket(prevOsc);
+  }
+
+  async function teardownSockets() {
+    clearTcCoalesce();
+    const prevTx = txSocket;
+    const prevRelease = artnetTcRelease;
     txSocket = null;
     artnetTcRelease = null;
     artnetTcBoundPort = null;
     await Promise.all([
-      closeSocket(prevOsc),
+      closeOscReceiver(),
       closeSocket(prevTx),
       prevRelease ? prevRelease().catch(() => {}) : Promise.resolve(),
     ]);
   }
 
   function configure(rawConfig, windowOwnerId) {
-    // Validate synchronously before queueing so invalid input never tears down active listeners.
-    const nextConfig = validateShowControlConfig(rawConfig, { allowZeroPort });
-    const run = opQueue.then(() => applyConfigure(nextConfig, windowOwnerId));
+    assertOnlyKeys(rawConfig, CONFIG_KEYS, 'Show control config');
+    const run = opQueue.then(async () => {
+      let nextConfig;
+      try {
+        nextConfig = validateShowControlConfig(rawConfig, { allowZeroPort });
+      } catch (err) {
+        // An explicit stop from the owner still takes effect if another config field is rejected.
+        if (rawConfig.oscRxEnabled === false && oscRxSocket && ownerId === (windowOwnerId ?? null)) {
+          activeConfig.oscRxEnabled = false;
+          await closeOscReceiver();
+          if (!isActive()) ownerId = null;
+          emitStatus(windowOwnerId);
+        }
+        throw err;
+      }
+      return applyConfigure(nextConfig, windowOwnerId);
+    });
     opQueue = run.catch(() => {});
     return run;
   }
@@ -467,17 +485,19 @@ function createShowControlService({
         oscError = err && err.message ? err.message : 'OSC UDP error';
         emitStatus();
       });
-      sock.on('message', handleOscDatagram);
+      sock.on('message', (msg, rinfo) => {
+        if (oscRxSocket === sock) handleOscDatagram(msg, rinfo);
+      });
       try {
         await bindSocket(sock, { port: nextConfig.oscPort, address: bindAddr, exclusive: true });
         if (configGen !== myGen) {
           await closeSocket(sock);
           throw new Error('Show control configuration was superseded.');
         }
-        oscRxSocket = sock;
         const addr = sock.address();
         oscRxBoundPort = addr && typeof addr === 'object' ? addr.port : nextConfig.oscPort;
         oscRxBindAddress = bindAddr;
+        oscRxSocket = sock;
       } catch (err) {
         await closeSocket(sock);
         if (err instanceof Error && err.message === 'Show control configuration was superseded.') throw err;

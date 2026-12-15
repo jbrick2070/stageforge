@@ -389,6 +389,15 @@ export const ShowControlDrawer: React.FC<ShowControlDrawerProps> = ({ open, cont
                   </button>
                 )}
               </div>
+              <label className="flex items-center gap-1.5 text-zinc-200">
+                <input
+                  type="checkbox"
+                  checked={runtime.oscWsFeedbackEnabled}
+                  disabled={runtime.oscWsState !== 'connected'}
+                  onChange={(e) => control.setOscWsFeedbackEnabled(e.target.checked)}
+                />
+                Send OSC state feedback over WebSocket (Master / Caller)
+              </label>
               {runtime.oscWsError && <p role="alert" className="text-[9px] text-rose-300">{runtime.oscWsError}</p>}
             </div>
           )}

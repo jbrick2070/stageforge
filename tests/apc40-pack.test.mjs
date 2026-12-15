@@ -687,6 +687,50 @@ test('every other APC40 mkII button and knob has a job, a light where it has one
   ]);
 });
 
+test('the mocked APC40 plays every factory binding and releases held controls when the input is replaced', async t => {
+  const { APC40_PRESET, CONTROLS } = await compiler.ssrLoadModule('/src/input/controllerPresets.ts');
+  const { actions, calls, input, seen, session } = deskSession(t);
+  session.connect(input, null, 1);
+  await turn();
+
+  for (const control of CONTROLS) {
+    const { kind, number, channel, step } = APC40_PRESET.bindings[control.id];
+    const message = [(kind === 'note' ? 0x90 : 0xb0) + (channel ?? 0), number,
+      kind === 'note' ? 127 : step ? 1 : 64];
+    assert.equal(decodeApcMidi(message)?.id, control.id);
+    const prior = actions.length;
+    input.emit(message);
+    assert.deepEqual(seen.at(-1), [message, true]);
+    assert.equal(actions.length, prior + 1, control.id);
+    if (control.kind === 'button') {
+      assert.deepEqual(actions.at(-1), control.action, control.id);
+      input.emit([message[0] - 0x10, number, 0]);
+      if (control.action.kind === 'hold') assert.deepEqual(actions.at(-1), { ...control.action, down: false });
+    } else {
+      assert.equal(actions.at(-1).kind, 'fader');
+      assert.equal(actions.at(-1).fader, control.fader);
+    }
+  }
+
+  // Akai's protocol table lists transport Stop, but the mkII surface has Play/pause, Clip Stop and Stop All Clips.
+  input.emit([0x90, 0x5c, 127]);
+  assert.deepEqual(seen.at(-1), [[0x90, 0x5c, 127], false]);
+  input.emit([0x93, 0x33, 127]);
+  const replacement = fakePort('B', calls);
+  session.connect(replacement, null, 2);
+  assert.deepEqual(actions.slice(-2), [
+    { kind: 'hold', id: 'flash:wall', down: true },
+    { kind: 'hold', id: 'flash:wall', down: false },
+  ]);
+  await turn();
+  const prior = actions.length;
+  input.emit([0x90, 0x51, 127]);
+  assert.equal(actions.length, prior);
+  replacement.emit([0x90, 0x51, 127]);
+  assert.equal(actions.length, prior + 1);
+  assert.deepEqual(actions.at(-1), { kind: 'blackout' });
+});
+
 test('knobs, the heads the pads address and the new looks each change only their own part of the show', () => {
   const show = parseShowFile(bundled);
   const rig = resolveApcRig(show.rig);

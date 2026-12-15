@@ -471,14 +471,15 @@ export class OscWebSocketClient {
   private error: string | null = null;
   private rxCount = 0;
   private droppedCount = 0;
+  private feedbackEnabled = false;
   private tokens = 500;
   private lastRefill = Date.now();
   private onTrigger: (event: NormalizedTriggerEvent) => void;
-  private onStatus: (status: { state: OscWsState; error: string | null; rxCount: number; droppedCount: number }) => void;
+  private onStatus: (status: { state: OscWsState; error: string | null; rxCount: number; droppedCount: number; feedbackEnabled: boolean }) => void;
 
   constructor(
     onTrigger: (event: NormalizedTriggerEvent) => void,
-    onStatus: (status: { state: OscWsState; error: string | null; rxCount: number; droppedCount: number }) => void,
+    onStatus: OscWebSocketClient['onStatus'],
   ) {
     this.onTrigger = onTrigger;
     this.onStatus = onStatus;
@@ -490,6 +491,7 @@ export class OscWebSocketClient {
       error: this.error,
       rxCount: this.rxCount,
       droppedCount: this.droppedCount,
+      feedbackEnabled: this.feedbackEnabled,
     });
   }
 
@@ -532,7 +534,7 @@ export class OscWebSocketClient {
     });
 
     ws.addEventListener('message', (ev) => {
-      if (this.ws !== ws) return;
+      if (this.ws !== ws || this.state !== 'connected') return;
       if (!(ev.data instanceof ArrayBuffer)) {
         this.droppedCount++;
         return;
@@ -560,6 +562,7 @@ export class OscWebSocketClient {
 
     ws.addEventListener('error', () => {
       if (this.ws !== ws) return;
+      this.feedbackEnabled = false;
       this.state = 'error';
       this.error = 'WebSocket OSC connection error.';
       this.emitStatus();
@@ -568,6 +571,7 @@ export class OscWebSocketClient {
     ws.addEventListener('close', () => {
       if (this.ws !== ws) return;
       this.ws = null;
+      this.feedbackEnabled = false;
       if (this.state !== 'error') {
         this.state = 'disconnected';
       }
@@ -575,8 +579,13 @@ export class OscWebSocketClient {
     });
   }
 
+  setFeedbackEnabled(enabled: boolean) {
+    this.feedbackEnabled = enabled && this.state === 'connected';
+    this.emitStatus();
+  }
+
   sendMessage(address: string, args: OscArg[] = []): boolean {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
+    if (!this.feedbackEnabled || !this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
     try {
       const bytes = encodeOscMessage(address, args);
       this.ws.send(bytes as Uint8Array<ArrayBuffer>);
@@ -589,6 +598,7 @@ export class OscWebSocketClient {
   disconnect() {
     const ws = this.ws;
     this.ws = null;
+    this.feedbackEnabled = false;
     if (ws) {
       try { ws.close(); } catch { /* ignore */ }
     }
