@@ -1,15 +1,20 @@
 import { withExportRole } from './exportRole';
 import * as THREE from 'three';
 import { crowdDancer } from '../data/crowdDance';
+import { getCachedAsset } from '../data/assetCache';
+import type { CustomAudienceAssets } from '../data/crowdPlacement';
 import { CROWD_PLACEMENT_ENVELOPE } from '../data/crowdModels';
 import { CrowdDanceUniforms, crowdDanceAttribute, expandCrowdDanceBounds, writeCrowdDancer } from './crowdDanceShader';
 import {
   DETAILED_NEAR_DISTANCE_M, DETAILED_EVAL_INTERVAL_MS, MAX_DETAILED_DRAW_CALLS, MAX_DETAILED_TEXTURE_BYTES,
-  MAX_HUMAN_DIRECTORY_BYTES, MAX_HUMAN_MANIFEST_BYTES, MAX_HUMAN_MANIFEST_ENTRIES,
+  MAX_HUMAN_DIRECTORY_BYTES, MAX_HUMAN_GLB_BYTES, MAX_HUMAN_MANIFEST_BYTES, MAX_HUMAN_MANIFEST_ENTRIES,
+  MAX_NEAR_HUMAN_TEXTURE_SIZE, MAX_FAR_HUMAN_TEXTURE_SIZE,
   humanAssetIdentity, humanAssetUrl, humanMipBytes, detailedVariant, isCostumeVariant, parseHumanAsset, selectDetailedHumans,
-  type HumanAsset, type HumanAssetState, type HumanCandidate, type HumanClearance, type HumanDiagnosticFallback, type HumanPromotion,
+  type HumanAssetState, type HumanCandidate, type HumanClearance, type HumanDiagnosticFallback,
+  type HumanGeometry, type HumanLod, type HumanPromotion,
 } from '../data/detailedCrowdModels';
 import { humanSha256, inspectHumanGlb } from '../data/detailedHumanGlb';
+import type { ModelBytesResolver } from './userModels';
 
 export interface DetailedHumanDisplay {
   suppression: 'tier' | 'xr' | null;
@@ -18,13 +23,18 @@ export interface DetailedHumanDisplay {
 
 interface Person extends HumanCandidate {
   rotY: number;
+  customPerson?: CustomAudienceAssets;
 }
 
 const eligibleForAssets = (person: Person) =>
-  (person.human || person.modelId !== undefined) && person.standing && !person.phone && !person.seated;
+  (person.human || person.modelId !== undefined) && person.standing && (!person.phone || !!person.customPerson) && !person.seated;
+
+type CustomVersion = Pick<HumanGeometry, 'id' | 'characterId' | 'poseId' | 'lod' | 'sha256'>;
 
 interface Version {
-  asset: HumanAsset | null;
+  asset: HumanGeometry | null;
+  file?: string;
+  custom?: CustomVersion;
   state: HumanAssetState;
   mesh?: THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
   atlas?: Atlas;
@@ -41,7 +51,7 @@ interface Atlas {
 
 const same = (a: number, b: number) => Math.abs(a - b) <= 1e-5;
 
-export function validateDecodedHuman(scene: THREE.Group, asset: HumanAsset, texture: THREE.Texture) {
+export function validateDecodedHuman(scene: THREE.Group, asset: HumanGeometry, texture: THREE.Texture) {
   const mesh = scene.children[0];
   const image = texture.image as ImageBitmap | null;
   if (scene.children.length !== 1 || !(mesh instanceof THREE.Mesh) || mesh.children.length ||
@@ -111,6 +121,7 @@ export class DetailedHumans {
   private members = new Map<string, Array<{ person: Person; promotion: HumanPromotion }>>();
   private summary: ReturnType<typeof selectDetailedHumans> | null = null;
   private stageFront = 0;
+  private resolveBytes?: ModelBytesResolver;
   private readonly transform = new THREE.Object3D();
   private readonly point = new THREE.Vector3();
 
@@ -124,10 +135,12 @@ export class DetailedHumans {
     return [...this.versions.values()].flatMap(version => version.mesh ? [{ mesh: version.mesh, phonesMesh: null }] : []);
   }
 
-  public setVenue(group: THREE.Group, people: readonly Person[], seed: number, clearance: HumanClearance, stageFront = 0) {
+  public setVenue(group: THREE.Group, people: readonly Person[], seed: number, clearance: HumanClearance, stageFront = 0,
+                  resolveBytes?: ModelBytesResolver) {
     this.resetAssets();
     this.group = group;
     this.stageFront = stageFront;
+    this.resolveBytes = resolveBytes;
     this.people = people;
     this.seed = seed;
     this.clearance = clearance;
@@ -148,6 +161,14 @@ export class DetailedHumans {
     this.resetAssets();
     this.group = null;
     this.people = [];
+    this.resolveBytes = undefined;
+  }
+
+  public refreshCustomAssets() {
+    if (![...this.versions.values()].some(version => version.custom &&
+      (version.state === 'missing' || version.state === 'loading'))) return;
+    this.resetAssets();
+    this.startIfEligible();
   }
 
   private resetAssets() {
@@ -208,9 +229,41 @@ export class DetailedHumans {
     if (!this.enabled || this.suppression || !this.group || this.cycle ||
         !this.people.some(eligibleForAssets)) return;
     const cycle = this.cycle = new AbortController();
-    this.manifest = 'loading';
+    const builtIn = this.registerCustomVersions();
+    if (builtIn) {
+      this.manifest = 'loading';
+      void this.loadManifest(cycle.signal);
+    }
     this.invalidate();
-    void this.loadManifest(cycle.signal);
+  }
+
+  private registerCustomVersions() {
+    let builtIn = false;
+    this.people = this.people.map(person => {
+      if (!person.customPerson) {
+        builtIn ||= eligibleForAssets(person);
+        return person;
+      }
+      if (!eligibleForAssets(person)) return person;
+      const { assetSha256, farAssetSha256 } = person.customPerson;
+      const characterId = `custom:${assetSha256}:${farAssetSha256 ?? ''}`;
+      const poseId = 'standing';
+      const variant = `${characterId}-${poseId}`;
+      const custom = { ...person, phone: false, customVariant: variant };
+      const members = this.assignments.get(variant);
+      if (members) members.push(custom);
+      else {
+        this.assignments.set(variant, [custom]);
+        for (const lod of ['near', 'far'] as const) {
+          const sha256 = lod === 'near' ? assetSha256 : farAssetSha256;
+          if (!sha256) continue;
+          const id = `${variant}-${lod}`;
+          this.versions.set(id, { asset: null, custom: { id, characterId, poseId, lod, sha256 }, state: 'unrequested' });
+        }
+      }
+      return custom;
+    });
+    return builtIn;
   }
 
   private url(file: string) {
@@ -253,19 +306,19 @@ export class DetailedHumans {
           versions.set(identity.id, { asset: null, state: 'invalid' });
         } else {
           total += asset.byteLength;
-          versions.set(identity.id, { asset, state: 'unrequested' });
+          versions.set(identity.id, { asset, file: asset.file, state: 'unrequested' });
         }
       }
       if (!variants.size || total > MAX_HUMAN_DIRECTORY_BYTES) throw new Error('Invalid human manifest');
-      this.versions = versions;
+      for (const [id, version] of versions) this.versions.set(id, version);
       this.variants = [...variants].filter(key => !isCostumeVariant(key)).sort();
       this.manifest = 'ready';
       if (unidentified) this.failed('manifest', 'invalid');
-      if (!this.variants.length && this.people.some(person => person.human && eligibleForAssets(person))) {
+      if (!this.variants.length && this.people.some(person => !person.customPerson && person.human && eligibleForAssets(person))) {
         this.failed('ordinary human pool', 'missing');
       }
       for (const person of this.people) {
-        if (!eligibleForAssets(person)) continue;
+        if (person.customPerson || !eligibleForAssets(person)) continue;
         const id = detailedVariant(person, this.variants, this.seed);
         if (!id || !variants.has(id)) continue;
         const members = this.assignments.get(id) ?? [];
@@ -284,9 +337,10 @@ export class DetailedHumans {
   private sharePosesInLargeCrowds() {
     // Share poses when far variants alone would take over two thirds of the draw budget.
     // Keep the chosen pose fixed for this venue so camera movement only changes its LOD.
-    if (this.assignments.size <= Math.floor(MAX_DETAILED_DRAW_CALLS * 2 / 3)) return;
+    const groups = [...this.assignments].filter(([, people]) => !people[0].customPerson);
+    if (groups.length <= Math.floor(MAX_DETAILED_DRAW_CALLS * 2 / 3)) return;
     const preferred = new Map<string, string>();
-    const groups = [...this.assignments].sort(([a, left], [b, right]) =>
+    groups.sort(([a, left], [b, right]) =>
       right.length - left.length || a.localeCompare(b));
     for (const [variant, people] of groups) {
       const far = this.versions.get(`${variant}-far`)?.asset;
@@ -303,42 +357,46 @@ export class DetailedHumans {
   }
 
   private requestVersions(camera: THREE.Vector3) {
-    if (this.manifest !== 'ready' || !this.cycle) return;
+    if (!this.cycle) return;
     const { signal } = this.cycle;
-    const requests: Array<{ version: Version; asset: HumanAsset; capacity: number }> = [];
+    const requests: Array<{ version: Version; lod: HumanLod; capacity: number }> = [];
     for (const [id, members] of this.assignments) {
       const close = members.some(person =>
         Math.hypot(person.x - camera.x, person.y + 1 - camera.y, person.z - camera.z) <= DETAILED_NEAR_DISTANCE_M);
-      for (const lod of close ? ['far', 'near'] : ['far']) {
+      for (const lod of close ? ['far', 'near'] as const : ['far'] as const) {
         const key = `${id}-${lod}`;
         const version = this.versions.get(key);
         if (!version) {
+          if (members[0].customPerson) continue;
           this.versions.set(key, { asset: null, state: 'missing' });
           this.failed(key, 'missing');
         } else if (version.state === 'invalid' && !version.asset && !version.reported) {
           version.reported = true;
           this.failed(key, 'invalid');
-        } else if (version.state === 'unrequested' && version.asset && !version.pending && !version.atlasKey) {
+        } else if (version.state === 'unrequested' && (version.asset || version.custom) && !version.pending && !version.atlasKey) {
           version.state = 'loading';
-          requests.push({ version, asset: version.asset, capacity: members.length });
+          requests.push({ version, lod, capacity: members.length });
         }
       }
     }
     if (!requests.length) return;
     // Rank requests together when their textures could exceed the resident cap.
     const potentialBytes = [...this.assignments.keys()].reduce((total, id) => {
-      const far = this.versions.get(`${id}-far`)?.asset;
-      const near = this.versions.get(`${id}-near`)?.asset;
-      return total + (far ? humanMipBytes(...far.baseColorSize) : 0) +
-        (near ? humanMipBytes(...near.baseColorSize) : 0);
+      for (const lod of ['far', 'near'] as const) {
+        const version = this.versions.get(`${id}-${lod}`);
+        const limit = lod === 'far' ? MAX_FAR_HUMAN_TEXTURE_SIZE : MAX_NEAR_HUMAN_TEXTURE_SIZE;
+        if (version?.asset) total += humanMipBytes(...version.asset.baseColorSize);
+        else if (version?.custom) total += humanMipBytes(limit, limit);
+      }
+      return total;
     }, 0);
     const defer = potentialBytes > this.textureLimit;
     for (const lod of ['far', 'near'] as const) {
-      const batch = requests.filter(({ asset }) => asset.lod === lod);
+      const batch = requests.filter(request => request.lod === lod);
       if (!batch.length) continue;
       if (defer) this.planningAtlases[lod]++;
-      void Promise.all(batch.map(({ version, asset, capacity }) =>
-        this.prepareVersion(version, asset, capacity, signal, defer))).then(() => {
+      void Promise.all(batch.map(({ version, capacity }) =>
+        this.prepareVersion(version, capacity, signal, defer))).then(() => {
         if (signal.aborted) return;
         if (defer) this.planningAtlases[lod]--;
         this.invalidate();
@@ -350,7 +408,7 @@ export class DetailedHumans {
     return [...this.atlases.values()].reduce((total, atlas) => total + atlas.bytes, 0);
   }
 
-  private reserveAtlas(key: string, imageBytes: Uint8Array<ArrayBuffer>, asset: HumanAsset, signal: AbortSignal) {
+  private reserveAtlas(key: string, imageBytes: Uint8Array<ArrayBuffer>, asset: HumanGeometry, signal: AbortSignal) {
     const old = this.atlases.get(key);
     if (old) {
       old.references++;
@@ -387,20 +445,24 @@ export class DetailedHumans {
     }, () => {});
   }
 
-  private async prepareVersion(version: Version, asset: HumanAsset, capacity: number,
+  private async prepareVersion(version: Version, capacity: number,
                                signal: AbortSignal, deferAtlas: boolean) {
+    const { custom, asset, file } = version;
+    const source = custom ?? asset!;
     try {
-      const bytes = await readAsset(this.url(asset.file), asset.byteLength, signal);
+      const bytes = custom ? await this.readCustomBytes(custom.sha256, signal)
+        : await readAsset(this.url(file!), asset!.byteLength, signal);
       if (signal.aborted) return;
       if (!bytes) {
         version.state = 'missing';
-        this.failed(asset.id, 'missing');
+        this.failed(source.id, 'missing');
         return;
       }
       const hash = await humanSha256(bytes);
       if (signal.aborted) return;
-      if (hash !== asset.sha256) throw new Error('Detailed human GLB digest mismatch');
-      const { imageBytes } = inspectHumanGlb(bytes, asset);
+      if (hash !== source.sha256) throw new Error('Detailed human GLB digest mismatch');
+      const { imageBytes, geometry } = inspectHumanGlb(bytes, asset ?? undefined, source.lod);
+      if (custom) version.asset = { ...custom, ...geometry };
       const image = new Uint8Array(imageBytes);
       const atlasKey = await humanSha256(image);
       if (signal.aborted) return;
@@ -411,9 +473,18 @@ export class DetailedHumans {
     } catch {
       if (!signal.aborted) {
         version.state = 'invalid';
-        this.failed(asset.id, 'invalid');
+        this.failed(source.id, 'invalid');
       }
     }
+  }
+
+  private async readCustomBytes(digest: string, signal: AbortSignal) {
+    const attached = await this.resolveBytes?.(digest);
+    if (signal.aborted) return;
+    const bytes = attached ?? (await getCachedAsset(digest))?.bytes;
+    if (signal.aborted || !bytes) return;
+    if (bytes.byteLength > MAX_HUMAN_GLB_BYTES) throw new Error('Custom audience GLB exceeds the byte limit');
+    return new Uint8Array(bytes);
   }
 
   private async loadVersion(version: Version, signal: AbortSignal) {
@@ -506,7 +577,7 @@ export class DetailedHumans {
           const capacity = this.assignments.get(`${asset.characterId}-${asset.poseId}`)!.length;
           version.state = 'loading';
           this.planningAtlases[asset.lod]++;
-          void this.prepareVersion(version, asset, capacity, signal, true).then(() => {
+          void this.prepareVersion(version, capacity, signal, true).then(() => {
             if (signal.aborted) return;
             this.planningAtlases[asset.lod]--;
             this.invalidate();

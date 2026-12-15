@@ -91,3 +91,63 @@ test('the desktop loads real detailed humans under its offline protocol and CSP'
     await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 });
+
+test('built Desktop restores a custom audience GLB from the local design cache', async () => {
+  const profile = await mkdtemp(path.join(tmpdir(), 'stageforge-custom-audience-'));
+  let app;
+  try {
+    const args = [`--user-data-dir=${profile}`, '--disable-background-networking'];
+    app = await electron.launch(executable
+      ? { executablePath: path.resolve(executable), args }
+      : { executablePath: createRequire(import.meta.url)('electron'), args: [preparedApp, ...args] });
+    const page = await app.firstWindow();
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('console', message => {
+      if (/Content Security Policy|Detailed human asset|THREE\.WebGLProgram/i.test(message.text())) errors.push(message.text());
+    });
+    await page.goto('stageforge://app/?probe');
+    const design = page.getByRole('button', { name: 'Design stage', exact: true });
+    const desk = page.getByTitle('Show desk (H)', { exact: true });
+    const enter = page.getByRole('button', { name: 'Enter StageForge', exact: true });
+    await expect(design.or(desk).or(enter).filter({ visible: true }).first()).toBeVisible();
+    if (await enter.isVisible()) await enter.click();
+    if (!(await design.isVisible())) await desk.click();
+    const show = await detailedHumanShow();
+    show.crowd.placements = [];
+    await page.getByRole('button', { name: 'Show files', exact: true }).click();
+    await page.getByLabel('Open show file').setInputFiles({
+      name: 'empty-audience.stageforge.show.json', mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(show)),
+    });
+    await expect(page.getByRole('dialog', { name: 'Show files' })).toBeHidden();
+    await design.click();
+    const designer = page.getByRole('dialog', { name: 'Stage designer' });
+    await designer.getByLabel('Crowd floor X').fill('0');
+    await designer.getByLabel('Crowd floor Z').fill('13');
+    await designer.getByLabel('Near audience GLB').setInputFiles(fileURLToPath(
+      new URL('../../public/models/humans/button-up-relaxed-near.glb', import.meta.url)));
+    await designer.getByRole('button', { name: 'Place custom audience member' }).click();
+    await designer.getByRole('button', { name: 'Apply design', exact: true }).click();
+    await expect(designer).toBeHidden();
+    const expectLoaded = async () => {
+      await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.crowd)).toBe('function');
+      await page.evaluate(() => {
+        const probe = window.stageforgeProbe;
+        probe.allowDetailedHumansOnSoftware(true);
+        probe.setCameraPose([0, 2.5, 9], [0, 1, 13]);
+      });
+      await expect.poll(() => page.evaluate(() => window.stageforgeProbe.crowd().detailedHumans))
+        .toMatchObject({ promoted: 1, warning: false, lighting: { active: true },
+          promotions: [{ id: 'explicit:crowd-person', lod: 'near' }] });
+    };
+    await expectLoaded();
+    await page.reload();
+    await expectLoaded();
+    expect(errors).toEqual([]);
+    expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
+  } finally {
+    await app?.close();
+    await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+});

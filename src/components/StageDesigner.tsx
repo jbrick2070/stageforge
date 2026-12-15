@@ -58,6 +58,7 @@ import {
 } from '../data/stageModels';
 import { FixtureAutoPlacePanel } from './FixtureAutoPlacePanel';
 import { GlbImportPreviewCard, StageModelInspector, useGlbImportPreview } from './StageModelInspector';
+import { CustomAudienceImport } from './CustomAudienceImport';
 import {
   CROWD_MODEL_PRESETS,
   crowdModelMix,
@@ -65,6 +66,7 @@ import {
   makeDefaultCrowd,
   pickCrowdTheatreSeat,
   planCrowdPlacement,
+  addCrowdAssetDigests,
   resolveCrowdLayout,
   theatreSeatAnchors,
   withCrowdModelMix,
@@ -865,7 +867,7 @@ export function StageDesigner({
       setMessage(error instanceof Error ? error.message : 'Fix the crowd layout before enabling saved crowd settings.');
     }
   };
-  const requestCrowdPlacement = (request: CrowdPlacementRequest) => {
+  const requestCrowdPlacement = (request: CrowdPlacementRequest, imports: readonly BundleAssetInput[] = []) => {
     if (!crowdDraft) {
       setMessage('Enable the authored crowd before placing a character.');
       return;
@@ -878,10 +880,22 @@ export function StageDesigner({
     }
     setPendingCrowdUpgrade(undefined);
     if (result.status === 'added') {
-      commitCrowd(result.layout);
+      const newBytes = imports.reduce((bytes, asset) =>
+        bytes + (allAvailableDigests.includes(asset.entry.sha256) ? 0 : asset.entry.bytes), 0);
+      if (totalRetainedAssetBytes + newBytes > MAX_RETAINED_BUNDLE_ASSET_BYTES) {
+        setMessage('Adding these GLBs exceeds the 256 MiB retained bundle asset budget.');
+        return;
+      }
+      if (!commitCrowd(result.layout)) return;
+      if (imports.length) {
+        setStagedAssets(previous => [
+          ...previous.filter(asset => !imports.some(item => item.entry.sha256 === asset.entry.sha256)), ...imports,
+        ]);
+        void import('../data/showBundle').then(({ cacheOpenedVenueProps }) => cacheOpenedVenueProps(imports)).catch(() => {});
+      }
       setMessage(request.kind === 'cast'
         ? `Placed ${result.addedIds.length} cast members.`
-        : `Placed ${crowdModel(request.modelId).label}.`);
+        : request.customPerson ? 'Placed custom audience member.' : `Placed ${crowdModel(request.modelId).label}.`);
     } else {
       setMessage(result.message);
     }
@@ -902,6 +916,15 @@ export function StageDesigner({
     if (!crowdPoint.x.trim() || !crowdPoint.z.trim()) return undefined;
     const x = Number(crowdPoint.x), z = Number(crowdPoint.z);
     return Number.isFinite(x) && Number.isFinite(z) ? { x, z } : undefined;
+  };
+  const placeCustomAudience = (near: BundleAssetInput, far?: BundleAssetInput) => {
+    const floor = editedCrowdPoint();
+    if (!floor) return setMessage('Enter finite floor X and Z coordinates.');
+    const yaw = crowdYaw.trim() ? Number(crowdYaw) : undefined;
+    requestCrowdPlacement({
+      kind: 'single', modelId: 'stageforge-human-v1', target: { pose: 'standing', ...floor }, yaw,
+      customPerson: { assetSha256: near.entry.sha256, ...(far && { farAssetSha256: far.entry.sha256 }) },
+    }, far && far.entry.sha256 !== near.entry.sha256 ? [near, far] : [near]);
   };
   const placeFullCast = () => {
     const anchor = placementPose === 'seated' ? activeSeat : editedCrowdPoint();
@@ -1423,7 +1446,7 @@ export function StageDesigner({
         nextStage = finalizeStage(next, stageDraft);
         nextCrowd = crowdDraft ? structuredClone(crowdDraft) : undefined;
         if (nextCrowd) resolveCrowdLayout(next, nextCrowd);
-        const activeModelDigests = new Set((nextStage?.layout?.models ?? []).map(m => m.assetSha256));
+        const activeModelDigests = addCrowdAssetDigests(new Set(nextStage?.layout?.models?.map(m => m.assetSha256)), nextCrowd);
         const keptStagedAssets = stagedAssets.filter(a => activeModelDigests.has(a.entry.sha256));
         if (onChange(next, nextStage, nextCrowd, newDesignDrafts.current.has(draft), keptStagedAssets.length ? keptStagedAssets : undefined) === false) return;
         onClose();
@@ -2636,6 +2659,12 @@ export function StageDesigner({
                         }}>Place characters on plan</button>
                         <button onClick={() => placeCrowdCharacter()}>Place character</button>
                         <button onClick={placeFullCast}>Place full Steamboat Willie cast</button>
+                        {placementPose === 'standing' && <CustomAudienceImport onPlace={placeCustomAudience} />}
+                        {crowdDraft.placements.filter(person => person.customPerson).map(person => (
+                          <button key={person.id} onClick={() => commitCrowd({
+                            ...crowdDraft, placements: crowdDraft.placements.filter(item => item.id !== person.id),
+                          })}>Remove custom audience member at {person.position ? `${person.position.x}, ${person.position.z} m` : person.seatId}</button>
+                        ))}
                         {crowdUpgrade && (
                           <div role="group" aria-label="Crowd generator upgrade">
                             <p className="sd-note">

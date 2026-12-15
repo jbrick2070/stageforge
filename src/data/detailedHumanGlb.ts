@@ -1,6 +1,6 @@
 import {
-  MAX_HUMAN_GLB_BYTES, MAX_HUMAN_HEIGHT_M, MAX_NEAR_HUMAN_TEXTURE_SIZE,
-  MAX_NEAR_HUMAN_TRIANGLES, MIN_HUMAN_HEIGHT_M, type HumanAsset,
+  MAX_HUMAN_GLB_BYTES, MAX_HUMAN_HEIGHT_M, MAX_NEAR_HUMAN_TEXTURE_SIZE, MAX_FAR_HUMAN_TEXTURE_SIZE,
+  MAX_NEAR_HUMAN_TRIANGLES, MAX_FAR_HUMAN_TRIANGLES, MIN_HUMAN_HEIGHT_M, type HumanGeometry, type HumanLod,
 } from './detailedCrowdModels.ts';
 
 const JSON_CHUNK = 0x4e4f534a;
@@ -15,7 +15,7 @@ export async function humanSha256(bytes: Uint8Array<ArrayBuffer>) {
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-export function inspectHumanGlb(bytes: Uint8Array, entry?: HumanAsset) {
+export function inspectHumanGlb(bytes: Uint8Array, entry?: HumanGeometry, lod: HumanLod = 'near') {
   check(bytes.byteLength >= 32 && bytes.byteLength <= MAX_HUMAN_GLB_BYTES &&
     (!entry || bytes.byteLength === entry.byteLength));
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -88,7 +88,7 @@ export function inspectHumanGlb(bytes: Uint8Array, entry?: HumanAsset) {
   const vertices = declared?.count;
   const indexCount = doc.accessors[primitive.indices]?.count;
   check(safe(vertices) && safe(indexCount) && indexCount % 3 === 0 &&
-    indexCount >= 3 && indexCount <= MAX_NEAR_HUMAN_TRIANGLES * 3 &&
+    indexCount >= 3 && indexCount <= (lod === 'far' ? MAX_FAR_HUMAN_TRIANGLES : MAX_NEAR_HUMAN_TRIANGLES) * 3 &&
     vertices >= 3 && vertices <= indexCount &&
     (!entry || (vertices === entry.vertices && indexCount === entry.triangles * 3)));
   const position = accessor(primitive.attributes.POSITION, 'VEC3', vertices, 3);
@@ -98,8 +98,8 @@ export function inspectHumanGlb(bytes: Uint8Array, entry?: HumanAsset) {
   for (let offset = indices.start; offset < indices.end; offset += indices.size) {
     check((indices.size === 2 ? view.getUint16(offset, true) : u32(offset)) < vertices);
   }
-  const min = [Infinity, Infinity, Infinity];
-  const max = [-Infinity, -Infinity, -Infinity];
+  const min: [number, number, number] = [Infinity, Infinity, Infinity];
+  const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
   let maxRadius = 0;
   for (let offset = position.start; offset < position.end; offset += 12) {
     const values = [0, 4, 8].map(delta => view.getFloat32(offset + delta, true));
@@ -132,6 +132,10 @@ export function inspectHumanGlb(bytes: Uint8Array, entry?: HumanAsset) {
   const width = view.getUint32(imageRange.start + 16);
   const height = view.getUint32(imageRange.start + 20);
   check(entry ? width === entry.baseColorSize[0] && height === entry.baseColorSize[1]
-    : width > 0 && height === width && width <= MAX_NEAR_HUMAN_TEXTURE_SIZE);
-  return { imageBytes };
+    : width > 0 && height === width && width <= (lod === 'far' ? MAX_FAR_HUMAN_TEXTURE_SIZE : MAX_NEAR_HUMAN_TEXTURE_SIZE));
+  const geometry: Pick<HumanGeometry, 'byteLength' | 'triangles' | 'vertices' | 'baseColorSize' | 'aabb' | 'maxXzRadiusM'> = {
+    byteLength: bytes.byteLength, triangles: indexCount / 3, vertices,
+    baseColorSize: [width, height], aabb: { min, max }, maxXzRadiusM: maxRadius,
+  };
+  return { imageBytes, geometry };
 }

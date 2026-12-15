@@ -954,8 +954,8 @@ test('discarded atlas payloads are fetched again only when rank changes', async 
   assert.equal(prepare.mock.callCount(), 0);
   controller.loadRankedAtlases(new THREE.Vector3(0, 1, 4));
   assert.equal(prepare.mock.callCount(), 1);
-  assert.equal(prepare.mock.calls[0].arguments[1], near);
-  assert.equal(prepare.mock.calls[0].arguments[2], 1);
+  assert.equal(prepare.mock.calls[0].arguments[0].asset, near);
+  assert.equal(prepare.mock.calls[0].arguments[1], 1);
 });
 
 test('the worldwide crowd ships 42 characters in two poses at both levels of detail', async () => {
@@ -1133,4 +1133,42 @@ test('performer admission checks real geometry and the bundled human caps withou
   for (const change of changes) {
     assert.throws(() => inspectHumanGlb(humanFixture(change).bytes), /violates the asset contract/);
   }
+});
+
+test('custom audience LODs enforce far caps and discard pending bytes on XR entry', async t => {
+  const root = new URL('../public/models/humans/', import.meta.url);
+  const near = new Uint8Array(await readFile(new URL('button-up-relaxed-near.glb', root)));
+  const far = new Uint8Array(await readFile(new URL('button-up-relaxed-far.glb', root)));
+  assert.ok(inspectHumanGlb(far, undefined, 'far').geometry.triangles <= 700);
+  assert.throws(() => inspectHumanGlb(near, undefined, 'far'));
+  assert.throws(() => inspectHumanGlb(humanFixture(undefined, 701, 256).bytes, undefined, 'far'));
+  assert.throws(() => inspectHumanGlb(humanFixture(undefined, 700, 512).bytes, undefined, 'far'));
+
+  const controller = new DetailedHumans(() => {}, () => {}, () => {});
+  t.after(() => controller.clearVenue());
+  const bitmap = t.mock.fn(async () => { throw new Error('Unexpected decode'); });
+  Object.defineProperty(globalThis, 'createImageBitmap', { value: bitmap, configurable: true });
+  t.after(() => { delete globalThis.createImageBitmap; });
+  const fetch = t.mock.method(globalThis, 'fetch', async () => { throw new Error('Unexpected fetch'); });
+  let deliver;
+  const pending = new Promise(resolve => { deliver = resolve; });
+  const digest = await humanSha256(near);
+  const spectator = { ...person('guest', 0, 4), rotY: 1, customPerson: { assetSha256: digest } };
+  const resolve = t.mock.fn(() => pending);
+  const group = new THREE.Group();
+  controller.setVenue(group, [spectator, { ...spectator, id: 'guest-2', x: 2 }], 0, clearance, 0, resolve);
+  controller.setPolicy(true, null);
+  controller.evaluate(0, new THREE.Vector3(0, 1, 40));
+  assert.equal(resolve.mock.callCount(), 0);
+  controller.evaluate(250, new THREE.Vector3(0, 1, 4));
+  assert.equal(resolve.mock.callCount(), 1);
+  assert.equal(resolve.mock.calls[0].arguments[0], digest);
+  controller.setPolicy(true, 'xr');
+  deliver(near);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(bitmap.mock.callCount(), 0);
+  assert.equal(fetch.mock.callCount(), 0);
+  assert.deepEqual(group.children, []);
+  assert.deepEqual(controller.diagnostics().versions, {});
+  assert.deepEqual(controller.diagnostics().fallback, { xr: 2 });
 });

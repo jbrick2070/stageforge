@@ -1,8 +1,11 @@
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { unzipSync } from 'fflate';
 import { ADDITIONAL_CROWD_CHARACTER_IDS } from '../../src/data/crowdCharacterIds.ts';
 import { detailedHumanShow } from '../fixtures/detailed-human-show.mjs';
 import { installFakeWebXr } from '../support/fake-webxr.mjs';
+import { openDesigner } from '../support/stage-designer.mjs';
 
 const readCrowd = page => page.evaluate(() => window.stageforgeProbe.crowd());
 const detail = async page => (await readCrowd(page)).detailedHumans;
@@ -400,4 +403,105 @@ test('an XR lease releases detailed batches and restores the saved desktop prefe
   await settled(page);
   await page.getByTestId('display-settings-toggle').click();
   await expect(page.getByTestId('render-detailed-humans-checkbox')).toBeChecked();
+});
+
+test('custom audience GLBs round-trip with crowd lighting and per-placement distance fallbacks', async ({ page, browser, baseURL }, info) => {
+  test.setTimeout(120_000);
+  const asset = async lod => {
+    const name = `button-up-relaxed-${lod}.glb`;
+    const buffer = await readFile(new URL(`../../public/models/humans/${name}`, import.meta.url));
+    return { file: { name, mimeType: 'model/gltf-binary', buffer }, digest: createHash('sha256').update(buffer).digest('hex') };
+  };
+  const [near, far] = await Promise.all(['near', 'far'].map(asset));
+  const show = await detailedHumanShow();
+  show.crowd.placements = [];
+  await installFakeWebXr(page);
+  await openFixture(page, show);
+  await page.evaluate(() => window.stageforgeProbe.allowDetailedHumansOnSoftware(true));
+  const designer = await openDesigner(page);
+  await designer.getByLabel('Design name').fill('Guest audience show');
+  await designer.getByLabel('Crowd floor X').fill('-2');
+  await designer.getByLabel('Crowd floor Z').fill('13');
+  const nearInput = designer.getByLabel('Near audience GLB');
+  const farInput = designer.getByLabel('Far audience GLB (optional)');
+  const place = designer.getByRole('button', { name: 'Place custom audience member', exact: true });
+  await nearInput.setInputFiles(near.file);
+  await farInput.setInputFiles(near.file);
+  await expect(designer.getByRole('alert')).toContainText('700 triangles');
+  await expect(place).toBeDisabled();
+  await farInput.setInputFiles(far.file);
+  await place.click();
+  await expect(designer.getByText('Placed custom audience member.')).toBeVisible();
+  await designer.getByRole('button', { name: 'Clear far GLB' }).click();
+  await designer.getByLabel('Crowd floor X').fill('2');
+  await place.click();
+  const removals = designer.getByRole('button', { name: /^Remove custom audience member/ });
+  await expect(removals).toHaveCount(2);
+  await designer.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(removals).toHaveCount(1);
+  await designer.getByRole('button', { name: 'Redo', exact: true }).click();
+  await expect(removals).toHaveCount(2);
+  await designer.getByRole('button', { name: 'Apply design', exact: true }).click();
+  await expect(designer).toBeHidden();
+
+  const aim = (target, z) => target.evaluate(z => window.stageforgeProbe.setCameraPose([0, 2.5, z], [0, 1, 13]), z);
+  const lods = async target => (await detail(target)).promotions.map(person => ({ id: person.id, lod: person.lod })).sort((a, b) => a.id.localeCompare(b.id));
+  const close = [{ id: 'explicit:crowd-person', lod: 'near' }, { id: 'explicit:crowd-person-2', lod: 'near' }];
+  await aim(page, 9);
+  await expect.poll(() => lods(page)).toEqual(close);
+  expect((await detail(page)).lighting.active).toBe(true);
+  await expect.poll(async () => (await detail(page)).lighting.lights.some(light => light.color.some(value => value > 0))).toBe(true);
+  await info.attach('Guest audience lit', { body: Buffer.from((await page.evaluate(() =>
+    window.stageforgeProbe.redrawAndCapture())).split(',')[1], 'base64'), contentType: 'image/png' });
+  await page.evaluate(() => window.stageforgeProbe.patchShowState({ blackout: true }));
+  await expect.poll(async () => (await detail(page)).lighting.lights.every(light => light.color.every(value => value === 0))).toBe(true);
+  await aim(page, -17);
+  await expect.poll(() => lods(page)).toEqual([{ id: 'explicit:crowd-person', lod: 'far' }]);
+  expect((await matrices(page)).hiddenProcedural).toEqual(['explicit:crowd-person']);
+  await aim(page, 9);
+  await expect.poll(() => lods(page)).toEqual(close);
+
+  await page.getByRole('button', { name: 'Show files', exact: true }).click();
+  const files = page.getByRole('dialog', { name: 'Show files' });
+  const download = page.waitForEvent('download');
+  await files.getByRole('button', { name: 'Save show bundle', exact: true }).click();
+  const zip = await readFile(await (await download).path());
+  const entries = unzipSync(zip);
+  const saved = JSON.parse(Buffer.from(entries['show.json']).toString());
+  expect(saved.version).toBe(26);
+  expect(saved.crowd.placements.map(person => person.customPerson)).toEqual([
+    { assetSha256: near.digest, farAssetSha256: far.digest }, { assetSha256: near.digest },
+  ]);
+  for (const { digest, file } of [near, far]) expect(Buffer.from(entries[`assets/${digest}`])).toEqual(file.buffer);
+  const loose = page.waitForEvent('download');
+  await files.getByRole('button', { name: 'Save show JSON', exact: true }).click();
+  await loose;
+  await expect(page.getByText(/Custom 3D GLB files travel in Show Bundles/)).toBeVisible();
+  await files.getByRole('button', { name: 'Close Show files' }).click();
+
+  await page.getByTestId('webxr-enter').click();
+  await page.getByTestId('webxr-warning-confirm').click();
+  await expect.poll(() => detail(page)).toMatchObject({ suppression: 'xr', promoted: 0, versions: {}, textureBytes: 0 });
+  expect((await matrices(page)).hiddenProcedural).toEqual([]);
+  await page.getByTestId('webxr-exit').click();
+  await aim(page, 9);
+  await expect.poll(() => lods(page)).toEqual(close);
+  await page.close();
+
+  const cold = await browser.newContext({ baseURL });
+  try {
+    const studio = await cold.newPage();
+    await openFixture(studio, saved);
+    await studio.evaluate(() => window.stageforgeProbe.allowDetailedHumansOnSoftware(true));
+    await expect(studio.getByText(/Some custom audience GLBs are missing/)).toBeVisible();
+    await expect.poll(() => detail(studio)).toMatchObject({ promoted: 0, fallback: { 'asset-missing': 2 } });
+    expect((await matrices(studio)).hiddenProcedural).toEqual([]);
+    await studio.getByRole('button', { name: 'Show files', exact: true }).click();
+    await studio.getByLabel('Open show file').setInputFiles({ name: 'guest.stageforge.zip', mimeType: 'application/zip', buffer: zip });
+    await expect(studio.getByRole('dialog', { name: 'Show files' })).toBeHidden();
+    await aim(studio, 9);
+    await expect.poll(() => lods(studio)).toEqual(close);
+  } finally {
+    await cold.close();
+  }
 });

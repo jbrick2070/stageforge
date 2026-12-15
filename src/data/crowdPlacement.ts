@@ -53,11 +53,16 @@ export interface CrowdExclusion {
   rect: CrowdRect;
 }
 
+export interface CustomAudienceAssets {
+  assetSha256: string;
+  farAssetSha256?: string;
+}
+
 export type CrowdExplicitPlacement = {
   id: string;
   modelId: CrowdModelId;
   yaw: number;
-  customPerson?: { assetSha256: string; farAssetSha256?: string };
+  customPerson?: CustomAudienceAssets;
 } & (
   | { pose: 'standing'; position: { x: number; y: number; z: number }; seatId?: never }
   | { pose: 'seated'; seatId: string; position?: never }
@@ -70,6 +75,15 @@ export interface CrowdLayout {
   zones: CrowdZone[];
   exclusions: CrowdExclusion[];
   placements: CrowdExplicitPlacement[];
+}
+
+export function addCrowdAssetDigests(digests: Set<string>, crowd?: CrowdLayout): Set<string> {
+  for (const { customPerson } of crowd?.placements ?? []) {
+    if (!customPerson) continue;
+    digests.add(customPerson.assetSha256);
+    if (customPerson.farAssetSha256) digests.add(customPerson.farAssetSha256);
+  }
+  return digests;
 }
 
 export interface TheatreSeatAnchor {
@@ -478,6 +492,7 @@ export function resolveCrowdLayout(rig: Pick<RigConfig, 'venue' | 'stageWidth' |
     if (exclusions.some((item) => circleHitsRect(x, z, radius, item.rect))) fail(`crowd.placements.${placement.id}`, 'conflicts with an exclusion');
     const next = resolved(layout, `explicit:${placement.id}`, 'explicit', placement.modelId, placement.pose, x, y, z, placement.yaw * Math.PI / 180);
     if (placements.some((other) => collides(geometry, next, other))) fail(`crowd.placements.${placement.id}`, 'collides with another deliberate placement');
+    if (placement.customPerson) next.phone = false;
     placements.push(next);
   }
 
@@ -615,7 +630,7 @@ type PlannedCastMember = { id: string; modelId: CrowdModelId };
 type CrowdSpot = { x: number; y: number; z: number; seatId?: string };
 
 export type CrowdPlacementRequest = (
-  | { kind: 'single'; modelId: CrowdModelId; target: CrowdPlacementTarget }
+  | { kind: 'single'; modelId: CrowdModelId; target: CrowdPlacementTarget; customPerson?: CustomAudienceAssets }
   | { kind: 'cast'; pose: CrowdPose; anchor: CrowdPlanPoint }
 ) & { yaw?: number; approveV1Upgrade?: boolean };
 
@@ -760,6 +775,10 @@ export function planCrowdPlacement(rig: CrowdPlannerRig, layout: CrowdLayout, re
       return placementBlocked('invalid-target', 'Enter a finite yaw between -360 and 360 degrees.');
     }
     if (pose !== 'standing' && pose !== 'seated') return placementBlocked('invalid-target', 'Choose standing or seated placement.');
+    const customPerson = request.kind === 'single' ? request.customPerson : undefined;
+    if (customPerson && pose !== 'standing') {
+      return placementBlocked('invalid-target', 'Custom audience models need a standing floor position.');
+    }
     if (pose === 'seated' && rig.venue !== 'theatre') return placementBlocked('invalid-target', 'A seated placement needs a theatre seat.');
     const before = resolveCrowdLayout(rig, layout);
     const usedIds = new Set([...layout.zones, ...layout.exclusions, ...layout.placements].map(item => item.id));
@@ -821,7 +840,8 @@ export function planCrowdPlacement(rig: CrowdPlannerRig, layout: CrowdLayout, re
         const yaw = request.yaw ?? Math.atan2(-spot.x, -spot.z) * 180 / Math.PI;
         additions.push(spot.seatId !== undefined
           ? { id, modelId, yaw, pose: 'seated', seatId: spot.seatId }
-          : { id, modelId, yaw, pose: 'standing', position: { x: spot.x, y: 0, z: spot.z } });
+          : { id, modelId, yaw, pose: 'standing', position: { x: spot.x, y: 0, z: spot.z },
+              ...(customPerson && { customPerson }) });
         occupied.push(footprint);
         if (additions.length === missing.length) break;
       } else if (request.kind === 'single') {

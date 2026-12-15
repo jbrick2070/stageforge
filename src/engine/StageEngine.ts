@@ -3045,6 +3045,7 @@ export class StageEngine {
 
   public setUserModelBytesResolver(resolver: ModelBytesResolver) {
     this.userModelBytesResolver = resolver;
+    this.detailedHumans?.refreshCustomAssets();
     if (this.currentRig) {
       this.syncStageModels();
       this.applyOrganizationView();
@@ -6237,6 +6238,8 @@ export class StageEngine {
         minZ: front + rail.offset - rail.depth / 2, maxZ: front + rail.offset + rail.depth / 2,
       });
     }
+    const customPeople = new Map(layout?.placements.flatMap(person => person.customPerson
+      ? [[`explicit:${person.id}` as string, person.customPerson] as const] : []));
     const people = this.crowdBaseTransforms.map(person => {
       const model = crowdModel(person.modelId ?? 'stageforge-human-v1');
       const pose = person.pose ?? (this.crowdSeated ? 'seated' : 'standing');
@@ -6244,6 +6247,7 @@ export class StageEngine {
         id: person.placementId!, x: person.x, y: person.y, z: person.z, rotY: person.rotY,
         seated: pose === 'seated', standing: pose === 'standing', human: model.family === 'human', modelId: model.id,
         phone: person.phone === true || person.embeddedPhone === true, detailedVariant: person.detailedVariant, proceduralRadius: model.poses[pose].clearanceRadiusM,
+        customPerson: customPeople.get(person.placementId!),
       };
     });
     const wallInset = VENUE_WALL_THICKNESS[rig.venue] / 2;
@@ -6255,7 +6259,7 @@ export class StageEngine {
       minZ: zone.minZ,
       maxZ: Math.min(zone.maxZ, bounds.rearZ - rearInset),
       ceiling: bounds.ceilingY ?? Infinity, exclusions,
-    }, front);
+    }, front, digest => this.userModelBytesResolver(digest));
   }
 
   public getCrowdPresentation(): CrowdPresentation {

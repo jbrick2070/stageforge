@@ -87,7 +87,7 @@ import {
   type LayerViewAction,
 } from './data/stageOrganization';
 import { ensureShowSchemas, estimateShowFileVersion, formatLocalDesignNotice, isShowSchemaLoadingError, makeShowFile, makeShowFileAsync, MAX_SHOW_JSON_BYTES, MVR_IMPORT_SCHEMA_VERSIONS, MVR_XCHANGE_SCHEMA_VERSIONS, normalizeInterchange, parseShowFile, parseShowFileAsync, planShowFileVersions, preloadShowSchemaForDocumentJson, pruneInterchangeFixtureSpecs, pruneRemovedFixtureInterchange, pruneRemovedLayoutInterchange, referencedFiles, retireSupersededFixtureFocus, SAVED_DESIGN_SCHEMA_VERSIONS, showSchemasReady, warmShowSchemasInPairs, withShowSchemas, type DesignContent, type NativeStage, type ShowInterchange, type ShowTimeline } from './data/showFile';
-import { crowdLayoutResizeError, type CrowdCastMode, type CrowdLayout } from './data/crowdPlacement';
+import { addCrowdAssetDigests, crowdLayoutResizeError, type CrowdCastMode, type CrowdLayout } from './data/crowdPlacement';
 import { ledPlacement } from './data/stageEquipment';
 import { hasCatalogFixtures } from './data/equipmentCatalog';
 import { summarizePhysicalDrive } from './dmx/physicalDmx';
@@ -564,6 +564,8 @@ interface ConfirmedSaveOwnership {
 type ShowSaveFormat = 'sfshow' | 'bundle' | 'show' | 'loose-show';
 const CONCERT_SAVE_MESSAGE = 'Exit Detroit Concert before saving the show.';
 const STOP_CAPTURE_MESSAGE = 'Stop video capture first.';
+const hasCustomGlbs = ({ stage, crowd }: Pick<DesignContent, 'stage' | 'crowd'>) =>
+  Boolean(stage?.layout?.models?.length || crowd?.placements.some(person => person.customPerson));
 
 type AuthoredDocument = {
   rig: RigConfig;
@@ -1107,9 +1109,9 @@ export const App: React.FC = () => {
   };
   const isShowAttachment = (entry: BundleAssetManifestEntry) =>
     entry.role !== 'mvr-resource' && entry.role !== 'gdtf-profile';
-  const retainRigReplacementAssets = (stage?: NativeStage, imported?: AssetBundleReference, nextShow?: SpectacleShowFields) => {
+  const retainRigReplacementAssets = (stage?: NativeStage, imported?: AssetBundleReference, nextShow?: SpectacleShowFields & { crowd?: CrowdLayout }) => {
     const current = activeBundleAssets.current;
-    const models = new Set(stage?.layout?.models?.map(model => model.assetSha256));
+    const models = addCrowdAssetDigests(new Set(stage?.layout?.models?.map(model => model.assetSha256)), nextShow?.crowd);
     const trajectories = new Map(nextShow?.spectacle?.assets?.map(asset => [asset.id, asset.sha256]));
     const entries = (current?.entries ?? []).filter(entry => isShowAttachment(entry) &&
       (entry.role !== 'venue-prop-glb' || models.has(entry.sha256)) &&
@@ -1805,11 +1807,9 @@ export const App: React.FC = () => {
   }, [moveFixture3D]);
   useEffect(() => {
     if (!capabilitiesRef.current.edit) return;
-    const models = studioStage?.layout?.models;
-    if (!models?.length) return;
     let cancelled = false;
     const epoch = sessionEpochRef.current;
-    const missing = [...new Set(models.map(m => m.assetSha256))]
+    const missing = [...addCrowdAssetDigests(new Set(studioStage?.layout?.models?.map(m => m.assetSha256)), studioCrowd)]
       .filter(digest => !activeBundleAssets.current?.availableDigests.includes(digest));
     if (!missing.length) return;
     void (async () => {
@@ -1827,7 +1827,7 @@ export const App: React.FC = () => {
       }
     })();
     return () => { cancelled = true; };
-  }, [studioStage, bundleAssetStore]);
+  }, [studioStage, studioCrowd, bundleAssetStore]);
   useEffect(() => {
     if (!dmxDrawerOpen || cinemaMode) setDmxPane('dmx');
   }, [dmxDrawerOpen, cinemaMode]);
@@ -6912,18 +6912,31 @@ export const App: React.FC = () => {
       const baseToast = `Opened ${file.rig.name} · ${file.cues.length} cues${warning}.${warnings.length ? ' ' + warnings.join(' ') : ''}`;
       showToast(baseToast);
       const mdls = file.stage?.layout?.models;
-      if (mdls?.length) {
+      const audienceDigests = addCrowdAssetDigests(new Set(), file.crowd);
+      if (mdls?.length || audienceDigests.size) {
         const ep = sessionEpochRef.current;
         const request = openRequestRef.current;
         const installedModels = nativeStage.current?.layout?.models;
+        const installedCrowd = crowdRef.current;
         const stillOpen = () => sessionEpochRef.current === ep && openRequestRef.current === request
-          && nativeStage.current?.layout?.models === installedModels;
-        void import('./data/userGlbLoader').then(async m => {
-          if (!stillOpen()) return;
-          const n = await m.summarizeStageModelsHealth(mdls, d => stillOpen()
-            ? activeBundleAssets.current?.readByDigest('venue-prop-glb', d) : undefined);
-          if (n && stillOpen()) showToast(`${baseToast} ${n}`);
-        }).catch(() => {});
+          && nativeStage.current?.layout?.models === installedModels && crowdRef.current === installedCrowd;
+        void (async () => {
+          const notices: string[] = [];
+          if (mdls?.length) {
+            const { summarizeStageModelsHealth } = await import('./data/userGlbLoader');
+            if (!stillOpen()) return;
+            const notice = await summarizeStageModelsHealth(mdls, d => stillOpen()
+              ? activeBundleAssets.current?.readByDigest('venue-prop-glb', d) : undefined);
+            if (notice) notices.push(notice);
+          }
+          for (const digest of audienceDigests) {
+            if (!stillOpen()) return;
+            if (activeBundleAssets.current?.availableDigests.includes(digest) || await getCachedAsset(digest)) continue;
+            notices.push('Some custom audience GLBs are missing. Affected placements use procedural figures when their GLB is unavailable.');
+            break;
+          }
+          if (notices.length && stillOpen()) showToast(`${baseToast} ${notices.join(' ')}`);
+        })().catch(() => {});
       }
     }, { mode: 'switch', preserveSession: options?.preserveSession });
   };
@@ -8262,7 +8275,7 @@ export const App: React.FC = () => {
         }
         const { format, file, rigName } = submitted;
         const saved = `Saved ${res.displayName || rigName}.`;
-        showToast(format === 'show' && file.stage?.layout?.models?.length
+        showToast(format === 'show' && hasCustomGlbs(file)
           ? saved + ' Custom 3D GLB files travel in Show Bundles (.sfshow / .stageforge.zip).'
           : saved);
       }
@@ -8346,7 +8359,7 @@ export const App: React.FC = () => {
         }
         markConfirmedDiskSave(ownership);
         const savedLabel = webPicker.handle.name || `${serialized.rigName}.${stageArchiveExtension(action)}`;
-        if (action === 'show' && serialized.file.stage?.layout?.models?.length) {
+        if (action === 'show' && hasCustomGlbs(serialized.file)) {
           showToast(`Saved ${savedLabel}. Custom 3D GLB files travel in Show Bundles (.sfshow / .stageforge.zip).`);
         } else {
           showToast(`Saved ${savedLabel}.`);
@@ -8357,7 +8370,7 @@ export const App: React.FC = () => {
       const ext = stageArchiveExtension(action);
       const downloadBlob = serialized.blob ?? new Blob([serialized.text!], { type: 'application/json' });
       downloadStageFile(serialized.rigName, ext, downloadBlob);
-      if (action === 'show' && serialized.file.stage?.layout?.models?.length) {
+      if (action === 'show' && hasCustomGlbs(serialized.file)) {
         showToast('Saved show JSON. Custom 3D GLB files travel in Show Bundles (.sfshow / .stageforge.zip).');
       }
       // Browser `<a download>` provides no write completion acknowledgement (Finding 2):
@@ -11257,7 +11270,7 @@ export const App: React.FC = () => {
             // drew new screens or hangs; ask first, and keep the designer open if they decline.
             const replacingDesign = replacing || Boolean(designerSavedDraft);
             if (replacingDesign && !confirmDiscardStage()) return false;
-            const activeModelDigests = new Set((stage?.layout?.models ?? []).map(m => m.assetSha256));
+            const activeModelDigests = addCrowdAssetDigests(new Set(stage?.layout?.models?.map(m => m.assetSha256)), crowd);
             const existingAssets = activeBundleAssets.current?.readAll() ?? [];
             const keptAssets = existingAssets.filter(
               item => (!replacingDesign || isShowAttachment(item.entry)) &&

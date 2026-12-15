@@ -162,6 +162,12 @@ In Stage Designer, choose **Import performer GLB**, review the figure and select
 
 Use respectful depictions of people and only models and likenesses you have permission to share. Save a **Show Bundle** to carry the model to another device. Performers use the Studio stage lights and are excluded from Stage GLB exports and WebXR.
 
+### Custom audience members
+
+Enable **Authored crowd** in Stage Designer, choose **Audience floor** in a theatre, and set the floor coordinates and optional yaw. Under **Custom audience member**, upload a near GLB and select **Place custom audience member**. Near files follow the performer contract above. An optional far GLB follows the same contract with at most 700 triangles and a 256 × 256 px atlas.
+
+Custom models use the same lighting and detail budgets as the Studio crowd. A procedural figure fills the placement when a model is unavailable, the camera is far away and no far GLB was supplied, or detailed humans are disabled. Stage GLB export and XR use the procedural figure. Save a **Show Bundle** to carry both GLBs to another device.
+
 ### December 11 crowd rebuilds
 
 The owner dedicated the finished figures to CC0-1.0 on 2026-12-11 with the words “CC0 like today”. CC0 gives no trademark rights in the 1928 characters. Every shipped texture from a Meshy mesh retains its original Meshy XMP AI label. StageForge hand-modelled both 1928 mouse costumes in Blender using the generated images as drawing references. [MIT-licensed mouse authoring script](../assets-src/humans/mouse.py)

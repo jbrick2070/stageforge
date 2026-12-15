@@ -16,6 +16,8 @@ export const MIN_HUMAN_HEIGHT_M = 1.48;
 export const MAX_HUMAN_HEIGHT_M = 2.6;
 export const MAX_NEAR_HUMAN_TRIANGLES = 3500;
 export const MAX_NEAR_HUMAN_TEXTURE_SIZE = 1024;
+export const MAX_FAR_HUMAN_TRIANGLES = 700;
+export const MAX_FAR_HUMAN_TEXTURE_SIZE = 256;
 
 export type HumanLod = 'near' | 'far';
 export type HumanAssetState = 'unrequested' | 'loading' | 'ready' | 'missing' | 'invalid';
@@ -24,24 +26,28 @@ export type HumanFallback = 'tier' | 'xr' | 'seated' | 'nonhuman' | 'phone' | 'p
 export type HumanDiagnosticFallback = HumanFallback | 'pending-frame';
 export type Point = readonly [number, number, number];
 
-export interface HumanAsset {
+export interface HumanGeometry {
   id: string;
   characterId: string;
   poseId: string;
   lod: HumanLod;
-  license: 'CC0-1.0';
-  file: string;
   sha256: string;
   byteLength: number;
   triangles: number;
   vertices: number;
+  baseColorSize: [number, number];
+  aabb: { min: Point; max: Point };
+  maxXzRadiusM: number;
+}
+
+export interface HumanAsset extends HumanGeometry {
+  license: 'CC0-1.0';
+  file: string;
   materialCount: 1;
   primitiveCount: 1;
   alphaMode: 'OPAQUE';
   baseColorSize: [256 | 1024, 256 | 1024];
   normalSize: null;
-  aabb: { min: Point; max: Point };
-  maxXzRadiusM: number;
 }
 
 const name = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -70,11 +76,11 @@ export function parseHumanAsset(value: unknown): HumanAsset | null {
     alphaMode, baseColorSize, normalSize, aabb, maxXzRadiusM } = value;
   const near = identity.lod === 'near';
   if (file !== identity.id + '.glb' || typeof sha256 !== 'string' || !digest.test(sha256) ||
-    !integer(byteLength, 32, MAX_HUMAN_GLB_BYTES) || !integer(triangles, near ? 1500 : 300, near ? MAX_NEAR_HUMAN_TRIANGLES : 700) ||
+    !integer(byteLength, 32, MAX_HUMAN_GLB_BYTES) || !integer(triangles, near ? 1500 : 300, near ? MAX_NEAR_HUMAN_TRIANGLES : MAX_FAR_HUMAN_TRIANGLES) ||
     !integer(vertices, 3, triangles * 3) || license !== 'CC0-1.0' || materialCount !== 1 ||
     primitiveCount !== 1 || alphaMode !== 'OPAQUE' || normalSize !== null ||
     !Array.isArray(baseColorSize) || baseColorSize.length !== 2 || baseColorSize[0] !== baseColorSize[1] ||
-    baseColorSize[0] !== (near ? MAX_NEAR_HUMAN_TEXTURE_SIZE : 256) ||
+    baseColorSize[0] !== (near ? MAX_NEAR_HUMAN_TEXTURE_SIZE : MAX_FAR_HUMAN_TEXTURE_SIZE) ||
     // Far decimation can shift the lowest vertex by a few millimetres.
     !record(aabb) || !point(aabb.min) || !point(aabb.max) || Math.abs(aabb.min[1]) > (near ? 1e-4 : 0.01) ||
     aabb.max[1] - aabb.min[1] < MIN_HUMAN_HEIGHT_M || aabb.max[1] - aabb.min[1] > MAX_HUMAN_HEIGHT_M ||
@@ -151,6 +157,7 @@ export interface HumanCandidate {
   phone: boolean;
   standing: boolean;
   detailedVariant?: string;
+  customVariant?: string;
 }
 
 export function isCostumeVariant(key: string) {
@@ -158,6 +165,7 @@ export function isCostumeVariant(key: string) {
 }
 
 export function detailedVariant(person: HumanCandidate, variants: readonly string[], seed: number) {
+  if (person.customVariant) return person.customVariant;
   if (person.detailedVariant) return person.detailedVariant;
   if (person.human) return variants[Math.floor(humanRandom(seed, 'variant', person.id) * variants.length)];
   return person.modelId ? `costume-${person.modelId}-relaxed` : undefined;
@@ -171,11 +179,11 @@ export interface HumanClearance extends HumanRect {
 
 interface Version {
   state: HumanAssetState;
-  asset: HumanAsset | null;
+  asset: HumanGeometry | null;
   atlasKey?: string;
 }
 export interface HumanPromotion {
-  asset: HumanAsset;
+  asset: HumanGeometry;
   scale: number;
   horizontalScale: number;
   yaw: number;
@@ -282,11 +290,11 @@ export function selectDetailedHumans(params: {
       version.state !== 'missing' && version.state !== 'invalid')) reservableSlots.add(id);
     const incumbentNear = current.get(id)?.asset.lod === 'near';
     const preferNear = incumbentNear ? distance < DETAILED_FAR_DISTANCE_M : distance <= DETAILED_NEAR_DISTANCE_M;
-    const scale = person.human ? 0.96 + 0.08 * humanRandom(seed, 'scale', id) : 1;
-    const yaw = 0.28 * (humanRandom(seed, 'yaw', id) - 0.5);
+    const scale = person.human && !person.customVariant ? 0.96 + 0.08 * humanRandom(seed, 'scale', id) : 1;
+    const yaw = person.customVariant ? 0 : 0.28 * (humanRandom(seed, 'yaw', id) - 0.5);
     const tryLod = (lod: HumanLod, maxDraws = drawLimit): HumanFallback | null => {
       const version = lod === 'near' ? nearVersion : farVersion;
-      const state = manifest === 'ready' ? version?.state ?? 'missing' : manifest;
+      const state = person.customVariant || manifest === 'ready' ? version?.state ?? 'missing' : manifest;
       if (state === 'missing') return 'asset-missing';
       if (state === 'invalid') return 'asset-invalid';
       const asset = version?.asset;
