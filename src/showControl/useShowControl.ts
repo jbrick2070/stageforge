@@ -63,6 +63,7 @@ export interface ShowControlRuntime {
   oscTxActive: boolean;
   oscWsState: OscWsState;
   oscWsFeedbackEnabled: boolean;
+  outboundSuspended: boolean;
   oscWsError: string | null;
   oscWsRxCount: number;
   midiMtcRxEnabled: boolean;
@@ -794,6 +795,7 @@ export function useShowControl(
 
   const setOscWsFeedbackEnabled = useCallback((nextEnabled: boolean) => {
     if (!enabledRef.current || hasDesktopBridge) return;
+    if (nextEnabled && suspendOutboundRef.current) return;
     oscWsRef.current?.setFeedbackEnabled(nextEnabled);
   }, [hasDesktopBridge]);
 
@@ -862,6 +864,7 @@ export function useShowControl(
       oscTxActive: enabled && oscTxActive,
       oscWsState: enabled ? oscWsState : 'disconnected',
       oscWsFeedbackEnabled: enabled && oscWsFeedbackEnabled,
+      outboundSuspended: suspendOutbound,
       oscWsError: enabled ? oscWsError : null,
       oscWsRxCount,
       midiMtcRxEnabled: enabled && midiMtcRxEnabled,

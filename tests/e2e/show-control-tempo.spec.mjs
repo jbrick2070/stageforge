@@ -63,6 +63,64 @@ test.describe('Browser OSC', () => {
       await expect(consent).not.toBeChecked();
     }
   });
+
+  test('outbound suspension blocks browser OSC feedback consent but allows revocation', async ({ page }) => {
+    let connection;
+    const feedback = [];
+    await page.routeWebSocket('ws://127.0.0.1:8080/', socket => {
+      connection = socket;
+      socket.onMessage(packet => feedback.push(...decodeOscPacket(packet)));
+    });
+    await page.goto('/?probe&no-sw');
+    await page.getByRole('button', { name: 'Show control', exact: true }).click();
+    await page.getByTestId('clock-mode-caller').click();
+    const consent = page.getByRole('checkbox', { name: /Send OSC state feedback over WebSocket/ });
+    await page.getByTestId('sc-osc-ws-connect').click();
+    await consent.check();
+    const receiveTempo = async (bpm) => {
+      connection.send(encodeOscMessage('/stageforge/tempo/bpm', [{ type: 'f', value: bpm }]));
+      await expect(page.getByTestId('desk-bpm-readout')).toContainText(`${bpm} BPM`);
+    };
+
+    // Hold the real capture interlock before encoding and cancel when the assertions finish.
+    await page.evaluate(() => {
+      const abort = new AbortController();
+      window.oscFeedbackCapture = window.stageforgeProbe.runOfflineExportForTest({
+        resolution: '720p', fpsPreset: '30', durationMs: 1000, includeAudio: false,
+        destination: 'memory-blob', skipAutoDownload: true, signal: abort.signal,
+      }, {
+        prepareSpectacleReady: () => new Promise(resolve => {
+          if (abort.signal.aborted) resolve();
+          else abort.signal.addEventListener('abort', () => resolve(), { once: true });
+        }),
+      });
+      window.cancelOscFeedbackCapture = () => abort.abort();
+    });
+    try {
+      await expect.poll(() => page.evaluate(() => window.stageforgeProbe.captureInterlockActive())).toBe(true);
+      await expect(consent).toBeChecked();
+      await receiveTempo(131);
+      await consent.uncheck();
+      await expect(consent).toBeDisabled();
+      await page.evaluate(() => window.stageforgeProbe.setOscWsFeedbackEnabled(true));
+    } finally {
+      const result = await page.evaluate(async () => {
+        window.cancelOscFeedbackCapture();
+        return window.oscFeedbackCapture;
+      });
+      expect(result.canceled).toBe(true);
+    }
+
+    await expect(consent).toBeEnabled();
+    await expect(consent).not.toBeChecked();
+    await consent.check();
+    await receiveTempo(132);
+    // The resumed send confirms delivery and must be the only feedback batch on this socket.
+    await expect.poll(() => feedback.map(packet => packet.address)).toEqual([
+      '/stageforge/state/cue', '/stageforge/state/bpm', '/stageforge/state/clock',
+    ]);
+    expect(feedback[1].args[0].value).toBe(132);
+  });
 });
 
 test('clock owner switching shows ClockBadge (including cinema mode) and gates cue/replay controls cleanly', async ({ page }) => {

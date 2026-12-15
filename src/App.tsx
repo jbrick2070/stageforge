@@ -3924,6 +3924,7 @@ export const App: React.FC = () => {
         oscTxActive: showControlRef.current.runtime.oscTxActive,
       }),
       setMidiMtcTxEnabled: (enabled: boolean) => showControlRef.current.setMidiMtcTxEnabled(enabled),
+      setOscWsFeedbackEnabled: (enabled: boolean) => showControlRef.current.setOscWsFeedbackEnabled(enabled),
       resetParticles: (seed?: number) => engine.resetParticles(seed),
       stepAndReadLuminance: (dtMs: number, audioFrame?: AudioMetrics, elapsedMs?: number) =>
         engine.stepAndReadLuminance(dtMs, import.meta.env.DEV ? audioFrame : undefined, elapsedMs),

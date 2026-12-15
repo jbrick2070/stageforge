@@ -393,7 +393,7 @@ export const ShowControlDrawer: React.FC<ShowControlDrawerProps> = ({ open, cont
                 <input
                   type="checkbox"
                   checked={runtime.oscWsFeedbackEnabled}
-                  disabled={runtime.oscWsState !== 'connected'}
+                  disabled={runtime.oscWsState !== 'connected' || (runtime.outboundSuspended && !runtime.oscWsFeedbackEnabled)}
                   onChange={(e) => control.setOscWsFeedbackEnabled(e.target.checked)}
                 />
                 Send OSC state feedback over WebSocket (Master / Caller)
