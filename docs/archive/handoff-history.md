@@ -3343,3 +3343,20 @@ Only if the user asks:
 - Default startup deltas are +666 B Studio and +1,414 B XR. Pages measured +765 B Studio and +1,535 B XR, one byte inside the cap. The PowerShell Pages check restored the default build.
 - Pages run 49418405031 caught an import from the drone preview editor into bundle file I/O. The correction restores preview isolation. All 1,228 general units, the three affected production cases and the PowerShell Pages limits passed again on the corrected source.
 - Pending witnesses are the manual third-party MVR/GDTF peer fixtures.
+
+
+### 2026-12-14 Sprint 72 — Content-addressed GLBs and Quest texture admission (Wave C)
+
+- `24a5ca7..42a267e` closes confirmed findings 11, 22 and 24 for V2/V3.
+- Show Files offers exact-SHA-256 relinking for GLBs. Stage Designer imports new content and can restore a missing attachment. Cold Studio and standalone XR reopened both placements of the repaired prop.
+- Opened bundle aliases share one byte copy and cache write per digest. Writes run serially and the queue continues after a failed write.
+- The XR loader reserves the 64 MiB decoded texture budget in stage order before decode, counts each digest once, and holds cancelled reservations until late bitmaps are disposed. Overflow shares the instanced placeholder batch.
+- Covered qa-85 R1–R4 and qa-89 R1–R2 with availability checks, session-scoped notices, model-status snapshots, declared BIN bounds, cancelled preview coverage and explicit Quest role labels.
+- GPT-6.3 Astra returned APPROVE WITH CHANGES. Its sandbox could not inspect source. The implemented serial queue preserves cancellation, digest ownership and the existing frame gate.
+- Sonnet 5.5 reported M1 and L1 in `sprint-72-qa-24a5ca7.md`, with zero Critical or High findings. M1 was fixed and covered by legacy and mixed-cache tests. L1 keeps authored texture priority because frame admission runs after decode, as documented in the V3 ledger.
+- The initial `gate-fast-20261214-154042.log` caught the legacy notice race. After the fix, typecheck and `gate-fast-20261214-155008.log` passed 1,289 units, 305 parallel safety cases with seven skips, and all 12 serial safety cases.
+- Focused validation passed 40 units, 16 production browser cases, nine serial cases, 22 built Electron safety cases with one configured skip, and eight additional Electron file cases.
+- Full-diff Sonnet 5.5 `sprint-72-qa-0fadfc3.md` found no Critical, High or Medium issues. `28883d5` surfaces XR load failures, releases texture reservations for desktop triangle overflows, and lets the queue drop stale reads while keeping actual decodes serialized. Present bytes still get checked when the inspector selection changes. Files that access BIN padding beyond the declared glTF buffer use a placeholder.
+- The lead's exact-source typecheck, all 1,231 general units, 10 affected production browser cases and built Desktop GLB case passed. The queue tests cover removal, new resolvers and cancellation during bitmap decode. The targeted Sonnet 5.5 recheck `sprint-72-release-verification-recheck-28883d5.md` was CLEAN.
+- Final default startup deltas are −257 B Studio and −2,538 B XR. PowerShell Pages passed at −158 B Studio and −2,417 B XR. The default build was restored.
+- Physical Quest 3S validation remains pending. The commits are local, upstream remains `24a5ca7`, and no StageForge Vite, Playwright or Electron processes remained.

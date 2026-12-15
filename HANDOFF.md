@@ -983,22 +983,6 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ## Overnight log
 
-### 2026-12-14 Sprint 72 — Content-addressed GLBs and Quest texture admission (Wave C)
-
-- `24a5ca7..42a267e` closes confirmed findings 11, 22 and 24 for V2/V3.
-- Show Files offers exact-SHA-256 relinking for GLBs. Stage Designer imports new content and can restore a missing attachment. Cold Studio and standalone XR reopened both placements of the repaired prop.
-- Opened bundle aliases share one byte copy and cache write per digest. Writes run serially and the queue continues after a failed write.
-- The XR loader reserves the 64 MiB decoded texture budget in stage order before decode, counts each digest once, and holds cancelled reservations until late bitmaps are disposed. Overflow shares the instanced placeholder batch.
-- Covered qa-85 R1–R4 and qa-89 R1–R2 with availability checks, session-scoped notices, model-status snapshots, declared BIN bounds, cancelled preview coverage and explicit Quest role labels.
-- GPT-6.3 Astra returned APPROVE WITH CHANGES. Its sandbox could not inspect source. The implemented serial queue preserves cancellation, digest ownership and the existing frame gate.
-- Sonnet 5.5 reported M1 and L1 in `sprint-72-qa-24a5ca7.md`, with zero Critical or High findings. M1 was fixed and covered by legacy and mixed-cache tests. L1 keeps authored texture priority because frame admission runs after decode, as documented in the V3 ledger.
-- The initial `gate-fast-20261214-154042.log` caught the legacy notice race. After the fix, typecheck and `gate-fast-20261214-155008.log` passed 1,289 units, 305 parallel safety cases with seven skips, and all 12 serial safety cases.
-- Focused validation passed 40 units, 16 production browser cases, nine serial cases, 22 built Electron safety cases with one configured skip, and eight additional Electron file cases.
-- Full-diff Sonnet 5.5 `sprint-72-qa-0fadfc3.md` found no Critical, High or Medium issues. `28883d5` surfaces XR load failures, releases texture reservations for desktop triangle overflows, and lets the queue drop stale reads while keeping actual decodes serialized. Present bytes still get checked when the inspector selection changes. Files that access BIN padding beyond the declared glTF buffer use a placeholder.
-- The lead's exact-source typecheck, all 1,231 general units, 10 affected production browser cases and built Desktop GLB case passed. The queue tests cover removal, new resolvers and cancellation during bitmap decode. The targeted Sonnet 5.5 recheck `sprint-72-release-verification-recheck-28883d5.md` was CLEAN.
-- Final default startup deltas are −257 B Studio and −2,538 B XR. PowerShell Pages passed at −158 B Studio and −2,417 B XR. The default build was restored.
-- Physical Quest 3S validation remains pending. The commits are local, upstream remains `24a5ca7`, and no StageForge Vite, Playwright or Electron processes remained.
-
 ### 2026-12-14 Sprint 46 — Local Quest GLB codecs (Wave C)
 
 - `88daddd..69edf98` closes Q14–Q16 with lazy Basis KTX2 and Meshopt decoding, bounded expansion, measured geometry, and offline XR precaching. Basis was rebuilt with dynamic JavaScript execution disabled.
@@ -1061,3 +1045,17 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - Correction wave `gate-wave-20261214-230110.log` passed typecheck, 1,303 units, build and default bundle before the browser test was strengthened. `gate-wave-20261214-230339.log` passed 530 browser cases with 11 skips and recorded two inconclusive phone measurements. `focused-phone-benchmark-20261214-231854.log` passed both at unchanged budgets. `gate-wave-20261214-231933.log` passed all 32 serial cases and 47 built Desktop cases with one skip.
 - Correction Studio/XR startup deltas were −6,649/−1,786 B by default and −6,550/−1,665 B in `pages-bundle-20261214-231933.log`. `restore-20261214-231933.log` rebuilt the default app and the `/` bundle guard passed. No stray StageForge test processes.
 - Pending Wave F Q17–Q19 witnesses and deployment. The physical APC40, other-controller and Resolume checks are in the [Deep House hardware checklist](docs/apc40-deep-house.md#remaining-hardware-checks).
+
+### 2026-12-15 Sprint 51 — Custom stage performers (Wave G)
+
+- `7bac9e4..ba5cdf5` adds Stage Designer performer import, the shared human GLB contract, and Studio stage lighting. Show Bundles retain the original bytes by digest.
+- Show v26 and local design v9 preserve performer placements and reserve Sprint 52 near/far crowd references. Cold writer and reader tests cover v1–v26.
+- Stage GLB omits performer export roles. Standalone XR and Studio WebXR omit performer meshes and placeholders, and Studio restores the placements on exit.
+- GPT-6.3 Astra returned APPROVE WITH CHANGES in `sprint-51-design-astra-reply.md`. Role-specific caches and XR entry/exit were checked against source.
+- Sonnet 5.5 final diff QA `sprint-51-qa-7bac9e4.md` found 0 Critical, 0 High, 2 Medium and 4 Low. Resolved the Medium findings with dormant-field documentation and XR regressions. Clarified atlas and grounding limits and verified cache disposal.
+- Initial QA `sprint-51-qa-7bac9e4-initial.md` led to a preview-retention fix. Retained authored scale because the human limits apply to source geometry and placement transforms remain operator controls.
+- `StageEngine.ts` routes model sync through the XR exclusion. Normalized SHA-256 changed from `5e190c5a4dc351de43956dc799e0c0e80e7430bbe94dd90c1e54d9ddc6334a42` to `e38c1bcf448884a23d61fc90f472415708f95e28c521f6ad09f83b618326c10e`.
+- `gate-fast-20261215-081745.log` passed typecheck, 1,305 units, 305 parallel safety cases with 7 configured skips, and all 12 serial safety cases. All 56 focused QA units passed. Verified all 252 bundled human GLBs.
+- Production browser passed 16 focused and 2 serial cases. Built Desktop passed 22 safety cases with 1 configured skip and all 3 focused cases. Tests used mocks and loopback.
+- Studio/XR startup deltas were −5,457/−1,145 B by default and −5,358/−1,024 B for Pages. The default build was restored.
+- Physical Quest 3S qualification remains pending. Upstream remains `7bac9e4`. No StageForge Vite, Playwright or Electron process remained.
