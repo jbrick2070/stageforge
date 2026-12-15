@@ -17,6 +17,8 @@ export type FileAction =
   | 'bundle'
   | 'rig'
   | 'dxf'
+  | 'svg'
+  | 'fieldsCsv'
   | 'glb'
   | 'csv'
   | 'inventoryCsv'
@@ -129,7 +131,7 @@ export function ShowFiles({ name, media, stage, timeline, missing, bundleAssets,
   lastMvrSummary?: { fileName: string; warnings: number; blocks: number };
   onViewMvrReport?: () => void;
   onOpenMvrXchange?: () => void;
-  onOpen: (file: File | (() => Promise<File>), label?: string) => Promise<boolean>; onOpenInViewer?: (file: File) => Promise<boolean>; onWalkInVr?: () => void | Promise<void>; onSave: (action: FileAction) => Promise<void>;
+  onOpen: (file: File | (() => Promise<File>), label?: string) => Promise<boolean>; onOpenInViewer?: (file: File) => Promise<boolean>; onWalkInVr?: () => void | Promise<void>; onSave: (action: FileAction, visibleOnly?: boolean) => Promise<void>;
   onExample: (name: ShowExample) => Promise<boolean>;
   onRelink: (files: File[]) => string; onError?: (message: string) => void; onClose: () => void;
   rigExportIssue?: string;
@@ -144,6 +146,7 @@ export function ShowFiles({ name, media, stage, timeline, missing, bundleAssets,
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [page, setPage] = useState(0);
+  const [visibleOnly, setVisibleOnly] = useState(false);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -347,8 +350,15 @@ export function ShowFiles({ name, media, stage, timeline, missing, bundleAssets,
         <button disabled={(page + 1) * 30 >= actions.length} onClick={() => setPage(page + 1)}>Next actions</button></div>}
     </details>}
     <h3>Exchange formats</h3>
-    <div className="file-formats">{([['mvr','Rig for consoles and visualizers','MVR'],['dxf','CAD plan','DXF'],['glb','3D scene','GLB'],['csv','DMX channel patch','CSV'],['patchSheetCsv','Patch sheet (per unit)','CSV'],['instrumentScheduleCsv','Instrument schedule','CSV'],['channelHookupCsv','Channel hookup','CSV'],['cueSheetCsv','Cue sheet','CSV'],['inventoryCsv','Equipment list','CSV'],['riggingPowerCsv','Rigging & power report','CSV'],['rig','Rig only','JSON']] as const).map(([kind, label, extension]) =>
-      <button key={kind} disabled={busy || (kind === 'rig' && Boolean(rigExportIssue))} onClick={() => void job(() => onSave(kind))}>{label} <small>{extension}</small></button>)}</div>
+    <label>Drawing export scope
+      <select value={visibleOnly ? 'visible' : 'full'} onChange={event => setVisibleOnly(event.target.value === 'visible')}>
+        <option value="full">Full show</option>
+        <option value="visible">Visible only</option>
+      </select>
+    </label>
+    <p>Scope applies to MVR, DXF, SVG and custom fields CSV.</p>
+    <div className="file-formats">{([['mvr','Rig for consoles and visualizers','MVR'],['dxf','CAD plan','DXF'],['svg','Stage plan','SVG'],['fieldsCsv','Custom fields','CSV'],['glb','3D scene','GLB'],['csv','DMX channel patch','CSV'],['patchSheetCsv','Patch sheet (per unit)','CSV'],['instrumentScheduleCsv','Instrument schedule','CSV'],['channelHookupCsv','Channel hookup','CSV'],['cueSheetCsv','Cue sheet','CSV'],['inventoryCsv','Equipment list','CSV'],['riggingPowerCsv','Rigging & power report','CSV'],['rig','Rig only','JSON']] as const).map(([kind, label, extension]) =>
+      <button key={kind} disabled={busy || (kind === 'rig' && Boolean(rigExportIssue))} onClick={() => void job(() => onSave(kind, visibleOnly))}>{label} <small>{extension}</small></button>)}</div>
     <p>The GLB stage model contains the venue, rig, set and screens. Audience and lighting preview are excluded.</p>
     {rigExportIssue && <p>{rigExportIssue}</p>}
     {lastMvrSummary && onViewMvrReport && (

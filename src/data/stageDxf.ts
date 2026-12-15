@@ -1,4 +1,6 @@
 import { exchangeOrganizationName, orderedOrganizationEntries, trussOrganizationKey } from './stageOrganization';
+import { modelPlanFootprint, modelWorldY } from './stageModels';
+import { stageExportScopeLabel, type StageExportScope } from './stageExportScope';
 import { planWalls } from './stagePlan';
 import { DxfWriter, LWPolylineFlags, Units, point2d, point3d } from '@tarikjabiri/dxf';
 import type { DxfBlock, ExtendedData } from '@tarikjabiri/dxf';
@@ -79,7 +81,7 @@ function propSymbol(block: DxfBlock, kind: StagePropKind) {
 }
 
 /** Editable R2010 model-space plan. All dimensions, block coordinates and elevations are metres. */
-export function exportStageDxf(sourceRig: RigConfig, stage?: NativeStage): string {
+export function exportStageDxf(sourceRig: RigConfig, stage?: NativeStage, scope?: StageExportScope): string {
   const { rig, hangs, props: authoredProps } = resolveStudioGeometry(sourceRig, stage?.layout);
   const drawing = new DxfWriter();
   drawing.setVariable('$ACADVER', { 1: 'AC1024' });
@@ -125,6 +127,7 @@ export function exportStageDxf(sourceRig: RigConfig, stage?: NativeStage): strin
     const name = dxfBlockName(group.type, group.catalogId);
     if (!defined.has(name)) { fixtureSymbol(drawing.addBlock(name), group.type, group.catalogId); defined.add(name); }
     const key = 'fixture:' + unit.unitId;
+    if (scope?.hidden.has(key)) return;
     const insert = drawing.addInsert(name,cad(p,elevation),{layerName:layerFor(key, 'FIXTURES'),rotationAngle: rotation * degrees});
     const metadata = insert.addXData('STAGEFORGE');
     addProperty(metadata,group.modelName);
@@ -145,6 +148,7 @@ export function exportStageDxf(sourceRig: RigConfig, stage?: NativeStage): strin
   for (const deck of getPlatforms(rig)) {
     const corners = rectangle(deck.x,deck.z,deck.width,deck.depth);
     const key = 'deck:' + deck.id;
+    if (scope?.hidden.has(key)) continue;
     addClasses(outline(drawing,corners,deck.height,layerFor(key, 'DECKS'),true), key);
     corners.forEach(include);
     label(deck.name,{x:corners[0].x+0.12,z:corners[0].z+0.30},deck.height);
@@ -152,6 +156,7 @@ export function exportStageDxf(sourceRig: RigConfig, stage?: NativeStage): strin
   for (const pod of rig.trussPods) {
     let labelAt: PlanPoint;
     const key = trussOrganizationKey(pod.id, stage?.layout, sourceRig);
+    if (scope?.hidden.has(key)) continue;
     const layerName = layerFor(key, 'TRUSSES');
     if (pod.shape === 'circle') {
       addClasses(drawing.addCircle(cad(pod,pod.baseY),pod.width/2,{layerName}), key);
@@ -173,6 +178,7 @@ export function exportStageDxf(sourceRig: RigConfig, stage?: NativeStage): strin
     fixture(unit);
   }
   for (const prop of rig.props ?? []) {
+    if (scope?.hidden.has(`scenery:${prop.id}`)) continue;
     const name = 'PROP_' + prop.kind.toUpperCase();
     if (!defined.has(name)) { propSymbol(drawing.addBlock(name),prop.kind); defined.add(name); }
     const elevation = stageSurfaceHeight(rig,prop.x,prop.z);
@@ -185,6 +191,7 @@ export function exportStageDxf(sourceRig: RigConfig, stage?: NativeStage): strin
     label(PROP_CATALOG[prop.kind].label,{x:prop.x+0.12,z:prop.z+0.4*prop.scale},elevation);
   }
   for (const [i, prop] of authoredProps.entries()) {
+    if (scope?.hidden.has(`prop:${prop.id}`)) continue;
     const name = prop.type === 'inflatable' ? 'SF_INFLATABLE' : 'SF_SCENIC';
     if (!defined.has(name)) {
       const block = drawing.addBlock(name);
@@ -204,6 +211,7 @@ export function exportStageDxf(sourceRig: RigConfig, stage?: NativeStage): strin
     block.addLine(point3d(0, 0, 0), point3d(0, -0.8, 0));
     hangs.forEach((hang, i) => {
       const key = 'hang:' + hang.id;
+      if (scope?.hidden.has(key)) return;
       const insert = drawing.addInsert('SF_PA_HANG', cad(hang, hang.y), { layerName: layerFor(key, 'PA'), rotationAngle: hang.yaw });
       const data = insert.addXData('STAGEFORGE');
       for (const id of members.get(key)?.classIds ?? []) addProperty(data, classes.get(id)!);
@@ -220,9 +228,23 @@ export function exportStageDxf(sourceRig: RigConfig, stage?: NativeStage): strin
     const dx = Math.cos(rad) * (w / 2), dz = -Math.sin(rad) * (w / 2);
     const pts: PlanPoint[] = [{ x: x - dx, z: z - dz }, { x: x + dx, z: z + dz }];
     const key = 'wall:' + wall.id;
+    if (scope?.hidden.has(key)) continue;
     addClasses(outline(drawing, pts, y, layerFor(key, 'VIDEO_WALLS'), false), key);
     pts.forEach(include);
     label(wall.label || wall.id, { x: x + 0.15, z: z - 0.25 }, y);
+  }
+  for (const model of stage?.layout?.models ?? []) {
+    const key = `model:${model.id}`;
+    if (scope?.hidden.has(key)) continue;
+    const points = modelPlanFootprint(model);
+    const elevation = modelWorldY(rig, model);
+    addClasses(outline(drawing, points, elevation, layerFor(key, 'PROPS'), true), key);
+    points.forEach(include);
+    label(model.name, model, elevation);
+  }
+  label(stageExportScopeLabel(scope), { x: minX, z: downstage + 1.65 }, 0, 0.22);
+  if (organization?.layers.some(layer => layer.parentId)) {
+    label('DXF layers are flat. World positions are preserved.', { x: minX, z: downstage + 2.1 }, 0, 0.22);
   }
   label(`${rig.name}   |   PLAN IN METRES   |   +Y UPSTAGE`,{x:minX,z:downstage+1.2},0,0.3);
   return drawing.stringify().replace(/\r?\n/g,'\r\n') + '\r\n';

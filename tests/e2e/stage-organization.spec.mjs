@@ -43,6 +43,99 @@ const viewMenu = page => page.locator('summary').filter({ hasText: /^Layers$/ })
 const undo = page => page.getByRole('button', { name: 'Undo document edit', exact: true });
 const redo = page => page.getByRole('button', { name: 'Redo document edit', exact: true });
 
+test('authors typed fields and acyclic parents, then exports full and visible-only drawings', async ({ page }) => {
+  await page.goto('/?probe');
+  await expect(await openJson(page, source)).toBeHidden();
+  const designer = await openDesigner(page);
+  await designer.getByText('Layers and classes', { exact: true }).click();
+  const objects = designer.getByLabel('Organization object', { exact: true });
+  const key = designer.getByLabel('Field key', { exact: true });
+  const value = designer.getByLabel('Field value', { exact: true });
+  const type = designer.getByLabel('Field type', { exact: true });
+  const addField = designer.getByRole('button', { name: 'Add field', exact: true });
+  await objects.selectOption('wall:side-led');
+  await key.fill('constructor');
+  await value.fill('Rejected');
+  await addField.click();
+  await expect(designer.getByText(/Enter a field key/)).toBeVisible();
+  await key.fill('note');
+  await value.fill('=SCREEN<&');
+  await addField.click();
+  await designer.getByRole('button', { name: 'Edit field note' }).click();
+  await key.fill('media.note');
+  await designer.getByRole('button', { name: 'Save field', exact: true }).click();
+  await expect(designer.getByRole('button', { name: 'Edit field note', exact: true })).toHaveCount(0);
+
+  const fixture = objects.locator('option').filter({ hasText: 'Rogue R1 BeamWash #1' });
+  await objects.selectOption(await fixture.getAttribute('value'));
+  await key.fill('mass');
+  await type.selectOption('number');
+  await value.fill('1000000001');
+  await addField.click();
+  await expect(designer.getByText(/Enter a number between/)).toBeVisible();
+  await value.fill('-5.25');
+  await addField.click();
+  const fixtureKey = await objects.inputValue();
+  expect(fixtureKey.slice('fixture:'.length)).toMatch(uuid);
+  await key.fill('spare');
+  await type.selectOption('boolean');
+  await value.selectOption('true');
+  await addField.click();
+  await key.fill('temporary');
+  await addField.click();
+  await designer.getByRole('button', { name: 'Remove field temporary' }).click();
+
+  for (const name of ['Tour', 'Screens']) {
+    await designer.getByLabel('Layer name', { exact: true }).fill(name);
+    await designer.getByRole('button', { name: 'Add layer', exact: true }).click();
+  }
+  const manage = designer.getByLabel('Manage layer or class');
+  const parent = designer.getByLabel('Parent layer');
+  await manage.selectOption({ label: 'Screens (2)' });
+  await parent.selectOption({ label: 'Tour (1)' });
+  await parent.selectOption('');
+  await expect(parent).toHaveValue('');
+  await parent.selectOption({ label: 'Tour (1)' });
+  await manage.selectOption({ label: 'Tour (1)' });
+  await expect(parent.locator('option')).toHaveText(['No parent layer']);
+  await objects.selectOption('wall:side-led');
+  await designer.getByLabel('Primary layer').selectOption({ label: 'Screens (2)' });
+  await designer.getByText('Local layer visibility and locks', { exact: true }).click();
+  await designer.getByRole('checkbox', { name: 'Hide layer 1: Tour' }).check();
+  await expect(objects.locator('option[value="wall:side-led"]')).toHaveCount(0);
+  await designer.getByRole('button', { name: 'Apply design' }).click();
+  await expect(designer).toBeHidden();
+  const edited = (await state(page)).stage.organization;
+  expect(edited.layers[1].parentId).toBe(edited.layers[0].id);
+  expect(edited.members.find(member => member.object === fixtureKey).fields).toEqual({ mass: -5.25, spare: true });
+  expect(edited.members.find(member => member.object === 'wall:side-led').fields).toEqual({ 'media.note': '=SCREEN<&' });
+  await undo(page).click();
+  await expect.poll(async () => (await state(page)).stage.organization).toBeUndefined();
+  await redo(page).click();
+  await expect.poll(async () => (await state(page)).stage.organization).toEqual(edited);
+
+  const files = await filesDialog(page);
+  const scope = files.getByLabel('Drawing export scope');
+  await expect(scope).toHaveValue('full');
+  expect(await downloadText(page, files, /Custom fields/)).toContain('=SCREEN<&');
+  expect(await downloadText(page, files, /Stage plan SVG/)).toContain('=SCREEN&lt;&amp;');
+  await scope.selectOption('visible');
+  const csv = await downloadText(page, files, /Custom fields/);
+  expect(csv).toContain('Export scope: Visible only');
+  expect(csv).toContain(',spare,boolean,true');
+  expect(csv).not.toContain('wall:side-led');
+  const svg = await downloadText(page, files, /Stage plan SVG/);
+  expect(svg).toContain('Export scope: Visible only');
+  expect(svg).not.toContain('wall:side-led');
+  expect(await downloadText(page, files, /CAD plan/)).toContain('Export scope: Visible only');
+  const pending = page.waitForEvent('download');
+  await files.getByRole('button', { name: /Rig for consoles and visualizers/ }).click();
+  const archive = unzipSync(await readFile(await (await pending).path()));
+  expect(archive['StageForge_show.json']).toBeUndefined();
+  expect(strFromU8(archive['GeneralSceneDescription.xml'])).toContain('<!-- Export scope: Visible only -->');
+  expect((await state(page)).stage.organization).toEqual(edited);
+});
+
 async function preflight(page) {
   await page.getByRole('button', { name: /^Pre-flight status:/ }).click();
   await page.getByTestId('preflight-run-check').click();

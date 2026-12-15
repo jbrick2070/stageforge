@@ -81,7 +81,7 @@ import { downloadRig, downloadStageFile, stageDownloadFilename, standaloneRigExp
 import { makeDesignRecoveryShow, makeDesignRecoveryShowAsync, peekSavedDesignSchemaVersions, readSavedDesign, SAVED_DESIGN_KEY, savedDesignRecordSchemaVersions, writeSavedDesign, type SavedDesignRecord } from './data/savedDesign';
 import { cloneConcertOptics, isDefaultConcertOptics, type ConcertOptics } from './data/concertOptics';
 import { useConcertOptics } from './input/useConcertOptics';
-import { LayerViewportMenu } from './components/StageLayers';
+import { LayerViewportMenu } from './components/LayerViewportMenu';
 import {
   changeLayerView, LAYER_VIEW_KEY, protectedOrganizationObjectChanged, pruneOrganization, readLayerView,
   type LayerViewAction,
@@ -8318,7 +8318,7 @@ export const App: React.FC = () => {
     return true;
   };
 
-  const saveDocument = async (action: FileAction) => {
+  const saveDocument = async (action: FileAction, visibleOnly = false) => {
     if (!capabilitiesRef.current.save) return;
     if (action === 'rig') return downloadRig(rig);
     if (action === 'sfshow' || action === 'show' || action === 'loose-show' || action === 'bundle') {
@@ -8379,6 +8379,14 @@ export const App: React.FC = () => {
     } else if (action === 'glb') {
       if (!engineRef.current) throw new Error('The 3D stage is still loading.');
       downloadStageFile(rig.name, 'glb', await engineRef.current.exportCurrentStageGlb());
+    } else if (action === 'dxf' || action === 'svg' || action === 'fieldsCsv' || (action === 'mvr' && visibleOnly)) {
+      const { stageDrawingDownload } = await import('./data/stageDrawingDownload');
+      if (rigRef.current !== rig || !capabilitiesRef.current.save) return;
+      const drawing = await stageDrawingDownload(action, rig, studioStage, visibleOnly ? layerView : undefined,
+        interchangeRef.current, action === 'mvr' ? bundleMvrResources(activeBundleAssets.current) : undefined);
+      if (rigRef.current !== rig || !capabilitiesRef.current.save) return;
+      downloadStageFile(rig.name, drawing.extension, drawing.blob);
+      if (drawing.notes?.length) showToast(`Exported MVR · ${drawing.notes.join(' ')}`);
     } else if (action === 'mvr') {
       const [{ exportMvrDocument }, { version }] = await Promise.all([import('./interchange/mvr/exportMvr'), import('../package.json')]);
       if (rigRef.current !== rig || !capabilitiesRef.current.save) return;
@@ -8395,9 +8403,6 @@ export const App: React.FC = () => {
       interchangeRef.current = nextInterchange;
       downloadStageFile(rig.name, 'mvr', new Blob([exported.bytes as Uint8Array<ArrayBuffer>], { type: 'application/octet-stream' }));
       if (exported.notes.length) showToast(`Exported MVR · ${exported.notes.join(' ')}`);
-    } else if (action === 'dxf') {
-      const { exportStageDxf } = await import('./data/stageDxf');
-      downloadStageFile(rig.name, 'dxf', new Blob([exportStageDxf(rig, studioStage)], { type: 'application/dxf' }));
     } else if (action === 'inventoryCsv') {
       const { equipmentInventoryCsv } = await import('./data/equipmentInventory');
       downloadStageFile(rig.name, 'equipment.csv', new Blob([equipmentInventoryCsv(rig, studioStage, shopStock)], { type: 'text/csv;charset=utf-8' }));

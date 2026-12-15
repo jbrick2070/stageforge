@@ -15,6 +15,8 @@ const { identifyStageLayout } = await load('data/studioGeometry');
 const { organizationObjects, organizationView, changeLayerView, readLayerView, exchangeOrganizationName, pruneOrganization, protectedOrganizationObjectChanged } =
   await load('data/stageOrganization');
 const { exportStageDxf } = await load('data/stageDxf');
+const { exportStageFieldsCsv, exportStageSvg } = await load('data/stageDrawing');
+const { convertLayoutTruss, removeStageItem } = await load('data/stagePlan');
 const { exportMvrDocument, PAYLOAD_FILE } = await load('interchange/mvr/exportMvr');
 const { importMvr } = await load('interchange/mvr/importMvr');
 const { readArchive, writeArchive, utf8 } = await load('interchange/mvr/archive');
@@ -191,8 +193,7 @@ test('D4 exports coincident display names as distinct DXF layers/classes and MVR
     /payload is missing/);
 });
 
-test('D4 keeps membership when an identified layout span becomes a rig truss', async () => {
-  const { convertLayoutTruss } = await load('data/stagePlan');
+test('D4 keeps membership when an identified layout span becomes a rig truss', () => {
   const { rig, show } = setup();
   const span = show.stage.layout.trusses[0];
   show.stage.organization.members.push({ object: 'span:' + span.id, layerId: id(2) });
@@ -201,6 +202,94 @@ test('D4 keeps membership when an identified layout span becomes a rig truss', a
   assert.equal(converted.stage.organization.members.at(-1).object, 'truss:' + span.id);
   assert.deepEqual(makeShowFile(converted.rig, [], fixture.look, null, undefined, fixture.timeline,
     undefined, converted.stage).stage.organization, converted.stage.organization);
+});
+
+test('D4 preserves protected span geometry when deleting or converting an earlier span', () => {
+  const { rig, show } = setup();
+  const legacy = { x: 20.12345, z: 3, endX: 25, endZ: 3, height: 5 };
+  const protectedSpan = { ...legacy, id: id(88), z: 8, endZ: 8 };
+  show.stage.layout.trusses = [show.stage.layout.trusses[0], legacy, protectedSpan];
+  show.stage.organization.members.push({ object: 'span:' + protectedSpan.id, layerId: id(3) });
+  const removed = removeStageItem(rig, show.stage, { kind: 'span', id: '0' });
+  const converted = convertLayoutTruss(rig, show.stage, 0);
+  for (const [afterRig, stage] of [[rig, removed], [converted.rig, converted.stage]]) {
+    assert.deepEqual(stage.layout.trusses, [legacy, protectedSpan]);
+    for (const flag of ['hidden', 'locked']) {
+      const view = { [id(2)]: { [flag]: true } };
+      assert.equal(protectedOrganizationObjectChanged(rig, show.stage, afterRig, stage, view), false);
+      const moved = { ...stage, layout: { ...stage.layout, trusses: [legacy, { ...protectedSpan, height: 6 }] } };
+      assert.equal(protectedOrganizationObjectChanged(rig, show.stage, afterRig, moved, view), true);
+    }
+  }
+});
+
+test('D4 drops field-only organization and lowers the writer version when its last object is removed', () => {
+  const { rig, show, write } = setup();
+  const stage = { ...show.stage, organization: {
+    layers: [], classes: [], members: [{ object: 'wall:side-led', fields: { cue: true } }],
+  } };
+  assert.equal(write(stage).version, 20);
+  const removed = removeStageItem(rig, stage, { kind: 'wall', id: 'side-led' });
+  const pruned = pruneOrganization(rig, removed);
+  assert.equal(pruned.organization, undefined);
+  assert.equal(write(pruned).version, 19);
+});
+
+test('D4 filtered drawing files preserve visible world geometry and omit hidden models and MVR passthrough', () => {
+  const { rig, show } = setup();
+  const stage = show.stage;
+  const model = {
+    id: id(70), name: 'Ghost <mesh>', assetSha256: 'a'.repeat(64), x: 4, y: 0, z: 2, yaw: 45, pitch: 0, roll: 0, scale: 1,
+    sourceUnit: 'm', autoGround: true,
+    bounds: { min: [-1, 0, -2], max: [1, 3, 2] },
+  };
+  stage.layout.models = [model];
+  stage.layout.trusses.push({ x: 10, z: 3, endX: 13, endZ: 3, height: 4 });
+  stage.organization.members.push({ object: 'model:' + model.id, layerId: id(3), fields: { hideMe: true } });
+  const deck = organizationObjects(rig, stage).find(object => object.key.startsWith('deck:'));
+  stage.organization.members.push({ object: deck.key, layerId: id(2), fields: { zeta: false, alpha: ' \u200b=1<&', mass: -3 } });
+  // Hide the child layer (fixture and model). Lock the parent layer to keep its deck and wall visible.
+  const view = { [id(2)]: { locked: true }, [id(3)]: { hidden: true } };
+  const scope = { hidden: organizationView(stage.organization, view).hidden };
+  const csv = exportStageFieldsCsv(rig, stage, scope);
+  assert.match(csv, /Export scope: Visible only/);
+  assert.match(csv, /,alpha,string,"' \u200b=1<&"/);
+  assert.match(csv, /,mass,number,-3/);
+  assert.match(csv, /,zeta,boolean,false/);
+  assert.ok(csv.indexOf(',alpha,') < csv.indexOf(',mass,') && csv.indexOf(',mass,') < csv.indexOf(',zeta,'));
+  assert.ok(!csv.includes('hideMe') && !csv.includes(id(1)));
+  assert.match(exportStageFieldsCsv(rig, stage), /,hideMe,boolean,true/);
+  const svg = exportStageSvg(rig, stage, scope);
+  assert.match(svg, /Visible only/);
+  assert.ok(svg.includes(`data-layer-id="${id(2)}"`) && svg.includes('=1&lt;&amp;'));
+  assert.ok(!svg.includes(model.id) && !svg.includes(id(1)));
+  assert.match(exportStageSvg(rig, stage), /Ghost &lt;mesh&gt;/);
+  const dxf = exportStageDxf(rig, stage, scope);
+  assert.match(dxf, /Visible only/);
+  assert.match(dxf, /World positions are preserved/);
+  assert.ok(!dxf.includes('Ghost <mesh>') && exportStageDxf(rig, stage).includes('Ghost <mesh>'));
+
+  const interchange = { mvr: { uuids: {}, passthrough: { userData: ['<Data provider="Private"/>'] } } };
+  const full = exportMvrDocument(rig, stage, '1', interchange);
+  const filtered = exportMvrDocument(rig, stage, '1', interchange, undefined, scope);
+  const again = exportMvrDocument(rig, stage, '1', interchange, undefined, scope);
+  const scene = bytes => utf8.decode(readArchive(bytes).get('generalscenedescription.xml').data);
+  const extract = (xml, name) => {
+    const layers = list(child(child(child(parseXml(xml), 'GeneralSceneDescription'), 'Scene'), 'Layers'), 'Layer');
+    return layers.flatMap(layer => ['Truss', 'SceneObject'].flatMap(type => list(child(layer, 'ChildList'), type)))
+      .find(object => attr(object, 'name') === name);
+  };
+  const fullXml = scene(full.bytes), filteredXml = scene(filtered.bytes);
+  assert.match(filteredXml, /<!-- Export scope: Visible only -->/);
+  assert.match(fullXml, /provider="Private"/);
+  assert.match(fullXml, /Ghost &lt;mesh&gt;/);
+  assert.doesNotMatch(filteredXml, /Ghost|Private|<UserData>/);
+  assert.ok(!filteredXml.includes(id(1)));
+  assert.ok(!readArchive(filtered.bytes).has(PAYLOAD_FILE.toLowerCase()));
+  assert.ok(readArchive(full.bytes).has(PAYLOAD_FILE.toLowerCase()));
+  assert.equal(filteredXml, scene(again.bytes));
+  assert.deepEqual(extract(filteredXml, 'Authored truss 2'), extract(fullXml, 'Authored truss 2'));
+  assert.ok(importMvr(filtered.bytes).rig);
 });
 
 test('D4 bounds the total custom field payload independently of individual field limits', () => {

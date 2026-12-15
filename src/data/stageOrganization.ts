@@ -95,7 +95,10 @@ export function organizationObjects(source: RigConfig, stage?: NativeStage): Org
     ...getPlatforms(rig).map(deck => ({ key: 'deck:' + deck.id, label: deck.name, data: deck })),
     ...rig.trussPods.map(pod => {
       const { fixtures, ...structure } = pod;
-      return { key: trussOrganizationKey(pod.id, stage?.layout, source), label: pod.name, data: structure };
+      const key = trussOrganizationKey(pod.id, stage?.layout, source);
+      // Layout truss names are display ordinals and can change when another span is removed.
+      const data = key.startsWith('span:') ? { ...structure, name: undefined } : structure;
+      return { key, label: pod.name, data };
     }),
     ...(rig.props ?? []).map(prop => ({ key: 'scenery:' + prop.id, label: prop.id, data: prop })),
     ...props.flatMap((prop, index) => prop.id ? [{ key: 'prop:' + prop.id, label: `Layout prop ${index + 1}`, data: prop }] : []),
@@ -152,10 +155,13 @@ export function checkOrganization(organization: StageOrganization, rig: RigConfi
 }
 
 export function pruneOrganization(rig: RigConfig, stage?: NativeStage): NativeStage | undefined {
-  if (!stage?.organization?.members.length) return stage;
+  if (!stage?.organization) return stage;
   const { organization } = stage;
-  const keys = new Set(organizationObjects(rig, stage).map(entry => entry.key));
+  const keys = new Set(organization.members.length ? organizationObjects(rig, stage).map(entry => entry.key) : []);
   const members = organization.members.filter(member => keys.has(member.object));
+  if (!members.length && !organization.layers.length && !organization.classes.length) {
+    return { ...stage, organization: undefined };
+  }
   return members.length === organization.members.length ? stage : { ...stage, organization: { ...organization, members } };
 }
 

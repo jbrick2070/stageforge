@@ -1,4 +1,5 @@
 import { exchangeOrganizationName, orderedOrganizationEntries, trussOrganizationKey } from '../../data/stageOrganization';
+import { stageExportScopeLabel, type StageExportScope } from '../../data/stageExportScope';
 import { fixtureInterchangeKey, fixtureScope } from '../../data/dmxPatch';
 import {
   normalizeInterchange,
@@ -279,8 +280,11 @@ export function exportMvrDocument(
   providerVersion = '1',
   interchange?: ShowInterchange,
   resources?: ReadonlyMap<string, Uint8Array>,
+  scope?: StageExportScope,
 ): MvrExportResult {
   const customModels = stage?.layout?.models ?? [];
+  const visibleModels = scope ? customModels.filter(model => !scope.hidden.has(`model:${model.id}`)) : customModels;
+  const passthroughSource = scope ? undefined : interchange?.mvr?.passthrough;
   const payloadStage = (() => {
     if (!stage || !customModels.length) return stage;
     const nextLayout = stage.layout ? { ...stage.layout } : undefined;
@@ -297,7 +301,7 @@ export function exportMvrDocument(
   })();
   const overrideLevel = fixtureUnitOverrideLevel(sourceRig);
   const layoutIds = new Set(layoutObjects(payloadStage?.layout).flatMap(item => item.id ? [item.id] : []));
-  const organization = payloadStage?.organization;
+  const organization = stage?.organization;
   const payloadVersion = organization ? 6 : layoutIds.size ? 5 : overrideLevel === 2 ? 4 : overrideLevel === 1 ? 3 : hasExtendedDmx(sourceRig) ? 2 : 1;
   const { rig, props: layoutProps } = resolveStudioGeometry(sourceRig, stage?.layout);
   const files = new Map<string, Uint8Array>();
@@ -346,13 +350,13 @@ export function exportMvrDocument(
     return addFile(renamed, hit.data);
   };
 
-  const notes: string[] = [];
+  const notes: string[] = scope ? [stageExportScopeLabel(scope)] : [];
   const emittedUuids: Record<string, string> = {};
   const usedUuids = new Set<string>();
   const fixtures = placeFixtures(rig);
   const reservedIds = new Set(fixtures.filter(unit => UUID_CANONICAL.test(unit.unitId)).map(unit => unit.unitId));
   for (const id of layoutIds) reservedIds.add(id);
-  const foreignNodes = (interchange?.mvr?.passthrough?.sceneNodes ?? []).map(xml => ({ xml, parsed: parseSingleFragment(xml) }));
+  const foreignNodes = (passthroughSource?.sceneNodes ?? []).map(xml => ({ xml, parsed: parseSingleFragment(xml) }));
   for (const { parsed } of foreignNodes) {
     if (parsed) collectForeignFocusIds({ [parsed.tag]: parsed.value }, reservedIds);
   }
@@ -390,8 +394,12 @@ export function exportMvrDocument(
     FocusPoint: [], SceneObject: [], Truss: [], VideoScreen: [], Fixture: [], Support: [], Projector: [], GroupObject: [],
   };
 
+  const visibleFocus = scope && new Set(fixtures
+    .filter(unit => !scope.hidden.has(`fixture:${unit.unitId}`) && supportsFixtureFocus(unit.group.type))
+    .map(unit => unit.focusMarkId));
   const focusUuids = new Map<string, string>();
   for (const mark of focusMarks(rig)) {
+    if (visibleFocus && !visibleFocus.has(mark.id)) continue;
     const uuid = claimUuid(`focus:${mark.id}`);
     focusUuids.set(mark.id, uuid);
     children.FocusPoint.push({
@@ -403,12 +411,14 @@ export function exportMvrDocument(
   }
 
   for (const deck of getPlatforms(rig)) {
+    if (scope?.hidden.has(`deck:${deck.id}`)) continue;
     const file = `deck-${mm(deck.width)}x${mm(deck.depth)}x${mm(deck.height)}.glb`;
     children.SceneObject.push(placed(deck.name, organizedUuid(`deck:${deck.id}`, claimUuid(`deck:${deck.id}`)), poseMatrix({ x: deck.x, y: 0, z: deck.z }, 0), 'Staging',
       glb(file, () => boxGlb(deck.width, deck.height, deck.depth, { base: true, color: [0.17, 0.32, 0.3] }))));
   }
 
   for (const prop of rig.props ?? []) {
+    if (scope?.hidden.has(`scenery:${prop.id}`)) continue;
     const size = 1.5 * prop.scale, tall = 2.2 * prop.scale;
     const file = `scenery-${prop.kind}-${mm(size)}.glb`;
     const y = stageSurfaceHeight(rig, prop.x, prop.z);
@@ -416,32 +426,34 @@ export function exportMvrDocument(
       glb(file, () => boxGlb(size, tall, size, { base: true, color: [0.6, 0.5, 0.75] }))));
   }
   layoutProps.forEach((prop, i) => {
+    if (scope?.hidden.has(`prop:${prop.id}`)) return;
     const file = `prop-${prop.type}-${mm(prop.height)}.glb`;
     const y = stageSurfaceHeight(rig, prop.x, prop.z);
     children.SceneObject.push(placed(`${prop.type === 'inflatable' ? 'Inflatable' : 'Scenic'} prop ${i + 1}`, organizedUuid(`prop:${prop.id}`, claimUuid(`prop:${prop.id ?? i}`, prop.id)),
       poseMatrix({ x: prop.x, y, z: prop.z }, 0), 'Scenery',
       glb(file, () => boxGlb(1, prop.height, 1, { base: true, color: [0.76, 0.6, 0.92] }))));
   });
-  for (const model of customModels) {
+  for (const model of visibleModels) {
     const dims = modelScaledDimensions(model);
     const file = `model-box-${mm(dims.width)}x${mm(dims.depth)}x${mm(dims.height)}.glb`;
     const y = modelWorldY(rig, model);
     children.SceneObject.push(placed(
       model.name,
-      stageforgeUuid(`model:${model.id}`),
+      organizedUuid(`model:${model.id}`, claimUuid(`model:${model.id}`, undefined, `model:${model.id}`, false)),
       poseMatrix({ x: model.x, y, z: model.z }, model.yaw),
       'Scenery',
       glb(file, () => boxGlb(dims.width, dims.height, dims.depth, { base: true, color: [0.52, 0.66, 0.78] })),
     ));
   }
-  if (customModels.length) {
+  if (visibleModels.length) {
     notes.push(
-      `Exported ${customModels.length} custom 3D ${customModels.length === 1 ? 'model' : 'models'} as bounding-box SceneObjects; custom GLB meshes are not embedded in MVR payloads yet.`,
+      `Exported ${visibleModels.length} custom 3D ${visibleModels.length === 1 ? 'model' : 'models'} as bounding-box SceneObjects; custom GLB meshes are not embedded in MVR payloads yet.`,
     );
   }
 
   const { hangs, authored: authoredHangs } = effectiveHangs(sourceRig, stage);
   for (const [i, hang] of hangs.entries()) {
+    if (scope?.hidden.has(`hang:${hang.id}`)) continue;
     const height = hang.count * 0.42;
     const file = `pa-hang-${hang.count}.glb`;
     // The array hangs from its pick point; tilt and splay travel in the StageForge payload.
@@ -454,6 +466,8 @@ export function exportMvrDocument(
   }
 
   for (const pod of rig.trussPods) {
+    const key = trussOrganizationKey(pod.id, stage?.layout, sourceRig);
+    if (scope?.hidden.has(key)) continue;
     const authored = !sourceRig.trussPods.includes(pod);
     if (syntheticPods.has(pod.id) && !authored && !objectMembership.has(`truss:${pod.id}`)) {
       keptSynthetic.push(pod.id);
@@ -469,11 +483,12 @@ export function exportMvrDocument(
     });
     const layoutId = pod.id.startsWith('layout-truss-') ? pod.id.slice('layout-truss-'.length, 'layout-truss-'.length + 36) : '';
     const authoredId = authored && layoutIds.has(layoutId) ? layoutId : undefined;
-    children.Truss.push(placed(pod.name, organizedUuid(trussOrganizationKey(pod.id, stage?.layout, sourceRig), claimUuid(`truss:${pod.id}`, authoredId)), poseMatrix({ x: pod.x, y: pod.baseY, z: pod.z }, pod.rotationY * RAD_TO_DEG),
+    children.Truss.push(placed(pod.name, organizedUuid(key, claimUuid(`truss:${pod.id}`, authoredId)), poseMatrix({ x: pod.x, y: pod.baseY, z: pod.z }, pod.rotationY * RAD_TO_DEG),
       'Rigging', { Geometry3D: pieces }));
   }
 
   for (const { wall, frame, primary } of planWalls(rig, stage)) {
+    if (scope?.hidden.has(`wall:${wall.id}`)) continue;
     const file = `screen-${mm(frame.width)}x${mm(frame.height)}.glb`;
     children.VideoScreen.push(placed(wall.label ?? (primary ? 'Main LED wall' : wall.id), organizedUuid(`wall:${wall.id}`, claimUuid(`wall:${wall.id}`)),
       poseMatrix({ x: frame.x, y: frame.y, z: frame.z }, frame.yaw), 'Video',
@@ -511,6 +526,7 @@ export function exportMvrDocument(
 
   const exportedNumbers = fixtureNumbers(rig);
   fixtures.forEach((unit, n) => {
+    if (scope?.hidden.has(`fixture:${unit.unitId}`)) return;
     const key = fixtureKey(unit);
     const fixtureUuid = organizedUuid(`fixture:${unit.unitId}`, claimUuid(key, UUID_CANONICAL.test(unit.unitId) ? unit.unitId : undefined));
     const focusUuid = unit.focusMarkId && supportsFixtureFocus(unit.group.type) ? focusUuids.get(unit.focusMarkId) : undefined;
@@ -552,7 +568,7 @@ export function exportMvrDocument(
       CustomId: numbers.customId,
     };
 
-    const extraFragments = interchange?.mvr?.passthrough?.objectExtras?.[key];
+    const extraFragments = passthroughSource?.objectExtras?.[key];
     const extraFields: Record<string, unknown> = {};
     if (extraFragments?.length) {
       const validExtras: string[] = [];
@@ -588,7 +604,7 @@ export function exportMvrDocument(
   // Merge validated passthrough UserData, AUXData and SceneNodes.
   const userDataEntries: XmlNode[] = [{ '@_provider': PAYLOAD_PROVIDER, '@_ver': String(payloadVersion) }];
   const keptUserData: string[] = [];
-  for (const fragment of interchange?.mvr?.passthrough?.userData ?? []) {
+  for (const fragment of passthroughSource?.userData ?? []) {
     const parsed = parseSingleFragment(fragment);
     if (!parsed || parsed.tag !== 'Data' || !parsed.value || typeof parsed.value !== 'object') {
       droppedFragments++;
@@ -611,7 +627,7 @@ export function exportMvrDocument(
     ],
   };
   const keptAuxData: string[] = [];
-  for (const fragment of interchange?.mvr?.passthrough?.auxData ?? []) {
+  for (const fragment of passthroughSource?.auxData ?? []) {
     const parsed = parseSingleFragment(fragment);
     if (!parsed || !AUX_ALLOWED_TAGS.has(parsed.tag) || !parsed.value || typeof parsed.value !== 'object') {
       droppedFragments++;
@@ -697,15 +713,15 @@ export function exportMvrDocument(
     });
   }
   if (authoredLayers.some(layer => layer.parentId)) {
-    notes.push('MVR layers are flat. The StageForge payload retains layer parents and world positions are preserved.');
+    notes.push('MVR layers are flat. World positions are preserved.' + (scope ? '' : ' The StageForge payload retains layer parents.'));
   }
   if (organization?.members.some(member => (member.classIds?.length ?? 0) > 1)) {
-    notes.push('MVR scene objects store the first class. The StageForge payload retains additional classes.');
+    notes.push('MVR scene objects store the first class.' + (scope ? '' : ' The StageForge payload retains additional classes.'));
   }
   const xml = buildXml({
     GeneralSceneDescription: {
       '@_verMajor': '1', '@_verMinor': '6', '@_provider': 'StageForge', '@_providerVersion': providerVersion,
-      UserData: { Data: userDataEntries },
+      ...(!scope && { UserData: { Data: userDataEntries } }),
       Scene: {
         AUXData: auxData,
         Layers: { Layer: [{ '@_uuid': layerUuid, '@_name': sourceRig.name || 'StageForge',
@@ -717,9 +733,10 @@ export function exportMvrDocument(
     },
   });
   const entries: ArchiveEntry[] = [
-    { name: 'GeneralSceneDescription.xml', data: utf8.encode(xml) },
-    { name: PAYLOAD_FILE, data: utf8.encode(JSON.stringify(payload)) },
+    { name: 'GeneralSceneDescription.xml', data: utf8.encode(scope
+      ? xml.replace('\n', `\n<!-- ${stageExportScopeLabel(scope)} -->\n`) : xml) },
   ];
+  if (!scope) entries.push({ name: PAYLOAD_FILE, data: utf8.encode(JSON.stringify(payload)) });
   for (const [name, data] of files) entries.push({ name, data });
   if (entries.length > MAX_ENTRIES || entries.reduce((size, entry) => size + entry.data.byteLength, 0) > MAX_ARCHIVE_BYTES) {
     throw new Error('This MVR would exceed the archive size or entry limit. Remove unused resources before export.');
@@ -733,6 +750,7 @@ export function exportMvr(
   providerVersion = '1',
   interchange?: ShowInterchange,
   resources?: ReadonlyMap<string, Uint8Array>,
+  scope?: StageExportScope,
 ): Uint8Array {
-  return exportMvrDocument(sourceRig, stage, providerVersion, interchange, resources).bytes;
+  return exportMvrDocument(sourceRig, stage, providerVersion, interchange, resources, scope).bytes;
 }

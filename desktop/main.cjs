@@ -70,6 +70,8 @@ const exportsBySuffix = [
   ['.stageforge.loose.json', 'Save loose show manifest', showFilters],
   ['.stageforge.json', 'Export rig', rigFilters],
   ['.dxf', 'Export CAD plan', [{ name: 'DXF drawing', extensions: ['dxf'] }]],
+  ['.svg', 'Export stage plan', [{ name: 'SVG drawing', extensions: ['svg'] }]],
+  ['.fields.csv', 'Export custom fields', [{ name: 'CSV table', extensions: ['csv'] }]],
   ['.glb', 'Export 3D scene', [{ name: 'glTF binary', extensions: ['glb'] }]],
   ['.patch-sheet.csv', 'Export patch sheet', [{ name: 'CSV table', extensions: ['csv'] }]],
   ['.instrument-schedule.csv', 'Export instrument schedule', [{ name: 'CSV table', extensions: ['csv'] }]],

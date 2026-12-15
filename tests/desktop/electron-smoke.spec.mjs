@@ -1924,7 +1924,7 @@ test('File menu opens and saves Show v20 organization without local view setting
   const layerId = '00000000-0000-4000-8000-000000000001';
   const organization = {
     layers: [{ id: layerId, name: 'Screens' }], classes: [],
-    members: [{ object: 'wall:side-led', layerId }],
+    members: [{ object: 'wall:side-led', layerId, fields: { purpose: 'Video' } }],
   };
   show.stage.organization = organization;
   const sourcePath = path.join(tmp, 'layers.stageforge.show.json');
@@ -1938,6 +1938,29 @@ test('File menu opens and saves Show v20 organization without local view setting
   const saved = JSON.parse(await readFile(savedPath, 'utf8'));
   expect(saved.version).toBe(20);
   expect(saved.stage.organization).toEqual(organization);
+  await page.getByRole('button', { name: 'Show files', exact: true }).click();
+  const files = page.getByRole('dialog', { name: 'Show files' });
+  for (const [suffix, label, title, expected] of [
+    ['.svg', /Stage plan SVG/, 'Export stage plan', 'purpose: Video'],
+    ['.fields.csv', /Custom fields/, 'Export custom fields', ',purpose,string,Video'],
+  ]) {
+    const target = path.join(tmp, 'drawing' + suffix);
+    await app.evaluate(({ session }, destination) => {
+      const record = globalThis.__stageforgeTest.download = { state: 'waiting' };
+      session.defaultSession.once('will-download', (_event, item) => {
+        record.filename = item.getFilename();
+        record.options = item.getSaveDialogOptions();
+        item.setSavePath(destination);
+        item.once('done', (_e, state) => { record.state = state; });
+      });
+    }, target);
+    await files.getByRole('button', { name: label }).click();
+    await expect.poll(() => app.evaluate(() => globalThis.__stageforgeTest.download.state)).toBe('completed');
+    const exported = await app.evaluate(() => globalThis.__stageforgeTest.download);
+    expect(exported.filename.endsWith(suffix)).toBe(true);
+    expect(exported.options.title).toBe(title);
+    expect(await readFile(target, 'utf8')).toContain(expected);
+  }
   expect(await page.evaluate(() => window.stageforgeDesktop.dmxControl({ type: 'getStatus' }))).toMatchObject({
     enabled: false, state: 'idle',
   });
