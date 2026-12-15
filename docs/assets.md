@@ -113,7 +113,7 @@ Use `@gltf-transform/cli` (MIT, for example `@gltf-transform/cli@4.3.0`) offline
    npx @gltf-transform/cli@4.3.0 meshopt step7-ktx2.glb prop-quest.glb --level medium
    ```
 
-   > User GLBs support embedded PNG, JPEG, WebP (`EXT_texture_webp`), and 2D Basis KTX2 (`KHR_texture_basisu`) textures, plus `EXT_meshopt_compression` on geometry. The existing geometry and texture limits apply after expansion. Keep POSITION as float32: tools such as `gltf-transform meshopt` can also add `KHR_mesh_quantization`, which StageForge rejects.
+   > User GLBs support embedded PNG, JPEG, WebP (`EXT_texture_webp`), and 2D Basis KTX2 (`KHR_texture_basisu`) textures, plus `EXT_meshopt_compression` on geometry. The existing geometry and texture limits apply after expansion. Keep POSITION as float32. Tools such as `gltf-transform meshopt` can also add `KHR_mesh_quantization`, which StageForge rejects.
 
 4. **Important `gltf-transform` caveats:**
    - **Never run `gltf-transform instance`:** it emits `EXT_mesh_gpu_instancing`, which StageForge rejects on user GLBs.

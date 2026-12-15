@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { after, test } from 'node:test';
 import { createServer } from 'vite';
@@ -115,6 +116,17 @@ function packGlb(jsonObj, bin = new Uint8Array(0)) {
 }
 
 /** Build a tiny valid 1-triangle GLB with optional JSON mutations. */
+test('the vendored Basis wrapper and WASM match the pinned no-eval build', async () => {
+  const files = {
+    'basis_transcoder.js': '1d6d414927a8eb553854e8d127643367bbc5105e03867d550f1cbcda2fd69777',
+    'basis_transcoder.wasm': 'cd6ffcaba9c38e6b884fa945b13095de173005281a9a58855d67931562dfa062',
+  };
+  for (const [name, sha256] of Object.entries(files)) {
+    const bytes = await readFile(new URL(`../src/engine/vendor/basis/${name}`, import.meta.url));
+    assert.equal(createHash('sha256').update(bytes).digest('hex'), sha256, name);
+  }
+});
+
 test('Basis KTX2 and Meshopt preserve validation limits and measure decoded geometry', async () => {
   const { inspectUserGlb } = await compiler.ssrLoadModule('/src/data/userGlbLoader.ts');
   for (const uastc of [false, true]) {
