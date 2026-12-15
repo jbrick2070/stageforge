@@ -109,8 +109,12 @@ export function exportStageDxf(sourceRig: RigConfig, stage?: NativeStage, scope?
     const main = planWalls(rig, stage).find(wall => wall.primary);
     if (main) walls.unshift(main.frame);
   }
-  if (hangs?.length) drawing.addLayer('PA', 5, 'Continuous');
-  if (walls.length) drawing.addLayer('VIDEO_WALLS', 6, 'Continuous');
+  const visibleWalls = walls.filter(wall => !scope?.hidden.has('wall:' + wall.id));
+  const visibleHangs = (hangs ?? [])
+    .map((hang, index) => ({ hang, key: 'hang:' + hang.id, number: index + 1 }))
+    .filter(({ key }) => !scope?.hidden.has(key));
+  if (visibleHangs.length) drawing.addLayer('PA', 5, 'Continuous');
+  if (visibleWalls.length) drawing.addLayer('VIDEO_WALLS', 6, 'Continuous');
   drawing.tables.addAppId('STAGEFORGE');
   const defined = new Set<string>();
   let minX = 0, downstage = 0;
@@ -122,12 +126,12 @@ export function exportStageDxf(sourceRig: RigConfig, stage?: NativeStage, scope?
     drawing.addText(cad(p,elevation),size,labelText(name),{ layerName });
   }
   function fixture(unit: FixturePlacement) {
+    const key = 'fixture:' + unit.unitId;
+    if (scope?.hidden.has(key)) return;
     const { group, position: p, yaw: rotation } = unit;
     const elevation = p.y;
     const name = dxfBlockName(group.type, group.catalogId);
     if (!defined.has(name)) { fixtureSymbol(drawing.addBlock(name), group.type, group.catalogId); defined.add(name); }
-    const key = 'fixture:' + unit.unitId;
-    if (scope?.hidden.has(key)) return;
     const insert = drawing.addInsert(name,cad(p,elevation),{layerName:layerFor(key, 'FIXTURES'),rotationAngle: rotation * degrees});
     const metadata = insert.addXData('STAGEFORGE');
     addProperty(metadata,group.modelName);
@@ -205,30 +209,27 @@ export function exportStageDxf(sourceRig: RigConfig, stage?: NativeStage, scope?
     include(prop);
     label(`${prop.type === 'inflatable' ? 'Inflatable' : 'Scenic'} ${i + 1}`, { x: prop.x + 0.15, z: prop.z + 0.3 }, elevation);
   }
-  if (hangs?.length) {
+  if (visibleHangs.length) {
     const block = drawing.addBlock('SF_PA_HANG');
     outline(block, rectangle(0, 0, 1.1, 0.55), 0, '0', true);
     block.addLine(point3d(0, 0, 0), point3d(0, -0.8, 0));
-    hangs.forEach((hang, i) => {
-      const key = 'hang:' + hang.id;
-      if (scope?.hidden.has(key)) return;
+    for (const { hang, key, number } of visibleHangs) {
       const insert = drawing.addInsert('SF_PA_HANG', cad(hang, hang.y), { layerName: layerFor(key, 'PA'), rotationAngle: hang.yaw });
       const data = insert.addXData('STAGEFORGE');
       for (const id of members.get(key)?.classIds ?? []) addProperty(data, classes.get(id)!);
-      addProperty(data, `PA Hang ${i + 1}`);
+      addProperty(data, `PA Hang ${number}`);
       addProperty(data, `${hang.count} boxes · yaw ${hang.yaw} · tilt ${hang.tilt} · splay ${hang.splay}`);
       include(hang);
-      label(`PA ${i + 1} (${hang.count}x)`, { x: hang.x + 0.2, z: hang.z + 0.3 }, hang.y);
-    });
+      label(`PA ${number} (${hang.count}x)`, { x: hang.x + 0.2, z: hang.z + 0.3 }, hang.y);
+    }
   }
-  for (const wall of walls) {
+  for (const wall of visibleWalls) {
     const { width: w, x, y, z } = wall;
     // Three.js yaw about +Y maps local +X to (cos, -sin) in plan; cad() then flips Z.
     const rad = (wall.yaw * Math.PI) / 180;
     const dx = Math.cos(rad) * (w / 2), dz = -Math.sin(rad) * (w / 2);
     const pts: PlanPoint[] = [{ x: x - dx, z: z - dz }, { x: x + dx, z: z + dz }];
     const key = 'wall:' + wall.id;
-    if (scope?.hidden.has(key)) continue;
     addClasses(outline(drawing, pts, y, layerFor(key, 'VIDEO_WALLS'), false), key);
     pts.forEach(include);
     label(wall.label || wall.id, { x: x + 0.15, z: z - 0.25 }, y);

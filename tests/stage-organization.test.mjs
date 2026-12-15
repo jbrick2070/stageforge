@@ -299,6 +299,54 @@ test('D4 filtered drawing files preserve visible world geometry and omit hidden 
   assert.ok(importMvr(filtered.bytes).rig);
 });
 
+test('D4 filtered DXF omits unused blocks and layers while preserving shared symbols and hang numbers', () => {
+  const { rig, show: { stage } } = setup();
+  const [firstHang, secondHang] = stage.layout.hangs;
+  const hidden = new Set(['fixture:' + id(1), 'hang:' + firstHang.id, 'wall:main-led']);
+  for (const unit of placeFixtures(rig).filter(unit => unit.group.id === 'washes')) {
+    hidden.add('fixture:' + unit.unitId);
+  }
+
+  function recordNames(dxf, type) {
+    const lines = dxf.trimEnd().split('\r\n');
+    const names = [];
+    let recordType;
+    for (let i = 0; i < lines.length; i += 2) {
+      const code = lines[i], value = lines[i + 1];
+      if (code === '0') recordType = value;
+      if (code === '2' && recordType === type) names.push(value);
+    }
+    return names;
+  }
+
+  const partial = exportStageDxf(rig, stage, { hidden });
+  const filtered = exportStageDxf(rig, stage, {
+    hidden: new Set([...hidden, 'hang:' + secondHang.id, 'wall:side-led']),
+  });
+  const full = exportStageDxf(rig, stage);
+  for (const dxf of [partial, filtered, full]) {
+    assert.equal(recordNames(dxf, 'BLOCK').filter(name => name === 'SF_BEAM').length, 1);
+  }
+  assert.equal(recordNames(partial, 'INSERT').filter(name => name === 'SF_BEAM').length, 1);
+  assert.equal(recordNames(full, 'INSERT').filter(name => name === 'SF_BEAM').length, 2);
+  assert.ok(!recordNames(filtered, 'BLOCK').includes('SF_WASH'));
+  assert.ok(recordNames(full, 'BLOCK').includes('SF_WASH'));
+
+  assert.ok(!recordNames(filtered, 'BLOCK').includes('SF_PA_HANG'));
+  assert.ok(!recordNames(filtered, 'LAYER').includes('PA'));
+  assert.ok(!recordNames(filtered, 'LAYER').includes('VIDEO_WALLS'));
+  for (const dxf of [partial, full]) {
+    assert.ok(recordNames(dxf, 'BLOCK').includes('SF_PA_HANG'));
+    assert.ok(recordNames(dxf, 'LAYER').includes('PA'));
+    assert.ok(recordNames(dxf, 'LAYER').includes('VIDEO_WALLS'));
+    assert.match(dxf, /PA Hang 2/);
+    assert.match(dxf, /PA 2 \(7x\)/);
+  }
+  assert.doesNotMatch(partial, /PA Hang 1|PA 1 \(4x\)/);
+  assert.match(full, /PA Hang 1/);
+  assert.match(full, /PA 1 \(4x\)/);
+});
+
 test('D4 bounds the total custom field payload independently of individual field limits', () => {
   const { show } = setup();
   const entries = Array.from({ length: 40 }, (_, index) => ({
