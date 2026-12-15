@@ -717,29 +717,32 @@ test('standalone XR budgets deferred textures before decode, sharing admission a
     }
   }
 
-  const manager = new UserModelManager();
-  const started = Promise.withResolvers();
-  const finish = Promise.withResolvers();
-  try {
-    decodes = 0;
-    closedBitmaps = 0;
-    pauseDecode = () => { started.resolve(); return finish.promise; };
-    manager.setDeferMountForXrAdmission(true);
-    manager.sync(rig, [a], d => inputs.get(d));
-    await started.promise;
-    assert.equal(manager.abortPendingLoads().settled, true);
-    manager.sync(rig, [b], d => inputs.get(d));
-    await new Promise(resolve => setImmediate(resolve));
-    assert.equal(decodes, 1, 'aborting does not let the next decode overtake a live bitmap');
-    pauseDecode = undefined;
-    finish.resolve();
-    await manager.waitForModelsSettled();
-    assert.equal(closedBitmaps, 1, 'the invalidated bitmap was disposed before the next admission');
-    assert.equal(decodes, 2);
-    assert.deepEqual([...manager.applyXrAdmission('xr-show', { calls: 0, triangles: 0 }).admittedIds], [b.id]);
-  } finally {
-    finish.resolve();
-    manager.dispose();
+  for (const abort of [true, false]) {
+    const manager = new UserModelManager();
+    const started = Promise.withResolvers();
+    const finish = Promise.withResolvers();
+    try {
+      decodes = 0;
+      closedBitmaps = 0;
+      pauseDecode = () => { started.resolve(); return finish.promise; };
+      manager.setDeferMountForXrAdmission(true);
+      manager.sync(rig, [a], d => inputs.get(d));
+      await started.promise;
+      if (abort) assert.equal(manager.abortPendingLoads().settled, true);
+      const next = abort ? b : a;
+      manager.sync(rig, [next], d => inputs.get(d));
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(decodes, 1, 'an invalidated load holds the reservation until its decode finishes');
+      pauseDecode = undefined;
+      finish.resolve();
+      await manager.waitForModelsSettled();
+      assert.equal(closedBitmaps, 1, 'the invalidated bitmap was disposed before the next admission');
+      assert.equal(decodes, 2);
+      assert.deepEqual([...manager.applyXrAdmission('xr-show', { calls: 0, triangles: 0 }).admittedIds], [next.id]);
+    } finally {
+      finish.resolve();
+      manager.dispose();
+    }
   }
 });
 

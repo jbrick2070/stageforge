@@ -408,6 +408,21 @@ test('content-addressed GLB relink preserves both placements and reopens from a 
     const savedShow = JSON.parse(Buffer.from(repaired['show.json']).toString());
     expect(savedShow.stage.layout.models).toEqual(authoredShow.stage.layout.models);
 
+    const openJson = async (files, show) => {
+      await files.getByLabel('Open show file').setInputFiles({
+        name: 'switch.stageforge.show.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(show)),
+      });
+      await expect(files).toBeHidden();
+    };
+    const toasts = studio.getByTestId('toast-queue');
+    const mixedShow = structuredClone(authoredShow);
+    mixedShow.rig.name = 'Cached and missing GLBs';
+    Object.assign(mixedShow.stage.layout.models[1], { name: 'Missing sibling prop', assetSha256: '8'.repeat(64) });
+    await expect.poll(() => countCachedAssetsInIdb(studio)).toBe(1);
+    await openJson(repair, mixedShow);
+    await expect(toasts).toContainText(/Placeholder 3D models: Missing sibling prop \(not cached\)/);
+    await expect.poll(() => status(studio)).toMatchObject({ settled: true, loaded: 1, placeholder: 1 });
+
     const heldDigest = '9'.repeat(64);
     await studio.evaluate(digestToHold => {
       const get = IDBObjectStore.prototype.get;
@@ -429,13 +444,7 @@ test('content-addressed GLB relink preserves both placements and reopens from a 
     const nextShow = structuredClone(authoredShow);
     nextShow.rig.name = 'New show with no custom models';
     delete nextShow.stage.layout.models;
-    const openJson = async (files, show) => {
-      await files.getByLabel('Open show file').setInputFiles({
-        name: 'switch.stageforge.show.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(show)),
-      });
-      await expect(files).toBeHidden();
-    };
-    await openJson(repair, oldShow);
+    await openJson(await openFiles(studio), oldShow);
     // The engine and show-open notice each wait on the old show's missing digest.
     await expect.poll(() => studio.evaluate(() => window.heldModelReads.length)).toBeGreaterThanOrEqual(2);
     await openJson(await openFiles(studio), nextShow);
@@ -443,11 +452,29 @@ test('content-addressed GLB relink preserves both placements and reopens from a 
       window.releaseModelReads();
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     });
-    const toasts = studio.getByTestId('toast-queue');
     await expect(toasts).toContainText(`Opened ${nextShow.rig.name}`);
     await expect(toasts).not.toContainText(/Opened Old show with an uncached model[^.]*\. Placeholder 3D models:/);
   } finally {
     await cold.close();
+  }
+
+  const reimport = await browser.newContext({ baseURL, acceptDownloads: true });
+  try {
+    const studio = await reimport.newPage();
+    await openDesk(studio);
+    const open = await openFiles(studio);
+    await open.getByLabel('Open show file').setInputFiles(bundle(Buffer.from(zipSync(archive))));
+    await expect(open).toBeHidden();
+    await expect.poll(() => status(studio)).toMatchObject({ settled: true, placeholder: 2 });
+    const repair = await openDesigner(studio);
+    await repair.getByLabel('Upload custom GLB 3D model').setInputFiles(upload(bytes));
+    await repair.getByTestId('glb-import-preview').getByRole('button', { name: 'Place model', exact: true }).click();
+    await repair.getByRole('button', { name: 'Apply design', exact: true }).click();
+    await expect.poll(() => status(studio)).toMatchObject({ settled: true, loaded: 3 });
+    const saved = unzipSync(await save(studio, await openFiles(studio)));
+    expect(Buffer.from(saved[assetPath])).toEqual(bytes);
+  } finally {
+    await reimport.close();
   }
 
   const xr = await browser.newContext({ baseURL });

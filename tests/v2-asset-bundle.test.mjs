@@ -216,7 +216,11 @@ test('opened GLB aliases make one byte copy and one cache write per digest with 
           const tx = { objectStore: () => ({ put(record) {
             writes.push(record.sha256);
             peak = Math.max(peak, ++active);
-            setImmediate(() => { active--; tx.oncomplete(); });
+            setImmediate(() => {
+              active--;
+              if (record.sha256 === second.entry.sha256) tx.onerror();
+              else tx.oncomplete();
+            });
           } }) };
           return tx;
         },
