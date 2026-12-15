@@ -11,6 +11,7 @@ export function humanFixture(revise = () => {}, triangles = 300, atlasSize = tri
   for (let i = 0; i < triangles * 3; i++) buffer.writeUInt16LE(i % 3, 96 + i * 2);
   buffer.writeUInt32BE(0x89504e47, png);
   buffer.writeUInt32BE(0x0d0a1a0a, png + 4);
+  buffer.writeUInt32BE(13, png + 8);
   buffer.write('IHDR', png + 12);
   buffer.writeUInt32BE(atlasSize, png + 16);
   buffer.writeUInt32BE(atlasSize, png + 20);

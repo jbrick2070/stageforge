@@ -57,6 +57,7 @@ export type CrowdExplicitPlacement = {
   id: string;
   modelId: CrowdModelId;
   yaw: number;
+  customPerson?: { assetSha256: string; farAssetSha256?: string };
 } & (
   | { pose: 'standing'; position: { x: number; y: number; z: number }; seatId?: never }
   | { pose: 'seated'; seatId: string; position?: never }
@@ -1148,7 +1149,8 @@ export function withCrowdModelMix(layout: CrowdLayout, mix: CrowdModelMix): Crow
   };
 }
 
-export function crowdShowVersion(layout: CrowdLayout): 10 | 11 | 12 | 13 | 14 {
+export function crowdShowVersion(layout: CrowdLayout): 10 | 11 | 12 | 13 | 14 | 26 {
+  if (layout.placements.some(placement => placement.customPerson)) return 26;
   const modelIds = [
     ...layout.zones.flatMap(zone => zone.modelWeights.map(item => item.modelId)),
     ...layout.placements.map(placement => placement.modelId),

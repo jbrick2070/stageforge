@@ -1,8 +1,9 @@
 import * as THREE from 'three';
+import { withExportRole } from './exportRole';
 import { MAX_USER_GLB_TEXTURE_DIM } from '../data/userGlbConstants';
 
 export interface CachedTemplate {
-  digest: string;
+  key: string;
   scene: THREE.Group;
   drawCalls: number;
   triangles: number;
@@ -43,11 +44,12 @@ function clampTextureDimension(texture: THREE.Texture): THREE.Texture {
 }
 
 export function collectAndCalibrateTemplate(
-  digest: string,
+  key: string,
   root: THREE.Group,
   triangles: number,
   decodedTextureBytes: number,
   fallbackMaterials = 0,
+  role?: 'performer',
 ): CachedTemplate {
   const geometries = new Set<THREE.BufferGeometry>();
   const materials = new Set<THREE.Material>();
@@ -74,6 +76,7 @@ export function collectAndCalibrateTemplate(
       geometries.add(renderable.geometry);
     }
     if (obj instanceof THREE.Mesh) {
+      if (role) withExportRole(obj, role);
       obj.castShadow = false;
       obj.receiveShadow = false;
     }
@@ -105,7 +108,7 @@ export function collectAndCalibrateTemplate(
         // Calibrate PBR materials so models read cleanly under theatrical stage lighting without an HDR env map.
         // Skip calibration on StageForge diagnostic fallback materials so their high-contrast amber appearance stays exact.
         const isFallback = Boolean((mat.userData as { fallbackMaterial?: boolean } | undefined)?.fallbackMaterial);
-        if (mat instanceof THREE.MeshStandardMaterial && !isFallback) {
+        if (mat instanceof THREE.MeshStandardMaterial && !isFallback && !role) {
           if (mat.metalness > 0.75) mat.metalness = 0.75;
           if (mat.roughness < 0.25) mat.roughness = 0.25;
           if (!mat.emissiveMap && mat.emissive.getHex() === 0x000000) {
@@ -126,8 +129,8 @@ export function collectAndCalibrateTemplate(
   });
   for (const node of stripNodes) node.removeFromParent();
 
-  return {
-    digest,
+  const template: CachedTemplate = {
+    key,
     scene: root,
     drawCalls: Math.max(1, drawCalls),
     triangles,
@@ -141,6 +144,11 @@ export function collectAndCalibrateTemplate(
     disposed: false,
     dispose() { disposeTemplate(this); },
   };
+  if (role === 'performer' && textures.size !== 1) {
+    template.dispose();
+    throw new Error('The performer’s embedded color atlas could not be decoded.');
+  }
+  return template;
 }
 
 function disposeTemplate(template: CachedTemplate) {

@@ -12,7 +12,10 @@ export const MAX_HUMAN_MANIFEST_BYTES = 224 * 1024;
 export const MAX_HUMAN_GLB_BYTES = 3 * 1024 * 1024;
 export const MAX_HUMAN_DIRECTORY_BYTES = 100 * 1024 * 1024;
 export const DETAILED_SWAY_M = 0.025;
-const MAX_HUMAN_HEIGHT_M = 2.6;
+export const MIN_HUMAN_HEIGHT_M = 1.48;
+export const MAX_HUMAN_HEIGHT_M = 2.6;
+export const MAX_NEAR_HUMAN_TRIANGLES = 3500;
+export const MAX_NEAR_HUMAN_TEXTURE_SIZE = 1024;
 
 export type HumanLod = 'near' | 'far';
 export type HumanAssetState = 'unrequested' | 'loading' | 'ready' | 'missing' | 'invalid';
@@ -67,14 +70,14 @@ export function parseHumanAsset(value: unknown): HumanAsset | null {
     alphaMode, baseColorSize, normalSize, aabb, maxXzRadiusM } = value;
   const near = identity.lod === 'near';
   if (file !== identity.id + '.glb' || typeof sha256 !== 'string' || !digest.test(sha256) ||
-    !integer(byteLength, 32, MAX_HUMAN_GLB_BYTES) || !integer(triangles, near ? 1500 : 300, near ? 3500 : 700) ||
+    !integer(byteLength, 32, MAX_HUMAN_GLB_BYTES) || !integer(triangles, near ? 1500 : 300, near ? MAX_NEAR_HUMAN_TRIANGLES : 700) ||
     !integer(vertices, 3, triangles * 3) || license !== 'CC0-1.0' || materialCount !== 1 ||
     primitiveCount !== 1 || alphaMode !== 'OPAQUE' || normalSize !== null ||
     !Array.isArray(baseColorSize) || baseColorSize.length !== 2 || baseColorSize[0] !== baseColorSize[1] ||
-    baseColorSize[0] !== (near ? 1024 : 256) ||
+    baseColorSize[0] !== (near ? MAX_NEAR_HUMAN_TEXTURE_SIZE : 256) ||
     // Far decimation can shift the lowest vertex by a few millimetres.
     !record(aabb) || !point(aabb.min) || !point(aabb.max) || Math.abs(aabb.min[1]) > (near ? 1e-4 : 0.01) ||
-    aabb.max[1] - aabb.min[1] < 1.48 || aabb.max[1] - aabb.min[1] > MAX_HUMAN_HEIGHT_M ||
+    aabb.max[1] - aabb.min[1] < MIN_HUMAN_HEIGHT_M || aabb.max[1] - aabb.min[1] > MAX_HUMAN_HEIGHT_M ||
     aabb.min.some((min, axis) => min >= (aabb.max as Point)[axis]) ||
     typeof maxXzRadiusM !== 'number' || !Number.isFinite(maxXzRadiusM) || maxXzRadiusM < 0.12 ||
     maxXzRadiusM > 1) return null;

@@ -1,6 +1,6 @@
 import { Camera, Light, Line, Mesh, Points, Sprite, type Object3D } from 'three';
 
-export type ExportRole = 'stage' | 'audience' | 'preview';
+export type ExportRole = 'stage' | 'audience' | 'performer' | 'preview';
 
 export function withExportRole<T extends Object3D>(object: T, role: ExportRole): T {
   object.userData.exportRole = role;
@@ -9,7 +9,7 @@ export function withExportRole<T extends Object3D>(object: T, role: ExportRole):
 
 export function exportRoleOf(object: Object3D): ExportRole | undefined {
   const role = object.userData.exportRole;
-  return role === 'stage' || role === 'audience' || role === 'preview' ? role : undefined;
+  return role === 'stage' || role === 'audience' || role === 'performer' || role === 'preview' ? role : undefined;
 }
 
 export function requiresExportRole(object: Object3D): boolean {

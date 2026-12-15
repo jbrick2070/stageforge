@@ -124,6 +124,7 @@ test('untagged renderables fail closed and warn once', () => {
   root.userData.note = 'Preview metadata';
   root.add(withExportRole(new THREE.Sprite(), 'preview'),
     withExportRole(new THREE.Mesh(), 'audience'),
+    withExportRole(new THREE.Group().add(withExportRole(new THREE.Mesh(), 'stage')), 'performer'),
     new THREE.PointLight(), new THREE.PerspectiveCamera());
   const unknown = new THREE.Mesh(new THREE.BoxGeometry(), mats.fixtureBody);
   unknown.name = 'Unclassified geometry';

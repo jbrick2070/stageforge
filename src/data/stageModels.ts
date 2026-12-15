@@ -7,6 +7,10 @@ import { MODEL_UNIT_SCALE, scaleBoundsByUnit, type ModelBounds, type ModelSource
 
 export const MAX_STAGE_MODELS = 64;
 
+export function stageModelTemplateKey(model: Pick<StageLayoutModel, 'assetSha256' | 'role'>): string {
+  return model.role === 'performer' ? `performer:${model.assetSha256}` : model.assetSha256;
+}
+
 const round3 = (n: number) => Number(n.toFixed(3));
 const clamp = (n: number, min: number, max: number) => (Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : min);
 const coord = (n: number) => round3(clamp(n, -10000, 10000));
@@ -30,6 +34,7 @@ export function sanitizeStageModel(model: StageLayoutModel): StageLayoutModel {
     id: model.id,
     name: sanitizeModelName(model.name),
     assetSha256: model.assetSha256.toLowerCase(),
+    ...(model.role === 'performer' ? { role: model.role } : {}),
     x: coord(model.x),
     y: coord(model.y),
     z: coord(model.z),
@@ -117,6 +122,7 @@ export function createStageModel(params: {
   name: string;
   assetSha256: string;
   bounds: ModelBounds;
+  role?: StageLayoutModel['role'];
   x?: number;
   y?: number;
   z?: number;
@@ -128,6 +134,7 @@ export function createStageModel(params: {
     id: crypto.randomUUID().toUpperCase(),
     name: params.name.replace(/\.glb$/i, ''),
     assetSha256: params.assetSha256,
+    role: params.role,
     x: params.x ?? 0,
     y: params.y ?? 0,
     z: params.z ?? 0,

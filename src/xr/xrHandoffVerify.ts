@@ -159,11 +159,13 @@ export async function resolveVerifiedCustomWalk(
 
   const trajSpecs = (parsed.spectacle?.assets ?? []).filter((a) => a.role === 'drone-trajectory');
   const trajDigests = new Set<string>(trajSpecs.map((t) => t.sha256));
-  const stageModelDigests = new Set<string>((parsed.stage?.layout?.models ?? []).map((m) => m.assetSha256));
+  const models = parsed.stage?.layout?.models ?? [];
+  const stageModelDigests = new Set(models.filter(model => model.role !== 'performer').map(model => model.assetSha256));
+  const performerDigests = new Set(models.filter(model => model.role === 'performer').map(model => model.assetSha256));
   const cachedModels = new Map<string, Uint8Array>();
   // M8: exclude drone-trajectory digests from model preloading so each trajectory is fetched at most once.
   const modelDigests = new Set<string>([
-    ...assetDigests.filter((d) => !trajDigests.has(d) || stageModelDigests.has(d)),
+    ...assetDigests.filter(d => stageModelDigests.has(d) || (!trajDigests.has(d) && !performerDigests.has(d))),
     ...stageModelDigests,
   ]);
   let missingModelCount = 0;

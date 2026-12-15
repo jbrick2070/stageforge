@@ -2150,7 +2150,7 @@ export const App: React.FC = () => {
         if (await endUnattachedSession(endSessionBeforeAttach)) restoreIdle();
         return;
       }
-      if (requestOwner.userModelDiagnostics().entries > 0) {
+      if (requestOwner.hasXrModelCandidates()) {
         const admission = requestOwner.applyXrModelBudgetAdmission('editor-vr');
         if (!admission.entryAllowed) {
           requestOwner.clearXrModelBudgetAdmission();

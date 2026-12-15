@@ -12,7 +12,7 @@ const GOLDEN_BLANK_LAGOON_SHA256 = '173457f65e2fa26e330a77a938ba532cfa78fa971a5a
 const FROZEN_WAVE_F_FILE_SHA256 = {
   'src/data/presets.ts': 'f9864de08427fb2715a75f0f03f5912107adb7a7d6ca0735a14143f208a9fbb2',
   'src/data/demoLooks.ts': 'bdfbf509b7f2be13926153e87d2f41d3e827f0a33222e22d3f26d489ea0b91b5',
-  'src/engine/StageEngine.ts': '5e190c5a4dc351de43956dc799e0c0e80e7430bbe94dd90c1e54d9ddc6334a42',
+  'src/engine/StageEngine.ts': 'e38c1bcf448884a23d61fc90f472415708f95e28c521f6ad09f83b618326c10e',
   'src/schemas/show-v24.schema.json': '1afc3979e8abf8232c3c3226f6b6ec2c5251a11cc6f890342d0c41a33cbbb1e8',
 };
 
@@ -1536,6 +1536,38 @@ test('R4-M6 / R5-M6 / R5-M7 / R5-L3: real IndexedDB XR handoff does 1 SHA per un
     assert.equal(glbWalk.spectacleAssets?.read('drone-trajectory', 'glb-as-traj'), undefined, 'R14-L1: GLB rejected as trajectory');
     assert.equal(glbShaCount, 1, `R14-L1: shared GLB must be SHA-256 hashed at most ONCE across model & trajectory verification (got ${glbShaCount})`);
     glbWalk.spectacleAssets?.release();
+
+    // Performer-only GLBs stay unstaged. Shared prop and trajectory bytes remain available to XR.
+    const performerOnlyDigest = dig(96);
+    const performer = (assetSha256) => stageModelsMod.createStageModel({
+      name: 'Performer', role: 'performer', assetSha256, bounds: sharedGlbModel.bounds,
+    });
+    const performerShow = {
+      ...m8Show, version: 26, $schema: baseShow.$schema.replace('v24', 'v26'),
+      stage: { ...m8Show.stage, layout: { models: [
+        performer(performerOnlyDigest), performer(glbSha), performer(encodedSha), sharedGlbModel,
+      ] } },
+    };
+    const stagedModels = [];
+    const performerSaved = await xrHandoff.saveCustomStageForXrWalk({
+      showFile: performerShow,
+      resolveModelBytes: (digest) => { stagedModels.push(digest); return glbBytes; },
+      resolveTrajectoryBytes: () => encoded,
+    });
+    assert.equal(performerSaved.ok, true);
+    assert.deepEqual(stagedModels, [glbSha]);
+    const performerRecord = stores.xrHandoff.get(performerSaved.id);
+    assert.deepEqual(performerRecord.assetDigests, [glbSha, encodedSha]);
+    const performerReads = [];
+    const performerWalk = await xrHandoffVerify.resolveVerifiedCustomWalk(
+      performerSaved.id, performerRecord, [...performerRecord.assetDigests, performerOnlyDigest],
+      [], undefined, async (digest) => { performerReads.push(digest); return stores.assets.get(digest) ?? null; },
+    );
+    assert.equal(performerWalk.isCustom, true);
+    assert.deepEqual(performerReads, [glbSha, encodedSha]);
+    assert.deepEqual([...performerWalk.cachedModels.keys()], [glbSha]);
+    assert.deepEqual(performerWalk.spectacleAssets?.read('drone-trajectory', 'm8-traj-1'), encoded);
+    performerWalk.spectacleAssets?.release();
 
     // R15-L1: Custom injected `readCachedAsset` MUST still verify SHA-256 on shared AND model-only GLBs!
     const badGlbSha = dig(99);

@@ -1392,6 +1392,22 @@ test('V3 unsupported material extensions render with visible amber fallback, zer
     assert.equal(settled.fallbackMaterials, 3);
     assert.match(settled.loadErrors?.[overCapDigest] ?? '', /65 images/);
 
+    // A prop already cached under the same digest cannot bypass the performer contract.
+    const invalidPerformer = createStageModel({
+      name: 'Invalid performer', role: 'performer', assetSha256: digestBefore, bounds: stats.bounds,
+    });
+    manager.sync(rig, [okModel, invalidPerformer], d => d === digestBefore ? glbBytes : undefined);
+    const mixed = await manager.waitForModelsSettled();
+    assert.equal(mixed.loaded, 1);
+    assert.equal(mixed.failed, 1);
+    assert.match(mixed.loadErrors?.[`performer:${digestBefore}`] ?? '', /Performer GLB must be a grounded/);
+    const admission = manager.applyXrAdmission('editor-vr', { calls: 0, triangles: 0 });
+    assert.deepEqual([...admission.admittedIds], [okModel.id]);
+    assert.equal(admission.placeholderIds.size, 0);
+    const mixedHealth = await summarizeStageModelsHealth([okModel, invalidPerformer], () => glbBytes);
+    assert.match(mixedHealth, /Placeholder 3D models: Invalid performer/);
+    assert.match(mixedHealth, /Amber fallback material on: Fallback Prop/);
+
     const overviewSummary = await summarizeStageModelsHealth(
       [okModel, legacyOverCapModel],
       (d) => (d === digestBefore ? glbBytes : d === overCapDigest ? overCapImagesGlb : undefined),
@@ -1880,4 +1896,46 @@ test('QA regressions: C1 multi-JSON chunk & URL guard, H1 prototype-key accessor
   assert.match(await summarizeStageModelsHealth(
     [{ name: 'Dragged Prop', assetSha256: cachedDigest }], () => undefined,
   ), /Dragged Prop \(not cached\)/);
+});
+
+test('prop and performer placements of identical GLB bytes dispose their own lit templates', async (t) => {
+  const bytes = await readFile(new URL('../public/models/humans/button-up-relaxed-near.glb', import.meta.url));
+  const digest = await sha256(bytes);
+  const bounds = validateUserGlb(bytes).bounds;
+  const prop = createStageModel({ name: 'Prop', assetSha256: digest, bounds });
+  const performer = createStageModel({ name: 'Performer', role: 'performer', assetSha256: digest, bounds });
+  const originalSelf = globalThis.self;
+  const originalBitmap = globalThis.createImageBitmap;
+  let disposals = 0;
+  globalThis.self = globalThis;
+  globalThis.createImageBitmap = async () => ({ width: 1024, height: 1024, close() { disposals++; } });
+  t.after(() => {
+    if (originalSelf === undefined) delete globalThis.self;
+    else globalThis.self = originalSelf;
+    if (originalBitmap === undefined) delete globalThis.createImageBitmap;
+    else globalThis.createImageBitmap = originalBitmap;
+  });
+
+  const manager = new UserModelManager();
+  try {
+    const resolve = () => bytes;
+    const rig = RIG_TEMPLATES.club_stage;
+    manager.sync(rig, [prop, performer], resolve);
+    assert.equal((await manager.waitForModelsSettled()).loaded, 2);
+    assert.equal(manager.getCachedTemplateCount(), 2);
+    const root = manager.getRoots().get(performer.id);
+    const mesh = root.getObjectByProperty('isMesh', true);
+    assert.equal(mesh.material.isMeshStandardMaterial, true);
+    assert.equal(mesh.material.emissive.getHex(), 0);
+    assert.equal(root.userData.exportRole, 'performer');
+    manager.sync(rig, [performer], resolve);
+    assert.equal(manager.hasXrCandidates(), false);
+    assert.equal(manager.getCachedTemplateCount(), 1);
+    assert.equal(disposals, 1);
+    manager.sync(rig, [], resolve);
+    assert.equal(manager.getCachedTemplateCount(), 0);
+    assert.equal(disposals, 2);
+  } finally {
+    manager.dispose();
+  }
 });

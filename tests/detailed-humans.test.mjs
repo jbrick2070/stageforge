@@ -1110,3 +1110,27 @@ test('a costume-only crowd lazily requests just the selected model and its neede
   assert.deepEqual(requests, ['manifest.json', key + '-far.glb', key + '-near.glb']);
   assert.equal(bitmap.mock.callCount(), 2);
 });
+
+test('performer admission checks real geometry and the bundled human caps without a manifest', async () => {
+  const shipped = await readFile(new URL('../public/models/humans/button-up-relaxed-near.glb', import.meta.url));
+  assert.ok(inspectHumanGlb(shipped).imageBytes.length);
+  assert.throws(() => inspectHumanGlb(new Uint8Array(3 * 1024 * 1024 + 1)));
+  assert.throws(() => inspectHumanGlb(humanFixture(undefined, 3501).bytes));
+  assert.throws(() => inspectHumanGlb(humanFixture(undefined, 1500, 2048).bytes));
+
+  const changes = [
+    doc => doc.meshes.push(doc.meshes[0]),
+    doc => doc.materials.push(doc.materials[0]),
+    doc => { doc.images[0].uri = 'https://invalid.example/atlas.png'; },
+    doc => { doc.buffers[0].uri = 'https://invalid.example/figure.bin'; },
+    doc => { doc.nodes[0].scale = [1, 0.2, 1]; },
+    (doc, binary) => {
+      binary.writeFloatLE(0.75, 28);
+      doc.accessors[0].max[1] = 0.75;
+    },
+    (_doc, binary) => { binary.writeFloatLE(0.75, 28); },
+  ];
+  for (const change of changes) {
+    assert.throws(() => inspectHumanGlb(humanFixture(change).bytes), /violates the asset contract/);
+  }
+});

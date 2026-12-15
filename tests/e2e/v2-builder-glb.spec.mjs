@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { installFakeWebXr } from '../support/fake-webxr.mjs';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { unzipSync, zipSync } from 'fflate';
@@ -1073,4 +1074,80 @@ test('@safety V3 1 m test cube pre-placement preview (units, pivot, Escape/Cance
   await expect(legacyDesigner.getByTestId('selected-model-validation-error')).toContainText(/model exceeds current GLB limits.*65 images/i);
 
   expect(consoleNoise).toEqual([]);
+});
+
+test('performer GLB validates, round-trips in a cold bundle and stays out of Stage GLB and XR', async ({ page, browser, baseURL }) => {
+  await installFakeWebXr(page);
+  await openDesk(page);
+  const bytes = await readFile(new URL('../../public/models/humans/button-up-relaxed-near.glb', import.meta.url));
+  const upload = buffer => ({ name: 'guest-performer.glb', mimeType: 'model/gltf-binary', buffer });
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  const status = target => target.evaluate(() => window.stageforgeProbe?.bundleAssetsDiagnostics().userModelStatus);
+
+  const designer = await openDesigner(page);
+  await designer.getByLabel('Design name').fill('Guest performer show');
+  const input = designer.getByLabel('Upload performer GLB');
+  const preview = designer.getByTestId('glb-import-preview');
+  await input.setInputFiles(upload(buildTexturedTestGlb()));
+  await expect(designer.getByText(/Performer GLB must be a grounded/)).toBeVisible();
+  await expect(preview).toHaveCount(0);
+  await expect.poll(() => status(page)).toMatchObject({ total: 0 });
+
+  await input.setInputFiles(upload(bytes));
+  await expect(preview.getByText('Preview performer: guest-performer')).toBeVisible();
+  await input.setInputFiles(upload(Buffer.alloc(3 * 1024 * 1024 + 1)));
+  await expect(designer.getByText(/exceeds the 3 MiB per-model limit/)).toBeVisible();
+  await expect(preview.getByText('Preview performer: guest-performer')).toBeVisible();
+  await expect.poll(() => status(page)).toMatchObject({ total: 0 });
+  await preview.getByRole('button', { name: 'Place performer' }).click();
+  await expect(designer.getByTestId('selected-model-inspector')).toContainText('Performer ·');
+  await designer.getByLabel('Model X (m)').fill('2');
+  await designer.getByRole('button', { name: 'Apply design', exact: true }).click();
+  await expect.poll(() => status(page)).toMatchObject({ settled: true, loaded: 1, fallbackMaterials: 0 });
+
+  const files = page.getByRole('dialog', { name: 'Show files', exact: true });
+  await page.getByRole('button', { name: 'Show files', exact: true }).click();
+  const saving = page.waitForEvent('download');
+  await files.getByRole('button', { name: 'Save show bundle', exact: true }).click();
+  const zip = await readFile(await (await saving).path());
+  const entries = unzipSync(zip);
+  const show = JSON.parse(Buffer.from(entries['show.json']).toString());
+  expect(show.version).toBe(26);
+  expect(show.stage.layout.models).toMatchObject([{ role: 'performer', assetSha256: digest, x: 2 }]);
+  expect(Buffer.from(entries[`assets/${digest}`])).toEqual(bytes);
+
+  const exporting = page.waitForEvent('download');
+  await files.getByRole('button', { name: '3D scene GLB' }).click();
+  const glb = await readFile(await (await exporting).path());
+  const contents = glb.toString('utf8', 20, 20 + glb.readUInt32LE(12));
+  expect(contents).not.toMatch(/guest-performer|button-up|Performer ·/);
+  await files.getByRole('button', { name: 'Close Show files' }).click();
+
+  await page.getByTestId('webxr-enter').click();
+  await page.getByTestId('webxr-warning-confirm').click();
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.webXr().phase)).toBe('active');
+  await expect.poll(() => status(page)).toMatchObject({ settled: true, total: 0 });
+  await page.getByTestId('webxr-exit').click();
+  await expect.poll(() => status(page)).toMatchObject({ settled: true, loaded: 1 });
+  await page.close();
+
+  const cold = await browser.newContext({ baseURL });
+  const bundle = { name: 'guest.stageforge.zip', mimeType: 'application/zip', buffer: zip };
+  try {
+    const studio = await cold.newPage();
+    await openDesk(studio);
+    await studio.getByRole('button', { name: 'Show files', exact: true }).click();
+    await studio.getByLabel('Open show file').setInputFiles(bundle);
+    await expect.poll(() => status(studio)).toMatchObject({ settled: true, loaded: 1 });
+    await studio.close();
+
+    const xr = await cold.newPage();
+    await xr.goto('/xr-show.html?probe&no-sw');
+    await xr.getByTestId('xr-open-bundle-input').setInputFiles(bundle);
+    await expect(xr).toHaveURL(/xr-show\.html\?walk=/);
+    await expect.poll(() => xr.evaluate(() => window.stageforgeXrShowProbe?.read()), { timeout: 20_000 })
+      .toMatchObject({ title: 'Guest performer show', userModels: { entries: 0, cachedTemplates: 0 } });
+  } finally {
+    await cold.close();
+  }
 });

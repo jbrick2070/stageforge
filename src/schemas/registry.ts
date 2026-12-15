@@ -1,8 +1,8 @@
 export type ShowSchemaVersion =
   | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10
-  | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25;
+  | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25 | 26;
 
-export const LATEST_SHOW_SCHEMA_VERSION: ShowSchemaVersion = 25;
+export const LATEST_SHOW_SCHEMA_VERSION: ShowSchemaVersion = 26;
 
 export const SHOW_SCHEMA_VERSIONS: readonly ShowSchemaVersion[] = Array.from(
   { length: LATEST_SHOW_SCHEMA_VERSION },

@@ -156,6 +156,12 @@ The **Detailed humans** device preference starts on. High-tier hardware WebGL lo
 
 The detailed figures are preview resources. The base placements and crowd layout still belong to the show. Stage framing, show files, MVR, DXF and stage GLB export use the existing scene contract.
 
+### Custom stage performers
+
+In Stage Designer, choose **Import performer GLB**, review the figure and select **Place performer**. Use a static, upright model in metres, with its feet within 1 cm of Y = 0, 1.48–2.6 m tall and within a 1 m horizontal radius. It must have a single indexed triangle mesh and one opaque matte material with an embedded square PNG color atlas. Limits are 3 MiB, 3,500 triangles, and an atlas up to 1024 × 1024 px. GLBs with external resources, other materials, rigs, or animations are rejected.
+
+Use respectful depictions of people and only models and likenesses you have permission to share. Save a **Show Bundle** to carry the model to another device. Performers use the Studio stage lights and are excluded from Stage GLB exports and WebXR.
+
 ### December 11 crowd rebuilds
 
 The owner dedicated the finished figures to CC0-1.0 on 2026-12-11 with the words “CC0 like today”. CC0 gives no trademark rights in the 1928 characters. Every shipped texture from a Meshy mesh retains its original Meshy XMP AI label. StageForge hand-modelled both 1928 mouse costumes in Blender using the generated images as drawing references. [MIT-licensed mouse authoring script](../assets-src/humans/mouse.py)

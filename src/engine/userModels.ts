@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { StageLayoutModel } from '../data/showFile';
-import { modelScaledDimensions, modelWorldY } from '../data/stageModels';
+import { modelScaledDimensions, modelWorldY, stageModelTemplateKey } from '../data/stageModels';
+import { withExportRole } from './exportRole';
 import {
   MAX_TOTAL_USER_GLB_TEXTURE_BYTES,
   MAX_TOTAL_USER_GLB_TRIANGLES,
@@ -35,7 +36,7 @@ interface ActiveModelEntry {
   id: string;
   spec: StageLayoutModel;
   root: THREE.Group;
-  digest: string;
+  key: string;
   template?: CachedTemplate;
   placeholder: boolean;
   loading: boolean;
@@ -232,13 +233,13 @@ export class UserModelManager {
     const candidates: XrModelCandidate[] = [];
     for (const id of this.orderedIds) {
       const entry = this.entries.get(id);
-      if (!entry) continue;
-      const tpl = this.templates.get(entry.digest);
+      if (!entry || entry.spec.role === 'performer') continue;
+      const tpl = this.templates.get(entry.key);
       const available = Boolean(tpl && !tpl.disposed && !entry.failed);
       candidates.push({
         id: entry.id,
         name: entry.spec.name,
-        digest: entry.digest,
+        digest: entry.spec.assetSha256,
         calls: available ? tpl!.drawCalls : 0,
         triangles: available ? tpl!.renderedTriangles : 0,
         available,
@@ -252,9 +253,9 @@ export class UserModelManager {
     let changed = false;
     for (const id of this.orderedIds) {
       const entry = this.entries.get(id);
-      if (!entry) continue;
+      if (!entry || entry.spec.role === 'performer') continue;
       const shouldAdmit = decision.entryAllowed && decision.admittedIds.has(id);
-      const tpl = this.templates.get(entry.digest);
+      const tpl = this.templates.get(entry.key);
       if (shouldAdmit && tpl && !tpl.disposed) {
         delete entry.root.userData.budgetExceeded;
         if (entry.placeholder || entry.template !== tpl) {
@@ -286,7 +287,7 @@ export class UserModelManager {
     for (const id of this.orderedIds) {
       const entry = this.entries.get(id);
       if (!entry || !entry.placeholder) continue;
-      const tpl = this.templates.get(entry.digest);
+      const tpl = this.templates.get(entry.key);
       if (tpl && !tpl.disposed && this.canFitSceneBudget(tpl)) {
         delete entry.root.userData.budgetExceeded;
         this.attachTemplateClone(entry, tpl, entry.spec);
@@ -406,6 +407,13 @@ export class UserModelManager {
     return out;
   }
 
+  public hasXrCandidates(): boolean {
+    for (const entry of this.entries.values()) {
+      if (entry.spec.role !== 'performer') return true;
+    }
+    return false;
+  }
+
   public getEntryCount(): number {
     return this.entries.size;
   }
@@ -430,22 +438,22 @@ export class UserModelManager {
     const resolverChanged = resolveBytes !== this.lastResolver;
     this.lastResolver = resolveBytes;
     if (resolverChanged) this.invalidateModelLoads();
-    const digests = new Set(models.map(m => m.assetSha256));
-    for (const [digest, request] of this.inflightTemplates) {
-      if (digests.has(digest)) continue;
-      this.inflightTemplates.delete(digest);
+    const keepKeys = new Map(models.map(m => [m.id, stageModelTemplateKey(m)]));
+    const keys = new Set(keepKeys.values());
+    for (const [key, request] of this.inflightTemplates) {
+      if (keys.has(key)) continue;
+      this.inflightTemplates.delete(key);
       request.controller.abort();
     }
-    for (const digest of Object.keys(this.loadErrors)) {
-      if (!digests.has(digest)) delete this.loadErrors[digest];
+    for (const key of Object.keys(this.loadErrors)) {
+      if (!keys.has(key)) delete this.loadErrors[key];
     }
-    const keepDigests = new Map(models.map(m => [m.id, m.assetSha256]));
     this.orderedIds = models.map(m => m.id);
 
     // 1. Remove deleted models and release template refcounts.
     let removedAny = false;
     for (const [id, entry] of [...this.entries]) {
-      if (keepDigests.get(id) !== entry.digest) {
+      if (keepKeys.get(id) !== entry.key) {
         this.detachEntry(entry);
         this.entries.delete(id);
         removedAny = true;
@@ -455,6 +463,7 @@ export class UserModelManager {
     // 2. Update existing or mount placeholders/cached templates for new models.
     let attachedAny = false;
     for (const model of models) {
+      const key = stageModelTemplateKey(model);
       const existing = this.entries.get(model.id);
       if (existing) {
         existing.spec = model;
@@ -464,7 +473,7 @@ export class UserModelManager {
           if (inner) applyInnerMeshPlacement(inner, model);
         } else {
           // Retry placeholders when a cached template now fits budget or when the bytes resolver changed.
-          const cached = this.templates.get(model.assetSha256);
+          const cached = this.templates.get(key);
           const allowedNow = !this.deferMountForXrAdmission
             && (this.xrAdmittedIds === null || this.xrAdmittedIds.has(model.id));
           if (allowedNow && cached && !cached.disposed && this.canFitSceneBudget(cached)) {
@@ -482,12 +491,13 @@ export class UserModelManager {
       }
 
       const root = new THREE.Group();
-      root.name = `Custom model · ${model.name}`;
+      if (model.role) withExportRole(root, model.role);
+      root.name = `${model.role === 'performer' ? 'Performer' : 'Custom model'} · ${model.name}`;
       root.userData.modelId = model.id;
       applyModelTransform(root, rig, model);
       this.group.add(root);
 
-      const cached = this.templates.get(model.assetSha256);
+      const cached = this.templates.get(key);
       const allowedNow = !this.deferMountForXrAdmission
         && (this.xrAdmittedIds === null || this.xrAdmittedIds.has(model.id));
       if (allowedNow && cached && !cached.disposed && this.canFitSceneBudget(cached)) {
@@ -495,7 +505,7 @@ export class UserModelManager {
           id: model.id,
           spec: model,
           root,
-          digest: model.assetSha256,
+          key,
           template: cached,
           placeholder: false,
           loading: false,
@@ -513,7 +523,7 @@ export class UserModelManager {
           id: model.id,
           spec: model,
           root,
-          digest: model.assetSha256,
+          key,
           placeholder: true,
           loading: false,
           failed: Boolean(cached && allowedNow),
@@ -551,15 +561,15 @@ export class UserModelManager {
 
   private maybeReleaseTemplate(template: CachedTemplate) {
     if (template.disposed || template.refCount > 0) return;
-    if ((this.pendingWaiters.get(template.digest) ?? 0) > 0) return;
+    if ((this.pendingWaiters.get(template.key) ?? 0) > 0) return;
     // Keep cached templates alive only while XR admission is pending or during temporary Editor-VR downgrades.
     if (this.deferMountForXrAdmission || this.xrAdmissionMode === 'editor-vr') {
       for (const entry of this.entries.values()) {
-        if (entry.digest === template.digest) return;
+        if (entry.key === template.key) return;
       }
     }
-    if (this.templates.get(template.digest) === template) {
-      this.templates.delete(template.digest);
+    if (this.templates.get(template.key) === template) {
+      this.templates.delete(template.key);
     }
     template.dispose();
   }
@@ -606,14 +616,14 @@ export class UserModelManager {
     entry.loadToken = token;
     entry.loading = true;
     entry.failed = false;
-    const digest = entry.digest;
-    this.pendingWaiters.set(digest, (this.pendingWaiters.get(digest) ?? 0) + 1);
+    const { key, spec } = entry;
+    this.pendingWaiters.set(key, (this.pendingWaiters.get(key) ?? 0) + 1);
     let template: CachedTemplate | null = null;
     try {
-      template = await this.loadTemplate(digest, resolveBytes);
+      template = await this.loadTemplate(key, spec, resolveBytes);
       if (this.disposed || entry.loadToken !== token) return;
       const current = this.entries.get(entry.id);
-      if (!current || current !== entry || !current.placeholder || current.digest !== digest) {
+      if (!current || current !== entry || !current.placeholder) {
         return;
       }
       if (!template || template.disposed) {
@@ -642,27 +652,28 @@ export class UserModelManager {
       if (entry.loadToken === token) {
         entry.loading = false;
       }
-      const remaining = (this.pendingWaiters.get(digest) ?? 1) - 1;
-      if (remaining > 0) this.pendingWaiters.set(digest, remaining);
-      else this.pendingWaiters.delete(digest);
+      const remaining = (this.pendingWaiters.get(key) ?? 1) - 1;
+      if (remaining > 0) this.pendingWaiters.set(key, remaining);
+      else this.pendingWaiters.delete(key);
       if (template) this.maybeReleaseTemplate(template);
       this.emitStatus();
     }
   }
 
   private async loadTemplate(
-    digest: string,
+    key: string,
+    spec: StageLayoutModel,
     resolveBytes: ModelBytesResolver,
   ): Promise<CachedTemplate | null> {
-    const existing = this.templates.get(digest);
+    const existing = this.templates.get(key);
     if (existing) return existing;
-    const inflight = this.inflightTemplates.get(digest);
+    const inflight = this.inflightTemplates.get(key);
     if (inflight) return inflight.promise;
     const controller = new AbortController();
 
     const priority = () => this.orderedIds.findIndex(id => {
       const entry = this.entries.get(id);
-      return entry?.digest === digest && entry.loading;
+      return entry?.key === key && entry.loading;
     });
     const isCurrent = () => !controller.signal.aborted && priority() >= 0;
     const remainingTextureBytes = () => {
@@ -673,9 +684,11 @@ export class UserModelManager {
     const promise: Promise<CachedTemplate | null> = import('../data/userGlbLoader').then(loader =>
       loader.queueUserGlbLoad(this, priority, async () => {
         if (!isCurrent()) return null;
-        delete this.loadErrors[digest];
+        delete this.loadErrors[key];
         try {
-          const template = await loader.loadUserGlbTemplate(digest, resolveBytes, controller.signal, remainingTextureBytes, this.renderer);
+          const template = await loader.loadUserGlbTemplate(
+            spec.assetSha256, resolveBytes, controller.signal, remainingTextureBytes, this.renderer, spec.role,
+          );
           if (!template) return null;
           if (!isCurrent()) {
             template.dispose();
@@ -685,26 +698,26 @@ export class UserModelManager {
           // before the next queued model checks available memory.
           if (!this.deferMountForXrAdmission && this.xrAdmissionMode === null && !this.canFitSceneBudget(template)) {
             for (const entry of this.entries.values()) {
-              if (entry.digest === digest) entry.root.userData.budgetExceeded = true;
+              if (entry.key === key) entry.root.userData.budgetExceeded = true;
             }
             template.dispose();
             return null;
           }
-          this.templates.set(digest, template);
+          this.templates.set(key, template);
           return template;
         } catch (err) {
-          if (isCurrent()) this.loadErrors[digest] = (err as Error)?.message || 'Load failed';
+          if (isCurrent()) this.loadErrors[key] = (err as Error)?.message || 'Load failed';
           return null;
         }
       }),
     ).catch(err => {
-      if (isCurrent()) this.loadErrors[digest] = (err as Error)?.message || 'Load failed';
+      if (isCurrent()) this.loadErrors[key] = (err as Error)?.message || 'Load failed';
       return null;
     }).finally(() => {
-      if (this.inflightTemplates.get(digest)?.promise === promise) this.inflightTemplates.delete(digest);
+      if (this.inflightTemplates.get(key)?.promise === promise) this.inflightTemplates.delete(key);
     });
 
-    this.inflightTemplates.set(digest, { promise, controller });
+    this.inflightTemplates.set(key, { promise, controller });
     return promise;
   }
 

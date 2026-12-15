@@ -4,12 +4,14 @@ import { inspectUserGlb, summarizeStageModelsHealth } from '../data/userGlbLoade
 import { MAX_RETAINED_BUNDLE_ASSET_BYTES, sha256, type BundleAssetInput } from '../data/bundleAssets';
 import { formatMetresOrFeet } from '../data/fixtureDrag';
 import type { StageLayoutModel } from '../data/showFile';
+import { MAX_HUMAN_GLB_BYTES } from '../data/detailedCrowdModels';
 import {
   convertModelBoundsUnit,
   createModelGlbBundleAsset,
   createStageModel,
   MAX_STAGE_MODELS,
   modelScaledDimensions,
+  stageModelTemplateKey,
 } from '../data/stageModels';
 import {
   checkSceneModelBudgets,
@@ -34,6 +36,7 @@ export interface PendingGlbImportPreview {
   bytes: Uint8Array;
   digest: string;
   rawStats: ValidatedUserGlb;
+  role?: StageLayoutModel['role'];
   sourceUnit: ModelSourceUnit;
   autoGround: boolean;
 }
@@ -45,7 +48,7 @@ export interface GlbImportPreviewController {
   setImportUnit: (unit: ModelSourceUnit) => void;
   validating: boolean;
   placing: boolean;
-  startPreviewFromFile: (file: File | undefined) => Promise<void>;
+  startPreviewFromFile: (file: File | undefined, role?: StageLayoutModel['role']) => Promise<void>;
   setPreviewUnit: (unit: ModelSourceUnit) => void;
   setPreviewAutoGround: (autoGround: boolean) => void;
   confirmPlace: () => Promise<void>;
@@ -75,19 +78,24 @@ function round4(n: number): number {
 const MAX_VALIDATED_GLB_CACHE = 128;
 const validatedGlbByDigest = new Map<string, ValidatedUserGlb | Error>();
 
-async function validateUserGlbCached(digest: string, bytes: Uint8Array, unit: ModelSourceUnit = 'm'): Promise<ValidatedUserGlb> {
-  const existing = validatedGlbByDigest.get(digest);
+async function validateUserGlbCached(
+  model: Pick<StageLayoutModel, 'assetSha256' | 'sourceUnit' | 'role'>,
+  bytes: Uint8Array,
+): Promise<ValidatedUserGlb> {
+  const { sourceUnit: unit, role } = model;
+  const key = stageModelTemplateKey(model);
+  const existing = validatedGlbByDigest.get(key);
   if (existing) {
     if (existing instanceof Error) throw existing;
     return unit === 'm' ? existing : { ...existing, bounds: scaleBoundsByUnit(existing.rawBounds, unit) };
   }
   try {
-    const parsedM = await inspectUserGlb(bytes, 'm');
+    const parsedM = await inspectUserGlb(bytes, 'm', role);
     if (validatedGlbByDigest.size >= MAX_VALIDATED_GLB_CACHE) {
       const oldest = validatedGlbByDigest.keys().next().value;
       if (oldest !== undefined) validatedGlbByDigest.delete(oldest);
     }
-    validatedGlbByDigest.set(digest, parsedM);
+    validatedGlbByDigest.set(key, parsedM);
     return unit === 'm' ? parsedM : { ...parsedM, bounds: scaleBoundsByUnit(parsedM.rawBounds, unit) };
   } catch (err) {
     if (err instanceof UserGlbDecoderUnavailable) throw err;
@@ -96,7 +104,7 @@ async function validateUserGlbCached(digest: string, bytes: Uint8Array, unit: Mo
       const oldest = validatedGlbByDigest.keys().next().value;
       if (oldest !== undefined) validatedGlbByDigest.delete(oldest);
     }
-    validatedGlbByDigest.set(digest, errorObj);
+    validatedGlbByDigest.set(key, errorObj);
     throw errorObj;
   }
 }
@@ -163,7 +171,8 @@ export function useGlbImportPreview({
   const populateExistingModelStats = async (currentModels: readonly StageLayoutModel[]): Promise<boolean> => {
     let added = false;
     for (const existing of currentModels) {
-      if (statsCacheRef.current.has(existing.assetSha256)) continue;
+      const key = stageModelTemplateKey(existing);
+      if (statsCacheRef.current.has(key)) continue;
       let existingBytes = latestRef.current.resolveAssetBytes?.(existing.assetSha256);
       if (!existingBytes) {
         const cached = await getCachedAsset(existing.assetSha256);
@@ -171,8 +180,8 @@ export function useGlbImportPreview({
       }
       if (existingBytes) {
         try {
-          const s = await validateUserGlbCached(existing.assetSha256, existingBytes, existing.sourceUnit);
-          statsCacheRef.current.set(existing.assetSha256, {
+          const s = await validateUserGlbCached(existing, existingBytes);
+          statsCacheRef.current.set(key, {
             triangles: s.triangles,
             decodedTextureBytes: s.decodedTextureBytes,
             drawCallsPerView: s.drawCallsPerView,
@@ -187,7 +196,7 @@ export function useGlbImportPreview({
     return added;
   };
 
-  const modelsPlacementKey = models.map(m => `${m.id}:${m.assetSha256}`).join('|');
+  const modelsPlacementKey = models.map(m => `${m.id}:${stageModelTemplateKey(m)}`).join('|');
   useEffect(() => {
     if (!pendingPreview) return;
     let cancelled = false;
@@ -203,12 +212,12 @@ export function useGlbImportPreview({
 
   const setImportUnit = (unit: ModelSourceUnit) => {
     setImportUnitState(unit);
-    setPendingPreview(prev => (prev ? { ...prev, sourceUnit: unit } : null));
+    setPendingPreview(prev => (prev && !prev.role ? { ...prev, sourceUnit: unit } : prev));
   };
 
   const setPreviewUnit = (unit: ModelSourceUnit) => {
     setImportUnitState(unit);
-    setPendingPreview(prev => (prev ? { ...prev, sourceUnit: unit } : null));
+    setPendingPreview(prev => (prev && !prev.role ? { ...prev, sourceUnit: unit } : prev));
   };
 
   const setPreviewAutoGround = (autoGround: boolean) => {
@@ -225,16 +234,18 @@ export function useGlbImportPreview({
     }
   };
 
-  const startPreviewFromFile = async (file: File | undefined): Promise<void> => {
+  const startPreviewFromFile = async (file: File | undefined, role?: StageLayoutModel['role']): Promise<void> => {
     if (!file || placingRef.current) return;
     const token = ++validationTokenRef.current;
+    setValidating(false);
     const initial = latestRef.current;
     if (initial.models.length >= MAX_STAGE_MODELS) {
       initial.onError(`A stage can hold up to ${MAX_STAGE_MODELS} custom 3D models.`);
       return;
     }
-    if (file.size > MAX_USER_GLB_BYTES) {
-      initial.onError(`This GLB exceeds the ${MAX_USER_GLB_BYTES / (1024 * 1024)} MiB per-model limit.`);
+    const byteLimit = role === 'performer' ? MAX_HUMAN_GLB_BYTES : MAX_USER_GLB_BYTES;
+    if (file.size > byteLimit) {
+      initial.onError(`This GLB exceeds the ${byteLimit / (1024 * 1024)} MiB per-model limit.`);
       return;
     }
 
@@ -243,8 +254,8 @@ export function useGlbImportPreview({
       const arrayBuf = await file.arrayBuffer();
       if (!mountedRef.current || validationTokenRef.current !== token) return;
       const bytes = new Uint8Array(arrayBuf);
-      const unitAtParse = importUnit;
-      const rawStats = await inspectUserGlb(bytes, unitAtParse);
+      const unitAtParse = role === 'performer' ? 'm' : importUnit;
+      const rawStats = await inspectUserGlb(bytes, unitAtParse, role);
       const digest = await sha256(bytes);
       if (!mountedRef.current || validationTokenRef.current !== token) return;
       const currentModels = latestRef.current.models;
@@ -259,17 +270,19 @@ export function useGlbImportPreview({
       await populateExistingModelStats(currentModels);
       if (!mountedRef.current || validationTokenRef.current !== token) return;
 
-      statsCacheRef.current.set(digest, {
+      const key = stageModelTemplateKey({ assetSha256: digest, role });
+      statsCacheRef.current.set(key, {
         triangles: rawStats.triangles,
         decodedTextureBytes: rawStats.decodedTextureBytes,
         drawCallsPerView: rawStats.drawCallsPerView,
         trianglesPerView: rawStats.trianglesPerView,
       });
       const liveModels = latestRef.current.models;
-      const budget = checkSceneModelBudgets([...liveModels.map(m => m.assetSha256), digest], statsCacheRef.current);
+      const budget = checkSceneModelBudgets([...liveModels.map(stageModelTemplateKey), key], statsCacheRef.current);
       if (budget.error) throw new Error(budget.error);
 
-      const existingEntries = liveModels.map(m => statsCacheRef.current.get(m.assetSha256));
+      const xrModels = liveModels.filter(m => m.role !== 'performer');
+      const existingEntries = xrModels.map(m => statsCacheRef.current.get(stageModelTemplateKey(m)));
       const placements = [
         ...existingEntries.filter((entry): entry is NonNullable<typeof entry> => entry !== undefined),
         rawStats,
@@ -278,7 +291,7 @@ export function useGlbImportPreview({
       const previewReport = evaluateQuestAssetProfile(rawStats, {
         customModelsTotals: sumCustomModelsSceneTotals(placements, omittedExisting),
       });
-      const questStatusSuffix = previewReport.questOk
+      const questStatusSuffix = role === 'performer' ? '' : previewReport.questOk
         ? ` (${previewReport.desktopBadge} · ${previewReport.questBadge})`
         : ` (${previewReport.desktopBadge} · ${previewReport.questHeadline})`;
 
@@ -287,13 +300,16 @@ export function useGlbImportPreview({
         bytes,
         digest,
         rawStats,
+        role,
         sourceUnit: unitAtParse,
         autoGround: true,
       });
       latestRef.current.onStatus(
         rawStats.warnings.length > 0
           ? `Review ${file.name} before placing — ${rawStats.warnings[0]}${questStatusSuffix}`
-          : `Review ${file.name} dimensions, unit, and pivot, then click Place model.${questStatusSuffix}`,
+          : role === 'performer'
+            ? `Review ${file.name}, then click Place performer.`
+            : `Review ${file.name} dimensions, unit, and pivot, then click Place model.${questStatusSuffix}`,
       );
     } catch (error) {
       if (mountedRef.current && validationTokenRef.current === token) {
@@ -329,7 +345,8 @@ export function useGlbImportPreview({
         return;
       }
 
-      statsCacheRef.current.set(candidate.digest, {
+      const key = stageModelTemplateKey({ assetSha256: candidate.digest, role: candidate.role });
+      statsCacheRef.current.set(key, {
         triangles: candidate.rawStats.triangles,
         decodedTextureBytes: candidate.rawStats.decodedTextureBytes,
         drawCallsPerView: candidate.rawStats.drawCallsPerView,
@@ -339,7 +356,7 @@ export function useGlbImportPreview({
       if (liveModels.length >= MAX_STAGE_MODELS) {
         throw new Error(`A stage can hold up to ${MAX_STAGE_MODELS} custom 3D models.`);
       }
-      const budget = checkSceneModelBudgets([...liveModels.map(m => m.assetSha256), candidate.digest], statsCacheRef.current);
+      const budget = checkSceneModelBudgets([...liveModels.map(stageModelTemplateKey), key], statsCacheRef.current);
       if (budget.error) throw new Error(budget.error);
 
       // Fable Q1: Write asset bytes to IndexedDB BEFORE persisting the local draft reference.
@@ -358,6 +375,7 @@ export function useGlbImportPreview({
         name: candidate.fileName,
         assetSha256: candidate.digest,
         bounds: scaledBounds,
+        role: candidate.role,
         sourceUnit: candidate.sourceUnit,
         autoGround: candidate.autoGround,
       });
@@ -391,7 +409,7 @@ export function useGlbImportPreview({
 
   const previewSceneTotals: CustomModelsSceneTotals | undefined = (() => {
     if (!pendingPreview) return undefined;
-    const entries = models.map(m => statsCacheRef.current.get(m.assetSha256));
+    const entries = models.filter(m => m.role !== 'performer').map(m => statsCacheRef.current.get(stageModelTemplateKey(m)));
     const known = entries.filter((entry): entry is NonNullable<typeof entry> => entry !== undefined);
     const omitted = entries.length - known.length;
     return sumCustomModelsSceneTotals([...known, pendingPreview.rawStats], omitted);
@@ -514,6 +532,7 @@ export function GlbImportPreviewCard({
   onCancel: () => void;
 }) {
   const busy = placing || validating;
+  const performer = preview.role === 'performer';
   const scaledBounds = scaleBoundsByUnit(preview.rawStats.rawBounds, preview.sourceUnit);
   const dims = modelScaledDimensions({ bounds: scaledBounds, scale: 1 });
   const baseShiftM = round4(-scaledBounds.min[1]);
@@ -527,7 +546,7 @@ export function GlbImportPreviewCard({
       data-testid="glb-import-preview"
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="font-medium">Preview 3D model: {cleanLabel}</span>
+        <span className="font-medium">{performer ? 'Preview performer' : 'Preview 3D model'}: {cleanLabel}</span>
       </div>
       <p className="sd-note" data-testid="glb-preview-dimensions">
         Scaled size: {formatMetresOrFeet(dims.width, displayUnit)} W × {formatMetresOrFeet(dims.depth, displayUnit)} D × {formatMetresOrFeet(dims.height, displayUnit)} H
@@ -538,13 +557,13 @@ export function GlbImportPreviewCard({
       <p className="sd-note">
         {preview.rawStats.triangles.toLocaleString()} tris · {preview.rawStats.meshes} {preview.rawStats.meshes === 1 ? 'mesh' : 'meshes'} · {preview.rawStats.materials} {preview.rawStats.materials === 1 ? 'material' : 'materials'} · {preview.rawStats.textureCount} {preview.rawStats.textureCount === 1 ? 'texture' : 'textures'}
       </p>
-      <QuestAssetReportBlock
+      {!performer && <QuestAssetReportBlock
         stats={preview.rawStats}
         customModelsTotals={customModelsTotals}
         resetKey={preview.digest}
         testIdPrefix="glb-preview"
-      />
-      <label className="sd-field">
+      />}
+      {!performer && <label className="sd-field">
         <span>Preview source unit</span>
         <select
           aria-label="Preview model unit"
@@ -556,7 +575,7 @@ export function GlbImportPreviewCard({
             <option key={u} value={u}>{u}</option>
           ))}
         </select>
-      </label>
+      </label>}
       <label className="sd-check">
         <input
           type="checkbox"
@@ -586,7 +605,7 @@ export function GlbImportPreviewCard({
           disabled={busy}
           onClick={onConfirmPlace}
         >
-          {placing ? 'Placing…' : 'Place model'}
+          {placing ? 'Placing…' : performer ? 'Place performer' : 'Place model'}
         </button>
         <button
           type="button"
@@ -636,6 +655,7 @@ export function StageModelInspector({
   onDeleteModel,
 }: StageModelInspectorProps) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const performerInputRef = useRef<HTMLInputElement>(null);
   const [nameDraft, setNameDraft] = useState(selectedModel?.name ?? '');
   const [assetHealth, setAssetHealth] = useState<StoredAssetHealth>({ status: 'checking' });
   const [overviewNotice, setOverviewNotice] = useState<string | null>(null);
@@ -644,7 +664,7 @@ export function StageModelInspector({
     setNameDraft(selectedModel?.name ?? '');
   }, [selectedModel?.id, selectedModel?.name]);
 
-  const modelsHealthKey = models.map(m => `${m.id}:${m.name}:${m.assetSha256}:${m.sourceUnit}`).join('|');
+  const modelsHealthKey = models.map(m => `${m.id}:${m.name}:${stageModelTemplateKey(m)}:${m.sourceUnit}`).join('|');
   const availableKey = availableDigests?.join(',') ?? '';
   const loadErrorsKey = modelLoadErrors
     ? Object.entries(modelLoadErrors).map(([k, v]) => `${k}:${v}`).join('|')
@@ -668,11 +688,12 @@ export function StageModelInspector({
 
   const selectedDigest = selectedModel?.assetSha256;
   const selectedUnit = selectedModel?.sourceUnit ?? 'm';
-  const selectedRuntimeLoadError = selectedDigest ? modelLoadErrors?.[selectedDigest] : undefined;
-  const modelsPlacementKey = models.map(m => `${m.id}:${m.assetSha256}`).join('|');
+  const selectedKey = selectedModel ? stageModelTemplateKey(selectedModel) : undefined;
+  const selectedRuntimeLoadError = selectedKey ? modelLoadErrors?.[selectedKey] : undefined;
+  const modelsPlacementKey = models.map(m => `${m.id}:${stageModelTemplateKey(m)}`).join('|');
 
   useEffect(() => {
-    if (!selectedDigest) return;
+    if (!selectedModel || !selectedDigest) return;
     let cancelled = false;
     void (async () => {
       let bytes = resolveAssetBytesRef.current?.(selectedDigest);
@@ -690,7 +711,7 @@ export function StageModelInspector({
 
       let stats: ValidatedUserGlb;
       try {
-        stats = await validateUserGlbCached(selectedDigest, bytes, selectedUnit);
+        stats = await validateUserGlbCached(selectedModel, bytes);
       } catch (err) {
         if (cancelled) return;
         setAssetHealth({
@@ -705,32 +726,34 @@ export function StageModelInspector({
         return;
       }
 
+      const xrModels = models.filter(m => m.role !== 'performer');
       const knownByDigest = new Map([[selectedDigest, stats]]);
       const publish = () => {
-        const known = models.flatMap(m => knownByDigest.get(m.assetSha256) ?? []);
+        const known = xrModels.flatMap(m => knownByDigest.get(m.assetSha256) ?? []);
         setAssetHealth({
           status: 'valid',
           warnings: stats.warnings,
           stats,
-          customModelsTotals: sumCustomModelsSceneTotals(known, models.length - known.length),
+          customModelsTotals: sumCustomModelsSceneTotals(known, xrModels.length - known.length),
         });
       };
       publish();
 
-      const digests = new Set(models.map(m => m.assetSha256));
-      digests.delete(selectedDigest);
-      for (const digest of digests) {
+      if (selectedModel.role === 'performer') return;
+      const siblings = new Map(xrModels.map(m => [m.assetSha256, m]));
+      siblings.delete(selectedDigest);
+      for (const [digest, sibling] of siblings) {
         if (modelLoadErrors?.[digest]) continue;
         const siblingBytes = resolveAssetBytesRef.current?.(digest) ?? (await getCachedAsset(digest))?.bytes;
         if (cancelled) return;
         if (!siblingBytes) continue;
-        try { knownByDigest.set(digest, await validateUserGlbCached(digest, siblingBytes)); }
+        try { knownByDigest.set(digest, await validateUserGlbCached(sibling, siblingBytes)); }
         catch { /* Invalid legacy GLBs remain omitted from scene totals. */ }
       }
       if (!cancelled && knownByDigest.size > 1) publish();
     })();
     return () => { cancelled = true; };
-  }, [selectedModel?.id, selectedDigest, selectedUnit, availableKey, loadErrorsKey, modelsPlacementKey]);
+  }, [selectedModel?.id, selectedKey, selectedUnit, availableKey, loadErrorsKey, modelsPlacementKey]);
 
   const dims = selectedModel ? modelScaledDimensions(selectedModel) : null;
   const busy = previewController.validating || previewController.placing;
@@ -774,6 +797,25 @@ export function StageModelInspector({
         >
           {previewController.validating ? 'Validating GLB…' : 'Import GLB 3D model'}
         </button>
+        <input
+          ref={performerInputRef}
+          type="file"
+          accept=".glb,model/gltf-binary"
+          aria-label="Upload performer GLB"
+          className="sr-only"
+          onChange={e => {
+            const picked = e.target.files?.[0];
+            e.currentTarget.value = '';
+            void previewController.startPreviewFromFile(picked, 'performer');
+          }}
+        />
+        <button
+          type="button"
+          disabled={busy || models.length >= MAX_STAGE_MODELS}
+          onClick={() => performerInputRef.current?.click()}
+        >
+          Import performer GLB
+        </button>
         <p className="sd-note">
           Uncompressed glTF 2.0 (.glb) up to 15 MiB / 150k tris. Save as Show Bundle to share with another device.
         </p>
@@ -787,7 +829,7 @@ export function StageModelInspector({
       {selectedModel && dims && (
         <div className="space-y-2" data-testid="selected-model-inspector">
           <p className="sd-note">
-            Custom 3D model · {formatMetresOrFeet(dims.width, displayUnit)} W × {formatMetresOrFeet(dims.depth, displayUnit)} D × {formatMetresOrFeet(dims.height, displayUnit)} H
+            {selectedModel.role === 'performer' ? 'Performer' : 'Custom 3D model'} · {formatMetresOrFeet(dims.width, displayUnit)} W × {formatMetresOrFeet(dims.depth, displayUnit)} D × {formatMetresOrFeet(dims.height, displayUnit)} H
           </p>
           {assetHealth.status === 'missing' && (
             <p className="sd-note text-amber-300" role="status">
@@ -804,7 +846,7 @@ export function StageModelInspector({
               Showing bounding-box placeholder — model could not be loaded ({assetHealth.error})
             </p>
           )}
-          {assetHealth.status === 'valid' && (
+          {assetHealth.status === 'valid' && !selectedModel.role && (
             <QuestAssetReportBlock
               stats={assetHealth.stats}
               customModelsTotals={assetHealth.customModelsTotals}
@@ -858,7 +900,7 @@ export function StageModelInspector({
               Position in ft: X {formatMetresOrFeet(selectedModel.x, 'ft')} · Y {formatMetresOrFeet(selectedModel.y, 'ft')} · Z {formatMetresOrFeet(selectedModel.z, 'ft')}
             </p>
           )}
-          <label className="sd-field">
+          {!selectedModel.role && <label className="sd-field">
             <span>Model source unit</span>
             <select
               aria-label="Model source unit"
@@ -873,7 +915,7 @@ export function StageModelInspector({
                 <option key={u} value={u}>{u}</option>
               ))}
             </select>
-          </label>
+          </label>}
           <label className="sd-check">
             <input
               type="checkbox"

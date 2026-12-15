@@ -88,7 +88,7 @@ function buildStageSnapshot(rig: RigConfig, roots: THREE.Object3D[], mats: Share
 
   function copyNode(source: THREE.Object3D, index: number): THREE.Object3D | undefined {
     const role = exportRoleOf(source);
-    if (role === 'audience' || role === 'preview' || source.userData.kind === 'deckDetail') return;
+    if (role === 'audience' || role === 'performer' || role === 'preview' || source.userData.kind === 'deckDetail') return;
     if (!role && requiresExportRole(source)) {
       if (import.meta.env.DEV && !warnedMissingExportRole) {
         warnedMissingExportRole = true;

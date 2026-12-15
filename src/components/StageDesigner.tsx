@@ -2045,7 +2045,7 @@ export function StageDesigner({
                     data-item="model"
                     {...planVisibility('model:' + m.id)}
                     data-id={m.id}
-                    aria-label={`Custom 3D model ${m.name}`}
+                    aria-label={`${m.role === 'performer' ? 'Performer' : 'Custom 3D model'} ${m.name}`}
                     className={objectClass('model', selected?.kind === 'model' && selected.id === m.id)}
                   >
                     <polygon points={pointString(footprint)} />

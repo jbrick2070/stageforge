@@ -32,4 +32,5 @@ export const SHOW_SCHEMA_LOADERS: Readonly<Record<ShowSchemaVersion, () => Promi
   23: () => import('./show-v23.schema.json').then((m) => m.default),
   24: () => import('./show-v24.schema.json').then((m) => m.default),
   25: () => import('./show-v25.schema.json').then((m) => m.default),
+  26: () => import('./show-v26.schema.json').then((m) => m.default),
 };

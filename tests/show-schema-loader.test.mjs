@@ -27,7 +27,7 @@ const xrVerifyMod = await compiler.ssrLoadModule('/src/xr/xrHandoffVerify.ts');
 const { RIG_TEMPLATES } = await compiler.ssrLoadModule('/src/data/presets.ts');
 const { INITIAL_SHOW_STATE, SHOW_CUES } = await compiler.ssrLoadModule('/src/data/showSeed.ts');
 const { LEGACY_CROWD_CHARACTER_IDS } = await compiler.ssrLoadModule('/src/data/crowdCharacterIds.ts');
-const { makeDefaultCrowd, enableCrowdSettings } = await compiler.ssrLoadModule('/src/data/crowdPlacement.ts');
+const { makeDefaultCrowd, enableCrowdSettings, resolveCrowdLayout } = await compiler.ssrLoadModule('/src/data/crowdPlacement.ts');
 const { cloneConcertOptics } = await compiler.ssrLoadModule('/src/data/concertOptics.ts');
 const lagoonShowMod = await compiler.ssrLoadModule('/src/spectacle/shows/lagoonNocturne/lagoonShow.ts');
 const { exportMvr } = await compiler.ssrLoadModule('/src/interchange/mvr/exportMvr.ts');
@@ -61,7 +61,7 @@ const exampleV1 = JSON.parse(
   readFileSync(new URL('../public/examples/amber-walk-on.stageforge.show.json', import.meta.url), 'utf8'),
 );
 
-/** Build one canonical valid show document for every released schema version v1..v25. */
+/** Build one canonical valid show document for every released schema version v1..v26. */
 async function buildAllVersionFixtures() {
   __resetShowSchemaStoreForTests(null);
   await preloadAllShowSchemas();
@@ -237,6 +237,15 @@ async function buildAllVersionFixtures() {
   draft.crowd.settings.characterWeights['f-bird-flamingo'] = 10;
   recordVersion(draft, 25);
 
+  // v26 adds a performer alongside an ordinary prop that shares the same asset.
+  draft.stage.layout.models.push({
+    ...draft.stage.layout.models[0],
+    id: '7DD67A16-ECEC-47EF-9800-2B7736F84968',
+    role: 'performer',
+    bounds: { min: [-0.4, 0, -0.2], max: [0.4, 1.75, 0.2] },
+  });
+  recordVersion(draft, 26);
+
   assert.deepEqual([...byVersion.keys()].sort((a, b) => a - b), [...SHOW_SCHEMA_VERSIONS]);
   return byVersion;
 }
@@ -288,7 +297,7 @@ test('hostile, malformed, oversized, and out-of-range inputs fail before fetchin
   assert.deepEqual(requested, [], 'no schema loader may be invoked for hostile or rig-only payloads');
 });
 
-test('every show version v1..v24 loads only its single schema chunk on demand from a cold store', async (t) => {
+test('every show version v1..v26 loads only its single schema chunk on demand from a cold store', async (t) => {
   t.after(async () => {
     __resetShowSchemaStoreForTests(null);
     await preloadAllShowSchemas();
@@ -816,4 +825,54 @@ test('QA regressions (C1, H1, M1, L3, L4, L5): cold MVR import & MVR-xchange v1.
   assert.equal(gate.isActive(tokenB), true);
   gate.invalidate();
   assert.equal(gate.isActive(tokenB), false);
+});
+
+test('performer roles select v26 and survive cold local-design recovery', async (t) => {
+  t.after(() => __resetShowSchemaStoreForTests(null));
+  const fixture = fixturesByVersion.get(26);
+  const { stage, rig, crowd } = fixture.show;
+  const design = { current: { stage, rig, crowd } };
+  let stored;
+  const storage = { setItem: (_key, value) => { stored = value; }, getItem: () => stored };
+  __resetShowSchemaStoreForTests(null);
+  assert.deepEqual(showFileMod.savedDesignRecordSchemaVersions(design), [26]);
+  await ensureShowSchemas([26]);
+  showFileMod.writeSavedDesign(design, storage);
+  assert.equal(JSON.parse(stored).version, 9);
+  __resetShowSchemaStoreForTests(null);
+  assert.deepEqual(showFileMod.peekSavedDesignSchemaVersions(storage), [26]);
+  await ensureShowSchemas([26]);
+  assert.deepEqual(showFileMod.readSavedDesign(storage), { status: 'ready', record: { ...design, previous: undefined } });
+
+  const variant = structuredClone(fixture.show);
+  variant.stage.layout.models[1].role = 'unsupported';
+  await assert.rejects(() => parseShowFileAsync(JSON.stringify(variant)), /models\[1\]\.role/);
+  variant.stage.layout.models[1].role = 'performer';
+  variant.stage.layout.models[1].sourceUnit = 'cm';
+  await assert.rejects(() => parseShowFileAsync(JSON.stringify(variant)), /models\[1\]\.sourceUnit/);
+  variant.stage.layout.models[1].sourceUnit = 'm';
+  delete variant.stage.layout.models[1].role;
+  const args = structuredClone(fixture.args);
+  args[7] = variant.stage;
+  assert.equal((await makeShowFileAsync(...args)).version, 25);
+
+  // Wave G uses the same schema for Sprint 52's audience members.
+  const audience = structuredClone(args[9]);
+  const customPerson = { assetSha256: 'c'.repeat(64), farAssetSha256: 'd'.repeat(64) };
+  const floor = resolveCrowdLayout(rig, audience).placements.find(placement => placement.pose === 'standing');
+  assert.ok(floor);
+  audience.placements.push({
+    id: 'guest-audience', modelId: 'stageforge-human-v1', yaw: 0, pose: 'standing',
+    position: { x: floor.x, y: 0, z: floor.z }, customPerson,
+  });
+  args[9] = audience;
+  const audienceShow = await makeShowFileAsync(...args);
+  assert.equal(audienceShow.version, 26);
+  assert.deepEqual((await parseShowFileAsync(JSON.stringify(audienceShow))).crowd.placements[0].customPerson, customPerson);
+  assert.deepEqual(showFileMod.savedDesignRecordSchemaVersions({ current: { rig, crowd: audience } }), [26]);
+  const old = fixturesByVersion.get(25).show;
+  const withOldVersion = { ...audienceShow, version: old.version, $schema: old.$schema };
+  await assert.rejects(() => parseShowFileAsync(JSON.stringify(withOldVersion)), /customPerson/);
+  audienceShow.crowd.placements[0].customPerson.farAssetSha256 = 'invalid';
+  await assert.rejects(() => parseShowFileAsync(JSON.stringify(audienceShow)), /farAssetSha256/);
 });

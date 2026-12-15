@@ -2340,6 +2340,7 @@ export class StageEngine {
       this.modelCache.gear?.suspend();
       this.framePacing.forceFull(performance.now(), 'inactive');
       this.syncDetailedHumanPolicy();
+      this.syncStageModels();
       this.webXrLastLayerTargetPreserved = false;
       this.webXrVisibility = session.visibilityState;
       lease.onXrVisibility?.(session.visibilityState);
@@ -2571,6 +2572,8 @@ export class StageEngine {
     this.syncQualityPresentation();
     if (!this.xrShowLighting) {
       this.userModels.clearXrAdmission();
+      this.syncStageModels();
+      this.applyOrganizationView();
     }
     this.webXrVisibility = 'visible';
     this.webXrExits++;
@@ -3033,13 +3036,24 @@ export class StageEngine {
     return null;
   }
 
+  private syncStageModels() {
+    if (!this.currentRig) return;
+    const models = this.lastRebuildStage?.layout?.models ?? [];
+    this.userModels?.sync(this.currentRig, this.xrShowLighting || this.webXrLease
+      ? models.filter(model => model.role !== 'performer') : models, this.userModelBytesResolver);
+  }
+
   public setUserModelBytesResolver(resolver: ModelBytesResolver) {
     this.userModelBytesResolver = resolver;
     if (this.currentRig) {
-      this.userModels.sync(this.currentRig, this.lastRebuildStage?.layout?.models ?? [], this.userModelBytesResolver);
+      this.syncStageModels();
       this.applyOrganizationView();
       this.invalidateLinkedGeometry();
     }
+  }
+
+  public hasXrModelCandidates(): boolean {
+    return this.userModels.hasXrCandidates();
   }
 
   public userModelDiagnostics() {
@@ -6451,7 +6465,7 @@ export class StageEngine {
     this.currentCrowd = crowd;
     this.syncScreenPlayback();
     this.syncScenery(rig);
-    this.userModels?.sync(rig, stage?.layout?.models ?? [], this.userModelBytesResolver);
+    this.syncStageModels();
     this.invalidateLuxScene();
     if (sameLayout && old && old.stageWidth === rig.stageWidth && old.stageHeight === rig.stageHeight &&
       old.platforms === rig.platforms && oldCrowd === crowd && oldPresentation === effectivePresentation &&

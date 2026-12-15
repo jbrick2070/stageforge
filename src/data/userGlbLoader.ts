@@ -1,5 +1,8 @@
 /** Dedicated dynamic-import facade so offline XR PWA precaches userGlb validation and parser without pulling them into startup. */
 import { getCachedAsset } from './assetCache';
+import { inspectHumanGlb } from './detailedHumanGlb';
+import type { StageLayoutModel } from './showFile';
+import { stageModelTemplateKey } from './stageModels';
 import { UserGlbDecoderUnavailable, validateUserGlb, type ModelSourceUnit, type ValidatedUserGlb } from './userGlb';
 import { collectAndCalibrateTemplate, type CachedTemplate } from '../engine/userGlbTemplate';
 import { parseUserGlbScene } from '../engine/userGlbParse';
@@ -14,11 +17,20 @@ async function decodeCompressedGeometry(bytes: Uint8Array, views: ValidatedUserG
   return decodeMeshoptViews(bytes, views);
 }
 
-export async function inspectUserGlb(bytes: Uint8Array, unit: ModelSourceUnit = 'm') {
+export async function inspectUserGlb(bytes: Uint8Array, unit: ModelSourceUnit = 'm', role?: StageLayoutModel['role']) {
+  if (role === 'performer') validatePerformer(bytes);
   const stats = validateUserGlb(bytes, unit);
   if (!stats.meshoptViews.length) return stats;
   const decodedViews = await decodeCompressedGeometry(bytes, stats.meshoptViews);
   return validateUserGlb(bytes, unit, decodedViews);
+}
+
+function validatePerformer(bytes: Uint8Array) {
+  try {
+    inspectHumanGlb(bytes);
+  } catch (cause) {
+    throw new Error('Performer GLB must be a grounded, metre-scale figure with one opaque textured mesh, up to 3 MiB, 3,500 triangles, and a 1024 px square PNG atlas.', { cause });
+  }
 }
 
 type TemplateLoad = {
@@ -76,9 +88,11 @@ export async function loadUserGlbTemplate(
   signal: AbortSignal,
   remainingTextureBytes: () => number,
   renderer?: WebGLRenderer,
+  role?: StageLayoutModel['role'],
 ): Promise<CachedTemplate | null> {
   const bytes = await readTemplateBytes(digest, resolveBytes, signal);
   if (!bytes || signal.aborted) return null;
+  if (role === 'performer') validatePerformer(bytes);
   let stats = validateUserGlb(bytes);
   // This serial job reserves its decoded bytes until the template is retained or disposed.
   if (stats.decodedTextureBytes > remainingTextureBytes()) {
@@ -92,14 +106,17 @@ export async function loadUserGlbTemplate(
   if (signal.aborted) return null;
   const scene = await parseUserGlbScene(bytes, stats, decodedViews, renderer, signal);
   if (!scene) return null;
-  return collectAndCalibrateTemplate(digest, scene, stats.triangles, stats.decodedTextureBytes, stats.fallbackMaterialIndices.length);
+  return collectAndCalibrateTemplate(
+    stageModelTemplateKey({ assetSha256: digest, role }), scene, stats.triangles, stats.decodedTextureBytes,
+    stats.fallbackMaterialIndices.length, role,
+  );
 }
 
 type ModelHealth = { fallback: boolean; error?: string };
 const validatedDigestHealthCache = new Map<string, ModelHealth>();
 
 export async function summarizeStageModelsHealth(
-  models: ReadonlyArray<{ name: string; assetSha256: string; sourceUnit?: ModelSourceUnit }>,
+  models: ReadonlyArray<Pick<StageLayoutModel, 'name' | 'assetSha256' | 'role'>>,
   resolveBytes?: (digest: string) => Uint8Array | undefined,
   loadErrors?: Readonly<Record<string, string>>,
 ): Promise<string | null> {
@@ -109,18 +126,19 @@ export async function summarizeStageModelsHealth(
     const fallbackNames: string[] = [];
     const observed = new Map<string, ModelHealth | null>();
     for (const m of models) {
-      if (loadErrors?.[m.assetSha256]) {
-        placeholderNames.push(`${m.name} (${loadErrors[m.assetSha256]})`);
+      const key = stageModelTemplateKey(m);
+      if (loadErrors?.[key]) {
+        placeholderNames.push(`${m.name} (${loadErrors[key]})`);
         continue;
       }
       const digest = m.assetSha256;
-      if (!observed.has(digest)) {
+      if (!observed.has(key)) {
         const bytes = resolveBytes?.(digest) ?? (await getCachedAsset(digest))?.bytes;
-        let verdict = bytes ? validatedDigestHealthCache.get(digest) : undefined;
+        let verdict = bytes ? validatedDigestHealthCache.get(key) : undefined;
         if (bytes && !verdict) {
           let retryable = false;
           try {
-            const stats = await inspectUserGlb(bytes);
+            const stats = await inspectUserGlb(bytes, 'm', m.role);
             verdict = { fallback: stats.fallbackMaterialIndices.length > 0 };
           } catch (error) {
             retryable = error instanceof UserGlbDecoderUnavailable;
@@ -134,12 +152,12 @@ export async function summarizeStageModelsHealth(
               const oldest = validatedDigestHealthCache.keys().next().value;
               if (oldest !== undefined) validatedDigestHealthCache.delete(oldest);
             }
-            validatedDigestHealthCache.set(digest, verdict);
+            validatedDigestHealthCache.set(key, verdict);
           }
         }
-        observed.set(digest, verdict ?? null);
+        observed.set(key, verdict ?? null);
       }
-      const verdict = observed.get(digest);
+      const verdict = observed.get(key);
       if (!verdict) {
         placeholderNames.push(`${m.name} (not cached)`);
       } else if (verdict.error) {

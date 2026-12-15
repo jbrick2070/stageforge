@@ -267,3 +267,27 @@ test('D4 stage-only rebuilds preserve the filtered neon layout', async () => {
   engine.rebuildRig(rig, structuredClone(stage));
   assert.deepEqual(filtered(), before);
 });
+
+test('stage model sync omits performers from both XR engines and restores Studio placement', async () => {
+  const { StageEngine } = await load('engine/StageEngine');
+  const prop = { id: 'ordinary-prop' };
+  const performer = { id: 'performer', role: 'performer' };
+  let visibleModels;
+  const engine = Object.assign(Object.create(StageEngine.prototype), {
+    currentRig: fixture.rig,
+    lastRebuildStage: { layout: { models: [prop, performer] } },
+    userModels: { sync(_rig, models) { visibleModels = models; } },
+  });
+  engine.syncStageModels();
+  assert.deepEqual(visibleModels, [prop, performer]);
+  engine.xrShowLighting = () => {};
+  engine.syncStageModels();
+  assert.deepEqual(visibleModels, [prop]);
+  engine.xrShowLighting = undefined;
+  engine.webXrLease = {};
+  engine.syncStageModels();
+  assert.deepEqual(visibleModels, [prop]);
+  engine.webXrLease = null;
+  engine.syncStageModels();
+  assert.deepEqual(visibleModels, [prop, performer]);
+});

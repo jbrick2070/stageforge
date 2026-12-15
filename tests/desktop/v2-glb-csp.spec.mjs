@@ -221,3 +221,44 @@ test('textured custom GLB loads under Electron CSP and survives reload via Index
     await rm(tmp, { recursive: true, force: true });
   }
 });
+
+test('built Desktop lights and restores an imported performer under the app protocol', async () => {
+  const profile = await mkdtemp(path.join(os.tmpdir(), 'stageforge-performer-'));
+  let app;
+  try {
+    app = await electron.launch({
+      executablePath: createRequire(import.meta.url)('electron'),
+      args: [appDir, `--user-data-dir=${profile}`, '--disable-background-networking'],
+    });
+    const page = await app.firstWindow();
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('console', message => {
+      if (message.type() === 'error' || /Content Security Policy/i.test(message.text())) errors.push(message.text());
+    });
+    await page.goto('stageforge://app/?probe');
+    const design = page.getByRole('button', { name: 'Design stage', exact: true });
+    const desk = page.getByTitle('Show desk (H)', { exact: true });
+    const enter = page.getByRole('button', { name: 'Enter StageForge', exact: true });
+    await expect(design.or(desk).or(enter).filter({ visible: true }).first()).toBeVisible();
+    if (await enter.isVisible()) await enter.click();
+    if (!(await design.isVisible())) await desk.click();
+    await design.click();
+
+    const dialog = page.getByRole('dialog', { name: 'Stage designer' });
+    await dialog.getByLabel('Upload performer GLB').setInputFiles(path.join(root, 'public', 'models', 'humans', 'button-up-relaxed-near.glb'));
+    await dialog.getByRole('button', { name: 'Place performer', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Apply design', exact: true }).click();
+    const expectLoaded = () => expect.poll(
+      () => page.evaluate(() => window.stageforgeProbe?.bundleAssetsDiagnostics().userModelStatus),
+      { timeout: 20_000 },
+    ).toMatchObject({ settled: true, loaded: 1, placeholder: 0, fallbackMaterials: 0 });
+    await expectLoaded();
+    await page.reload();
+    await expectLoaded();
+    expect(errors).toEqual([]);
+  } finally {
+    if (app) await closeTestApp(app);
+    await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+});

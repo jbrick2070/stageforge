@@ -1,4 +1,7 @@
-import type { HumanAsset } from './detailedCrowdModels';
+import {
+  MAX_HUMAN_GLB_BYTES, MAX_HUMAN_HEIGHT_M, MAX_NEAR_HUMAN_TEXTURE_SIZE,
+  MAX_NEAR_HUMAN_TRIANGLES, MIN_HUMAN_HEIGHT_M, type HumanAsset,
+} from './detailedCrowdModels.ts';
 
 const JSON_CHUNK = 0x4e4f534a;
 const BIN_CHUNK = 0x004e4942;
@@ -12,8 +15,9 @@ export async function humanSha256(bytes: Uint8Array<ArrayBuffer>) {
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-export function inspectHumanGlb(bytes: Uint8Array, entry: HumanAsset) {
-  check(bytes.byteLength === entry.byteLength && bytes.byteLength >= 32);
+export function inspectHumanGlb(bytes: Uint8Array, entry?: HumanAsset) {
+  check(bytes.byteLength >= 32 && bytes.byteLength <= MAX_HUMAN_GLB_BYTES &&
+    (!entry || bytes.byteLength === entry.byteLength));
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const u32 = (offset: number) => view.getUint32(offset, true);
   check(u32(0) === 0x46546c67 && u32(4) === 2 && u32(8) === bytes.byteLength);
@@ -80,18 +84,19 @@ export function inspectHumanGlb(bytes: Uint8Array, entry: HumanAsset) {
     check(range.end - range.start === size * count * components);
     return { ...range, size };
   }
-  const position = accessor(primitive.attributes.POSITION, 'VEC3', entry.vertices, 3);
   const declared = doc.accessors[primitive.attributes.POSITION];
-  for (const bound of ['min', 'max'] as const) {
-    const values = declared[bound];
-    check(Array.isArray(values) && values.length === 3 &&
-      values.every((value, axis) => typeof value === 'number' && Math.abs(value - entry.aabb[bound][axis]) <= 1e-5));
-  }
-  const normals = accessor(primitive.attributes.NORMAL, 'VEC3', entry.vertices, 3);
-  const uv = accessor(primitive.attributes.TEXCOORD_0, 'VEC2', entry.vertices, 2);
-  const indices = accessor(primitive.indices, 'SCALAR', entry.triangles * 3, 1, true);
+  const vertices = declared?.count;
+  const indexCount = doc.accessors[primitive.indices]?.count;
+  check(safe(vertices) && safe(indexCount) && indexCount % 3 === 0 &&
+    indexCount >= 3 && indexCount <= MAX_NEAR_HUMAN_TRIANGLES * 3 &&
+    vertices >= 3 && vertices <= indexCount &&
+    (!entry || (vertices === entry.vertices && indexCount === entry.triangles * 3)));
+  const position = accessor(primitive.attributes.POSITION, 'VEC3', vertices, 3);
+  const normals = accessor(primitive.attributes.NORMAL, 'VEC3', vertices, 3);
+  const uv = accessor(primitive.attributes.TEXCOORD_0, 'VEC2', vertices, 2);
+  const indices = accessor(primitive.indices, 'SCALAR', indexCount, 1, true);
   for (let offset = indices.start; offset < indices.end; offset += indices.size) {
-    check((indices.size === 2 ? view.getUint16(offset, true) : u32(offset)) < entry.vertices);
+    check((indices.size === 2 ? view.getUint16(offset, true) : u32(offset)) < vertices);
   }
   const min = [Infinity, Infinity, Infinity];
   const max = [-Infinity, -Infinity, -Infinity];
@@ -108,15 +113,25 @@ export function inspectHumanGlb(bytes: Uint8Array, entry: HumanAsset) {
   for (const { start, end } of [uv, normals]) {
     for (let offset = start; offset < end; offset += 4) check(Number.isFinite(view.getFloat32(offset, true)));
   }
-  check(min.every((value, axis) => Math.abs(value - entry.aabb.min[axis]) <= 1e-5) &&
-    max.every((value, axis) => Math.abs(value - entry.aabb.max[axis]) <= 1e-5) &&
-    Math.abs(maxRadius - entry.maxXzRadiusM) <= 1e-5);
+  for (const [bound, measured] of [['min', min], ['max', max]] as const) {
+    const values = declared[bound];
+    check(Array.isArray(values) && values.length === 3 &&
+      values.every((value, axis) => typeof value === 'number' && Math.abs(value - measured[axis]) <= 1e-5) &&
+      (!entry || measured.every((value, axis) => Math.abs(value - entry.aabb[bound][axis]) <= 1e-5) &&
+        values.every((value, axis) => Math.abs(value - entry.aabb[bound][axis]) <= 1e-5)));
+  }
+  check(entry ? Math.abs(maxRadius - entry.maxXzRadiusM) <= 1e-5
+    : maxRadius >= 0.12 && maxRadius <= 1 && Math.abs(min[1]) <= 0.01 &&
+      max[1] - min[1] >= MIN_HUMAN_HEIGHT_M && max[1] <= MAX_HUMAN_HEIGHT_M &&
+      max[1] - min[1] <= MAX_HUMAN_HEIGHT_M && min.every((value, axis) => value < max[axis]));
   const imageRange = readView(image.bufferView);
   const imageBytes = bytes.subarray(imageRange.start, imageRange.end);
   check(imageBytes.length >= 45 &&
     view.getUint32(imageRange.start) === 0x89504e47 && view.getUint32(imageRange.start + 4) === 0x0d0a1a0a &&
-    view.getUint32(imageRange.start + 12) === 0x49484452 &&
-    view.getUint32(imageRange.start + 16) === entry.baseColorSize[0] &&
-    view.getUint32(imageRange.start + 20) === entry.baseColorSize[1]);
+    view.getUint32(imageRange.start + 8) === 13 && view.getUint32(imageRange.start + 12) === 0x49484452);
+  const width = view.getUint32(imageRange.start + 16);
+  const height = view.getUint32(imageRange.start + 20);
+  check(entry ? width === entry.baseColorSize[0] && height === entry.baseColorSize[1]
+    : width > 0 && height === width && width <= MAX_NEAR_HUMAN_TEXTURE_SIZE);
   return { imageBytes };
 }

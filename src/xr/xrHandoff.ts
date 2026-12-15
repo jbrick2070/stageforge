@@ -139,7 +139,7 @@ export async function saveCustomStageForXrWalk({
     return { ok: false, reason: 'This show file exceeds the 4 MiB VR walkthrough handoff limit.' };
   }
 
-  const models = showFile.stage?.layout?.models ?? [];
+  const models = showFile.stage?.layout?.models?.filter(model => model.role !== 'performer') ?? [];
   const assetDigests: string[] = [];
   const assetDigestSet = new Set<string>();
   const pushDigest = (sha: string) => {
