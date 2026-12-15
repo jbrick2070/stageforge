@@ -508,8 +508,8 @@ export class OscWebSocketClient {
   }
 
   connect(rawUrl: string) {
-    const url = validateOscWsUrl(rawUrl);
     this.disconnect();
+    const url = validateOscWsUrl(rawUrl);
     this.state = 'connecting';
     this.error = null;
     this.emitStatus();

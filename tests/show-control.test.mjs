@@ -138,6 +138,38 @@ test('CJS and TS OSC 1.0 codecs agree byte-for-byte on all golden vectors and re
   assert.equal(tsClock.allows('caller', 'manual', 'audio'), true);
 });
 
+test('an invalid replacement OSC URL closes the old socket and clears its feedback consent', t => {
+  const original = globalThis.WebSocket;
+  let socket;
+  class MockWebSocket extends EventTarget {
+    static OPEN = 1;
+    readyState = MockWebSocket.OPEN;
+    closed = false;
+    constructor() {
+      super();
+      socket = this;
+    }
+    close() { this.closed = true; }
+  }
+  globalThis.WebSocket = MockWebSocket;
+  t.after(() => { globalThis.WebSocket = original; });
+  const events = [];
+  const statuses = [];
+  const client = new tsOsc.OscWebSocketClient(event => events.push(event), status => statuses.push(status));
+  client.connect('ws://127.0.0.1:8080');
+  socket.dispatchEvent(new Event('open'));
+  client.setFeedbackEnabled(true);
+  assert.equal(statuses.at(-1).feedbackEnabled, true);
+
+  assert.throws(() => client.connect('https://127.0.0.1:8080'), /ws:\/\/ or wss:\/\//);
+  assert.equal(socket.closed, true);
+  assert.equal(statuses.at(-1).feedbackEnabled, false);
+  assert.equal(client.sendMessage('/stageforge/state/cue'), false);
+  const packet = tsOsc.encodeOscMessage('/stageforge/go', [{ type: 'i', value: 2 }]);
+  socket.dispatchEvent(new MessageEvent('message', { data: packet.buffer }));
+  assert.deepEqual(events, []);
+});
+
 test('SMPTE timecode math (24/25/29.97DF/30) and Art-Net OpTimeCode 0x9700 layout match spec', () => {
   // Non-drop-frame round-trip
   for (const fps of [24, 25, 30]) {
