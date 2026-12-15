@@ -2,7 +2,7 @@
 
 These files expose the Basis API used by Three.js `KTX2Loader`. The build disables dynamic JavaScript generation so Desktop can enable WebAssembly without enabling JavaScript eval. The wrapper receives the bundled WASM bytes from the worker initializer.
 
-- Basis Universal tag `v1_50_0_2`, commit `b76a431c6a39c07fe8bb2edf1cbf44781150ed6b). [Source](https://github.com/BinomialLLC/basis_universal/tree/v1_50_0_2)
+- Basis Universal tag `v1_50_0_2`, commit `b76a431c6a39c07fe8bb2edf1cbf44781150ed6b`. [Source](https://github.com/BinomialLLC/basis_universal/tree/v1_50_0_2)
 - Emscripten SDK `4.0.23`. [Toolchain](https://github.com/emscripten-core/emsdk/tree/4.0.23)
 - [Distribution licences](../../../../public/licenses/basis-universal.txt)
 
