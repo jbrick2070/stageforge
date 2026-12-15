@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import type { StageMembership } from '../data/stageOrganization';
 
 const FIELD_KEY = /^(?!(?:constructor|prototype)(?![\s\S]))[A-Za-z][A-Za-z0-9_.-]{0,31}(?![\s\S])/;
+const DECIMAL_NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
 const INVALID_TEXT = /[\u0000-\u001f\u007f-\u009f\ud800-\udfff\ufffe\uffff]/u;
 const LIMIT = 16;
 type FieldValue = NonNullable<StageMembership['fields']>[string];
@@ -33,9 +34,10 @@ export function StageFields({ fields = {}, onChange, onError }: {
     if (!current && keys.length >= LIMIT) return onError('An object can have up to 16 custom fields.');
     let value: FieldValue = input;
     if (type === 'number') {
-      value = Number(input);
-      if (!input.trim() || !Number.isFinite(value) || Math.abs(value) > 1e9) {
-        return onError('Enter a number between −1,000,000,000 and 1,000,000,000.');
+      const decimal = input.trim();
+      value = Number(decimal);
+      if (!DECIMAL_NUMBER.test(decimal) || !Number.isFinite(value) || Math.abs(value) > 1e9) {
+        return onError('Enter a decimal number between −1,000,000,000 and 1,000,000,000.');
       }
     } else if (type === 'boolean') {
       value = input === 'true';

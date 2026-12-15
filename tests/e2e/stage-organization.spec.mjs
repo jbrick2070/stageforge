@@ -70,13 +70,26 @@ test('authors typed fields and acyclic parents, then exports full and visible-on
   await objects.selectOption(await fixture.getAttribute('value'));
   await key.fill('mass');
   await type.selectOption('number');
-  await value.fill('1000000001');
+  for (const invalid of ['1000000001', '0x10', '0b10', '0o10']) {
+    await value.fill(invalid);
+    await addField.click();
+    await expect(designer.getByText(/Enter a decimal number between/)).toBeVisible();
+    await expect(value).toHaveValue(invalid);
+  }
+  await value.fill('-.525');
   await addField.click();
-  await expect(designer.getByText(/Enter a number between/)).toBeVisible();
-  await value.fill('-5.25');
+  await key.fill('mass');
+  await value.fill('9');
   await addField.click();
+  await expect(designer.getByText('That field key already exists on this object.')).toBeVisible();
   const fixtureKey = await objects.inputValue();
   expect(fixtureKey.slice('fixture:'.length)).toMatch(uuid);
+  for (const [name, decimal] of [['offset', '  +5  '], ['power', '1e3']]) {
+    await key.fill(name);
+    await type.selectOption('number');
+    await value.fill(decimal);
+    await addField.click();
+  }
   await key.fill('spare');
   await type.selectOption('boolean');
   await designer.getByRole('combobox', { name: 'Field value', exact: true }).selectOption('true');
@@ -107,7 +120,9 @@ test('authors typed fields and acyclic parents, then exports full and visible-on
   await expect(designer).toBeHidden();
   const edited = (await state(page)).stage.organization;
   expect(edited.layers[1].parentId).toBe(edited.layers[0].id);
-  expect(edited.members.find(member => member.object === fixtureKey).fields).toEqual({ mass: -5.25, spare: true });
+  expect(edited.members.find(member => member.object === fixtureKey).fields).toEqual({
+    mass: -0.525, offset: 5, power: 1000, spare: true,
+  });
   expect(edited.members.find(member => member.object === 'wall:side-led').fields).toEqual({ 'media.note': '=SCREEN<&' });
   await undo(page).click();
   await expect.poll(async () => (await state(page)).stage.organization).toBeUndefined();
@@ -116,10 +131,13 @@ test('authors typed fields and acyclic parents, then exports full and visible-on
 
   const files = await filesDialog(page);
   const scope = files.getByRole('combobox', { name: 'Drawing export scope', exact: true });
+  const mvrWarning = files.getByText('Visible-only MVR omits native StageForge show data and imported extras. Save a Show Bundle for full recovery.');
   await expect(scope).toHaveValue('full');
+  await expect(mvrWarning).toHaveCount(0);
   expect(await downloadText(page, files, /Custom fields/)).toContain('=SCREEN<&');
   expect(await downloadText(page, files, /Stage plan SVG/)).toContain('=SCREEN&lt;&amp;');
   await scope.selectOption('visible');
+  await expect(mvrWarning).toBeVisible();
   const csv = await downloadText(page, files, /Custom fields/);
   expect(csv).toContain('Export scope: Visible only');
   expect(csv).toContain(',spare,boolean,true');
@@ -133,6 +151,8 @@ test('authors typed fields and acyclic parents, then exports full and visible-on
   const archive = unzipSync(await readFile(await (await pending).path()));
   expect(archive['StageForge_show.json']).toBeUndefined();
   expect(strFromU8(archive['GeneralSceneDescription.xml'])).toContain('<!-- Export scope: Visible only -->');
+  await scope.selectOption('full');
+  await expect(mvrWarning).toHaveCount(0);
   expect((await state(page)).stage.organization).toEqual(edited);
 });
 
