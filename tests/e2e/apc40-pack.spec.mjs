@@ -1351,12 +1351,17 @@ test('a MIDI flash restores a beam edit delivered earlier in the same batch @saf
 test('batched desk edits survive MIDI flashes and a document fence rejects queued MIDI writes @safety', async ({ page }) => {
   await page.addInitScript(installApcMidiMock);
   await page.addInitScript(() => {
+    let oscRxListening = false;
     window.stageforgeDesktop = {
       onRigCommand: listener => {
         window.openReplacementRig = source => listener('open', source);
         return () => {};
       },
-      showControl: async () => ({ oscRxListening: false }),
+      showControl: async command => {
+        if (command.type === 'configure') oscRxListening = command.config.oscRxEnabled;
+        if (command.type === 'stop') oscRxListening = false;
+        return { oscRxListening, oscRxAddress: '127.0.0.1', oscRxPort: 8000, oscRxCount: 0 };
+      },
       onShowControlStatus: () => () => {},
       onShowControlEvent: listener => {
         window.editVirtualMaster = value => listener({
@@ -1370,6 +1375,9 @@ test('batched desk edits survive MIDI flashes and a document fence rejects queue
   await openExample(page);
   await button(page, 'Show control').click();
   await page.getByTestId('clock-mode-caller').click();
+  const listen = page.getByTestId('sc-osc-rx-toggle');
+  await listen.click();
+  await expect(listen).toBeChecked();
   await button(page.getByRole('complementary', { name: 'Show control', exact: true }), 'Close show control').press('Enter');
   const desk = panel(page);
   await button(desk, 'Connect now').click();

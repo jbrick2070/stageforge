@@ -1140,6 +1140,21 @@ test('show control boots offline in Master mode, ignores OSC in Master, and trig
     } finally {
       await new Promise(resolve => occupied.close(resolve));
     }
+
+    // A native stop, such as suspend, also clears the receive intent behind subsequent setting edits.
+    await listen.click();
+    await expect(listen).toBeChecked();
+    await scPage.evaluate(() => window.stageforgeDesktop.showControl({ type: 'stop' }));
+    await expect(listen).not.toBeChecked();
+    const host = scPage.getByRole('textbox', { name: 'OSC feedback host', exact: true });
+    await host.fill('127.0.0.1');
+    await host.press('Enter');
+    const targetPort = scPage.getByRole('spinbutton', { name: 'OSC feedback port', exact: true });
+    await targetPort.fill(String(udp.address().port));
+    await targetPort.press('Enter');
+    await feedback.check();
+    await expect.poll(() => scPage.evaluate(() => window.stageforgeDesktop.showControl({ type: 'getStatus' })))
+      .toMatchObject({ oscTxEnabled: true, oscRxListening: false });
   } finally {
     await scApp?.close().catch(() => {});
     await new Promise((resolve) => udp.close(() => resolve()));

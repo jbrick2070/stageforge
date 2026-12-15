@@ -283,6 +283,7 @@ export function useShowControl(
   const flagsRef = useRef({ oscRxEnabled: false, oscTxActive, artnetTcRxEnabled, artnetTcTxEnabled });
   const oscRxListeningRef = useRef(false);
   const desktopConfigGen = useRef(0);
+  const desktopConfigPending = useRef(false);
 
   const syncLockState = useCallback((next: ChaseLockState) => {
     if (lockStateRef.current !== next) {
@@ -450,7 +451,10 @@ export function useShowControl(
   const receiveDesktopStatus = useCallback((st: ShowControlStatusBridge) => {
     oscRxListeningRef.current = st.oscRxListening;
     setDesktopStatus(st);
-    if (!st.oscRxListening) cbRef.current.onClearBumpSource?.('osc-udp:');
+    if (!st.oscRxListening) {
+      if (!desktopConfigPending.current) flagsRef.current.oscRxEnabled = false;
+      cbRef.current.onClearBumpSource?.('osc-udp:');
+    }
   }, []);
 
   // Subscribe to Electron main-process show control events & status.
@@ -488,6 +492,7 @@ export function useShowControl(
     }).catch(() => {});
     return () => {
       desktopConfigGen.current++;
+      desktopConfigPending.current = false;
       oscRxListeningRef.current = false;
       unsubEvents();
       unsubStatus();
@@ -638,6 +643,7 @@ export function useShowControl(
     if (!hasDesktopBridge || !enabledRef.current) return;
     const bridge = window.stageforgeDesktop!;
     const gen = ++desktopConfigGen.current;
+    desktopConfigPending.current = true;
     try {
       const st = await bridge.showControl({
         type: 'configure',
@@ -665,6 +671,8 @@ export function useShowControl(
       if (desktopConfigGen.current !== gen || !st) return;
       flagsRef.current.oscRxEnabled = nextFlags.oscRxEnabled && st.oscRxListening;
       receiveDesktopStatus(st);
+    } finally {
+      if (desktopConfigGen.current === gen) desktopConfigPending.current = false;
     }
   }, [hasDesktopBridge, receiveDesktopStatus]);
 
