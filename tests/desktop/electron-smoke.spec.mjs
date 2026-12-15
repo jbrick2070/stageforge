@@ -1110,7 +1110,7 @@ test('show control boots offline in Master mode, ignores OSC in Master, and trig
 
     // An IPC event already queued before shutdown can still reach preload afterwards.
     const log = scPage.getByTestId('sc-event-log');
-    const before = await log.innerText();
+    const before = await log.textContent();
     await scPage.evaluate(() => {
       const unsubscribe = window.stageforgeDesktop.onShowControlEvent(event => {
         if (event.sender !== 'sprint81-retired-receiver') return;
