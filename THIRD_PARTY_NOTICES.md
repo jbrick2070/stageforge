@@ -4,6 +4,12 @@ StageForge 3D bundles the following vendored third-party libraries in addition t
 
 Every bundled dependency and vendored file must satisfy StageForge's permissive SPDX license allowlist (`MIT`, `ISC`, `BSD-2-Clause`, `BSD-3-Clause`, `0BSD`, `Apache-2.0`) and is verified against `src/capture/vendor/manifest.json` during desktop packaging.
 
+## User GLB codecs supplied by Three.js 0.187.0
+
+- Basis Universal `basis_transcoder.js` and `basis_transcoder.wasm` rebuilt from Binomial LLC's `v1_50_0_2` tag for use with Three.js `KTX2Loader`. Source, build flags, and hashes are in [the transcoder build record](src/engine/vendor/basis/README.md). Distribution includes Basis Universal (Apache-2.0), Zstandard (BSD-3-Clause), and Emscripten runtime code (MIT) with their [licence texts](public/licenses/basis-universal.txt).
+- Meshoptimizer `meshopt_decoder.module.js` from Three.js `examples/jsm/libs/`. Copyright (c) 2016–2026 Arseny Kapoulkine. Distributed under the [MIT License](https://github.com/zeux/meshoptimizer/blob/master/LICENSE.md).
+- Three.js `KTX2Loader` and `GLTFLoader`. Copyright Three.js Authors. Distributed under the [MIT License](https://github.com/mrdoob/three.js/blob/dev/LICENSE).
+
 ---
 
 ## mp4-muxer 5.2.2 — MIT

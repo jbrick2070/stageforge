@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { unzipSync, zipSync } from 'fflate';
+import { buildCompressedUserGlb, observeBasisWorker } from '../support/compressed-user-glb.mjs';
 
 /** Build a valid binary glTF 2.0 (.glb) 1x2x1 textured box (with an embedded 2x2 PNG in the BIN chunk). */
 function buildTexturedTestGlb() {
@@ -245,6 +246,43 @@ test('3D linked selection filter and toggle-gated 3D fixture drag with Escape re
   await page.mouse.move(orbitPt.x + 60, orbitPt.y, { steps: 6 });
   await page.mouse.up();
   await expect(undoBtn).toBeDisabled();
+});
+
+test('compressed GLB lazily decodes Meshopt geometry and transcodes UASTC texture mips', async ({ page }) => {
+  const requests = [];
+  page.on('request', request => requests.push(request.url()));
+  await page.addInitScript(observeBasisWorker);
+  await openDesk(page);
+  const dialog = await openDesigner(page);
+  const codecChunks = () => requests.filter(url => /userGlb(?:Meshopt|Basis)[-.]/.test(url));
+  expect(codecChunks()).toEqual([]);
+
+  const upload = dialog.getByLabel('Upload custom GLB 3D model');
+  await upload.setInputFiles({
+    name: 'over-budget-compressed.glb',
+    mimeType: 'model/gltf-binary',
+    buffer: await buildCompressedUserGlb({
+      mutate(doc) { doc.bufferViews[0].extensions.EXT_meshopt_compression.count = 2 ** 30; },
+    }),
+  });
+  await expect(dialog.locator('footer p[role="status"]')).toContainText('decoded length');
+  await expect(dialog.getByTestId('glb-import-preview')).toHaveCount(0);
+  expect(codecChunks()).toEqual([]);
+
+  await upload.setInputFiles({
+    name: 'compressed-web.glb',
+    mimeType: 'model/gltf-binary',
+    buffer: await buildCompressedUserGlb({ uastc: true }),
+  });
+  await expect(dialog.getByTestId('glb-preview-dimensions')).toContainText('2 m W × 1 m D × 2 m H');
+  await dialog.getByRole('button', { name: 'Place model', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Apply design', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.bundleAssetsDiagnostics().userModels))
+    .toEqual({ entries: 1, cachedTemplates: 1 });
+  await expect.poll(() => page.evaluate(() => window.basisWorkerResults)).toEqual([[8, 8, 4]]);
+  const origin = new URL(page.url()).origin;
+  expect(requests.filter(url => /^https?:/.test(url) && new URL(url).origin !== origin)).toEqual([]);
+  expect(requests.filter(url => /\/basis_transcoder[.-]/.test(url))).toEqual([]);
 });
 
 test('custom 3D GLB drop-in survives reload, exports in Show Bundle v21, falls back to placeholder when bytes missing, and cleans GPU memory on delete', async ({ page }) => {

@@ -3,8 +3,17 @@ import { getCachedAsset } from './assetCache';
 import { validateUserGlb, type ModelSourceUnit } from './userGlb';
 import { collectAndCalibrateTemplate, type CachedTemplate } from '../engine/userGlbTemplate';
 import { parseUserGlbScene } from '../engine/userGlbParse';
+import type { WebGLRenderer } from 'three';
 import type { ModelBytesResolver } from '../engine/userModels';
 export { validateUserGlb };
+
+export async function inspectUserGlb(bytes: Uint8Array, unit: ModelSourceUnit = 'm') {
+  const stats = validateUserGlb(bytes, unit);
+  if (!stats.meshoptViews.length) return stats;
+  const { decodeMeshoptViews } = await import('../engine/userGlbMeshopt');
+  const decodedViews = await decodeMeshoptViews(bytes, stats.meshoptViews);
+  return validateUserGlb(bytes, unit, decodedViews);
+}
 
 type TemplateLoad = {
   priority: () => number;
@@ -60,15 +69,23 @@ export async function loadUserGlbTemplate(
   resolveBytes: ModelBytesResolver,
   signal: AbortSignal,
   remainingTextureBytes: () => number,
+  renderer?: WebGLRenderer,
 ): Promise<CachedTemplate | null> {
   const bytes = await readTemplateBytes(digest, resolveBytes, signal);
   if (!bytes || signal.aborted) return null;
-  const stats = validateUserGlb(bytes, 'm');
+  let stats = validateUserGlb(bytes);
   // This serial job reserves its decoded bytes until the template is retained or disposed.
   if (stats.decodedTextureBytes > remainingTextureBytes()) {
     throw new Error('Custom 3D models exceed the 64 MiB decoded texture memory budget.');
   }
-  const scene = await parseUserGlbScene(bytes, stats);
+  let decodedViews: ReadonlyMap<number, Uint8Array<ArrayBuffer>> | undefined;
+  if (stats.meshoptViews.length) {
+    const { decodeMeshoptViews } = await import('../engine/userGlbMeshopt');
+    decodedViews = await decodeMeshoptViews(bytes, stats.meshoptViews);
+    stats = validateUserGlb(bytes, 'm', decodedViews);
+  }
+  if (signal.aborted) return null;
+  const scene = await parseUserGlbScene(bytes, stats, decodedViews, renderer);
   return collectAndCalibrateTemplate(digest, scene, stats.triangles, stats.decodedTextureBytes, stats.fallbackMaterialIndices.length);
 }
 
@@ -95,7 +112,7 @@ export async function summarizeStageModelsHealth(
         let verdict = bytes ? validatedDigestHealthCache.get(digest) : undefined;
         if (bytes && !verdict) {
           try {
-            const stats = validateUserGlb(bytes, 'm');
+            const stats = await inspectUserGlb(bytes);
             verdict = { fallback: stats.fallbackMaterialIndices.length > 0, invalid: false };
           } catch {
             verdict = { fallback: false, invalid: true };

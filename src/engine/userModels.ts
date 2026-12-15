@@ -116,7 +116,7 @@ export class UserModelManager {
   private onChanged?: () => void;
   private readonly statusListeners = new Set<(status: UserModelLoadStatus) => void>();
 
-  constructor(onChanged?: () => void) {
+  constructor(onChanged?: () => void, private readonly renderer?: THREE.WebGLRenderer) {
     this.group.name = 'Custom 3D models';
     this.onChanged = onChanged;
   }
@@ -675,7 +675,7 @@ export class UserModelManager {
         if (!isCurrent()) return null;
         delete this.loadErrors[digest];
         try {
-          const template = await loader.loadUserGlbTemplate(digest, resolveBytes, controller.signal, remainingTextureBytes);
+          const template = await loader.loadUserGlbTemplate(digest, resolveBytes, controller.signal, remainingTextureBytes, this.renderer);
           if (!template) return null;
           if (!isCurrent()) {
             template.dispose();

@@ -250,10 +250,12 @@ test('boots the renderer from stageforge://app/ with CSP, a sandboxed preload br
       upperNosniff: upperRes.headers.get('x-content-type-options'),
     };
   });
-  expect(headers.csp).toContain("script-src 'self'");
-  expect(headers.csp).toContain("object-src 'none'");
+  const expectedCsp = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'";
+  expect(headers.csp).toBe(expectedCsp);
+  expect(headers.csp.split('; ').find(directive => directive.startsWith('script-src '))?.split(' ').slice(1))
+    .toEqual(["'self'", "'wasm-unsafe-eval'"]);
   expect(headers.nosniff).toBe('nosniff');
-  expect(headers.upperCsp).toContain("script-src 'self'");
+  expect(headers.upperCsp).toBe(expectedCsp);
   expect(headers.upperNosniff).toBe('nosniff');
   const world = await page.evaluate(async probe => {
     // The served CSP must block an injected inline script.

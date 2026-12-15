@@ -15,6 +15,7 @@ import {
   type ModelSourceUnit,
   type ModelBounds,
 } from './userGlbConstants';
+import { inspectBasisTexture } from './userGlbKtx2';
 export {
   MODEL_SOURCE_UNITS,
   MODEL_UNIT_SCALE,
@@ -56,6 +57,8 @@ export const ALLOWED_GLTF_EXTENSIONS: ReadonlySet<string> = new Set<string>([
   'KHR_materials_unlit',
   'KHR_texture_transform',
   'EXT_texture_webp',
+  'KHR_texture_basisu',
+  'EXT_meshopt_compression',
   'KHR_materials_emissive_strength',
   'KHR_materials_ior',
   'KHR_materials_specular',
@@ -69,8 +72,6 @@ export const ALLOWED_GLTF_EXTENSIONS: ReadonlySet<string> = new Set<string>([
  */
 const HARD_BLOCKED_EXTENSIONS = new Set<string>([
   'KHR_draco_mesh_compression',
-  'KHR_texture_basisu',
-  'EXT_meshopt_compression',
   'KHR_meshopt_compression',
   'KHR_mesh_quantization',
   'EXT_mesh_gpu_instancing',
@@ -120,6 +121,8 @@ export interface ValidatedUserGlb {
   nodes: number;
   textureCount: number;
   decodedTextureBytes: number;
+  usesBasisTextures: boolean;
+  meshoptViews: MeshoptView[];
   /** Axis-aligned bounds in source units (unscaled by sourceUnit). */
   rawBounds: ModelBounds;
   /** Axis-aligned bounds in metres after applying `sourceUnit`. */
@@ -152,8 +155,23 @@ export interface ValidatedUserGlb {
   doubleSidedBlendMaterialCount: number;
 }
 
-interface GltfBuffer { byteLength?: number; uri?: unknown }
-interface GltfBufferView { buffer?: number; byteOffset?: number; byteLength?: number; byteStride?: number }
+interface GltfBuffer { byteLength?: number; uri?: unknown; extensions?: Record<string, unknown> }
+interface GltfBufferView {
+  buffer?: number;
+  byteOffset?: number;
+  byteLength?: number;
+  byteStride?: number;
+  extensions?: Record<string, unknown>;
+}
+interface MeshoptView {
+  index: number;
+  start: number;
+  length: number;
+  count: number;
+  stride: number;
+  mode: string;
+  filter: string;
+}
 interface GltfAccessor {
   bufferView?: number;
   byteOffset?: number;
@@ -302,7 +320,7 @@ function sanitizeMeshLabel(raw: unknown, fallbackIndex: number): string {
   return `Mesh ${fallbackIndex}`;
 }
 
-const ALLOWED_IMAGE_MIMES = new Set<string>(['image/png', 'image/jpeg', 'image/webp']);
+const ALLOWED_IMAGE_MIMES = new Set<string>(['image/png', 'image/jpeg', 'image/webp', 'image/ktx2']);
 
 /** Inspect PNG / JPEG / WebP binary header dimensions and format to verify MIME & decoded RGBA size. */
 function inspectImageHeader(slice: Uint8Array): { mime: 'image/png' | 'image/jpeg' | 'image/webp'; width: number; height: number } | null {
@@ -362,30 +380,15 @@ function inspectImageHeader(slice: Uint8Array): { mime: 'image/png' | 'image/jpe
 
 function readPositionBounds(
   accessor: GltfAccessor,
-  bufferViews: readonly GltfBufferView[],
-  binBytes: Uint8Array | null,
+  bv: GltfBufferView,
+  data: Uint8Array,
 ): ModelBounds {
-  if (!binBytes || accessor.bufferView === undefined || accessor.componentType !== 5126 || accessor.type !== 'VEC3') {
-    throw new Error('This GLB POSITION accessor must use embedded 32-bit float VEC3 vertex coordinates.');
-  }
-  const bv = bufferViews[accessor.bufferView];
-  if (!bv) {
-    throw new Error('This GLB POSITION accessor references a missing bufferView.');
-  }
-  const bvOffset = bv.byteOffset ?? 0;
-  const bvLen = bv.byteLength ?? 0;
-  const accOffset = accessor.byteOffset ?? 0;
   const stride = bv.byteStride ?? 12;
-  const start = bvOffset + accOffset;
-  const count = accessor.count ?? 0;
-  const lastVertexEndInView = count > 0 ? accOffset + (count - 1) * stride + 12 : 0;
-  if (count <= 0 || stride < 12 || lastVertexEndInView > bvLen || start + (count - 1) * stride + 12 > binBytes.byteLength) {
-    throw new Error('This GLB POSITION accessor exceeds its binary buffer bounds.');
-  }
-  const view = new DataView(binBytes.buffer, binBytes.byteOffset, binBytes.byteLength);
+  const start = accessor.byteOffset ?? 0;
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
   let minX = Infinity, minY = Infinity, minZ = Infinity;
   let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-  for (let i = 0; i < count; i++) {
+  for (let i = 0; i < accessor.count!; i++) {
     const off = start + i * stride;
     const x = view.getFloat32(off, true);
     const y = view.getFloat32(off + 4, true);
@@ -432,6 +435,7 @@ function samplerCacheKey(sampler: GltfSampler | undefined): string {
 export function validateUserGlb(
   input: Uint8Array | ArrayBuffer,
   sourceUnit: ModelSourceUnit = 'm',
+  decodedViews?: ReadonlyMap<number, Uint8Array>,
 ): ValidatedUserGlb {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
   if (bytes.byteLength < 20) {
@@ -541,7 +545,7 @@ export function validateUserGlb(
       }
       const extObj = asRecord(record.extensions);
       for (const ext of Object.keys(extObj)) {
-        if (HARD_BLOCKED_EXTENSIONS.has(ext)) {
+        if (HARD_BLOCKED_EXTENSIONS.has(ext) || ext === 'KHR_texture_basisu' || ext === 'EXT_meshopt_compression') {
           throw new Error(`Unsupported glTF extension "${ext}" at ${path}. Export an uncompressed standard glTF 2.0 (.glb).`);
         }
         if (!ALLOWED_GLTF_EXTENSIONS.has(ext)) {
@@ -583,14 +587,14 @@ export function validateUserGlb(
     }
   }
 
-  const validateNonMaterialExtensionsDeep = (value: unknown, path: string, depth: number): void => {
+  const validateNonMaterialExtensionsDeep = (value: unknown, path: string, depth: number, collection?: string): void => {
     if (depth > MAX_USER_GLB_JSON_DEPTH) {
       throw new Error('This GLB exceeds the maximum JSON nesting depth.');
     }
     if (!value || typeof value !== 'object') return;
     if (Array.isArray(value)) {
       for (let i = 0; i < value.length; i++) {
-        validateNonMaterialExtensionsDeep(value[i], `${path}[${i}]`, depth + 1);
+        validateNonMaterialExtensionsDeep(value[i], `${path}[${i}]`, depth + 1, collection);
       }
       return;
     }
@@ -601,7 +605,9 @@ export function validateUserGlb(
       }
       const extObj = asRecord(record.extensions);
       for (const ext of Object.keys(extObj)) {
-        if (!ALLOWED_GLTF_EXTENSIONS.has(ext)) {
+        const invalidCodecScope = (ext === 'KHR_texture_basisu' && collection !== 'textures')
+          || (ext === 'EXT_meshopt_compression' && collection !== 'buffers' && collection !== 'bufferViews');
+        if (!ALLOWED_GLTF_EXTENSIONS.has(ext) || invalidCodecScope) {
           throw new Error(`Unsupported glTF extension "${ext}" at ${path}. Export a static standard PBR glTF 2.0 (.glb).`);
         }
         validateNonMaterialExtensionsDeep(extObj[ext], `${path}.extensions.${ext}`, depth + 1);
@@ -611,7 +617,7 @@ export function validateUserGlb(
       if (k === 'extras' || k === 'extensions') continue;
       if (depth === 0 && k === 'materials') continue;
       if (v && typeof v === 'object') {
-        validateNonMaterialExtensionsDeep(v, path ? `${path}.${k}` : k, depth + 1);
+        validateNonMaterialExtensionsDeep(v, `${path}.${k}`, depth + 1, depth === 0 ? k : undefined);
       }
     }
   };
@@ -625,7 +631,7 @@ export function validateUserGlb(
     }
     for (const ext of doc.extensionsRequired) {
       if (typeof ext !== 'string' || (!ALLOWED_GLTF_EXTENSIONS.has(ext) && !materialFallbackExtSet.has(ext))) {
-        throw new Error(`Unsupported glTF extension "${String(ext)}". Export an uncompressed standard glTF 2.0 (.glb) without Draco, KTX2, meshopt, or GPU instancing.`);
+        throw new Error(`Unsupported glTF extension "${String(ext)}". Export a static standard PBR glTF 2.0 (.glb).`);
       }
     }
   }
@@ -635,7 +641,7 @@ export function validateUserGlb(
     }
     for (const ext of doc.extensionsUsed) {
       if (typeof ext !== 'string' || (!ALLOWED_GLTF_EXTENSIONS.has(ext) && !materialFallbackExtSet.has(ext))) {
-        throw new Error(`Unsupported glTF extension "${String(ext)}". Export an uncompressed standard glTF 2.0 (.glb) without Draco, KTX2, meshopt, lights, or GPU instancing.`);
+        throw new Error(`Unsupported glTF extension "${String(ext)}". Export a static standard PBR glTF 2.0 (.glb).`);
       }
     }
   }
@@ -662,10 +668,11 @@ export function validateUserGlb(
     throw new Error('This GLB has an invalid buffers array.');
   }
   const buffers = Array.isArray(doc.buffers) ? doc.buffers : [];
-  if (buffers.length > 1) {
+  const meshoptRequired = Array.isArray(doc.extensionsRequired) && doc.extensionsRequired.includes('EXT_meshopt_compression');
+  if (buffers.length > 1 && !meshoptRequired) {
     throw new Error('Only single-buffer self-contained GLB files are supported.');
   }
-  for (const buf of buffers) {
+  for (const [i, buf] of buffers.entries()) {
     if (!isPlainObject(buf)) {
       throw new Error('This GLB contains an invalid buffer entry.');
     }
@@ -673,7 +680,12 @@ export function validateUserGlb(
       throw new Error('GLB files with external or data: buffer URIs are not allowed. Embed binary data in the GLB BIN chunk.');
     }
     const declaredBin = buf.byteLength ?? 0;
-    if (!Number.isSafeInteger(declaredBin) || declaredBin < 0 || (binBytes && declaredBin > binBytes.byteLength) || (!binBytes && declaredBin > 0)) {
+    const fallback = buf.extensions?.EXT_meshopt_compression;
+    if (fallback !== undefined && (i === 0 || !isPlainObject(fallback) || asRecord(fallback).fallback !== true)) {
+      throw new Error('This GLB has an invalid EXT_meshopt_compression fallback buffer.');
+    }
+    const limit = i === 0 ? (binBytes?.byteLength ?? 0) : MAX_USER_GLB_ACCESSOR_BYTES;
+    if (!Number.isSafeInteger(declaredBin) || declaredBin < 0 || declaredBin > limit) {
       throw new Error('This GLB buffer length exceeds the embedded BIN chunk.');
     }
   }
@@ -684,6 +696,9 @@ export function validateUserGlb(
     throw new Error('This GLB has an invalid bufferViews array.');
   }
   const bufferViews = Array.isArray(doc.bufferViews) ? doc.bufferViews : [];
+  const meshoptViews: MeshoptView[] = [];
+  const compressedViews = new Set<number>();
+  let decodedViewBytes = 0;
   for (let i = 0; i < bufferViews.length; i++) {
     const bv = bufferViews[i];
     if (!isPlainObject(bv)) {
@@ -692,8 +707,10 @@ export function validateUserGlb(
     const bufIdx = bv.buffer;
     const bvOff = bv.byteOffset ?? 0;
     const bvLen = bv.byteLength ?? -1;
-    if (buffers.length !== 1 || bufIdx !== 0 || !Number.isSafeInteger(bvOff) || !Number.isSafeInteger(bvLen)
-      || bvOff < 0 || bvLen < 0 || bvOff + bvLen > binLength) {
+    const compressed = bv.extensions?.EXT_meshopt_compression;
+    if (!isSafeInt(bufIdx) || bufIdx < 0 || bufIdx >= buffers.length || (bufIdx !== 0 && compressed === undefined)
+      || !isSafeInt(bvOff) || !isSafeInt(bvLen) || bvOff < 0 || bvLen < 0
+      || bvLen > (buffers[bufIdx].byteLength ?? 0) - bvOff) {
       throw new Error(`This GLB has an out-of-range bufferView (${i}).`);
     }
     if (bv.byteStride !== undefined) {
@@ -702,7 +719,40 @@ export function validateUserGlb(
         throw new Error(`This GLB has an invalid bufferView byteStride (${i}).`);
       }
     }
+    if (compressed === undefined) continue;
+    if (!isPlainObject(compressed)) throw new Error(`This GLB has an invalid EXT_meshopt_compression view (${i}).`);
+    const meshopt = asRecord(compressed);
+    const { byteLength: length, byteStride: stride, count, mode, filter = 'NONE', byteOffset: start = 0 } = meshopt;
+    if (meshopt.buffer !== 0 || !binBytes
+      || !isSafeInt(start) || start < 0 || !isSafeInt(length) || length <= 0 || length > binLength - start
+      || !isSafeInt(stride) || stride <= 0 || stride > 256 || !isSafeInt(count) || count <= 0
+      || count > Math.floor(MAX_USER_GLB_ACCESSOR_BYTES / stride) || count * stride !== bvLen
+      || (bv.byteStride !== undefined && bv.byteStride !== stride)) {
+      throw new Error(`This GLB has an invalid EXT_meshopt_compression range or decoded length (${i}).`);
+    }
+    const attributeFilter = filter === 'NONE' || filter === 'EXPONENTIAL'
+      || (filter === 'OCTAHEDRAL' && (stride === 4 || stride === 8))
+      || (filter === 'QUATERNION' && stride === 8);
+    const validMode = mode === 'ATTRIBUTES'
+      ? stride % 4 === 0 && attributeFilter
+      : (mode === 'INDICES' || (mode === 'TRIANGLES' && count % 3 === 0))
+        && (stride === 2 || stride === 4) && filter === 'NONE';
+    if (!validMode || typeof mode !== 'string' || typeof filter !== 'string') {
+      throw new Error(`This GLB has an invalid EXT_meshopt_compression mode, filter, or stride (${i}).`);
+    }
+    decodedViewBytes += bvLen;
+    if (decodedViewBytes > MAX_USER_GLB_ACCESSOR_BYTES) {
+      throw new Error('This GLB exceeds the maximum decoded geometry buffer budget.');
+    }
+    meshoptViews.push({ index: i, start: binBytes.byteOffset - bytes.byteOffset + start, length, count, stride, mode, filter });
+    compressedViews.add(i);
   }
+  const getViewBytes = (i: number): Uint8Array | undefined => {
+    if (compressedViews.has(i)) return decodedViews?.get(i);
+    const bv = bufferViews[i];
+    const start = bv.byteOffset ?? 0;
+    return binBytes?.subarray(start, start + bv.byteLength!);
+  };
 
   // Validate accessors: reject sparse, bufferView-less allocation bombs, and out-of-range views.
   if (doc.accessors !== undefined && !Array.isArray(doc.accessors)) {
@@ -710,6 +760,7 @@ export function validateUserGlb(
   }
   const accessors = Array.isArray(doc.accessors) ? doc.accessors : [];
   let totalAccessorBytes = 0;
+  let expandedGeometryBytes = decodedViewBytes;
   for (let i = 0; i < accessors.length; i++) {
     const acc = accessors[i];
     if (!isPlainObject(acc)) {
@@ -745,7 +796,8 @@ export function validateUserGlb(
       throw new Error(`This GLB accessor (${i}) byteOffset is not aligned to its ${compSize}-byte component type.`);
     }
     totalAccessorBytes += count! * elemBytes;
-    if (totalAccessorBytes > MAX_USER_GLB_ACCESSOR_BYTES) {
+    if (!compressedViews.has(acc.bufferView)) expandedGeometryBytes += count! * elemBytes;
+    if (totalAccessorBytes > MAX_USER_GLB_ACCESSOR_BYTES || expandedGeometryBytes > MAX_USER_GLB_ACCESSOR_BYTES) {
       throw new Error('This GLB exceeds the maximum decoded geometry buffer budget.');
     }
   }
@@ -780,7 +832,7 @@ export function validateUserGlb(
     }
   }
 
-  // Validate images: reject ALL URIs (external or data:), allowlist PNG/JPEG/WebP, reject oversize texture bombs.
+  // Inspect embedded image headers and reject oversized textures before allocating a decoder.
   const imageDecodedBytes = new Array<number>(images.length).fill(0);
   const imageMaxDims = new Array<number>(images.length).fill(0);
   let baseImagesBytes = 0;
@@ -793,18 +845,20 @@ export function validateUserGlb(
       throw new Error('GLB files with external or data: image URIs are not allowed. Embed textures in the GLB binary chunk.');
     }
     if (img.mimeType !== undefined && (typeof img.mimeType !== 'string' || !ALLOWED_IMAGE_MIMES.has(img.mimeType))) {
-      throw new Error(`Unsupported GLB texture format "${String(img.mimeType)}". Use embedded PNG, JPEG, or WebP textures.`);
+      throw new Error(`Unsupported GLB texture format "${String(img.mimeType)}". Use embedded PNG, JPEG, WebP, or Basis KTX2 textures.`);
     }
     if (img.bufferView === undefined || !Number.isSafeInteger(img.bufferView)
       || img.bufferView < 0 || img.bufferView >= bufferViews.length) {
       throw new Error(`This GLB image (${i}) has an invalid bufferView.`);
     }
-    if (!binBytes) {
-      throw new Error(`This GLB image (${i}) references missing binary data.`);
+    if (compressedViews.has(img.bufferView)) {
+      throw new Error(`This GLB image (${i}) must reference a directly embedded bufferView.`);
     }
-    const bv = bufferViews[img.bufferView];
-    const slice = binBytes.subarray(bv.byteOffset ?? 0, (bv.byteOffset ?? 0) + (bv.byteLength ?? 0));
-    const header = inspectImageHeader(slice);
+    const slice = getViewBytes(img.bufferView);
+    if (!slice) throw new Error(`This GLB image (${i}) references missing binary data.`);
+    const header = img.mimeType === 'image/ktx2'
+      ? { mime: img.mimeType, ...inspectBasisTexture(slice, MAX_USER_GLB_TEXTURE_DIM) }
+      : inspectImageHeader(slice);
     if (!header || header.width <= 0 || header.height <= 0) {
       throw new Error(`This GLB image (${i}) is not a readable PNG, JPEG, or WebP texture.`);
     }
@@ -817,7 +871,8 @@ export function validateUserGlb(
       );
     }
     // Include ~34% mipmap overhead in decoded GPU texture memory budget.
-    const imgBytes = Math.ceil(header.width * header.height * 4 * 1.34);
+    const mipEstimate = Math.ceil(header.width * header.height * 4 * 1.34);
+    const imgBytes = 'decodedBytes' in header ? Math.max(mipEstimate, header.decodedBytes) : mipEstimate;
     imageDecodedBytes[i] = imgBytes;
     imageMaxDims[i] = Math.max(header.width, header.height);
     baseImagesBytes += imgBytes;
@@ -826,12 +881,14 @@ export function validateUserGlb(
     }
   }
 
-  // Validate texture entries (sampler & image source indices, including allowlisted EXT_texture_webp).
+  // Validate both the selected image and any fallback sources.
   const resolvedTextureImage = new Array<number>(textures.length).fill(0);
   const resolvedTextureSamplerKey = new Array<string>(textures.length).fill('');
   const resolvedTextureMaxDim = new Array<number>(textures.length).fill(0);
   const textureStdSource = new Array<number>(textures.length).fill(-1);
   const textureWebpSource = new Array<number>(textures.length).fill(-1);
+  const textureBasisSource = new Array<number>(textures.length).fill(-1);
+  let usesBasisTextures = false;
   for (let i = 0; i < textures.length; i++) {
     const tex = textures[i];
     if (!isPlainObject(tex)) {
@@ -848,6 +905,9 @@ export function validateUserGlb(
         throw new Error(`This GLB texture (${i}) references an out-of-range image source.`);
       }
       stdSource = tex.source as number;
+      if (images[stdSource].mimeType === 'image/ktx2') {
+        throw new Error(`This GLB texture (${i}) must use KHR_texture_basisu for its KTX2 image.`);
+      }
     }
     let webpSource: number | undefined;
     const extObj = tex.extensions?.EXT_texture_webp;
@@ -857,20 +917,36 @@ export function validateUserGlb(
         throw new Error(`This GLB texture (${i}) has an invalid EXT_texture_webp image source.`);
       }
       webpSource = asRecord(extObj).source as number;
+      if (images[webpSource].mimeType === 'image/ktx2') {
+        throw new Error(`This GLB texture (${i}) has an invalid EXT_texture_webp image source.`);
+      }
     }
-    if (stdSource === undefined && webpSource === undefined) {
+    const basis = tex.extensions?.KHR_texture_basisu;
+    let basisSource: number | undefined;
+    if (basis !== undefined) {
+      const source = isPlainObject(basis) ? asRecord(basis).source : undefined;
+      if (!isSafeInt(source) || source < 0 || source >= images.length || images[source].mimeType !== 'image/ktx2') {
+        throw new Error(`This GLB texture (${i}) has an invalid KHR_texture_basisu image source.`);
+      }
+      basisSource = source;
+      usesBasisTextures = true;
+    }
+    if (stdSource === undefined && webpSource === undefined && basisSource === undefined) {
       throw new Error(`This GLB texture (${i}) is missing a valid image source.`);
     }
     // Charge against whichever source variant decodes larger on this texture entry.
-    if (stdSource !== undefined && webpSource !== undefined) {
+    if (basisSource !== undefined) {
+      resolvedTextureImage[i] = basisSource;
+    } else if (stdSource !== undefined && webpSource !== undefined) {
       resolvedTextureImage[i] = imageDecodedBytes[webpSource] >= imageDecodedBytes[stdSource] ? webpSource : stdSource;
     } else {
       resolvedTextureImage[i] = (webpSource ?? stdSource)!;
     }
     textureStdSource[i] = stdSource ?? -1;
     textureWebpSource[i] = webpSource ?? -1;
-    // Three.js 0.187.0 GLTFTextureWebPExtension unconditionally loads `EXT_texture_webp.source` when present.
-    resolvedTextureMaxDim[i] = imageMaxDims[(webpSource ?? stdSource)!];
+    textureBasisSource[i] = basisSource ?? -1;
+    // GLTFLoader tries Basis before WebP and the core source.
+    resolvedTextureMaxDim[i] = imageMaxDims[(basisSource ?? webpSource ?? stdSource)!];
     const samplerDef = tex.sampler !== undefined ? samplers[tex.sampler as number] : undefined;
     resolvedTextureSamplerKey[i] = samplerCacheKey(samplerDef);
   }
@@ -1079,17 +1155,18 @@ export function validateUserGlb(
         throw new Error('This GLB primitive POSITION attribute must be 32-bit float VEC3.');
       }
       const posCount = posAccessor.count!;
-      if (prim.indices !== undefined && binBytes) {
+      if (prim.indices !== undefined) {
+        const idxAcc = accessors[prim.indices];
+        const idxBv = bufferViews[idxAcc.bufferView!];
+        if (idxBv.byteStride !== undefined) {
+          throw new Error('This GLB index bufferView must not define byteStride.');
+        }
+        const idxData = getViewBytes(idxAcc.bufferView!);
         let maxIndex = maxIndexValueCache.get(prim.indices);
-        if (maxIndex === undefined) {
-          const idxAcc = accessors[prim.indices];
-          const idxBv = bufferViews[idxAcc.bufferView!];
-          if (idxBv.byteStride !== undefined) {
-            throw new Error('This GLB index bufferView must not define byteStride.');
-          }
+        if (maxIndex === undefined && idxData) {
           const idxElemBytes = COMPONENT_BYTES[idxAcc.componentType!];
-          const idxBase = (idxBv.byteOffset ?? 0) + (idxAcc.byteOffset ?? 0);
-          const idxView = new DataView(binBytes.buffer, binBytes.byteOffset, binBytes.byteLength);
+          const idxBase = idxAcc.byteOffset ?? 0;
+          const idxView = new DataView(idxData.buffer, idxData.byteOffset, idxData.byteLength);
           const idxCount = idxAcc.count!;
           const restartSentinel = idxAcc.componentType === 5121 ? 0xff : idxAcc.componentType === 5123 ? 0xffff : 0xffffffff;
           maxIndex = 0;
@@ -1107,18 +1184,23 @@ export function validateUserGlb(
           }
           maxIndexValueCache.set(prim.indices, maxIndex);
         }
-        if (maxIndex >= posCount) {
+        if (maxIndex !== undefined && maxIndex >= posCount) {
           throw new Error('This GLB primitive index buffer references an out-of-range vertex.');
         }
       }
       let b = positionBoundsCache.get(posIdx as number);
       if (b === undefined) {
-        b = readPositionBounds(posAccessor, bufferViews, binBytes);
-        positionBoundsCache.set(posIdx as number, b);
+        const positionData = getViewBytes(posAccessor.bufferView!);
+        if (positionData) {
+          b = readPositionBounds(posAccessor, bufferViews[posAccessor.bufferView!], positionData);
+          positionBoundsCache.set(posIdx as number, b);
+        }
       }
-      if (b.min[0] < mMinX) mMinX = b.min[0]; if (b.max[0] > mMaxX) mMaxX = b.max[0];
-      if (b.min[1] < mMinY) mMinY = b.min[1]; if (b.max[1] > mMaxY) mMaxY = b.max[1];
-      if (b.min[2] < mMinZ) mMinZ = b.min[2]; if (b.max[2] > mMaxZ) mMaxZ = b.max[2];
+      if (b) {
+        if (b.min[0] < mMinX) mMinX = b.min[0]; if (b.max[0] > mMaxX) mMaxX = b.max[0];
+        if (b.min[1] < mMinY) mMinY = b.min[1]; if (b.max[1] > mMaxY) mMaxY = b.max[1];
+        if (b.min[2] < mMinZ) mMinZ = b.min[2]; if (b.max[2] > mMaxZ) mMaxZ = b.max[2];
+      }
 
       for (const [attrName, attrIdx] of attrEntries) {
         if (!Number.isSafeInteger(attrIdx) || (attrIdx as number) < 0 || (attrIdx as number) >= accessors.length) {
@@ -1291,6 +1373,7 @@ export function validateUserGlb(
       }
       if (textureStdSource[texIdx] >= 0) activeUsedImages[textureStdSource[texIdx]] = 1;
       if (textureWebpSource[texIdx] >= 0) activeUsedImages[textureWebpSource[texIdx]] = 1;
+      if (textureBasisSource[texIdx] >= 0) activeUsedImages[textureBasisSource[texIdx]] = 1;
     }
   }
   let unusedImageCount = 0;
@@ -1328,6 +1411,8 @@ export function validateUserGlb(
     nodes: nodes.length,
     textureCount: images.length,
     decodedTextureBytes,
+    usesBasisTextures,
+    meshoptViews,
     rawBounds,
     bounds: scaleBoundsByUnit(rawBounds, sourceUnit),
     boundsKnown,

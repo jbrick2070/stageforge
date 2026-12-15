@@ -1560,7 +1560,7 @@ export class StageEngine {
       this.invalidateLinkedGeometry();
       this.setLinkedSelection(this.linkedSelection);
       this.invalidateLuxScene();
-    });
+    }, this.renderer);
     if (this.xrShowLighting) {
       this.userModels.setDeferMountForXrAdmission(true);
     }

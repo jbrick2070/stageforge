@@ -108,6 +108,18 @@ export const XR_LAZY_PRECACHE_MODULES = Object.freeze([
     requireDeferredSchema: false,
   }),
   Object.freeze({
+    id: 'userGlbMeshopt',
+    facadeSuffix: '/src/engine/userGlbMeshopt.ts',
+    chunkPattern: /(?:^|\/)userGlbMeshopt-[^/]+\.js$/,
+    requireDeferredSchema: false,
+  }),
+  Object.freeze({
+    id: 'userGlbBasis',
+    facadeSuffix: '/src/engine/userGlbBasis.ts',
+    chunkPattern: /(?:^|\/)userGlbBasis-[^/]+\.js$/,
+    requireDeferredSchema: false,
+  }),
+  Object.freeze({
     id: 'xrTakePlayer',
     facadeSuffix: '/src/xr/xrTakePlayer.ts',
     chunkPattern: /(?:^|\/)xrTakePlayer-[^/]+\.js$/,

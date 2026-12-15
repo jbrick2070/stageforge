@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { getCachedAsset, putCachedAsset } from '../data/assetCache';
-import { summarizeStageModelsHealth } from '../data/userGlbLoader';
+import { inspectUserGlb, summarizeStageModelsHealth } from '../data/userGlbLoader';
 import { MAX_RETAINED_BUNDLE_ASSET_BYTES, sha256, type BundleAssetInput } from '../data/bundleAssets';
 import { formatMetresOrFeet } from '../data/fixtureDrag';
 import type { StageLayoutModel } from '../data/showFile';
@@ -16,7 +16,6 @@ import {
   MAX_USER_GLB_BYTES,
   MODEL_SOURCE_UNITS,
   scaleBoundsByUnit,
-  validateUserGlb,
   type ModelSourceUnit,
   type ValidatedUserGlb,
 } from '../data/userGlb';
@@ -75,14 +74,14 @@ function round4(n: number): number {
 const MAX_VALIDATED_GLB_CACHE = 128;
 const validatedGlbByDigest = new Map<string, ValidatedUserGlb | Error>();
 
-function validateUserGlbCached(digest: string, bytes: Uint8Array, unit: ModelSourceUnit = 'm'): ValidatedUserGlb {
+async function validateUserGlbCached(digest: string, bytes: Uint8Array, unit: ModelSourceUnit = 'm'): Promise<ValidatedUserGlb> {
   const existing = validatedGlbByDigest.get(digest);
   if (existing) {
     if (existing instanceof Error) throw existing;
     return unit === 'm' ? existing : { ...existing, bounds: scaleBoundsByUnit(existing.rawBounds, unit) };
   }
   try {
-    const parsedM = validateUserGlb(bytes, 'm');
+    const parsedM = await inspectUserGlb(bytes, 'm');
     if (validatedGlbByDigest.size >= MAX_VALIDATED_GLB_CACHE) {
       const oldest = validatedGlbByDigest.keys().next().value;
       if (oldest !== undefined) validatedGlbByDigest.delete(oldest);
@@ -170,7 +169,7 @@ export function useGlbImportPreview({
       }
       if (existingBytes) {
         try {
-          const s = validateUserGlbCached(existing.assetSha256, existingBytes, existing.sourceUnit);
+          const s = await validateUserGlbCached(existing.assetSha256, existingBytes, existing.sourceUnit);
           statsCacheRef.current.set(existing.assetSha256, {
             triangles: s.triangles,
             decodedTextureBytes: s.decodedTextureBytes,
@@ -243,7 +242,7 @@ export function useGlbImportPreview({
       if (!mountedRef.current || validationTokenRef.current !== token) return;
       const bytes = new Uint8Array(arrayBuf);
       const unitAtParse = importUnit;
-      const rawStats = validateUserGlb(bytes, unitAtParse);
+      const rawStats = await inspectUserGlb(bytes, unitAtParse);
       const digest = await sha256(bytes);
       if (!mountedRef.current || validationTokenRef.current !== token) return;
       const currentModels = latestRef.current.models;
@@ -689,14 +688,16 @@ export function StageModelInspector({
 
       let stats: ValidatedUserGlb;
       try {
-        stats = validateUserGlbCached(selectedDigest, bytes, selectedUnit);
+        stats = await validateUserGlbCached(selectedDigest, bytes, selectedUnit);
       } catch (err) {
+        if (cancelled) return;
         setAssetHealth({
           status: 'invalid',
           error: err instanceof Error ? err.message : 'Stored GLB exceeds current validation limits.',
         });
         return;
       }
+      if (cancelled) return;
       if (selectedRuntimeLoadError) {
         setAssetHealth({ status: 'load-failed', error: selectedRuntimeLoadError });
         return;
@@ -721,10 +722,10 @@ export function StageModelInspector({
         const siblingBytes = resolveAssetBytesRef.current?.(digest) ?? (await getCachedAsset(digest))?.bytes;
         if (cancelled) return;
         if (!siblingBytes) continue;
-        try { knownByDigest.set(digest, validateUserGlbCached(digest, siblingBytes)); }
+        try { knownByDigest.set(digest, await validateUserGlbCached(digest, siblingBytes)); }
         catch { /* Invalid legacy GLBs remain omitted from scene totals. */ }
       }
-      if (knownByDigest.size > 1) publish();
+      if (!cancelled && knownByDigest.size > 1) publish();
     })();
     return () => { cancelled = true; };
   }, [selectedModel?.id, selectedDigest, selectedUnit, availableKey, loadErrorsKey, modelsPlacementKey]);

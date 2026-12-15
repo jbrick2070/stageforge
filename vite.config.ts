@@ -10,6 +10,22 @@ import { compactSharedShaderSources } from './scripts/compact-shared-shaders.mjs
 
 const schemaDir = new URL('./src/schemas/', import.meta.url);
 
+/** Skip emitting Three's default Emscripten build, which needs JS eval. */
+function localBasisTranscoder(): Plugin {
+  return {
+    name: 'stageforge-local-basis-transcoder',
+    apply: 'build',
+    enforce: 'pre',
+    transform(source, id) {
+      if (!id.replaceAll('\\', '/').endsWith('/three/examples/jsm/loaders/KTX2Loader.js')) return;
+      return source.replace(
+        /new URL\( '\.\.\/libs\/basis\/(basis_transcoder\.(?:js|wasm))', import\.meta\.url \)\.toString\(\)/g,
+        "'stageforge-basis:$1'",
+      );
+    },
+  };
+}
+
 /**
  * Publish the canonical JSON Schemas from src/schemas/ at the public /schemas/ URL
  * during dev and build without keeping duplicate copies or triggering Vite's public/ import warning.
@@ -41,7 +57,7 @@ function showSchemas(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [compactSharedShaderSources(), react(), tailwindcss(), showSchemas(), stageForgePwa(htmlAssetReferences)],
+  plugins: [compactSharedShaderSources(), localBasisTranscoder(), react(), tailwindcss(), showSchemas(), stageForgePwa(htmlAssetReferences)],
   server: {
     port: 5173,
     host: '127.0.0.1',

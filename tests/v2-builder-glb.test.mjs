@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { after, test } from 'node:test';
 import { createServer } from 'vite';
+import { buildCompressedUserGlb } from './support/compressed-user-glb.mjs';
 
 const compiler = await createServer({
   configFile: false,
@@ -114,6 +115,36 @@ function packGlb(jsonObj, bin = new Uint8Array(0)) {
 }
 
 /** Build a tiny valid 1-triangle GLB with optional JSON mutations. */
+test('Basis KTX2 and Meshopt preserve validation limits and measure decoded geometry', async () => {
+  const { inspectUserGlb } = await compiler.ssrLoadModule('/src/data/userGlbLoader.ts');
+  for (const uastc of [false, true]) {
+    const bytes = await buildCompressedUserGlb({ uastc });
+    const stats = await inspectUserGlb(bytes);
+    assert.equal(stats.usesBasisTextures, true);
+    assert.equal(stats.meshoptViews.length, 2);
+    assert.deepEqual(stats.rawBounds, { min: [-1, 0, -0.5], max: [1, 2, 0.5] });
+    assert.equal(stats.triangles, 1);
+    assert.equal(stats.maxTextureDim, 8);
+    assert.equal(stats.decodedTextureBytes, 344);
+  }
+  await assert.rejects(inspectUserGlb(await buildCompressedUserGlb({ invalidIndex: true })), /out-of-range vertex/);
+  const cases = [
+    [doc => { doc.buffers[1].uri = 'https://example.invalid/fallback.bin'; }, /URI/],
+    [doc => { doc.images[0].bufferView = 1; }, /directly embedded/],
+    [doc => { doc.bufferViews[0].extensions.EXT_meshopt_compression.byteOffset = doc.buffers[0].byteLength; }, /meshopt.*range/i],
+    [doc => { doc.bufferViews[0].extensions.EXT_meshopt_compression.count = 2 ** 30; }, /decoded length/],
+    [doc => { doc.bufferViews[0].extensions.EXT_meshopt_compression.filter = 'constructor'; }, /meshopt.*mode/i],
+    [(doc, bin) => { bin.writeUInt32LE(1, doc.bufferViews[3].byteOffset + 32); }, /invalid.*KTX2/],
+    [(doc, bin) => { bin.writeUInt32LE(8192, doc.bufferViews[3].byteOffset + 20); }, /maximum texture dimension/],
+    [(doc, bin) => { bin.writeBigUInt64LE(2n ** 60n, doc.bufferViews[3].byteOffset + 80); }, /invalid.*KTX2/],
+    [(doc, bin) => { bin.writeBigUInt64LE(2n ** 60n, doc.bufferViews[3].byteOffset + 96); }, /invalid.*KTX2/],
+  ];
+  for (const [mutate, reason] of cases) {
+    const bytes = await buildCompressedUserGlb({ mutate });
+    assert.throws(() => validateUserGlb(bytes), reason);
+  }
+});
+
 function makeMinimalGlb(mutate = () => {}, extraBin = new Uint8Array(0)) {
   const verts = new Float32Array([
     -1, 0, -0.5,
@@ -458,7 +489,7 @@ test('validateUserGlb accepts clean and textured GLBs and rejects every hostile 
   assert.throws(() => validateUserGlb(makeMinimalGlb(doc => { doc.images = [{ uri: 'data:image/png;base64,AAAA' }]; })), /URI/i);
 
   // Rejected compression extensions (required and used)
-  for (const ext of ['KHR_draco_mesh_compression', 'KHR_texture_basisu', 'EXT_meshopt_compression']) {
+  for (const ext of ['KHR_draco_mesh_compression', 'KHR_meshopt_compression']) {
     assert.throws(() => validateUserGlb(makeMinimalGlb(doc => { doc.extensionsRequired = [ext]; })), /extension/i);
     assert.throws(() => validateUserGlb(makeMinimalGlb(doc => { doc.extensionsUsed = [ext]; })), /extension/i);
   }

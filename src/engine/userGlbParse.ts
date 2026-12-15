@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { ALLOWED_GLTF_EXTENSIONS, type ValidatedUserGlb } from '../data/userGlb';
+import { collectAndCalibrateTemplate } from './userGlbTemplate';
 
 export const USER_GLB_FALLBACK_COLOR = 0xf59e0b;
 export const USER_GLB_FALLBACK_EMISSIVE = 0x78350f;
@@ -38,7 +39,9 @@ function createVisibleFallbackMaterial(doubleSided: boolean): THREE.MeshStandard
  */
 export async function parseUserGlbScene(
   bytes: Uint8Array,
-  stats: Pick<ValidatedUserGlb, 'fallbackMaterialIndices' | 'unsupportedMaterialExtensions'>,
+  stats: Pick<ValidatedUserGlb, 'fallbackMaterialIndices' | 'unsupportedMaterialExtensions' | 'usesBasisTextures'>,
+  decodedViews?: ReadonlyMap<number, Uint8Array<ArrayBuffer>>,
+  renderer?: THREE.WebGLRenderer,
 ): Promise<THREE.Group> {
   // Defense-in-depth sandboxed LoadingManager: refuse every non-blob: URL even if GLTFLoader ever tried to fetch.
   const manager = new THREE.LoadingManager();
@@ -49,6 +52,17 @@ export async function parseUserGlbScene(
     return url;
   });
   const loader = new GLTFLoader(manager);
+  if (decodedViews) {
+    // Give Three the exact bytes already checked for index and POSITION bounds.
+    // Using the built-in plugin name replaces its second decode of these views.
+    loader.register(() => ({
+      name: 'EXT_meshopt_compression',
+      loadBufferView: (index: number) => {
+        const data = decodedViews.get(index);
+        return data ? Promise.resolve(data.buffer) : null;
+      },
+    }));
+  }
   const fallbackSet = new Set<number>(stats.fallbackMaterialIndices);
   const hasFallbacks = fallbackSet.size > 0 || stats.unsupportedMaterialExtensions.length > 0;
 
@@ -81,12 +95,35 @@ export async function parseUserGlbScene(
     });
   }
 
-  const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-  const gltf = await new Promise<{ scene?: THREE.Group }>((resolve, reject) => {
-    loader.parse(buffer, '', resolve as (gltf: unknown) => void, reject);
-  });
-  if (!gltf?.scene) {
-    throw new Error('This GLB produced no renderable scene.');
+  let basis: ReturnType<typeof import('./userGlbBasis').createUserGlbBasisLoader> | undefined;
+  if (stats.usesBasisTextures) {
+    if (!renderer) throw new Error('KTX2 GLB decoding requires an active WebGL renderer.');
+    const { createUserGlbBasisLoader } = await import('./userGlbBasis');
+    basis = createUserGlbBasisLoader(renderer);
+    loader.setKTX2Loader(basis.loader);
   }
-  return gltf.scene;
+  try {
+    const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+    const { scene } = await loader.parseAsync(buffer, '');
+    if (!scene) throw new Error('This GLB produced no renderable scene.');
+    if (basis?.failed()) {
+      collectAndCalibrateTemplate('', scene, 0, 0).dispose();
+      throw new Error('This GLB has unreadable Basis Universal KTX2 texture data.');
+    }
+    if (decodedViews) {
+      // GLTFLoader seeds culling bounds from authored accessor metadata.
+      const geometries = new Set<THREE.BufferGeometry>();
+      scene.traverse(node => {
+        const geometry = (node as THREE.Mesh).geometry;
+        if (geometry?.hasAttribute('position')) geometries.add(geometry);
+      });
+      for (const geometry of geometries) {
+        geometry.computeBoundingBox();
+        geometry.computeBoundingSphere();
+      }
+    }
+    return scene;
+  } finally {
+    basis?.dispose();
+  }
 }

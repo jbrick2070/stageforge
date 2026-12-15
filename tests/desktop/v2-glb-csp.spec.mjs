@@ -5,9 +5,81 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildCompressedUserGlb, observeBasisWorker } from '../support/compressed-user-glb.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const appDir = path.join(root, 'desktop', 'build', 'app');
+
+async function closeTestApp(app) {
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBoxSync = () => 1;
+  });
+  await app.close();
+}
+
+test('built Desktop imports a Meshopt and Basis ETC1S GLB without network requests', async () => {
+  const profile = await mkdtemp(path.join(os.tmpdir(), 'stageforge-compressed-glb-'));
+  let app;
+  try {
+    app = await electron.launch({
+      executablePath: createRequire(import.meta.url)('electron'),
+      args: [appDir, `--user-data-dir=${profile}`, '--disable-background-networking'],
+    });
+    const page = await app.firstWindow();
+    await app.evaluate(({ session }) => {
+      globalThis.codecNetworkRequests = [];
+      session.defaultSession.webRequest.onBeforeRequest(
+        { urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] },
+        ({ url }, done) => {
+          globalThis.codecNetworkRequests.push(url);
+          done({ cancel: true });
+        },
+      );
+    });
+    await page.addInitScript(observeBasisWorker);
+    const errors = [];
+    const requests = [];
+    page.on('request', request => requests.push(request.url()));
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('console', message => {
+      if (message.type() === 'error' || /Content Security Policy/.test(message.text())) errors.push(message.text());
+    });
+    await page.goto('stageforge://app/?probe');
+    const design = page.getByRole('button', { name: 'Design stage', exact: true });
+    const desk = page.getByTitle('Show desk (H)', { exact: true });
+    const enter = page.getByRole('button', { name: 'Enter StageForge', exact: true });
+    await expect(design.or(desk).or(enter).filter({ visible: true }).first()).toBeVisible();
+    if (await enter.isVisible()) await enter.click();
+    await expect(design.or(desk).filter({ visible: true }).first()).toBeVisible();
+    if (!(await design.isVisible())) await desk.click();
+    await design.click();
+
+    const dialog = page.getByRole('dialog', { name: 'Stage designer' });
+    await dialog.getByLabel('Upload custom GLB 3D model').setInputFiles({
+      name: 'compressed-desktop.glb',
+      mimeType: 'model/gltf-binary',
+      buffer: await buildCompressedUserGlb(),
+    });
+    await expect(dialog.getByTestId('glb-preview-dimensions')).toContainText('2 m W × 1 m D × 2 m H');
+    await dialog.getByRole('button', { name: 'Place model', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Apply design', exact: true }).click();
+    const expectLoaded = () => expect.poll(async () => ({
+      models: await page.evaluate(() => window.stageforgeProbe?.bundleAssetsDiagnostics().userModels),
+      errors: [...errors],
+    }), { timeout: 20_000 }).toEqual({ models: { entries: 1, cachedTemplates: 1 }, errors: [] });
+    await expectLoaded();
+    await expect.poll(() => page.evaluate(() => window.basisWorkerResults)).toEqual([[8, 8, 4]]);
+
+    await page.reload();
+    await expectLoaded();
+    expect(await app.evaluate(() => globalThis.codecNetworkRequests)).toEqual([]);
+    expect(requests.filter(url => /\/basis_transcoder[.-]/.test(url))).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally {
+    if (app) await closeTestApp(app);
+    await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+});
 
 /** Build a valid binary glTF 2.0 (.glb) mesh with an embedded 2x2 PNG texture in BIN bufferView. */
 function buildTexturedGlb() {
@@ -145,7 +217,7 @@ test('textured custom GLB loads under Electron CSP and survives reload via Index
     await expect(dialog2.getByText(/Showing bounding-box placeholder/i)).toHaveCount(0);
     expect(cspOrRuntimeErrors, 'zero CSP or runtime errors loading textured GLB in Electron').toEqual([]);
   } finally {
-    await app.close();
+    await closeTestApp(app);
     await rm(tmp, { recursive: true, force: true });
   }
 });
