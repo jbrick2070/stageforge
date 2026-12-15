@@ -983,22 +983,6 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ## Overnight log
 
-### 2026-12-14 Sprint 78 — Rebuilt crowd figures (Q11)
-
-- `5695f39..223b5c5` integrates 21 costumes and 13 ordinary-people rebuilds, retains 3 MPFB figures, and updates 13 thumbnails at 112 × 144.
-- `verify:humans` passed 74 pose pairs and 148 GLBs at 58,587,867 bytes. Bounds allow 2.6 m height and preserve far exports with up to 10 mm of floor offset.
-- GPT-6.3 Astra returned APPROVE WITH CHANGES. The verifier checks legacy and rebuild provenance, source hashes, costume heights, and the original Meshy texture labels.
-- Sonnet 5.5 found H1, M2 and two Low findings in `sprint-78-qa-ee00782.md`. `09f323d` fits wider figures to a standing slot at their original height, pins the mouse authoring script and restores costume heights.
-- The one recheck `sprint-78-recheck-09f323d.md` found zero Critical or High. `13ed9a9` fixes its M1 with neighbour reservations and tests both camera orders.
-- Initial L3 stays deferred because the brief requires shipping both costume poses and current placements select relaxed. Recheck L1 retains the tested procedural fallback for two moths 0.75 m apart.
-- Sonnet's full release review at `0188c18` found no Critical, High or Medium issues. `223b5c5` keeps the 0.85 m costume pair stable from both camera sides and rejects incompatible static pose flags before writing output.
-- Final typecheck passed. `gate-fast-20261214-081931.log` passed 1,277 units, 305 parallel safety cases with seven skips, and all 12 serial safety cases.
-- Focused production passed 12 ordinary and two serial cases. Built Desktop passed 22 safety cases with one skip and the offline near/far case. Signal Tower and Detroit XR stayed within 165 calls and 420,000 triangles per eye.
-- Default startup deltas are −1,653 B Studio and +1,406 B XR. Pages measured −1,554 B Studio and +1,527 B XR, leaving 9 B of XR headroom. The default build was restored.
-- RTX 5080 matched FOH, z-crowd and Detroit Act 2 against the deployed base. The final capture promoted 611 Signal Tower figures and 535 Detroit figures. All three feature-off particle-free frames matched pixel for pixel. [Capture and timing receipt](docs/receipts/look-sprint-78.json)
-- `src/engine/StageEngine.ts` adds the standalone XR guard. Digest `1ed933d7dfe354348ea2f79cfe02157fd660f0ece621e5d2833b67cf9e0afada` → `a37870ee4c6a56a757c8ce406b8d150285813f406a327836f634cffd3a373282`.
-- Owner look review, physical Quest 3S and RTX 4060 remain pending. No StageForge Vite, Playwright or Electron processes remained. Upstream is `5695f39`.
-
 ### 2026-12-14 Sprint 87 — Expanded detailed crowd (Q12)
 
 - `d8c1601..1502768` adds 26 figures, 104 GLBs and 26 thumbnails. It keeps the three second builds. The alternate sequins await owner selection.
@@ -1062,3 +1046,19 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - The lead's exact-source typecheck, all 1,231 general units, 10 affected production browser cases and built Desktop GLB case passed. The queue tests cover removal, new resolvers and cancellation during bitmap decode. The targeted Sonnet 5.5 recheck `sprint-72-release-verification-recheck-28883d5.md` was CLEAN.
 - Final default startup deltas are −257 B Studio and −2,538 B XR. PowerShell Pages passed at −158 B Studio and −2,417 B XR. The default build was restored.
 - Physical Quest 3S validation remains pending. The commits are local, upstream remains `24a5ca7`, and no StageForge Vite, Playwright or Electron processes remained.
+
+### 2026-12-14 Sprint 46 — Local Quest GLB codecs (Wave C)
+
+- `88daddd..69edf98` closes Q14–Q16 with lazy Basis KTX2 and Meshopt decoding, bounded expansion, measured geometry, and offline XR precaching. Basis was rebuilt with dynamic JavaScript execution disabled.
+- GPT-6.3 Astra returned APPROVE WITH CHANGES. Its sandbox could not inspect source. The implemented validation checks decoded geometry and applies RGBA and block-byte limits before upload.
+- Sonnet 5.5 found H1 and two Low findings in `sprint-46-qa-6081ee1.md`. `cdbc491` fixes embedded KTX2 error propagation, reports retryable Meshopt failures, and guards the Vite rewrite. Regressions cover corrupt mips and a silent worker.
+- `sprint-46-recheck-cdbc491.md` returned CLEAN for Critical, High and Medium. `e8fcabb` adds the transitive codec notices, pins the Basis build hashes, and declares the existing test encoder version.
+- `gate-fast-20261214-170325.log` passed 305 parallel and 12 serial safety cases with seven skips. Final wave typecheck, 1,292 units, and default build and bundle guard passed in `gate-wave-20261214-171212.log`.
+- The cold-XR relink timed out once with the authored Studio tab still rendering. `69edf98` closes it after saving. `gate-wave-20261214-172527.log` passed 522 browser cases with 11 skips, including relink in 18.8 s.
+- The same wave measured +0.20 ms in Sprint 23D desktop atmosphere. Affined base/candidate/candidate/base deltas were −0.10/−0.10/0.00/−0.10 ms. `gate-wave-20261214-174248.log` passed all 31 performance cases at the original limits.
+- The final built Electron suite passed 46 cases with one skip. Desktop served the exact CSP and decoded both codecs, reloaded the model, and made zero network requests during the import check.
+- Default startup deltas were +565 B Studio and −1,786 B XR. PowerShell Pages passed at +664 B Studio and −1,665 B XR. The default build was restored.
+- Previous CSP `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'`
+- Served CSP `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'`
+- `src/engine/StageEngine.ts` passes the active renderer to select supported texture formats. Normalized SHA-256 `b27315e85844e8bef359b11a44164e1c6c11bb0f1c5a07b06bbee745a78edde0` → `5e190c5a4dc351de43956dc799e0c0e80e7430bbe94dd90c1e54d9ddc6334a42`.
+- Physical Quest 3S validation is pending. Upstream is `88daddd`. No StageForge Vite, Playwright or Electron processes remained.
