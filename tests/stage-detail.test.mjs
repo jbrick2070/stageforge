@@ -17,7 +17,7 @@ const { RIG_TEMPLATES } = await load('data/presets');
 const { AUDIENCE_FRONT_RAILS, computeVenueBounds, VENUE_WALL_THICKNESS } = await load('data/venueBounds');
 const { buildPlatformDeck, createDjBooth } = await load('engine/geometryBuilders');
 const { DJ_BOOTH_Z } = await load('data/stageEquipment');
-const { buildDeckAccess, layoutDeckAccess, updateDeckDetail } = await load('engine/stageDetail');
+const { buildDeckAccess, layoutDeckAccess, showProceduralDeck, updateDeckDetail } = await load('engine/stageDetail');
 const { listShaderHooks } = await load('engine/shaderHookRegistry');
 const { setWetDeckMaterial } = await load('engine/wetDeck');
 const { exportStageGlb } = await load('engine/stageGlb');
@@ -208,6 +208,60 @@ test('enabling detail preserves deck tops and destroys stale detail on a filtere
   updateDeckDetail(assembly, next, filtered, mats, true, true);
   assert.deepEqual(disposed, ['geometry', 'material']);
   assert.equal(assembly.getObjectByName('Deck detail'), undefined);
+});
+
+test('deck panels release cached programs only when the shared material hook changes', () => {
+  const roughnessMap = new THREE.Texture();
+  const normalMap = new THREE.Texture();
+  const stageDeck = new THREE.MeshStandardMaterial({ roughnessMap, normalMap });
+  setWetDeckMaterial(stageDeck, true);
+  const proceduralKey = stageDeck.customProgramCacheKey();
+  const keysAtDispose = [];
+  stageDeck.addEventListener('dispose', () => keysAtDispose.push(stageDeck.customProgramCacheKey()));
+  let textureDisposals = 0;
+  roughnessMap.addEventListener('dispose', () => textureDisposals++);
+  normalMap.addEventListener('dispose', () => textureDisposals++);
+
+  const deckMats = { ...mats, stageDeck };
+  const rig = rigWith(platform('deck', 0, 0, 8, 6, 1.6));
+  const assembly = new THREE.Group();
+  const fallback = buildPlatformDeck(rig, deckMats);
+  assembly.add(fallback);
+  const update = enabled => updateDeckDetail(assembly, fallback, rig, deckMats, enabled, true);
+
+  const proceduralVersion = stageDeck.version;
+  update(false);
+  showProceduralDeck(assembly, stageDeck)();
+  assert.deepEqual(keysAtDispose, []);
+  assert.equal(stageDeck.version, proceduralVersion);
+
+  update(true);
+  const panelKey = stageDeck.customProgramCacheKey();
+  assert.notEqual(panelKey, proceduralKey);
+  assert.deepEqual(keysAtDispose, [panelKey]);
+  const panelVersion = stageDeck.version;
+  update(true);
+  assert.deepEqual(keysAtDispose, [panelKey]);
+  assert.equal(stageDeck.version, panelVersion);
+
+  const detail = assembly.getObjectByName('Deck detail');
+  const fascia = fallback.getObjectByName('Deck fascia');
+  const restore = showProceduralDeck(assembly, stageDeck);
+  assert.deepEqual(keysAtDispose, [panelKey, proceduralKey]);
+  assert.equal(detail.visible, false);
+  assert.equal(fascia.visible, true);
+  restore();
+  assert.deepEqual(keysAtDispose, [panelKey, proceduralKey, panelKey]);
+  assert.equal(detail.visible, true);
+  assert.equal(fascia.visible, false);
+
+  update(false);
+  update(false);
+  assert.deepEqual(keysAtDispose, [panelKey, proceduralKey, panelKey, proceduralKey]);
+  assert.deepEqual(listShaderHooks(stageDeck), ['wet-deck']);
+  assert.equal(stageDeck.roughnessMap, roughnessMap);
+  assert.equal(stageDeck.normalMap, normalMap);
+  assert.equal(textureDisposals, 0);
 });
 
 async function withGlbReader(t) {

@@ -475,6 +475,13 @@ const panelHook: ShaderHookDescriptor = {
   },
 };
 
+function setDeckPanelsEnabled(material: THREE.MeshStandardMaterial, enabled: boolean): boolean {
+  const changed = enabled ? registerShaderHook(material, panelHook) : unregisterShaderHook(material, panelHook.id);
+  // Three.js caches the previous program on the shared material until it is disposed.
+  if (changed) material.dispose();
+  return changed;
+}
+
 const details = new WeakMap<THREE.Group, {
   fallback: THREE.Object3D;
   root: THREE.Group;
@@ -484,8 +491,7 @@ const details = new WeakMap<THREE.Group, {
 
 export function updateDeckDetail(assembly: THREE.Group, fallback: THREE.Object3D, rig: RigConfig,
   mats: SharedMaterials, enabled: boolean, desktop: boolean, authoredRig = rig) {
-  if (enabled) registerShaderHook(mats.stageDeck, panelHook);
-  else unregisterShaderHook(mats.stageDeck, panelHook.id);
+  setDeckPanelsEnabled(mats.stageDeck, enabled);
 
   let detail = details.get(assembly);
   if (detail && detail.fallback !== fallback) {
@@ -537,7 +543,7 @@ export function updateDeckDetail(assembly: THREE.Group, fallback: THREE.Object3D
 
 export function showProceduralDeck(assembly: THREE.Group | undefined, material: THREE.MeshStandardMaterial) {
   const detail = assembly && details.get(assembly);
-  const restorePanels = unregisterShaderHook(material, panelHook.id);
+  const restorePanels = setDeckPanelsEnabled(material, false);
   const detailVisible = detail?.root.visible;
   const fallbackVisible = detail?.hidden.visible;
   if (detail) {
@@ -549,7 +555,7 @@ export function showProceduralDeck(assembly: THREE.Group | undefined, material: 
       detail.root.visible = detailVisible!;
       detail.hidden.visible = fallbackVisible!;
     }
-    if (restorePanels) registerShaderHook(material, panelHook);
+    if (restorePanels) setDeckPanelsEnabled(material, true);
   };
 }
 
