@@ -172,11 +172,17 @@ async function gatherTemplateAssets(
     if (!cached) {
       throw new Error(`Missing embedded ${label}. Reopen or relink the GLB before saving this production template.`);
     }
-    const safeName = (cached.name || `${digest.slice(0, 12)}.glb`).replace(/[\\/:\x00-\x1f\x7f]/gu, '_');
+    const rawStem = (cached.name || '')
+      .trim()
+      .replace(/[\\/:\x00-\x1f\x7f]/gu, '_')
+      .replace(/\.glb$/iu, '')
+      .trim()
+      .slice(0, 251);
+    const safeName = `${rawStem && rawStem !== '.' && rawStem !== '..' ? rawStem : digest.slice(0, 12)}.glb`;
     const created = await createBundleAsset({
       id: digest,
       role: 'venue-prop-glb',
-      name: safeName.toLowerCase().endsWith('.glb') ? safeName : `${safeName}.glb`,
+      name: safeName,
       mime: cached.mime || 'model/gltf-binary',
       required: false,
       provenance: {

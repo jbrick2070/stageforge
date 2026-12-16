@@ -157,13 +157,12 @@ test('production template saves, instantiates twice with disjoint IDs and indepe
 
   // Standalone XR MUST reject a production template bundle (even renamed to `.stageforge.zip`).
   await page.goto('/xr-show.html');
-  const xrInput = page.locator('input[type="file"]').first();
-  if (await xrInput.count()) {
-    await xrInput.setInputFiles({
-      name: 'renamed.stageforge.zip',
-      mimeType: 'application/zip',
-      buffer: templateBytes,
-    });
-    await expect(page.getByText(/Production templates must be opened on the StageForge desk/i).first()).toBeVisible();
-  }
+  const xrInput = page.getByTestId('xr-open-bundle-input');
+  await expect(xrInput).toBeAttached({ timeout: 15_000 });
+  await xrInput.setInputFiles({
+    name: 'renamed.stageforge.zip',
+    mimeType: 'application/zip',
+    buffer: templateBytes,
+  });
+  await expect(page.getByText(/Production templates must be opened on the StageForge desk/i).first()).toBeVisible();
 });

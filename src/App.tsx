@@ -8350,31 +8350,36 @@ export const App: React.FC = () => {
     if (action === 'rig') return downloadRig(rig);
     if (action === 'template') {
       if (deskSnapshotRef.current) throw new Error(CONCERT_SAVE_MESSAGE);
-      const rigName = rig.name;
+      const { isStale } = captureSave();
+      // Capture every document field synchronously before any await so concurrent edits cannot tear the snapshot.
+      const snapshot = {
+        rig,
+        cues,
+        look: showState,
+        activeCueId: cues.some((c) => c.id === activeCueId) ? activeCueId : null,
+        controls: { camera: activeCamera, volume: volumeRef.current },
+        stage: stageWithExportedIds(nativeStage.current),
+        interchange: interchangeRef.current,
+        crowd: crowdRef.current,
+        cameraShots: cameraShotsRef.current,
+        spectacle: fxRef.current.spectacle,
+      };
       const reference = activeBundleAssets.current?.retain();
       try {
         const { createProductionTemplate, PRODUCTION_TEMPLATE_SUFFIX } = await import('./data/productionTemplate');
-        if (rigRef.current !== rig || !capabilitiesRef.current.save) return;
-        const artifact = await createProductionTemplate({
-          rig,
-          cues,
-          look: showState,
-          activeCueId: cues.some((c) => c.id === activeCueId) ? activeCueId : null,
-          controls: { camera: activeCamera, volume: volumeRef.current },
-          stage: stageWithExportedIds(nativeStage.current),
-          interchange: interchangeRef.current,
-          crowd: crowdRef.current,
-          cameraShots: cameraShotsRef.current,
-          spectacle: fxRef.current.spectacle,
-          bundleAssets: reference,
-        });
-        if (rigRef.current !== rig || !capabilitiesRef.current.save) return;
-        downloadStageFile(rigName, PRODUCTION_TEMPLATE_SUFFIX, artifact.blob);
-        showToast(
-          artifact.droppedPassthrough
-            ? `Saved production template for ${rigName}. Imported MVR passthrough XML was omitted so template copies stay independent.`
-            : `Saved production template for ${rigName}.`,
-        );
+        if (isStale() || deskSnapshotRef.current || !capabilitiesRef.current.save) {
+          showToast(STALE_SAVE_MSG);
+          return;
+        }
+        const artifact = await createProductionTemplate({ ...snapshot, bundleAssets: reference });
+        if (isStale() || deskSnapshotRef.current || !capabilitiesRef.current.save) {
+          showToast(STALE_SAVE_MSG);
+          return;
+        }
+        downloadStageFile(snapshot.rig.name, PRODUCTION_TEMPLATE_SUFFIX, artifact.blob);
+        if (artifact.droppedPassthrough) {
+          showToast('Production template omitted imported MVR passthrough XML so template copies stay independent.');
+        }
       } finally {
         reference?.release();
       }

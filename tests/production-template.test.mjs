@@ -35,6 +35,7 @@ const { checkOrganization, organizationObjects } = await compiler.ssrLoadModule(
 const { fixtureInterchangeKey } = await compiler.ssrLoadModule('/src/data/dmxPatch.ts');
 const { importMvr } = await compiler.ssrLoadModule('/src/interchange/mvr/importMvr.ts');
 const { exportMvrDocument } = await compiler.ssrLoadModule('/src/interchange/mvr/exportMvr.ts');
+const { buildSfTrajectory, encodeSfTrajectory } = await compiler.ssrLoadModule('/src/spectacle/drones/sfTrajectory.ts');
 
 await preloadAllShowSchemas();
 
@@ -484,4 +485,107 @@ test('desktop document-files classifies templates read-only, blocks viewer and b
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('template gathers custom audience GLBs (clamping long cached names) and drone trajectories, and fails closed when missing', async () => {
+  const rig = structuredClone(RIG_TEMPLATES.club_stage);
+  const audienceGlb = new Uint8Array([0x67, 0x6c, 0x54, 0x46, 2, 0, 0, 0, 12, 0, 0, 0]);
+  const audienceDigest = await sha256(audienceGlb);
+  const trajBytes = encodeSfTrajectory(buildSfTrajectory([{
+    id: 1, originM: [0, 0, 0], segments: [{ t0Ms: 0, durMs: 1000, degree: 0, points: [0, 0, 0] }],
+  }], 1000));
+  const trajDigest = await sha256(trajBytes);
+
+  const crowd = {
+    generatorVersion: 1,
+    seed: 7,
+    zones: [],
+    exclusions: [],
+    placements: [{
+      id: 'fan-1',
+      modelId: 'stageforge-human-v1',
+      pose: 'standing',
+      position: { x: 0, y: 0, z: 4 },
+      yaw: Math.PI,
+      customPerson: { assetSha256: audienceDigest },
+    }],
+  };
+  const spectacle = {
+    version: 1,
+    mode: 'preview-only',
+    seed: 1,
+    assets: [{
+      id: 'opener', role: 'drone-trajectory', sha256: trajDigest, bytes: trajBytes.byteLength,
+      format: 'sf-trajectory', version: 1, droneCount: 1, durationMs: 1000,
+    }],
+    droneGroups: [{
+      id: 'swarm-1', count: 1, source: 'asset', assetId: 'opener', originM: [0, 0, 0],
+      yawDeg: 0, scale: 1, minClearanceM: 1, startMs: 0,
+    }],
+  };
+
+  // Cached fallback with a >260-char filename + whitespace trims & clamps to <= 255 chars cleanly.
+  const longCachedName = `  ${'audience-hero-'.repeat(25)}model.glb  `;
+  const artifact = await createProductionTemplate({
+    rig,
+    cues: SHOW_CUES.slice(0, 1),
+    look: INITIAL_SHOW_STATE,
+    activeCueId: SHOW_CUES[0].id,
+    crowd,
+    spectacle,
+    bundleAssets: [],
+    resolveCachedAsset: async (digest) => {
+      if (digest === audienceDigest) return { sha256: digest, bytes: audienceGlb, mime: 'model/gltf-binary', name: longCachedName, storedAt: 1 };
+      if (digest === trajDigest) return { sha256: digest, bytes: trajBytes, mime: 'application/octet-stream', name: 'opener.sf-trajectory', storedAt: 1 };
+      return null;
+    },
+  });
+
+  const glbEntry = artifact.embeddedAssets.find(a => a.entry.role === 'venue-prop-glb');
+  assert.ok(glbEntry, 'expected cached audience GLB to be embedded');
+  assert.ok(glbEntry.entry.name.endsWith('.glb') && glbEntry.entry.name.length <= 255);
+  assert.ok(artifact.embeddedAssets.some(a => a.entry.role === 'drone-trajectory' && a.entry.id === 'opener'));
+
+  // Missing custom audience GLB fails closed.
+  await assert.rejects(
+    () => createProductionTemplate({
+      rig,
+      cues: SHOW_CUES.slice(0, 1),
+      look: INITIAL_SHOW_STATE,
+      activeCueId: SHOW_CUES[0].id,
+      crowd,
+      bundleAssets: [],
+      resolveCachedAsset: async () => null,
+    }),
+    /Missing embedded custom audience 3D model/,
+  );
+
+  // Missing required drone trajectory fails closed.
+  await assert.rejects(
+    () => createProductionTemplate({
+      rig,
+      cues: SHOW_CUES.slice(0, 1),
+      look: INITIAL_SHOW_STATE,
+      activeCueId: SHOW_CUES[0].id,
+      spectacle,
+      bundleAssets: [],
+      resolveCachedAsset: async () => null,
+    }),
+    /Missing required drone trajectory asset "opener"/,
+  );
+
+  // Malformed template with an unmapped member UUID rejects cleanly.
+  const malformed = structuredClone(artifact.show);
+  malformed.stage = {
+    format: 'stageforge-native-stage',
+    version: 1,
+    walls: [],
+    screenEvents: [],
+    organization: {
+      layers: [],
+      classes: [],
+      members: [{ object: 'fixture:00000000-0000-4000-8000-0000000000FF' }],
+    },
+  };
+  assert.throws(() => remapProductionTemplateShow(malformed), /unmapped organization member/);
 });
