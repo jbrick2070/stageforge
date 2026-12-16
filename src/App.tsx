@@ -3793,6 +3793,7 @@ export const App: React.FC = () => {
       motorizedPodHeights: () => engine.motorizedPodHeightsForTest(),
       beamFrusta: () => engine.beamFrustaForTest(),
       beamPrisms: () => engine.beamPrismsForTest(),
+      sightlines: () => engine.sightlineDiagnostics(),
       beamLevels: () => engine.beamLevelsForTest(),
       trussPositions: () => engine.trussPositions(),
       showcaseVisuals: () => engine.showcaseVisualsForTest(),
@@ -11242,6 +11243,9 @@ export const App: React.FC = () => {
             measureStore={live.measure}
             laserZones={laserZonesForHud}
             loads={preflightLoads}
+            rig={rig}
+            stage={studioStage}
+            onSightlineData={(data) => engineRef.current?.setSightlineData(data)}
             onChangeOptions={(patch) => {
               setMeasureOptions((prev) => ({ ...prev, ...patch }));
             }}

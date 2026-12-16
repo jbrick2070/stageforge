@@ -27,7 +27,7 @@ import {
 } from './laserSafety';
 import type { NativeStage } from './showFile';
 import { getPlatforms, stageSurfaceHeight } from './stageDesign';
-import { resolveStudioGeometry } from './studioGeometry';
+import { resolveStudioGeometry } from './studioGeometryCore';
 import {
   computeVenueBounds,
   type AudienceZoneBox,

@@ -8,6 +8,7 @@ import type {
 } from '../data/measure';
 import { laserRayWorldDirection } from '../data/laserSafety';
 import type { RigLoadsReport } from '../data/rigLoads';
+import type { SightlineLineBuffers } from '../data/venueSightlines';
 import { stageSurfaceHeight } from '../data/stageDesign';
 import type { RigConfig } from '../types/show';
 
@@ -18,6 +19,7 @@ export interface MeasureOverlayOptions {
   readonly showLaserNohd: boolean;
   readonly showReachMap: boolean;
   readonly showCenterOfGravity: boolean;
+  readonly showSightlines: boolean;
   readonly selectedUnitId: string | null;
 }
 
@@ -28,11 +30,12 @@ export const DEFAULT_MEASURE_OVERLAY_OPTIONS: MeasureOverlayOptions = Object.fre
   showLaserNohd: false,
   showReachMap: false,
   showCenterOfGravity: false,
+  showSightlines: false,
   selectedUnitId: null,
 });
 
 export function isMeasureOverlayActive(opts: MeasureOverlayOptions): boolean {
-  return opts.enabled || opts.showAudienceZone || opts.showLaserNohd || opts.showReachMap || opts.showCenterOfGravity;
+  return opts.enabled || opts.showAudienceZone || opts.showLaserNohd || opts.showReachMap || opts.showCenterOfGravity || opts.showSightlines;
 }
 
 type CenterOfGravityCoverage = RigLoadsReport['centerOfGravity']['coverage'];
@@ -81,6 +84,10 @@ export class MeasureOverlay3D {
   private centerOfGravityLines: THREE.LineSegments | null = null;
   private centerOfGravityReport: RigLoadsReport | null = null;
   private centerOfGravityMarkers: CenterOfGravityMarker[] = [];
+
+  // Batched V5 sightline rays + obstruction markers (1 draw call when enabled).
+  private sightlineLines: THREE.LineSegments | null = null;
+  private sightlineData: SightlineLineBuffers | null = null;
 
   constructor() {
     this.group.name = 'Measure & Safety Overlay';
@@ -547,6 +554,38 @@ export class MeasureOverlay3D {
     this.centerOfGravityMarkers = [];
   }
 
+  /** Draw prebuilt V5 sightline line buffers in 1 draw call; disposes cleanly when null. */
+  public updateSightlines(data: SightlineLineBuffers | null): void {
+    if (data === this.sightlineData) return;
+    this.disposeSightlines();
+    this.sightlineData = data;
+    if (!data || !data.positions.length) return;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
+    g.setAttribute('color', new THREE.BufferAttribute(data.colors, 3));
+    const lines = withExportRole(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.9, depthWrite: false })), 'preview');
+    lines.name = 'Venue sightlines overlay';
+    lines.frustumCulled = false;
+    lines.renderOrder = 22;
+    this.sightlineLines = lines;
+    this.group.add(lines);
+  }
+
+  public sightlines() {
+    const d = this.sightlineData;
+    return { active: Boolean(this.sightlineLines), summary: d?.summary ?? null, rayCount: d?.rays.length ?? 0, rays: d?.rays ?? [] };
+  }
+
+  private disposeSightlines(): void {
+    if (this.sightlineLines) {
+      this.group.remove(this.sightlineLines);
+      this.sightlineLines.geometry.dispose();
+      (this.sightlineLines.material as THREE.Material).dispose();
+      this.sightlineLines = null;
+    }
+    this.sightlineData = null;
+  }
+
   public dispose(): void {
     if (this.rayLines) {
       this.group.remove(this.rayLines);
@@ -561,5 +600,6 @@ export class MeasureOverlay3D {
     this.disposeNohd();
     this.disposeReach();
     this.disposeCenterOfGravity();
+    this.disposeSightlines();
   }
 }

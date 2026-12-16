@@ -13,6 +13,7 @@ import { dxfBlockName, symbolForHardware } from './equipmentSymbols';
 import type { NativeStage } from './showFile';
 import { authoredWallFrames, resolveStudioGeometry } from './studioGeometry';
 import { resolveSeatingBlock, wallPlanSegments } from './venueArchitecture';
+import { evaluateVenueSightlines } from './venueSightlines';
 
 type Equipment = FixtureType | FloorFxType;
 type ShapeWriter = Pick<DxfWriter, 'addLWPolyline' | 'addLine' | 'addCircle'>;
@@ -88,7 +89,7 @@ export function exportStageDxf(sourceRig: RigConfig, stage?: NativeStage, scope?
   drawing.setVariable('$ACADVER', { 1: 'AC1024' });
   drawing.setUnits(Units.Meters);
   drawing.setVariable('$MEASUREMENT', { 70: 1 });
-  for (const [name, color] of [['DECKS',4],['TRUSSES',2],['FIXTURES',1],['PROPS',3],['LABELS',7],['PATCH_TAGS',-7],['VENUE_WALLS',8],['VENUE_SEATING',5]] as const) {
+  for (const [name, color] of [['DECKS',4],['TRUSSES',2],['FIXTURES',1],['PROPS',3],['LABELS',7],['PATCH_TAGS',-7],['VENUE_WALLS',8],['VENUE_SEATING',5],['VENUE_SIGHTLINES',6]] as const) {
     drawing.addLayer(name, color, 'Continuous');
   }
   const organization = stageExportOrganization(stage?.organization, scope);
@@ -275,6 +276,22 @@ export function exportStageDxf(sourceRig: RigConfig, stage?: NativeStage, scope?
     }
     const inv = resolved.inventory;
     label(`${block.label} (${inv.regularSeats} seats, ${inv.wheelchairSpots} ADA)`, toW(0, resolved.totalDepthM / 2), block.origin.y);
+  }
+  if (stage?.venue?.sightlines) {
+    const sl = evaluateVenueSightlines(rig, stage);
+    for (const ray of sl.rays) {
+      const endPt = ray.hitPoint ?? ray.target;
+      drawing.addLine(
+        cad({ x: ray.eye.x, z: ray.eye.z }, ray.eye.y),
+        cad({ x: endPt.x, z: endPt.z }, endPt.y),
+        { layerName: 'VENUE_SIGHTLINES' },
+      );
+      include({ x: ray.eye.x, z: ray.eye.z });
+      include({ x: endPt.x, z: endPt.z });
+    }
+    if (sl.rays.length) {
+      label(sl.planningNote, { x: minX, z: downstage + 2.55 }, 0, 0.2);
+    }
   }
   label(stageExportScopeLabel(scope), { x: minX, z: downstage + 1.65 }, 0, 0.22);
   if (organization?.layers.some(layer => layer.parentId)) {

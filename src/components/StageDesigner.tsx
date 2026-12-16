@@ -62,7 +62,9 @@ import { FixtureAutoPlacePanel } from './FixtureAutoPlacePanel';
 import { GlbImportPreviewCard, StageModelInspector, useGlbImportPreview } from './StageModelInspector';
 import { VenueShellEditor } from './VenueShellEditor';
 import { VenueSeatingEditor } from './VenueSeatingEditor';
+import { VenueSightlinesEditor } from './VenueSightlinesEditor';
 import { resolveSeatingBlock, wallPlanSegments } from '../data/venueArchitecture';
+import { evaluateVenueSightlines } from '../data/venueSightlines';
 import { CustomAudienceImport } from './CustomAudienceImport';
 import {
   CROWD_MODEL_PRESETS,
@@ -570,7 +572,7 @@ export function StageDesigner({
   const [tool, setTool] = useState<Tool>('select');
   const [selectedVenueWallId, setSelectedVenueWallId] = useState<string | null>(null);
   const [selectedSeatingBlockId, setSelectedSeatingBlockId] = useState<string | null>(null);
-  const [venueEditorTab, setVenueEditorTab] = useState<'shell' | 'seating'>('shell');
+  const [venueEditorTab, setVenueEditorTab] = useState<'shell' | 'seating' | 'sightlines'>('shell');
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
   const [applying, setApplying] = useState(false);
   const applyGateRef = useRef<DesignerApplyGate | null>(null);
@@ -617,6 +619,7 @@ export function StageDesigner({
   const [showAudienceZone, setShowAudienceZone] = useState(false);
   const [showLaserNohd, setShowLaserNohd] = useState(false);
   const [showReachMap, setShowReachMap] = useState(false);
+  const [showSightlines, setShowSightlines] = useState(false);
   const [propType, setPropType] = useState<LayoutProp['type']>('inflatable');
   const gridHeight = GRID_HEIGHT[draft.venue];
   const [elevation, setElevation] = useState(() => Math.min(7, gridHeight - 0.8));
@@ -808,6 +811,12 @@ export function StageDesigner({
   const planReachMap = useMemo(
     () => (showReachMap && !replaced ? computeReachMap(shownRig, shownStage) : null),
     [showReachMap, replaced, shownRig, shownStage],
+  );
+  const planSightlines = useMemo(
+    () => ((showSightlines || (tool === 'venue' && venueEditorTab === 'sightlines')) && !replaced
+      ? evaluateVenueSightlines(shownRig, shownStage)
+      : null),
+    [showSightlines, tool, venueEditorTab, replaced, shownRig, shownStage],
   );
   const crowdResult = useMemo(() => {
     if (!shownCrowd) return null;
@@ -1775,6 +1784,16 @@ export function StageDesigner({
             />
             <span>Reach</span>
           </label>
+          <label className="sd-snap" title="Show Venue V5 sightline rays and obstructions on plan">
+            <input
+              type="checkbox"
+              aria-label="Show sightlines on plan"
+              data-testid="plan-toggle-sightlines"
+              checked={showSightlines || (tool === 'venue' && venueEditorTab === 'sightlines')}
+              onChange={(e) => setShowSightlines(e.target.checked)}
+            />
+            <span>Sightlines</span>
+          </label>
           <label className="sd-snap">
             Snap{' '}
             <select
@@ -2232,6 +2251,44 @@ export function StageDesigner({
                   })}
                 </g>
               ) : null}
+              {planSightlines && planSightlines.rays.length > 0 && (
+                <g data-testid="plan-venue-sightlines" aria-label="Venue sightline rays" pointerEvents="none">
+                  {planSightlines.rays.map((ray) => {
+                    const endX = ray.hitPoint ? ray.hitPoint.x : ray.target.x;
+                    const endZ = ray.hitPoint ? ray.hitPoint.z : ray.target.z;
+                    return (
+                      <g key={ray.id} className={`sd-sl-plan-${ray.status}`}>
+                        <line
+                          x1={ray.eye.x}
+                          y1={ray.eye.z}
+                          x2={endX}
+                          y2={endZ}
+                          strokeWidth={1.8 * units}
+                          strokeDasharray={ray.status === 'grazing' ? `${6 * units} ${4 * units}` : undefined}
+                        >
+                          <title>{`${ray.viewpointLabel} → ${ray.targetLabel}: ${ray.reason}`}</title>
+                        </line>
+                        {ray.hitPoint && (
+                          <g className="sd-sl-plan-hit">
+                            <line x1={ray.hitPoint.x - 0.22} y1={ray.hitPoint.z - 0.22} x2={ray.hitPoint.x + 0.22} y2={ray.hitPoint.z + 0.22} strokeWidth={2.2 * units} />
+                            <line x1={ray.hitPoint.x - 0.22} y1={ray.hitPoint.z + 0.22} x2={ray.hitPoint.x + 0.22} y2={ray.hitPoint.z - 0.22} strokeWidth={2.2 * units} />
+                          </g>
+                        )}
+                      </g>
+                    );
+                  })}
+                  {planSightlines.viewpoints.map((vp) => (
+                    <circle key={vp.id} cx={vp.eye.x} cy={vp.eye.z} r={Math.max(0.16, 3.5 * units)} className="sd-sl-plan-eye" />
+                  ))}
+                  {planSightlines.targets.map((t) => (
+                    <polygon
+                      key={t.id}
+                      points={`${t.x},${t.z - 0.24} ${t.x + 0.24},${t.z} ${t.x},${t.z + 0.24} ${t.x - 0.24},${t.z}`}
+                      className="sd-sl-plan-target"
+                    />
+                  ))}
+                </g>
+              )}
               {layoutProps.map((p, i) => (
                 <g key={'o' + i} data-item="prop" {...planVisibility('prop:' + p.id)} data-id={i} aria-label={`${p.type === 'inflatable' ? 'Inflatable' : 'Scenic'} prop ${i + 1}`}
                   className={objectClass('prop', selected?.kind === 'prop' && index === i)}>
@@ -2464,6 +2521,14 @@ export function StageDesigner({
                   >
                     Seating
                   </button>
+                  <button
+                    type="button"
+                    aria-pressed={venueEditorTab === 'sightlines'}
+                    data-testid="venue-tab-sightlines"
+                    onClick={() => setVenueEditorTab('sightlines')}
+                  >
+                    Sightlines
+                  </button>
                 </div>
                 {venueEditorTab === 'shell' ? (
                   <VenueShellEditor
@@ -2475,13 +2540,21 @@ export function StageDesigner({
                     onCommitStage={commitStage}
                     onStatus={setMessage}
                   />
-                ) : (
+                ) : venueEditorTab === 'seating' ? (
                   <VenueSeatingEditor
                     rig={draft}
                     stage={stageDraft}
                     crowd={crowdDraft}
                     selectedBlockId={selectedSeatingBlockId}
                     onSelectBlock={setSelectedSeatingBlockId}
+                    onCommitStage={commitStage}
+                    onStatus={setMessage}
+                  />
+                ) : (
+                  <VenueSightlinesEditor
+                    rig={draft}
+                    stage={stageDraft}
+                    crowd={crowdDraft}
                     onCommitStage={commitStage}
                     onStatus={setMessage}
                   />
@@ -2773,6 +2846,13 @@ export function StageDesigner({
                       crowd={crowdDraft}
                       selectedBlockId={selectedSeatingBlockId}
                       onSelectBlock={setSelectedSeatingBlockId}
+                      onCommitStage={commitStage}
+                      onStatus={setMessage}
+                    />
+                    <VenueSightlinesEditor
+                      rig={draft}
+                      stage={stageDraft}
+                      crowd={crowdDraft}
                       onCommitStage={commitStage}
                       onStatus={setMessage}
                     />

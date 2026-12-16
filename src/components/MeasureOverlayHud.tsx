@@ -1,8 +1,17 @@
-import React from 'react';
-import { AlertTriangle, Crosshair, Eye, Ruler, ShieldAlert, X } from 'lucide-react';
+import React, { useEffect, useMemo } from 'react';
+import { AlertTriangle, Crosshair, Download, Eye, Ruler, ShieldAlert, X } from 'lucide-react';
 import type { FixtureMeasurement, LaserHazardZone, MeasureSnapshot } from '../data/measure';
 import { AIM_CALIBRATION_NOTE, LASER_LSO_NOTICE } from '../data/measure';
 import type { RigLoadsReport } from '../data/rigLoads';
+import type { NativeStage } from '../data/showFile';
+import {
+  buildSightlineLineBuffers,
+  evaluateVenueSightlines,
+  formatSightlineDistance,
+  sightlinesCsv,
+  type SightlineLineBuffers,
+} from '../data/venueSightlines';
+import type { RigConfig } from '../types/show';
 import type { MeasureOverlayOptions } from '../engine/measureOverlay';
 import { useLive, type LiveStore } from '../state/liveTelemetry';
 
@@ -11,6 +20,9 @@ interface MeasureOverlayHudProps {
   measureStore: LiveStore<MeasureSnapshot | null>;
   laserZones: readonly LaserHazardZone[];
   loads: RigLoadsReport;
+  rig: RigConfig;
+  stage?: NativeStage;
+  onSightlineData?: (data: SightlineLineBuffers | null) => void;
   onChangeOptions: (patch: Partial<MeasureOverlayOptions>) => void;
   onClose: () => void;
 }
@@ -79,10 +91,33 @@ export const MeasureOverlayHud: React.FC<MeasureOverlayHudProps> = ({
   measureStore,
   laserZones,
   loads,
+  rig,
+  stage,
+  onSightlineData,
   onChangeOptions,
   onClose,
 }) => {
   const snapshot = useLive(measureStore);
+  const sightlineReport = useMemo(
+    () => (options.showSightlines ? evaluateVenueSightlines(rig, stage) : null),
+    [options.showSightlines, rig, stage],
+  );
+  useEffect(() => {
+    onSightlineData?.(sightlineReport ? buildSightlineLineBuffers(sightlineReport) : null);
+    return () => onSightlineData?.(null);
+  }, [sightlineReport, onSightlineData]);
+
+  const exportSightlinesCsv = () => {
+    if (!sightlineReport) return;
+    const slug = (rig.name || 'stageforge').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'stageforge';
+    const blob = new Blob([sightlinesCsv(sightlineReport, rig.name)], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${slug}.sightlines.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
   const units = snapshot?.units ?? [];
   const selected =
     (options.selectedUnitId ? units.find((u) => u.unitId === options.selectedUnitId) : null) ??
@@ -213,9 +248,60 @@ export const MeasureOverlayHud: React.FC<MeasureOverlayHudProps> = ({
             />
             <span>Center of gravity (3D)</span>
           </label>
+          <label className="col-span-2 flex items-center gap-1.5 rounded border border-white/10 bg-black/40 px-2 py-1 cursor-pointer">
+            <input
+              type="checkbox"
+              data-testid="measure-toggle-sightlines"
+              checked={options.showSightlines}
+              onChange={(e) => onChangeOptions({ showSightlines: e.target.checked })}
+            />
+            <span>Sightlines (3D · V5)</span>
+          </label>
         </div>
 
         {options.showCenterOfGravity && <CenterOfGravityReadout loads={loads} />}
+
+        {options.showSightlines && sightlineReport && (
+          <div data-testid="measure-sightlines-summary" className="rounded border border-white/15 bg-black/40 p-2 space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-white">
+                Sightlines ({sightlineReport.summary.clear} clear · {sightlineReport.summary.grazing} grazing · {sightlineReport.summary.obstructed} obstructed)
+              </span>
+              <button
+                type="button"
+                data-testid="measure-export-sightlines-csv"
+                onClick={exportSightlinesCsv}
+                className="flex items-center gap-1 rounded border border-white/15 bg-black/40 px-1.5 py-0.5 text-[9px] text-zinc-200 hover:bg-white/10"
+              >
+                <Download className="w-3 h-3" aria-hidden="true" />
+                CSV
+              </button>
+            </div>
+            <p className="text-[9px] text-zinc-400 leading-snug">{sightlineReport.planningNote}</p>
+            {sightlineReport.summary.unresolved > 0 && (
+              <p className="text-[9px] text-amber-200">
+                {sightlineReport.summary.unresolved} unresolved viewpoint reference(s) — open Stage Designer → Venue → Sightlines to repair.
+              </p>
+            )}
+            <ul className="space-y-1 max-h-24 overflow-y-auto">
+              {sightlineReport.rays.slice(0, 16).map((ray) => (
+                <li key={ray.id} className="text-[9px] leading-snug border-t border-white/10 pt-1">
+                  <span className={ray.status === 'obstructed' ? 'text-rose-300 font-semibold' : ray.status === 'grazing' ? 'text-amber-200 font-semibold' : 'text-emerald-300 font-semibold'}>
+                    [{ray.status.toUpperCase()}]
+                  </span>{' '}
+                  <span className="text-white">{ray.viewpointLabel} → {ray.targetLabel}:</span>{' '}
+                  <span className="text-zinc-300">{ray.reason}</span>
+                  {ray.clearanceM !== null && ray.status !== 'obstructed' && (
+                    <span className="text-zinc-400"> ({formatSightlineDistance(ray.clearanceM, sightlineReport.units)})</span>
+                  )}
+                  {ray.angleWarnings.length > 0 && (
+                    <span className="text-amber-200"> · {ray.angleWarnings.join(', ')}</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         <p className="text-[9px] text-zinc-400 leading-snug">{AIM_CALIBRATION_NOTE}</p>
 

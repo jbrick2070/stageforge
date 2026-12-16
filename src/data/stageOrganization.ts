@@ -1,6 +1,6 @@
 import { placeFixtures, type FixturePlacement } from './fixturePlacement';
 import { getPlatforms } from './stageDesign';
-import { isCustomMainWall, resolveStudioGeometry, resolveWallFrame } from './studioGeometry';
+import { isCustomMainWall, resolveStudioGeometry, resolveWallFrame } from './studioGeometryCore';
 import type { NativeStage } from './showFile';
 import type { RigConfig } from '../types/show';
 

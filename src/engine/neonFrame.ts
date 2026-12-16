@@ -1,7 +1,7 @@
 import { withExportRole } from './exportRole';
 import * as THREE from 'three';
 import { GRID_HEIGHT, ledPlacement } from '../data/stageEquipment';
-import { isCustomMainWall, resolveWallFrame } from '../data/studioGeometry';
+import { isCustomMainWall, resolveWallFrame } from '../data/studioGeometryCore';
 import type { RigConfig, StagePlatform } from '../types/show';
 import type { StageScreen } from './StageScreens';
 import type { RenderTier } from './hardwareMaterials';

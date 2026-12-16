@@ -466,6 +466,16 @@ export function remapProductionTemplateShow(
     for (const aisle of block.aisles ?? []) registerOldId(aisle.id);
     for (const spot of block.wheelchairSpots ?? []) registerOldId(spot.id);
   }
+  for (const target of show.stage?.venue?.sightlines?.targets ?? []) registerOldId(target.id);
+  for (const vp of show.stage?.venue?.sightlines?.viewpoints ?? []) {
+    registerOldId(vp.id);
+    // Register dangling blockId / wheelchairSpotId references before remapping so instantiation never throws.
+    if (vp.seatRef?.blockId) registerOldId(vp.seatRef.blockId);
+    if (vp.wheelchairSpotId) registerOldId(vp.wheelchairSpotId);
+  }
+  for (const stair of show.stage?.venue?.stairs ?? []) registerOldId(stair.id);
+  for (const ramp of show.stage?.venue?.ramps ?? []) registerOldId(ramp.id);
+  for (const drape of show.stage?.venue?.drapes ?? []) registerOldId(drape.id);
   const registerCableTargetUuid = (target?: string) => {
     if (!target) return;
     for (const prefix of REMAP_CABLE_TARGET_PREFIXES) {
@@ -589,6 +599,23 @@ export function remapProductionTemplateShow(
       for (const spot of block.wheelchairSpots ?? []) {
         spot.id = requireMapped(spot.id, 'venue wheelchair spot');
       }
+    }
+    for (const target of show.stage.venue.sightlines?.targets ?? []) {
+      target.id = requireMapped(target.id, 'venue sightline target');
+    }
+    for (const vp of show.stage.venue.sightlines?.viewpoints ?? []) {
+      vp.id = requireMapped(vp.id, 'venue sightline viewpoint');
+      if (vp.seatRef?.blockId) vp.seatRef.blockId = requireMapped(vp.seatRef.blockId, 'venue sightline seat block');
+      if (vp.wheelchairSpotId) vp.wheelchairSpotId = requireMapped(vp.wheelchairSpotId, 'venue sightline wheelchair spot');
+    }
+    for (const stair of show.stage.venue.stairs ?? []) {
+      stair.id = requireMapped(stair.id, 'venue stair');
+    }
+    for (const ramp of show.stage.venue.ramps ?? []) {
+      ramp.id = requireMapped(ramp.id, 'venue ramp');
+    }
+    for (const drape of show.stage.venue.drapes ?? []) {
+      drape.id = requireMapped(drape.id, 'venue drape');
     }
   }
 

@@ -51,4 +51,10 @@ export const SHOW_SCHEMA_LOADERS: Readonly<Record<ShowSchemaVersion, () => Promi
       venueMod.validateVenueSchema(show, invalid);
     }),
   ),
+  29: () => Promise.all([import('./show-v29.schema.json'), import('../data/venueArchitecture')]).then(([schemaMod, venueMod]) =>
+    attachSchemaCheck(schemaMod.default, (show, invalid) => {
+      validateCableBookSchema(show, invalid);
+      venueMod.validateVenueSchema(show, invalid);
+    }),
+  ),
 };

@@ -11,7 +11,7 @@ import {
 import type { PlanPoint, RigConfig, TrussPodConfig } from '../../types/show';
 import { getPlatforms, stageSurfaceHeight } from '../../data/stageDesign';
 import { modelScaledDimensions, modelWorldY } from '../../data/stageModels';
-import { layoutObjects, pruneNativeStage, resolveStudioGeometry } from '../../data/studioGeometry';
+import { hasVenueV5Content, layoutObjects, pruneNativeStage, resolveStudioGeometry } from '../../data/studioGeometry';
 import { effectiveHangs, planWalls } from '../../data/stagePlan';
 import { fixtureUnitOverrideLevel, placeFixtures, supportsFixtureFocus, type FixturePlacement } from '../../data/fixturePlacement';
 import { absoluteDmxAddress, hasExtendedDmx } from '../../data/dmxUniverses';
@@ -34,7 +34,7 @@ export const PAYLOAD_FILE = 'StageForge_show.json';
 
 export interface MvrPayload {
   format: 'stageforge-mvr';
-  version: 1 | 2 | 3 | 4 | 5 | 6 | 7;
+  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
   rig: RigConfig;
   stage?: NativeStage;
   interchange?: ShowInterchange;
@@ -302,8 +302,9 @@ export function exportMvrDocument(
   const overrideLevel = fixtureUnitOverrideLevel(sourceRig);
   const layoutIds = new Set(layoutObjects(payloadStage?.layout).flatMap(item => item.id ? [item.id] : []));
   const organization = stageExportOrganization(stage?.organization, scope);
+  const hasVenueV5 = hasVenueV5Content(payloadStage?.venue);
   const hasVenue = Boolean(payloadStage?.venue);
-  const payloadVersion = hasVenue ? 7 : organization ? 6 : layoutIds.size ? 5 : overrideLevel === 2 ? 4 : overrideLevel === 1 ? 3 : hasExtendedDmx(sourceRig) ? 2 : 1;
+  const payloadVersion = hasVenueV5 ? 8 : hasVenue ? 7 : organization ? 6 : layoutIds.size ? 5 : overrideLevel === 2 ? 4 : overrideLevel === 1 ? 3 : hasExtendedDmx(sourceRig) ? 2 : 1;
   const { rig, props: layoutProps } = resolveStudioGeometry(sourceRig, stage?.layout);
   const files = new Map<string, Uint8Array>();
   const filesLower = new Map<string, string>();

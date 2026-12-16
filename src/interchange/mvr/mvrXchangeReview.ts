@@ -6,7 +6,7 @@ import { getPlatforms, normalizeDesign } from '../../data/stageDesign';
 import { orderedOrganizationEntries, organizationObjects, type StageOrganization } from '../../data/stageOrganization';
 import { effectiveHangs, planWalls } from '../../data/stagePlan';
 import { placeFixtures } from '../../data/fixturePlacement';
-import { resolveStudioGeometry } from '../../data/studioGeometry';
+import { hasVenueV5Content, resolveStudioGeometry } from '../../data/studioGeometry';
 import { allowsNegativeAmount, HAZE_MIN_ATTACK_MS, HAZE_MIN_RELEASE_MS, isValidAudioTargetParam } from '../../engine/audioModulation';
 import { focusMarks } from '../../engine/focusAim';
 import type { AudioTargetGroup, AudioTargetParam, RigConfig, ScreenRef, ShowCue, ShowState } from '../../types/show';
@@ -189,6 +189,20 @@ function candidateScene(result: MvrImport, local: SceneDesk): SceneDesk & { orga
       ...(stage ?? { format: 'stageforge-native-stage', version: 1, walls: [], screenEvents: [] }),
       venue: local.stage.venue,
     };
+  } else if (stage?.venue && !hasVenueV5Content(stage.venue) && hasVenueV5Content(local.stage?.venue)) {
+    // Preserve local V5 fields when accepting an older v7 V4-only StageForge peer revision.
+    const lv = local.stage!.venue!;
+    stage = {
+      ...stage,
+      venue: {
+        ...stage.venue,
+        ...(lv.sightlines !== undefined ? { sightlines: lv.sightlines } : {}),
+        ...(lv.replaceAutoAccess ? { replaceAutoAccess: true } : {}),
+        ...(lv.stairs !== undefined ? { stairs: lv.stairs } : {}),
+        ...(lv.ramps !== undefined ? { ramps: lv.ramps } : {}),
+        ...(lv.drapes !== undefined ? { drapes: lv.drapes } : {}),
+      },
+    };
   }
   const interchange = normalizeInterchange({ mvr: { ...result.interchange?.mvr, uuids } });
   const { organization, organizationFinding } = reconcileOrganization(local, { rig, stage, interchange });
@@ -238,12 +252,21 @@ function sceneItems({ rig, stage, interchange }: SceneDesk) {
   const { hangs, authored } = effectiveHangs(rig, stage);
   hangs.forEach(({ id, ...hang }, index) => insert('hang', uuid('hang:' + (id ?? index), id, authored ? undefined : 'hang:rig:' + index), hang));
   if (stage?.venue) {
-    const { shell, seating } = stage.venue;
+    const { shell, seating, sightlines, replaceAutoAccess, stairs, ramps, drapes } = stage.venue;
     for (const wall of shell?.walls ?? []) insert('venue-wall', wall.id.toUpperCase(), wall);
     if (shell?.ceiling) insert('venue-ceiling', 'ceiling', shell.ceiling);
     if (shell?.replaceProcedural) insert('venue-flag', 'shell-replace', true);
     for (const block of seating?.blocks ?? []) insert('venue-seating', block.id.toUpperCase(), block);
     if (seating?.replaceProcedural) insert('venue-flag', 'seating-replace', true);
+    if (sightlines?.units !== undefined || sightlines?.criteria !== undefined) {
+      insert('venue-sightlines-meta', 'criteria', { units: sightlines.units, criteria: sightlines.criteria });
+    }
+    for (const target of sightlines?.targets ?? []) insert('venue-sightline-target', target.id.toUpperCase(), target);
+    for (const vp of sightlines?.viewpoints ?? []) insert('venue-sightline-viewpoint', vp.id.toUpperCase(), vp);
+    if (replaceAutoAccess) insert('venue-flag', 'access-replace', true);
+    for (const stair of stairs ?? []) insert('venue-stair', stair.id.toUpperCase(), stair);
+    for (const ramp of ramps ?? []) insert('venue-ramp', ramp.id.toUpperCase(), ramp);
+    for (const drape of drapes ?? []) insert('venue-drape', drape.id.toUpperCase(), drape);
   }
   return { items, fixtures };
 }
@@ -569,7 +592,8 @@ export function resolveMvrXchangeProposal(
     ? { rig: resolved.rig, stage: resolved.stage, ...(resolved.stage.venue && proposal.local.crowd ? { crowd: proposal.local.crowd } : {}) }
     : { rig: resolved.rig };
   parseDesignContent(designPayload, {
-    schemaVersion: resolved.stage?.venue ? 28 : 21, unitOverrideLevel: 2,
+    schemaVersion: hasVenueV5Content(resolved.stage?.venue) ? 29 : resolved.stage?.venue ? 28 : 21,
+    unitOverrideLevel: 2,
   });
   if (resolved.interchange) parseInterchange(resolved.interchange);
   const cableBook = reconcileCableBookTargets(current?.cableBook, proposal.local, resolved);

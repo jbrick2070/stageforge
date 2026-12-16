@@ -107,9 +107,138 @@ export interface VenueSeating {
   blocks: VenueSeatingBlock[];
 }
 
+export type VenueDisplayUnits = 'm' | 'ft';
+
+export type VenueSightlineTargetKind = 'stage_lip' | 'performer' | 'led_center' | 'custom';
+
+export type VenueSightlinePosture = 'seated' | 'standing' | 'wheelchair';
+
+export type VenueAccessEdge = 'front' | 'back' | 'left' | 'right';
+
+export type VenueHandrails = 'both' | 'left' | 'right' | 'none';
+
+export type VenueDrapeKind = 'leg' | 'border' | 'traveler' | 'backdrop' | 'cyclorama' | 'scrim' | 'masking';
+
+export type VenueDrapeFabric = 'velvet' | 'commando' | 'scrim_black' | 'scrim_white' | 'scrim_silver' | 'cyclorama';
+
+export interface VenueSightlineCriteria {
+  eyeHeightSeatedM?: number;
+  eyeHeightStandingM?: number;
+  eyeHeightWheelchairM?: number;
+  headAboveEyeM?: number;
+  grazingMarginM?: number;
+  maxDownAngleDeg?: number;
+  maxUpAngleDeg?: number;
+  maxHorizontalAngleDeg?: number;
+}
+
+export interface VenueSightlineTarget {
+  id: string;
+  label: string;
+  kind?: VenueSightlineTargetKind;
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface VenueSightlineSeatRef {
+  blockId: string;
+  row: number;
+  seat: number;
+}
+
+export interface VenueSightlineViewpoint {
+  id: string;
+  label: string;
+  posture: VenueSightlinePosture;
+  seatRef?: VenueSightlineSeatRef;
+  wheelchairSpotId?: string;
+  /** Floor position in metres; posture eye height (or `eyeHeightOverrideM`) is added vertically. */
+  position?: { x: number; y: number; z: number };
+  eyeHeightOverrideM?: number;
+}
+
+export interface VenueSightlines {
+  /** Display units only; all persisted values stay in metres. */
+  units?: VenueDisplayUnits;
+  criteria?: VenueSightlineCriteria;
+  targets?: VenueSightlineTarget[];
+  viewpoints?: VenueSightlineViewpoint[];
+}
+
+export interface VenueStair {
+  id: string;
+  label: string;
+  /** Deck ID (`rig.platforms[].id`, or `'main-deck'` for single-deck rigs). Mutually exclusive with `origin`. */
+  deckId?: string;
+  /** Deck edge (`left` = -X, `right` = +X, `front` = +Z, `back` = -Z). Required with `deckId`. */
+  edge?: VenueAccessEdge;
+  /** Signed offset along the edge centre (positive toward +X or +Z). */
+  offsetAlongEdgeM?: number;
+  /** Bottom landing anchor for free-standing stairs (`origin.y` = bottom elevation). Mutually exclusive with `deckId`. */
+  origin?: { x: number; y: number; z: number };
+  yawDeg?: number;
+  /** Top elevation in metres (required for free-standing stairs; forbidden when deck-anchored). */
+  topY?: number;
+  /** Optional top landing depth in metres for free-standing stairs. */
+  topLandingM?: number;
+  widthM: number;
+  maxRiserM?: number;
+  treadDepthM?: number;
+  handrails?: VenueHandrails;
+}
+
+export interface VenueRamp {
+  id: string;
+  label: string;
+  deckId?: string;
+  edge?: VenueAccessEdge;
+  offsetAlongEdgeM?: number;
+  origin?: { x: number; y: number; z: number };
+  yawDeg?: number;
+  topY?: number;
+  widthM: number;
+  /** Horizontal run per unit rise (e.g. `12` = 1:12 slope), excluding landings. Straight runs only. */
+  slopeRatio: number;
+  maxRisePerRunM?: number;
+  intermediateLandingM?: number;
+  topLandingM?: number;
+  bottomLandingM?: number;
+  handrails?: VenueHandrails;
+  curbHeightM?: number;
+}
+
+export interface VenueDrape {
+  id: string;
+  label: string;
+  kind: VenueDrapeKind;
+  x1: number;
+  z1: number;
+  x2: number;
+  z2: number;
+  bottomY: number;
+  heightM: number;
+  fullness?: number;
+  curveDepthM?: number;
+  fabric?: VenueDrapeFabric;
+  color?: string;
+  /** Defaults to `false` for scrims and `true` for opaque fabrics. Never enters laser safety or Measure rays. */
+  occludesSightlines?: boolean;
+}
+
 export interface VenueArchitecture {
   shell?: VenueShell;
   seating?: VenueSeating;
+  /** Venue V5 sightline targets, viewpoints, and local planning criteria (Show v29). */
+  sightlines?: VenueSightlines;
+  /** Single venue-level switch: when true, hides automatic deck access flights & legacy XR steps. */
+  replaceAutoAccess?: boolean;
+  /** Venue V5 parametric stairs built on `buildDeckAccess` (Show v29). */
+  stairs?: VenueStair[];
+  /** Venue V5 straight parametric ramps (Show v29). */
+  ramps?: VenueRamp[];
+  /** Venue V5 soft-goods drapes (Show v29). */
+  drapes?: VenueDrape[];
 }
 
 export interface VenueSeatingBlockInventory {

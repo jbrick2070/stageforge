@@ -125,7 +125,7 @@ import type { RigLoadsReport } from '../data/rigLoads';
 import type { MvrInterchange, NativeStage } from '../data/showFile';
 import type { PsnPreviewController, PsnResolvedPose } from '../tracking/psnPreview';
 import { defaultAudienceCrowd, resolveCrowdLayout, type CrowdCastMode, type CrowdLayout } from '../data/crowdPlacement';
-import { authoredWallSurface, hasVenueContent, isCustomMainWall, resolveStudioGeometry, resolveWallFrame } from '../data/studioGeometry';
+import { authoredWallSurface, hasVenueContent, isCustomMainWall, resolveStudioGeometry, resolveWallFrame } from '../data/studioGeometryCore';
 import { createAuthoredProp } from './authoredScenery';
 import { DJ_BOOTH_Z, ledPlacement, monitorPositions, stageBayWidth, subwooferPositions, type LedSurface } from '../data/stageEquipment';
 import { selectBeamDecks, type BeamDeckUniforms } from './beamDecks';
@@ -168,6 +168,7 @@ import type {
   MeasureOverlay3D,
   MeasureOverlayOptions,
 } from './measureOverlay';
+import type { SightlineLineBuffers } from '../data/venueSightlines';
 
 import type {
   buildLuxOccluders,
@@ -201,11 +202,12 @@ const DEFAULT_STAGE_MEASURE_OPTIONS: MeasureOverlayOptions = Object.freeze({
   showLaserNohd: false,
   showReachMap: false,
   showCenterOfGravity: false,
+  showSightlines: false,
   selectedUnitId: null,
 });
 
 function isStageMeasureActive(opts: MeasureOverlayOptions): boolean {
-  return opts.enabled || opts.showAudienceZone || opts.showLaserNohd || opts.showReachMap || opts.showCenterOfGravity;
+  return opts.enabled || opts.showAudienceZone || opts.showLaserNohd || opts.showReachMap || opts.showCenterOfGravity || opts.showSightlines;
 }
 import { fitAuthoredFoh, fitAuthoredOverhead, fitTheatreConcertFoh, LED_DISPLAY_MATERIAL_NAME } from './fohFraming';
 import type { WebXrAudienceScene, XrAudienceSceneConfig } from '../xr/audienceScene';
@@ -1055,6 +1057,7 @@ export class StageEngine {
   private measureRuntime: StageMeasureRuntime | null = null;
   private measureOptions: MeasureOverlayOptions = DEFAULT_STAGE_MEASURE_OPTIONS;
   private measureOverlay: MeasureOverlay3D | null = null;
+  private sightlineData: SightlineLineBuffers | null = null;
   private measureListener?: (snapshot: MeasureSnapshot) => void;
   private liveSafetyMonitorEnabled = false;
   private measureSurfacesCache: SceneRaySurfaces | null = null;
@@ -4753,9 +4756,20 @@ export class StageEngine {
     if (this.currentRig) {
       this.measureOverlay.updateCenterOfGravity(this.currentRig, options.showCenterOfGravity ? loads : null);
     }
+    this.measureOverlay.updateSightlines(options.showSightlines ? this.sightlineData : null);
     // Force immediate refresh on next tick (or right now if already initialized).
     this.lastMeasureTickMs = -Infinity;
     this.refreshMeasureOverlayAndSnapshot(performance.now());
+  }
+
+  public setSightlineData(data: SightlineLineBuffers | null) {
+    this.sightlineData = data;
+    this.measureOverlay?.updateSightlines(this.measureOptions.showSightlines ? data : null);
+  }
+
+  public sightlineDiagnostics() {
+    const enabled = this.measureOptions.showSightlines;
+    return { enabled, ...(enabled && this.measureOverlay ? this.measureOverlay.sightlines() : { active: false, summary: null, rayCount: 0, rays: [] }) };
   }
 
   public centerOfGravity() {

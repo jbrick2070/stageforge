@@ -2,6 +2,8 @@ import type { RigConfig } from '../types/show';
 import type {
   VenueArchitecture,
   VenueCeiling,
+  VenueDrapeFabric,
+  VenueDrapeKind,
   VenueSeating,
   VenueSeatingBlock,
   VenueSeatingBlockInventory,
@@ -59,7 +61,37 @@ export const VENUE_V4_LIMITS = Object.freeze({
   MAX_WHEELCHAIR_SPOTS_PER_BLOCK: 64,
   MAX_REMOVED_SEATS_PER_BLOCK: 512,
   MAX_VENUE_JSON_BYTES: 262_144,
+  MAX_VENUE_V5_JSON_BYTES: 524_288,
+  MAX_SIGHTLINE_TARGETS: 32,
+  MAX_SIGHTLINE_VIEWPOINTS: 64,
+  MAX_STAIRS: 32,
+  MAX_RAMPS: 16,
+  MAX_DRAPES: 48,
+  MIN_DRAPE_LENGTH_M: 0.2,
 });
+
+export const DEFAULT_DRAPE_FABRIC: Readonly<Record<VenueDrapeKind, VenueDrapeFabric>> = Object.freeze({
+  leg: 'velvet',
+  border: 'velvet',
+  traveler: 'velvet',
+  backdrop: 'commando',
+  cyclorama: 'cyclorama',
+  scrim: 'scrim_black',
+  masking: 'commando',
+});
+
+export function isScrimFabric(fabric: VenueDrapeFabric): boolean {
+  return fabric === 'scrim_black' || fabric === 'scrim_white' || fabric === 'scrim_silver';
+}
+
+export function resolveDrapeFabric(kind: VenueDrapeKind, fabric?: VenueDrapeFabric): VenueDrapeFabric {
+  return fabric ?? DEFAULT_DRAPE_FABRIC[kind];
+}
+
+export function drapeOccludesSightlines(kind: VenueDrapeKind, fabric?: VenueDrapeFabric, explicit?: boolean): boolean {
+  if (explicit !== undefined) return explicit;
+  return !isScrimFabric(resolveDrapeFabric(kind, fabric));
+}
 
 /**
  * Explicit conservative ray/geometry proxy documentation (Card V4 contract).
@@ -939,9 +971,17 @@ export function validateVenueSchema(show: Record<string, unknown>, invalid: Sche
   if (!venue) return;
 
   const basePath = 'show.stage.venue';
+  const hasV5 = Boolean(
+    venue.sightlines !== undefined ||
+    venue.replaceAutoAccess !== undefined ||
+    venue.stairs !== undefined ||
+    venue.ramps !== undefined ||
+    venue.drapes !== undefined,
+  );
+  const maxBytes = hasV5 ? VENUE_V4_LIMITS.MAX_VENUE_V5_JSON_BYTES : VENUE_V4_LIMITS.MAX_VENUE_JSON_BYTES;
   const byteLen = utf8Encoder.encode(JSON.stringify(venue)).byteLength;
-  if (byteLen > VENUE_V4_LIMITS.MAX_VENUE_JSON_BYTES) {
-    invalid(basePath, `exceeds the ${VENUE_V4_LIMITS.MAX_VENUE_JSON_BYTES} byte limit`);
+  if (byteLen > maxBytes) {
+    invalid(basePath, `exceeds the ${maxBytes} byte limit`);
   }
 
   const usedIds = collectExistingShowIds(show);
@@ -1130,6 +1170,135 @@ export function validateVenueSchema(show: Record<string, unknown>, invalid: Sche
         }
         removedSet.add(cell);
       }
+    }
+  }
+
+  // Venue V5 semantic validation (Show v29): shape, XORs, UUID uniqueness, and non-fatal dangling references.
+  const sightlines = venue.sightlines;
+  if (sightlines) {
+    const sp = `${basePath}.sightlines`;
+    const targets = sightlines.targets ?? [];
+    if (targets.length > VENUE_V4_LIMITS.MAX_SIGHTLINE_TARGETS) {
+      invalid(`${sp}.targets`, `exceeds the maximum of ${VENUE_V4_LIMITS.MAX_SIGHTLINE_TARGETS} targets`);
+    }
+    for (let ti = 0; ti < targets.length; ti++) {
+      const t = targets[ti];
+      const tp = `${sp}.targets[${ti}]`;
+      claimId(t.id, `${tp}.id`);
+      checkText(t.label, `${tp}.label`);
+      if (typeof t.label !== 'string' || !t.label.trim()) invalid(`${tp}.label`, 'must not be blank');
+    }
+    const viewpoints = sightlines.viewpoints ?? [];
+    if (viewpoints.length > VENUE_V4_LIMITS.MAX_SIGHTLINE_VIEWPOINTS) {
+      invalid(`${sp}.viewpoints`, `exceeds the maximum of ${VENUE_V4_LIMITS.MAX_SIGHTLINE_VIEWPOINTS} viewpoints`);
+    }
+    for (let vi = 0; vi < viewpoints.length; vi++) {
+      const vp = viewpoints[vi];
+      const vpp = `${sp}.viewpoints[${vi}]`;
+      claimId(vp.id, `${vpp}.id`);
+      checkText(vp.label, `${vpp}.label`);
+      if (typeof vp.label !== 'string' || !vp.label.trim()) invalid(`${vpp}.label`, 'must not be blank');
+      const modes = Number(vp.seatRef !== undefined) + Number(vp.wheelchairSpotId !== undefined) + Number(vp.position !== undefined);
+      if (modes !== 1) {
+        invalid(vpp, 'must specify exactly one of seatRef, wheelchairSpotId, or position');
+      }
+      if (vp.seatRef && !UUID_CANONICAL.test(vp.seatRef.blockId.toUpperCase())) {
+        invalid(`${vpp}.seatRef.blockId`, 'must be a valid UUID');
+      }
+      if (vp.wheelchairSpotId !== undefined && !UUID_CANONICAL.test(vp.wheelchairSpotId.toUpperCase())) {
+        invalid(`${vpp}.wheelchairSpotId`, 'must be a valid UUID');
+      }
+    }
+  }
+
+  const validateAccessAnchor = (
+    item: { deckId?: string; edge?: string; offsetAlongEdgeM?: number; origin?: { x: number; y: number; z: number }; yawDeg?: number; topY?: number },
+    path: string,
+    minRiseM: number,
+  ) => {
+    const hasDeck = item.deckId !== undefined || item.edge !== undefined || item.offsetAlongEdgeM !== undefined;
+    const hasFree = item.origin !== undefined || item.yawDeg !== undefined || item.topY !== undefined;
+    if (hasDeck && hasFree) {
+      invalid(path, 'cannot mix deck-anchored fields (deckId/edge/offsetAlongEdgeM) with free-standing fields (origin/yawDeg/topY)');
+    }
+    if (!hasDeck && !hasFree) {
+      invalid(path, 'must specify either deckId + edge or origin + topY');
+    }
+    if (hasDeck) {
+      if (!item.deckId || !item.edge) {
+        invalid(path, 'deck-anchored access requires both deckId and edge');
+      }
+    } else {
+      if (!item.origin || item.topY === undefined) {
+        invalid(path, 'free-standing access requires both origin and topY');
+      }
+      if (item.origin && item.topY !== undefined && item.topY <= item.origin.y + minRiseM - 1e-6) {
+        invalid(`${path}.topY`, `must exceed origin.y by at least ${minRiseM} m`);
+      }
+    }
+  };
+
+  const stairs = venue.stairs ?? [];
+  if (stairs.length > VENUE_V4_LIMITS.MAX_STAIRS) {
+    invalid(`${basePath}.stairs`, `exceeds the maximum of ${VENUE_V4_LIMITS.MAX_STAIRS} stairs`);
+  }
+  for (let si = 0; si < stairs.length; si++) {
+    const st = stairs[si];
+    const stp = `${basePath}.stairs[${si}]`;
+    claimId(st.id, `${stp}.id`);
+    checkText(st.label, `${stp}.label`);
+    if (typeof st.label !== 'string' || !st.label.trim()) invalid(`${stp}.label`, 'must not be blank');
+    validateAccessAnchor(st, stp, 0.1);
+    if (st.topLandingM !== undefined && st.deckId !== undefined) {
+      invalid(`${stp}.topLandingM`, 'is only valid for free-standing stairs');
+    }
+  }
+
+  const ramps = venue.ramps ?? [];
+  if (ramps.length > VENUE_V4_LIMITS.MAX_RAMPS) {
+    invalid(`${basePath}.ramps`, `exceeds the maximum of ${VENUE_V4_LIMITS.MAX_RAMPS} ramps`);
+  }
+  for (let ri = 0; ri < ramps.length; ri++) {
+    const rm = ramps[ri];
+    const rmp = `${basePath}.ramps[${ri}]`;
+    claimId(rm.id, `${rmp}.id`);
+    checkText(rm.label, `${rmp}.label`);
+    if (typeof rm.label !== 'string' || !rm.label.trim()) invalid(`${rmp}.label`, 'must not be blank');
+    if (rm.slopeRatio !== undefined && (!Number.isFinite(rm.slopeRatio) || rm.slopeRatio < 6 - 1e-6 || rm.slopeRatio > 20 + 1e-6)) {
+      invalid(`${rmp}.slopeRatio`, 'must be between 6 and 20');
+    }
+    validateAccessAnchor(rm, rmp, 0.05);
+  }
+
+  const drapes = venue.drapes ?? [];
+  if (drapes.length > VENUE_V4_LIMITS.MAX_DRAPES) {
+    invalid(`${basePath}.drapes`, `exceeds the maximum of ${VENUE_V4_LIMITS.MAX_DRAPES} drapes`);
+  }
+  for (let di = 0; di < drapes.length; di++) {
+    const dr = drapes[di];
+    const drp = `${basePath}.drapes[${di}]`;
+    claimId(dr.id, `${drp}.id`);
+    checkText(dr.label, `${drp}.label`);
+    if (typeof dr.label !== 'string' || !dr.label.trim()) invalid(`${drp}.label`, 'must not be blank');
+    const len = Math.hypot(dr.x2 - dr.x1, dr.z2 - dr.z1);
+    if (!Number.isFinite(len) || len < VENUE_V4_LIMITS.MIN_DRAPE_LENGTH_M - 1e-6) {
+      invalid(drp, `must be at least ${VENUE_V4_LIMITS.MIN_DRAPE_LENGTH_M} m long`);
+    }
+    const fabric = resolveDrapeFabric(dr.kind, dr.fabric);
+    if (dr.kind === 'scrim' && !isScrimFabric(fabric)) {
+      invalid(`${drp}.fabric`, 'must be a scrim fabric (scrim_black, scrim_white, or scrim_silver) when kind is "scrim"');
+    }
+    if (dr.kind !== 'scrim' && isScrimFabric(fabric)) {
+      invalid(`${drp}.fabric`, `scrim fabric requires kind "scrim", not "${dr.kind}"`);
+    }
+    if (dr.kind === 'cyclorama' && fabric !== 'cyclorama') {
+      invalid(`${drp}.fabric`, 'must be "cyclorama" when kind is "cyclorama"');
+    }
+    if (dr.curveDepthM !== undefined && dr.curveDepthM > 0 && dr.kind !== 'cyclorama' && dr.kind !== 'backdrop') {
+      invalid(`${drp}.curveDepthM`, 'is only valid on cyclorama or backdrop drapes');
+    }
+    if (dr.curveDepthM !== undefined && dr.curveDepthM > len * 0.5 + 1e-6) {
+      invalid(`${drp}.curveDepthM`, 'must not exceed half the drape chord span');
     }
   }
 }

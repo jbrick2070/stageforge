@@ -3,7 +3,7 @@ import type { VenueArchitecture } from '../types/venueTypes';
 import type { NativeStage } from './showFile';
 import { getPlatforms } from './stageDesign';
 import { ledPlacement } from './stageEquipment';
-import { authoredWallFrames, hasVenueContent, isCustomMainWall, resolveStudioGeometry } from './studioGeometry';
+import { authoredWallFrames, hasVenueContent, isCustomMainWall, resolveStudioGeometry } from './studioGeometryCore';
 import {
   computeVenueBounds,
   type AudienceZoneBox,

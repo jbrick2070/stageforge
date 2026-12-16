@@ -929,3 +929,68 @@
   fill: rgba(44, 110, 155, 0.72);
   stroke: #7cc8f0;
 }
+.sd-sl-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.sd-sl-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  background: rgba(15, 22, 32, 0.65);
+  border-left: 3px solid #22c55e;
+  font-size: 10px;
+}
+.sd-sl-row.is-grazing {
+  border-left-color: #f59e0b;
+}
+.sd-sl-row.is-obstructed {
+  border-left-color: #ef4444;
+}
+.sd-sl-badge {
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: rgba(34, 197, 94, 0.2);
+  color: #86efac;
+  flex-shrink: 0;
+}
+.sd-sl-row.is-grazing .sd-sl-badge {
+  background: rgba(245, 158, 11, 0.22);
+  color: #fcd34d;
+}
+.sd-sl-row.is-obstructed .sd-sl-badge {
+  background: rgba(239, 68, 68, 0.22);
+  color: #fca5a5;
+}
+.sd-sl-plan-clear line {
+  stroke: rgba(34, 197, 94, 0.85);
+}
+.sd-sl-plan-grazing line {
+  stroke: rgba(245, 158, 11, 0.92);
+}
+.sd-sl-plan-obstructed line {
+  stroke: rgba(239, 68, 68, 0.92);
+}
+.sd-sl-plan-hit line {
+  stroke: #ef4444;
+}
+.sd-sl-plan-eye {
+  fill: #38bdf8;
+  stroke: #0c1724;
+  stroke-width: 0.05;
+}
+.sd-sl-plan-target {
+  fill: #fde047;
+  stroke: #1c1917;
+  stroke-width: 0.05;
+}

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { StageLayoutModel } from '../data/showFile';
-import { modelScaledDimensions, modelWorldY, stageModelTemplateKey } from '../data/stageModels';
+import { modelScaledDimensions, modelWorldY, stageModelTemplateKey } from '../data/stageModelsCore';
 import { withExportRole } from './exportRole';
 import {
   MAX_TOTAL_USER_GLB_TEXTURE_BYTES,

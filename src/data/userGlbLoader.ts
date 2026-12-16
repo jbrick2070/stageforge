@@ -2,7 +2,7 @@
 import { getCachedAsset } from './assetCache';
 import { inspectHumanGlb } from './detailedHumanGlb';
 import type { StageLayoutModel } from './showFile';
-import { stageModelTemplateKey } from './stageModels';
+import { stageModelTemplateKey } from './stageModelsCore';
 import { UserGlbDecoderUnavailable, validateUserGlb, type ModelSourceUnit, type ValidatedUserGlb } from './userGlb';
 import { collectAndCalibrateTemplate, type CachedTemplate } from '../engine/userGlbTemplate';
 import { parseUserGlbScene } from '../engine/userGlbParse';

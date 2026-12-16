@@ -44,7 +44,7 @@ import { LaserProjectorControls } from './LaserProjectorControls';
 import { LaserSafetyChip, LaserSafetyPanel } from './LaserSafetyPanel';
 import { IldaLoader, type IldaControlProps } from './IldaLoader';
 import { evaluateLaserSafety } from '../data/laserSafety';
-import { isCustomMainWall, resolveStudioGeometry } from '../data/studioGeometry';
+import { isCustomMainWall, resolveStudioGeometry } from '../data/studioGeometryCore';
 import { canMoveHoistHeight, usesMotorPatternSpeed } from '../data/trussMotors';
 import { evaluateLaserScan } from '../data/laserScan';
 import { getCatalogEntry } from '../data/equipmentCatalog';

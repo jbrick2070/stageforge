@@ -1,5 +1,5 @@
 import type { RigConfig, VenueType } from '../types/show';
-import { defaultSpeakerHangs, type SpeakerHang } from '../data/studioGeometry';
+import { defaultSpeakerHangs, type SpeakerHang } from '../data/studioGeometryCore';
 import { GRID_HEIGHT } from '../data/stageEquipment';
 import { mulberry32 } from '../engine/prng';
 import type { XrAudioOutputExtension } from './xrShowAudio';

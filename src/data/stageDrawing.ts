@@ -6,6 +6,7 @@ import { stageExportScopeLabel, type StageExportScope } from './stageExportScope
 import type { NativeStage } from './showFile';
 import type { RigConfig } from '../types/show';
 import { resolveSeatingBlock, wallPlanSegments } from './venueArchitecture';
+import { evaluateVenueSightlines } from './venueSightlines';
 
 const XML_ENTITIES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' };
 function xml(value: string) {
@@ -133,6 +134,25 @@ export function exportStageSvg(
       blockMarkup.push(`<g data-object="venue-seating:${xml(block.id)}"><title>${xml(title)}</title><polygon points="${outlinePts}" stroke="#3f546d" stroke-width="0.08"/>${runLines}${wcPolys}</g>`);
     }
     groups.push(`<g data-object="venue:seating">${blockMarkup.join('')}</g>`);
+  }
+  if (stage?.venue?.sightlines) {
+    const sl = evaluateVenueSightlines(rig, stage);
+    const rayMarkup: string[] = [];
+    for (const ray of sl.rays) {
+      const endX = ray.hitPoint ? ray.hitPoint.x : ray.target.x;
+      const endZ = ray.hitPoint ? ray.hitPoint.z : ray.target.z;
+      include(ray.eye.x, ray.eye.z);
+      include(endX, endZ);
+      const color = ray.status === 'obstructed' ? '#dc2626' : ray.status === 'grazing' ? '#d97706' : '#16a34a';
+      const dash = ray.status === 'grazing' ? ' stroke-dasharray="0.28 0.16"' : '';
+      rayMarkup.push(`<line x1="${ray.eye.x.toFixed(3)}" y1="${ray.eye.z.toFixed(3)}" x2="${endX.toFixed(3)}" y2="${endZ.toFixed(3)}" stroke="${color}" stroke-width="0.06"${dash}><title>${xml(`${ray.viewpointLabel} -> ${ray.targetLabel}: ${ray.reason}`)}</title></line>`);
+      if (ray.hitPoint) {
+        rayMarkup.push(`<circle cx="${ray.hitPoint.x.toFixed(3)}" cy="${ray.hitPoint.z.toFixed(3)}" r="0.16" fill="#dc2626"/>`);
+      }
+    }
+    if (rayMarkup.length) {
+      groups.push(`<g data-object="venue:sightlines"><title>${xml(sl.planningNote)}</title>${rayMarkup.join('')}</g>`);
+    }
   }
   const width = right - left + 2;
   const heading = `${rig.name} · Plan in metres`;

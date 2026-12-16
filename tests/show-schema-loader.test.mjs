@@ -438,6 +438,46 @@ async function buildAllVersionFixtures() {
   };
   recordVersion(draft, 28);
 
+  draft.stage.venue = {
+    ...draft.stage.venue,
+    sightlines: {
+      units: 'm',
+      criteria: { grazingMarginM: 0.12 },
+      targets: [{ id: 'AAAA6666-6666-4666-8666-666666666666', label: 'Stage Lip', kind: 'stage_lip', x: 0, y: 1.2, z: 4 }],
+      viewpoints: [{
+        id: 'AAAA7777-7777-4777-8777-777777777777',
+        label: 'Row 4 Center',
+        posture: 'seated',
+        seatRef: { blockId: 'AAAA3333-3333-4333-8333-333333333333', row: 4, seat: 5 },
+      }],
+    },
+    stairs: [{
+      id: 'AAAA8888-8888-4888-8888-888888888888',
+      label: 'SR Access Stair',
+      deckId: 'main-deck',
+      edge: 'right',
+      offsetAlongEdgeM: 0,
+      widthM: 1.2,
+    }],
+    ramps: [{
+      id: 'AAAA9999-9999-4999-8999-999999999999',
+      label: 'SL ADA Ramp',
+      deckId: 'main-deck',
+      edge: 'left',
+      offsetAlongEdgeM: 0,
+      widthM: 1.2,
+      slopeRatio: 12,
+    }],
+    drapes: [{
+      id: 'AAAABBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB',
+      label: 'US Backdrop',
+      kind: 'backdrop',
+      x1: -6, z1: -4, x2: 6, z2: -4,
+      bottomY: 0, heightM: 6,
+    }],
+  };
+  recordVersion(draft, 29);
+
   assert.deepEqual([...byVersion.keys()].sort((a, b) => a - b), [...SHOW_SCHEMA_VERSIONS]);
   return byVersion;
 }
@@ -1129,4 +1169,43 @@ test('stage.venue selects v28 with write-lowest omission and chains cableBook + 
   const badVenue = structuredClone(v28.show);
   badVenue.stage.venue.shell.walls[0].openings.push(structuredClone(badVenue.stage.venue.shell.walls[0].openings[0]));
   await assert.rejects(() => parseShowFileAsync(JSON.stringify(badVenue)), /duplicates another show ID/);
+});
+
+test('Venue V5 selects v29 with write-lowest omission and lazy V5 semantic validation on cold load', async (t) => {
+  t.after(async () => {
+    __resetShowSchemaStoreForTests(null);
+    await preloadAllShowSchemas();
+  });
+  const v29 = fixturesByVersion.get(29);
+  const v28 = fixturesByVersion.get(28);
+
+  // Write-lowest: empty V5 fields strip cleanly and stay v28.
+  __resetShowSchemaStoreForTests(null);
+  const emptyV5Args = structuredClone(v29.args);
+  emptyV5Args[7] = {
+    ...emptyV5Args[7],
+    venue: {
+      shell: emptyV5Args[7].venue.shell,
+      seating: emptyV5Args[7].venue.seating,
+      sightlines: { criteria: {}, targets: [], viewpoints: [] },
+      stairs: [],
+      ramps: [],
+      drapes: [],
+    },
+  };
+  const stripped = await makeShowFileAsync(...emptyV5Args);
+  assert.equal(stripped.version, 28);
+  assert.equal(stripped.stage?.venue?.sightlines, undefined);
+  assert.equal(stripped.stage?.venue?.stairs, undefined);
+
+  // Cold parse rejects v28 downgrade containing V5 fields.
+  __resetShowSchemaStoreForTests(null);
+  const downgraded = { ...v29.show, version: v28.show.version, $schema: v28.show.$schema };
+  await assert.rejects(() => parseShowFileAsync(JSON.stringify(downgraded)), /sightlines|stairs|ramps|drapes/);
+
+  // Cold parse of v29 enforces XOR rules in lazy semantic validator.
+  __resetShowSchemaStoreForTests(null);
+  const badVp = structuredClone(v29.show);
+  badVp.stage.venue.sightlines.viewpoints[0].position = { x: 0, y: 0, z: 8 };
+  await assert.rejects(() => parseShowFileAsync(JSON.stringify(badVp)), /exactly one of seatRef, wheelchairSpotId, or position/);
 });
