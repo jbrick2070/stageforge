@@ -464,7 +464,6 @@ test('AvLiveCaptureManager drives multiple surfaces (incl. pitched A1 wall), res
     canEdit = false;
     const deniedViewer = await mgr.start(mappingId, 'window', {
       canEdit: () => canEdit,
-      isDesktop: false,
       mediaDevices: {
         getDisplayMedia: async () => { mediaCalls++; return makeFakeStream(makeFakeTrack()); },
         getUserMedia: async () => { mediaCalls++; return makeFakeStream(makeFakeTrack()); },
@@ -477,24 +476,42 @@ test('AvLiveCaptureManager drives multiple surfaces (incl. pitched A1 wall), res
     assert.equal(deniedViewer, false);
     assert.equal(mediaCalls, 0);
 
-    // 2. Desktop early guard rejects BOTH window and camera until Sprint 82
+    // 2. Sprint 82 (Opus Invariant #8): Desktop sessions now proceed into getDisplayMedia / getUserMedia
+    // (main-process permission handlers + explicit display chooser gate access instead of an early renderer block).
     canEdit = true;
-    for (const kind of ['window', 'camera']) {
-      const deskOk = await mgr.start(mappingId, kind, {
-        canEdit: () => true,
-        isDesktop: true,
-        mediaDevices: {
-          getDisplayMedia: async () => { mediaCalls++; return makeFakeStream(makeFakeTrack()); },
-          getUserMedia: async () => { mediaCalls++; return makeFakeStream(makeFakeTrack()); },
-          enumerateDevices: async () => [],
-        },
-        ensureAvHost: async () => host,
-        getMapping: () => stage.av.videoMappings[0],
-        onStatus: (m) => statuses.push(m),
-      });
-      assert.equal(deskOk, false);
+    const prevWinDesktop = globalThis.window?.stageforgeDesktop;
+    if (globalThis.window) globalThis.window.stageforgeDesktop = { setViewerMode() {} };
+    try {
+      for (const kind of ['window', 'camera']) {
+        const deskTrack = makeFakeTrack(`desk-${kind}`, kind === 'camera' ? 'desk-cam-1' : '');
+        const deskStream = makeFakeStream(deskTrack);
+        const deskOk = await mgr.start(mappingId, kind, {
+          canEdit: () => true,
+          mediaDevices: {
+            getDisplayMedia: async () => { mediaCalls++; return deskStream; },
+            getUserMedia: async () => { mediaCalls++; return deskStream; },
+            enumerateDevices: async () => [{ kind: 'videoinput', deviceId: 'desk-cam-1', label: 'Desk Cam' }],
+            addEventListener: () => {},
+            removeEventListener: () => {},
+          },
+          ensureAvHost: async () => host,
+          getMapping: () => stage.av.videoMappings[0],
+          onStatus: (m) => statuses.push(m),
+        });
+        assert.equal(deskOk, true);
+        mgr.stop(mappingId);
+        assert.equal(deskTrack.readyState, 'ended');
+      }
+      assert.equal(mediaCalls, 2);
+      assert.equal(wokeStandby, 2);
+      wokeStandby = 0;
+      mainWallClaimed = 0;
+    } finally {
+      if (globalThis.window) {
+        if (prevWinDesktop === undefined) delete globalThis.window.stageforgeDesktop;
+        else globalThis.window.stageforgeDesktop = prevWinDesktop;
+      }
     }
-    assert.equal(mediaCalls, 0);
 
     // 3. Start mocked live window stream -> ONE shared VideoTexture drives main-led AND pitched floor-pitch!
     const winTrack = makeFakeTrack('win-1', '');
@@ -511,7 +528,6 @@ test('AvLiveCaptureManager drives multiple surfaces (incl. pitched A1 wall), res
 
     const okWin = await mgr.start(mappingId, 'window', {
       canEdit: () => canEdit,
-      isDesktop: false,
       mediaDevices: mediaMock,
       ensureAvHost: async () => host,
       getMapping: () => stage.av.videoMappings[0],
@@ -539,7 +555,6 @@ test('AvLiveCaptureManager drives multiple surfaces (incl. pitched A1 wall), res
     // 5. Switch from live window to live camera -> previous window track stopped AFTER commit!
     const okCam = await mgr.start(mappingId, 'camera', {
       canEdit: () => canEdit,
-      isDesktop: false,
       mediaDevices: mediaMock,
       ensureAvHost: async () => host,
       getMapping: () => stage.av.videoMappings[0],
@@ -562,7 +577,6 @@ test('AvLiveCaptureManager drives multiple surfaces (incl. pitched A1 wall), res
     };
     const okDeny = await mgr.start(mappingId, 'camera', {
       canEdit: () => true,
-      isDesktop: false,
       mediaDevices: denyMedia,
       ensureAvHost: async () => host,
       getMapping: () => stage.av.videoMappings[0],
@@ -576,7 +590,6 @@ test('AvLiveCaptureManager drives multiple surfaces (incl. pitched A1 wall), res
     let resolveLate;
     const latePromise = mgr.start(mappingId, 'window', {
       canEdit: () => canEdit,
-      isDesktop: false,
       mediaDevices: {
         ...mediaMock,
         getDisplayMedia: () => new Promise((r) => { resolveLate = r; }),
@@ -594,7 +607,7 @@ test('AvLiveCaptureManager drives multiple surfaces (incl. pitched A1 wall), res
     canEdit = true;
     const phTrack = makeFakeTrack('ph-1', '');
     await mgr.start(mappingId, 'window', {
-      canEdit: () => true, isDesktop: false,
+      canEdit: () => true,
       mediaDevices: { ...mediaMock, getDisplayMedia: async () => makeFakeStream(phTrack) },
       ensureAvHost: async () => host,
       getMapping: () => stage.av.videoMappings[0],
@@ -606,7 +619,7 @@ test('AvLiveCaptureManager drives multiple surfaces (incl. pitched A1 wall), res
 
     const wallTrack = makeFakeTrack('wall-1', '');
     await mgr.start(mappingId, 'window', {
-      canEdit: () => true, isDesktop: false,
+      canEdit: () => true,
       mediaDevices: { ...mediaMock, getDisplayMedia: async () => makeFakeStream(wallTrack) },
       ensureAvHost: async () => host,
       getMapping: () => stage.av.videoMappings[0],
@@ -626,7 +639,6 @@ test('AvLiveCaptureManager drives multiple surfaces (incl. pitched A1 wall), res
     const dyingTrack = makeFakeTrack('dying-1', '');
     const okDying = await mgr.start(mappingId, 'window', {
       canEdit: () => true,
-      isDesktop: false,
       mediaDevices: { ...mediaMock, getDisplayMedia: async () => makeFakeStream(dyingTrack) },
       ensureAvHost: async () => {
         dyingTrack.emitEnded();
@@ -642,7 +654,6 @@ test('AvLiveCaptureManager drives multiple surfaces (incl. pitched A1 wall), res
     const activePrevTrack = makeFakeTrack('prev-live-1', '');
     await mgr.start(mappingId, 'window', {
       canEdit: () => true,
-      isDesktop: false,
       mediaDevices: { ...mediaMock, getDisplayMedia: async () => makeFakeStream(activePrevTrack) },
       ensureAvHost: async () => host,
       getMapping: () => stage.av.videoMappings[0],
@@ -661,7 +672,6 @@ test('AvLiveCaptureManager drives multiple surfaces (incl. pitched A1 wall), res
     };
     const okThrow = await mgr.start(mappingId, 'window', {
       canEdit: () => true,
-      isDesktop: false,
       mediaDevices: { ...mediaMock, getDisplayMedia: async () => makeFakeStream(throwTrack) },
       ensureAvHost: async () => host,
       getMapping: () => stage.av.videoMappings[0],

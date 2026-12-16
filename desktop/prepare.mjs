@@ -285,6 +285,7 @@ export async function prepareDesktop(app = path.join(source, 'build', 'app')) {
     copyFile(path.join(source, 'show-control-service.cjs'), path.join(app, 'show-control-service.cjs')),
     copyFile(path.join(source, 'show-control-ipc.cjs'), path.join(app, 'show-control-ipc.cjs')),
     copyFile(path.join(source, 'viewer-ipc.cjs'), path.join(app, 'viewer-ipc.cjs')),
+    copyFile(path.join(source, 'capture-permissions.cjs'), path.join(app, 'capture-permissions.cjs')),
     copyFile(path.join(source, 'output-interlock.cjs'), path.join(app, 'output-interlock.cjs')),
     copyFile(path.join(source, 'ai-bridge-tools.cjs'), path.join(app, 'ai-bridge-tools.cjs')),
     copyFile(path.join(source, 'ai-bridge-service.cjs'), path.join(app, 'ai-bridge-service.cjs')),

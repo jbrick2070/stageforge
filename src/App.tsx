@@ -5289,10 +5289,6 @@ export const App: React.FC = () => {
       return;
     }
     const media = navigator.mediaDevices;
-    if (source === 'window' && window.stageforgeDesktop) {
-      showToast('Live window sharing is not yet available in the desktop app.');
-      return;
-    }
     if (!media || (source === 'window' ? !media.getDisplayMedia : !media.getUserMedia)) {
       showToast(source === 'window' ? 'Live window sharing is unavailable in this browser.'
         : 'Live camera capture is unavailable in this browser.');

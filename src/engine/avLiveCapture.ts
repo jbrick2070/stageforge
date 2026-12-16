@@ -42,7 +42,6 @@ export interface AvLiveCaptureSnapshot {
 
 export interface AvLiveCaptureStartOptions {
   readonly canEdit: () => boolean;
-  readonly isDesktop?: boolean;
   readonly mediaDevices?: Pick<MediaDevices, 'getDisplayMedia' | 'getUserMedia' | 'enumerateDevices'> & {
     addEventListener?: MediaDevices['addEventListener'];
     removeEventListener?: MediaDevices['removeEventListener'];
@@ -258,20 +257,9 @@ export class AvLiveCaptureManager {
     this.lastOnStatus = opts.onStatus ?? this.lastOnStatus;
     this.lastOnCamerasUpdated = opts.onCamerasUpdated ?? this.lastOnCamerasUpdated;
 
-    // 1. Strict editor-only access check BEFORE requesting browser permissions.
+    // 1. Strict editor-only access check BEFORE requesting browser/desktop permissions.
     if (!opts.canEdit()) {
       opts.onStatus?.('Live capture is disabled in read-only mode.');
-      return false;
-    }
-
-    // 2. Desktop capture permissions land in Sprint 82; keep early guard for both kinds in Wave O.
-    const isDesktop = opts.isDesktop ?? (typeof window !== 'undefined' && Boolean((window as unknown as { stageforgeDesktop?: unknown }).stageforgeDesktop));
-    if (isDesktop) {
-      opts.onStatus?.(
-        kind === 'window'
-          ? 'Desktop window capture is not yet available (lands in Sprint 82).'
-          : 'Desktop camera capture for AV mappings is not yet available (lands in Sprint 82).',
-      );
       return false;
     }
 
@@ -433,7 +421,7 @@ export class AvLiveCaptureManager {
         name === 'OperationError'
           ? 'Could not play the live feed; fallback surface kept.'
           : kind === 'window'
-            ? 'Nothing was shared, so mapped surfaces are unchanged.'
+            ? 'Window sharing was cancelled, denied, or another share chooser is already open.'
             : name === 'NotAllowedError' || name === 'SecurityError'
               ? 'Camera permission was refused.'
               : name === 'NotFoundError' || name === 'OverconstrainedError'

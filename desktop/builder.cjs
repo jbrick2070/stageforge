@@ -88,6 +88,7 @@ module.exports = {
     notarize: isSignedRelease,
     extendInfo: {
       NSMicrophoneUsageDescription: 'StageForge uses microphone input when you select live audio for your show.',
+      NSCameraUsageDescription: 'StageForge uses camera input when you select a live camera feed for your stage screens.',
       NSLocalNetworkUsageDescription: 'StageForge uses your local network only when you enable Art-Net, sACN, OSC, PosiStageNet, or MVR-xchange lighting protocols.',
     },
   },

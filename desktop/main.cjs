@@ -3,6 +3,7 @@ const {
   BrowserWindow,
   clipboard,
   crashReporter,
+  desktopCapturer,
   dialog,
   ipcMain,
   Menu,
@@ -29,6 +30,7 @@ const { createDmxIpcHandlers, isAuthorizedDmxSender } = require('./dmx-ipc.cjs')
 const { createShowControlService } = require('./show-control-service.cjs');
 const { createShowControlIpcHandlers } = require('./show-control-ipc.cjs');
 const { createViewerModeTracker, createViewerIpcHandler } = require('./viewer-ipc.cjs');
+const { createCapturePermissionController } = require('./capture-permissions.cjs');
 const { createOutputInterlock, sameAuthority } = require('./output-interlock.cjs');
 const { createAiBridgeService } = require('./ai-bridge-service.cjs');
 const { createAiBridgeIpcHandlers } = require('./ai-bridge-ipc.cjs');
@@ -155,6 +157,17 @@ const documentRevisions = new Map();
 const documentSaves = createDocumentSaveQueue();
 const confirmedCloseWindows = new Set();
 const loadedWebContents = new Set();
+const capturePermissions = createCapturePermissionController({
+  dialog,
+  desktopCapturer,
+  systemPreferences,
+  BrowserWindow,
+  webContents,
+  isAppPage,
+  isEditorPage,
+  isViewerWindow: (id) => viewerTracker.isViewerWindow(id),
+  isLoadedWebContents: (id) => loadedWebContents.has(id),
+});
 const psnBlockedWindows = new Set();
 const mvrBlockedWindows = new Set();
 
@@ -539,11 +552,15 @@ function createWindow(initialBounds) {
     if (!isAppPage(url)) event.preventDefault();
   });
   wc.on('did-start-navigation', (details) => {
-    if (details?.isMainFrame && isViewerUrl(details.url)) void mvrXchange?.stopForWindow();
+    if (details?.isMainFrame && isViewerUrl(details.url)) {
+      capturePermissions.invalidateWindow(wcId);
+      void mvrXchange?.stopForWindow();
+    }
     if (details?.isMainFrame && details.isSameDocument && URL.canParse(details.url) &&
         new URL(details.url).searchParams.has('view')) void psnInput?.stopForWindow(wcId);
     if (details && details.isMainFrame && !details.isSameDocument) {
       replacingRenderer = true;
+      capturePermissions.invalidateWindow(wcId);
       loadedWebContents.delete(wcId);
       mvrBlockedWindows.add(wcId);
       extendedPatchWindows.delete(wcId);
@@ -565,7 +582,10 @@ function createWindow(initialBounds) {
     }
   });
   wc.on('did-navigate-in-page', (_event, url, isMainFrame) => {
-    if (isMainFrame && isViewerUrl(url)) void mvrXchange?.stopForWindow();
+    if (isMainFrame && isViewerUrl(url)) {
+      capturePermissions.invalidateWindow(wcId);
+      void mvrXchange?.stopForWindow();
+    }
   });
   wc.on('did-finish-load', () => {
     loadedWebContents.add(wcId);
@@ -585,6 +605,7 @@ function createWindow(initialBounds) {
   });
   wc.on('render-process-gone', (_event, details) => {
     // DL17: Run ALL physical output & native service safe-shutdowns STRICTLY BEFORE crash recovery dialog.
+    capturePermissions.invalidateWindow(wcId);
     loadedWebContents.delete(wcId);
     psnBlockedWindows.add(wcId);
     mvrBlockedWindows.add(wcId);
@@ -682,7 +703,11 @@ function createWindow(initialBounds) {
     psnBlockedWindows.delete(wcId);
     confirmedCloseWindows.delete(wcId);
   });
+  wc.on('destroyed', () => {
+    capturePermissions.invalidateWindow(wcId);
+  });
   win.on('closed', () => {
+    capturePermissions.invalidateWindow(wcId);
     loadedWebContents.delete(wcId);
     dirtyWindows.delete(wcId);
     confirmedCloseWindows.delete(wcId);
@@ -698,6 +723,7 @@ function createWindow(initialBounds) {
     if (aiBridge && aiBridge.ownerId === wcId) void aiBridge.disable('window-closed', { skipQuiesceWait: true });
   });
   win.on('session-end', () => {
+    capturePermissions.invalidateAll();
     psnInput?.closeAdmissions();
     mvrXchange?.closeAdmissions();
     revokeDesktopInputsForLifecycle('desktop session ended');
@@ -1004,6 +1030,7 @@ function registerDesktopIpc() {
   const onSetViewerMode = createViewerIpcHandler({
     tracker: viewerTracker,
     onEnterViewer: async (wcId) => {
+      capturePermissions.invalidateWindow(wcId);
       docSession.invalidatePendingOpens(wcId);
       // The renderer can still be draining the USB port after synchronous detach.
       // Restrict its authority now and leave that reservation for its scoped release.
@@ -1121,6 +1148,7 @@ if (!hasLock) {
       return true;
     },
     closeAdmissions: () => {
+      capturePermissions.invalidateAll();
       outputInterlock?.closeAdmissions();
       psnInput?.closeAdmissions();
       mvrXchange?.closeAdmissions();
@@ -1241,12 +1269,14 @@ if (!hasLock) {
     registerDesktopIpc();
 
     powerMonitor.on('suspend', () => {
+      capturePermissions.invalidateAll();
       revokeDesktopInputsForLifecycle('the computer suspended');
       if (dmx && dmx.active) void dmx.shutdown('suspend');
       if (showControl && showControl.active) void showControl.shutdown();
       if (aiBridge && aiBridge.active) void aiBridge.disable('suspend', { skipQuiesceWait: true });
     });
     powerMonitor.on('shutdown', () => {
+      capturePermissions.invalidateAll();
       psnInput?.closeAdmissions();
       mvrXchange?.closeAdmissions();
       revokeDesktopInputsForLifecycle('the computer is shutting down');
@@ -1282,12 +1312,11 @@ if (!hasLock) {
     });
 
     ses.setPermissionCheckHandler((contents, permission, requestingOrigin, details) => {
-      if (!isAppPage(requestingOrigin) || (contents && !isEditorPage(contents.getURL()))) return false;
+      if (!isAppPage(requestingOrigin) || (contents && (contents.isDestroyed() || !isEditorPage(contents.getURL())))) return false;
       if (details && details.isMainFrame === false) return false;
       if (contents && viewerTracker.isViewerWindow(contents.id)) return false;
-      if (permission === 'media') {
-        return !details?.mediaType || details.mediaType === 'audio';
-      }
+      const mediaResult = capturePermissions.handleMediaPermissionCheck(contents, permission, requestingOrigin, details);
+      if (mediaResult !== null) return mediaResult;
       if (permission === 'serial') {
         return Boolean(contents && !contents.isDestroyed() && outputInterlock?.currentSerialAuthority(contents.id));
       }
@@ -1366,18 +1395,23 @@ if (!hasLock) {
     });
 
     ses.setPermissionRequestHandler((contents, permission, callback, details) => {
-      if (!isEditorPage(contents.getURL())) return callback(false);
+      if (!contents || contents.isDestroyed() || !isEditorPage(contents.getURL())) return callback(false);
       if (details && details.isMainFrame === false) return callback(false);
       if (details?.requestingUrl && !isAppPage(details.requestingUrl)) return callback(false);
       if (viewerTracker.isViewerWindow(contents.id)) return callback(false);
       if (permission === 'midi' || permission === 'midiSysex') {
         return callback(true);
       }
-      if (permission !== 'media' || !details.mediaTypes?.length ||
-          !details.mediaTypes.every(type => type === 'audio')) return callback(false);
-      if (isMac) {
-        void systemPreferences.askForMediaAccess('microphone').then(callback, () => callback(false));
-      } else callback(true);
+      if (capturePermissions.handleMediaPermissionRequest(contents, permission, callback, details)) {
+        return;
+      }
+      callback(false);
+    });
+
+    // Sprint 82 (Card A3): explicit display-media handler consuming only the one-shot chooser selection.
+    // Never enable `useSystemPicker`, which would bypass this handler.
+    ses.setDisplayMediaRequestHandler((request, callback) => {
+      capturePermissions.handleDisplayMediaRequest(request, callback);
     });
 
     // L1: Create initial window BEFORE marking appReady so pre-ready macOS open-file events never spawn a duplicate window.

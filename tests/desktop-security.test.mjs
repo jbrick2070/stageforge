@@ -1071,7 +1071,7 @@ test('DL17: release-check validates semver, strict GitHub release URLs, and manu
   assert.equal(offline.status, 'error');
 });
 
-test('DL14 & DL16: desktop/builder.cjs registers .sfshow/.mvr only, configures Win+Mac targets & privacy, and fails closed in signed mode', () => {
+test('DL14 & DL16: desktop/builder.cjs registers .sfshow/.mvr only, configures Win+Mac targets & privacy, and fails closed in signed mode', async () => {
   const builderPath = path.join(root, 'desktop', 'builder.cjs');
   const prevSigned = process.env.STAGEFORGE_RELEASE_SIGNED;
   const prevPlatform = process.env.STAGEFORGE_TARGET_PLATFORM;
@@ -1096,7 +1096,10 @@ test('DL14 & DL16: desktop/builder.cjs registers .sfshow/.mvr only, configures W
     assert.ok(cfg.mac.extendInfo.NSLocalNetworkUsageDescription.includes('Art-Net'));
     assert.ok(cfg.mac.extendInfo.NSLocalNetworkUsageDescription.includes('sACN'));
     assert.ok(cfg.mac.extendInfo.NSMicrophoneUsageDescription.length > 10);
+    assert.ok(cfg.mac.extendInfo.NSCameraUsageDescription.length > 10);
     assert.equal(cfg.mac.entitlements, 'desktop/entitlements.mac.plist');
+    const plistText = await readFile(path.join(root, 'desktop', 'entitlements.mac.plist'), 'utf8');
+    assert.match(plistText, /<key>com\.apple\.security\.device\.camera<\/key>\s*<true\/>/);
 
     // Fail-closed signed release lane refuses to build without signing credentials.
     process.env.STAGEFORGE_RELEASE_SIGNED = '1';
@@ -1112,5 +1115,415 @@ test('DL14 & DL16: desktop/builder.cjs registers .sfshow/.mvr only, configures W
     if (prevPlatform === undefined) delete process.env.STAGEFORGE_TARGET_PLATFORM;
     else process.env.STAGEFORGE_TARGET_PLATFORM = prevPlatform;
     delete require.cache[builderPath];
+  }
+});
+
+test('Sprint 82 (Card A3): desktop/capture-permissions.cjs enforces editor-only camera + paginated display chooser, settle-once, null denial, and epoch invalidation', async () => {
+  const {
+    createCapturePermissionController,
+    isViewerUrl,
+    sanitizeSourceTitle,
+  } = require(path.join(root, 'desktop', 'capture-permissions.cjs'));
+  const { isAppPage, isEditorPage } = require(path.join(root, 'desktop', 'protocol.cjs'));
+
+  // Title sanitization strips C0/C1/bidi chars and truncates cleanly
+  assert.equal(sanitizeSourceTitle('\u202eEvil\x00Title\t\nHere', 'Window', 20), 'EvilTitle Here');
+  assert.equal(sanitizeSourceTitle('   \u200b  ', 'Screen', 20), 'Screen');
+  assert.equal(sanitizeSourceTitle('A'.repeat(80), 'Window', 12).length, 12);
+  assert.equal(isViewerUrl('stageforge://app/?view'), true);
+  assert.equal(isViewerUrl('stageforge://app/?foo=1&view=1'), true);
+  assert.equal(isViewerUrl('stageforge://app/'), false);
+
+  function makeHarness({ platform = 'win32', cameraStatus = 'granted', screenStatus = 'granted', pageSize = 7 } = {}) {
+    let nowMs = 1000;
+    let getSourcesCalls = 0;
+    let showMessageBoxCalls = 0;
+    let askMediaCalls = [];
+    let nextSources = [
+      { id: 'window:self:0', name: 'StageForge 3D' },
+      { id: 'window:200:0', name: 'Resolume\u202e Arena 7' },
+      { id: 'screen:1:0', name: 'Display 1' },
+    ];
+    let getSourcesImpl = async () => nextSources;
+    let showMessageBoxImpl = async (_win, opts) => ({ response: 0, opts });
+    let askMediaImpl = async () => true;
+    let lastDialogOpts = null;
+    let lastSignal = null;
+    const loaded = new Set([1]);
+    const viewerIds = new Set();
+    let focusedWcId = 1;
+
+    const mainFrame1 = { id: 'mf-1' };
+    const subFrame1 = { id: 'sf-1' };
+    const wc1 = {
+      id: 1,
+      url: 'stageforge://app/',
+      destroyed: false,
+      mainFrame: mainFrame1,
+      getURL() { return this.url; },
+      isDestroyed() { return this.destroyed; },
+    };
+    const win1 = {
+      webContents: wc1,
+      destroyed: false,
+      isDestroyed() { return this.destroyed; },
+      getMediaSourceId() { return 'window:self:0'; },
+    };
+
+    const ctrl = createCapturePermissionController({
+      dialog: {
+        showMessageBox: async (win, opts) => {
+          showMessageBoxCalls += 1;
+          lastDialogOpts = opts;
+          lastSignal = opts.signal;
+          return showMessageBoxImpl(win, opts);
+        },
+      },
+      desktopCapturer: {
+        getSources: async (opts) => {
+          getSourcesCalls += 1;
+          return getSourcesImpl(opts);
+        },
+      },
+      systemPreferences: {
+        getMediaAccessStatus: (kind) => (kind === 'camera' ? cameraStatus : screenStatus),
+        askForMediaAccess: async (kind) => {
+          askMediaCalls.push(kind);
+          return askMediaImpl(kind);
+        },
+      },
+      BrowserWindow: {
+        fromWebContents: (wc) => (wc === wc1 ? win1 : null),
+        getFocusedWindow: () => (focusedWcId === 1 ? win1 : null),
+        getAllWindows: () => [win1],
+      },
+      webContents: {
+        fromFrame: (frame) => (frame === mainFrame1 || frame === subFrame1 ? wc1 : undefined),
+      },
+      isAppPage,
+      isEditorPage,
+      isViewerWindow: (id) => viewerIds.has(id),
+      isLoadedWebContents: (id) => loaded.has(id),
+      platform,
+      now: () => nowMs,
+      selectionTtlMs: 5000,
+      pageSize,
+    });
+
+    const request = (wc, permission, details) =>
+      new Promise((resolve) => {
+        let count = 0;
+        const handled = ctrl.handleMediaPermissionRequest(
+          wc,
+          permission,
+          (allowed) => {
+            count += 1;
+            assert.equal(count, 1, 'permission callback must settle exactly once');
+            resolve(allowed);
+          },
+          details,
+        );
+        assert.equal(handled, true);
+      });
+
+    const displayReq = (req) => {
+      let calls = 0;
+      let settledValue = 'UNSET';
+      ctrl.handleDisplayMediaRequest(req, (val) => {
+        calls += 1;
+        settledValue = val;
+      });
+      assert.equal(calls, 1, 'display-media callback must settle exactly once');
+      return settledValue;
+    };
+
+    return {
+      ctrl,
+      wc1,
+      win1,
+      mainFrame1,
+      subFrame1,
+      loaded,
+      viewerIds,
+      request,
+      displayReq,
+      setFocused: (id) => { focusedWcId = id; },
+      setCameraStatus: (s) => { cameraStatus = s; },
+      setScreenStatus: (s) => { screenStatus = s; },
+      setNow: (t) => { nowMs = t; },
+      setSources: (s) => { nextSources = s; },
+      setGetSourcesImpl: (fn) => { getSourcesImpl = fn; },
+      setShowMessageBoxImpl: (fn) => { showMessageBoxImpl = fn; },
+      setAskMediaImpl: (fn) => { askMediaImpl = fn; },
+      counts: () => ({ getSourcesCalls, showMessageBoxCalls, askMediaCalls: [...askMediaCalls], lastDialogOpts, lastSignal }),
+    };
+  }
+
+  // 1. Permission check matrix: camera allowed unfocused on loaded non-viewer editor; audio unchanged; denied in viewer/?view/subframe/xr/unloaded/denied OS
+  {
+    const h = makeHarness({ platform: 'win32', cameraStatus: 'granted' });
+    assert.equal(h.ctrl.handleMediaPermissionCheck(h.wc1, 'serial', 'stageforge://app', {}), null);
+    h.setFocused(null); // unfocused -> camera check MUST STILL return true for enumerateDevices stability
+    assert.equal(h.ctrl.handleMediaPermissionCheck(h.wc1, 'media', 'stageforge://app', { mediaType: 'video', isMainFrame: true }), true);
+    assert.equal(h.ctrl.handleMediaPermissionCheck(h.wc1, 'media', 'stageforge://app', { mediaType: 'audio', isMainFrame: true }), true);
+    assert.equal(h.ctrl.handleMediaPermissionCheck(h.wc1, 'media', 'stageforge://app', { isMainFrame: true }), true);
+    assert.equal(h.ctrl.handleMediaPermissionCheck(null, 'media', 'stageforge://app', { mediaType: 'video' }), false);
+    assert.equal(h.ctrl.handleMediaPermissionCheck(h.wc1, 'media', 'https://evil.example', { mediaType: 'video' }), false);
+    assert.equal(h.ctrl.handleMediaPermissionCheck(h.wc1, 'media', 'stageforge://app', { mediaType: 'video', isMainFrame: false }), false);
+
+    // ?view boot URL denied
+    h.wc1.url = 'stageforge://app/?view';
+    assert.equal(h.ctrl.handleMediaPermissionCheck(h.wc1, 'media', 'stageforge://app', { mediaType: 'video' }), false);
+    // xr-show.html denied
+    h.wc1.url = 'stageforge://app/xr-show.html';
+    assert.equal(h.ctrl.handleMediaPermissionCheck(h.wc1, 'media', 'stageforge://app', { mediaType: 'video' }), false);
+    h.wc1.url = 'stageforge://app/';
+    // Viewer tracker denied
+    h.viewerIds.add(1);
+    assert.equal(h.ctrl.handleMediaPermissionCheck(h.wc1, 'media', 'stageforge://app', { mediaType: 'video' }), false);
+    h.viewerIds.delete(1);
+    // Unloaded denied
+    h.loaded.delete(1);
+    assert.equal(h.ctrl.handleMediaPermissionCheck(h.wc1, 'media', 'stageforge://app', { mediaType: 'video' }), false);
+    h.loaded.add(1);
+    // Windows OS camera denied
+    h.setCameraStatus('denied');
+    assert.equal(h.ctrl.handleMediaPermissionCheck(h.wc1, 'media', 'stageforge://app', { mediaType: 'video' }), false);
+  }
+
+  // 2. Upfront denials on camera & display-capture: ZERO getSources / showMessageBox / askForMediaAccess calls
+  {
+    const h = makeHarness({ platform: 'darwin', cameraStatus: 'not-determined', screenStatus: 'granted' });
+    // Unfocused
+    h.setFocused(null);
+    assert.equal(await h.request(h.wc1, 'media', { mediaTypes: ['video'], isMainFrame: true }), false);
+    assert.equal(await h.request(h.wc1, 'display-capture', { mediaTypes: ['video'], isMainFrame: true }), false);
+    h.setFocused(1);
+    // Mixed / empty / audio on display-capture
+    assert.equal(await h.request(h.wc1, 'media', { mediaTypes: ['audio', 'video'], isMainFrame: true }), false);
+    assert.equal(await h.request(h.wc1, 'media', { mediaTypes: [], isMainFrame: true }), false);
+    assert.equal(await h.request(h.wc1, 'display-capture', { mediaTypes: ['video', 'audio'], isMainFrame: true }), false);
+    assert.equal(await h.request(h.wc1, 'display-capture', { mediaTypes: ['audio'], isMainFrame: true }), false);
+    // Subframe & non-app origin
+    assert.equal(await h.request(h.wc1, 'display-capture', { mediaTypes: ['video'], isMainFrame: false }), false);
+    assert.equal(await h.request(h.wc1, 'display-capture', { mediaTypes: ['video'], requestingUrl: 'https://evil.example/' }), false);
+    assert.equal(await h.request(h.wc1, 'display-capture', { mediaTypes: ['video'], securityOrigin: 'https://evil.example' }), false);
+    // ?view boot & Viewer tracker & xr-show.html & unloaded & destroyed
+    h.wc1.url = 'stageforge://app/?view';
+    assert.equal(await h.request(h.wc1, 'media', { mediaTypes: ['video'] }), false);
+    assert.equal(await h.request(h.wc1, 'display-capture', { mediaTypes: ['video'] }), false);
+    h.wc1.url = 'stageforge://app/xr-show.html';
+    assert.equal(await h.request(h.wc1, 'display-capture', { mediaTypes: ['video'] }), false);
+    h.wc1.url = 'stageforge://app/';
+    h.viewerIds.add(1);
+    assert.equal(await h.request(h.wc1, 'media', { mediaTypes: ['video'] }), false);
+    assert.equal(await h.request(h.wc1, 'display-capture', { mediaTypes: ['video'] }), false);
+    h.viewerIds.delete(1);
+    h.loaded.delete(1);
+    assert.equal(await h.request(h.wc1, 'display-capture', { mediaTypes: ['video'] }), false);
+    h.loaded.add(1);
+    h.wc1.destroyed = true;
+    assert.equal(await h.request(h.wc1, 'media', { mediaTypes: ['video'] }), false);
+    assert.equal(await h.request(h.wc1, 'display-capture', { mediaTypes: ['video'] }), false);
+    h.wc1.destroyed = false;
+    // macOS denied/restricted camera & screen refuse upfront with ZERO OS prompts
+    h.setCameraStatus('denied');
+    assert.equal(await h.request(h.wc1, 'media', { mediaTypes: ['video'] }), false);
+    h.setCameraStatus('restricted');
+    assert.equal(await h.request(h.wc1, 'media', { mediaTypes: ['video'] }), false);
+    h.setScreenStatus('denied');
+    assert.equal(await h.request(h.wc1, 'display-capture', { mediaTypes: ['video'] }), false);
+    h.setScreenStatus('restricted');
+    assert.equal(await h.request(h.wc1, 'display-capture', { mediaTypes: ['video'] }), false);
+
+    const c = h.counts();
+    assert.equal(c.getSourcesCalls, 0);
+    assert.equal(c.showMessageBoxCalls, 0);
+    assert.deepEqual(c.askMediaCalls, []);
+  }
+
+  // 3. macOS camera prompt: allows even if focus moves to system prompt, but denies if invalidated during await
+  {
+    const h = makeHarness({ platform: 'darwin', cameraStatus: 'not-determined' });
+    h.setAskMediaImpl(async () => {
+      h.setFocused(null); // System camera prompt takes focus!
+      return true;
+    });
+    assert.equal(await h.request(h.wc1, 'media', { mediaTypes: ['video'] }), true);
+    assert.deepEqual(h.counts().askMediaCalls, ['camera']);
+
+    // Epoch bump (navigation / viewer entry) during askForMediaAccess denies
+    h.setFocused(1);
+    h.setAskMediaImpl(async () => {
+      h.ctrl.invalidateWindow(1);
+      return true;
+    });
+    assert.equal(await h.request(h.wc1, 'media', { mediaTypes: ['video'] }), false);
+  }
+
+  // 4. Display chooser: screens first, self-window excluded, sanitized titles, More… pagination, sanitized stream {video:{id,name}}, one-shot & expiry
+  {
+    const h = makeHarness({ pageSize: 2 });
+    h.setSources([
+      { id: 'window:self:0', name: 'StageForge 3D' },
+      { id: 'window:10:0', name: 'Alpha\u202e' },
+      { id: 'window:20:0', name: 'Resolume Arena Secret Title' },
+      { id: 'screen:1:0', name: 'Main Monitor' },
+    ]);
+    let pageSeen = 0;
+    h.setShowMessageBoxImpl(async (_win, opts) => {
+      pageSeen += 1;
+      if (pageSeen === 1) {
+        // Screen listed FIRST, self-window excluded, page 1 has 2 items + More… + Cancel
+        assert.deepEqual(opts.buttons, ['Screen: Main Monitor', 'Window: Alpha', 'More… (1/2)', 'Cancel']);
+        assert.equal(opts.cancelId, 3);
+        assert.equal(opts.defaultId, 3);
+        return { response: 2 }; // Click "More…"
+      }
+      assert.deepEqual(opts.buttons, ['Window: Resolume Arena Secret Title', 'More… (2/2)', 'Cancel']);
+      return { response: 0 }; // Select Resolume window
+    });
+
+    // Legacy chromeMediaSource / unapproved displayMedia request MUST deny with null (NEVER {})
+    assert.equal(
+      h.displayReq({
+        frame: h.mainFrame1,
+        securityOrigin: 'stageforge://app',
+        userGesture: true,
+        videoRequested: true,
+        audioRequested: false,
+      }),
+      null,
+    );
+
+    const granted = await h.request(h.wc1, 'display-capture', { mediaTypes: ['video'] });
+    assert.equal(granted, true);
+    assert.equal(pageSeen, 2);
+
+    // Reject audioRequested: true, userGesture: false, subframe, or wrong origin without consuming? Wait: even valid req consumes once
+    assert.equal(
+      h.displayReq({
+        frame: h.mainFrame1,
+        securityOrigin: 'stageforge://app',
+        userGesture: false,
+        videoRequested: true,
+        audioRequested: false,
+      }),
+      null,
+    );
+    assert.equal(
+      h.displayReq({
+        frame: h.mainFrame1,
+        securityOrigin: 'stageforge://app',
+        userGesture: true,
+        videoRequested: true,
+        audioRequested: true,
+      }),
+      null,
+    );
+    assert.equal(
+      h.displayReq({
+        frame: h.subFrame1,
+        securityOrigin: 'stageforge://app',
+        userGesture: true,
+        videoRequested: true,
+        audioRequested: false,
+      }),
+      null,
+    );
+
+    // Valid display-media request consumes the one-shot selection with sanitized name (NO raw window title, NO audio)
+    const streams = h.displayReq({
+      frame: h.mainFrame1,
+      securityOrigin: 'stageforge://app',
+      userGesture: true,
+      videoRequested: true,
+      audioRequested: false,
+    });
+    assert.deepEqual(streams, { video: { id: 'window:20:0', name: 'Window' } });
+    assert.equal('audio' in streams, false);
+
+    // Replay of consumed selection MUST deny with null
+    assert.equal(
+      h.displayReq({
+        frame: h.mainFrame1,
+        securityOrigin: 'stageforge://app',
+        userGesture: true,
+        videoRequested: true,
+        audioRequested: false,
+      }),
+      null,
+    );
+
+    // Expired selection (> 5000 ms) denies with null
+    pageSeen = 0;
+    h.setShowMessageBoxImpl(async () => ({ response: 0 })); // Picks Main Monitor (screen:1:0)
+    assert.equal(await h.request(h.wc1, 'display-capture', { mediaTypes: ['video'] }), true);
+    h.setNow(1000 + 5001);
+    assert.equal(
+      h.displayReq({
+        frame: h.mainFrame1,
+        securityOrigin: 'stageforge://app',
+        userGesture: true,
+        videoRequested: true,
+        audioRequested: false,
+      }),
+      null,
+    );
+  }
+
+  // 5. Overlap rejection, Cancel, rejected getSources, and epoch invalidation at BOTH awaits + AbortSignal
+  {
+    const h = makeHarness();
+    let releaseBox;
+    h.setShowMessageBoxImpl(() => new Promise((resolve) => { releaseBox = resolve; }));
+    const firstPromise = h.request(h.wc1, 'display-capture', { mediaTypes: ['video'] });
+    await new Promise((r) => setTimeout(r, 10));
+    // Overlapping request denied immediately without opening a second chooser
+    assert.equal(await h.request(h.wc1, 'display-capture', { mediaTypes: ['video'] }), false);
+    assert.equal(h.counts().showMessageBoxCalls, 1);
+    // Cancel first request (cancelId = 2 for 2 eligible sources)
+    releaseBox({ response: 2 });
+    assert.equal(await firstPromise, false);
+
+    // Next valid request works after cancel!
+    h.setShowMessageBoxImpl(async () => ({ response: 0 }));
+    assert.equal(await h.request(h.wc1, 'display-capture', { mediaTypes: ['video'] }), true);
+    assert.deepEqual(
+      h.displayReq({
+        frame: h.mainFrame1,
+        securityOrigin: 'stageforge://app',
+        userGesture: true,
+        videoRequested: true,
+        audioRequested: false,
+      }),
+      { video: { id: 'screen:1:0', name: 'Screen' } },
+    );
+
+    // Rejected getSources settles false and releases chooserInFlight
+    h.setGetSourcesImpl(async () => { throw new Error('OS capture unavailable'); });
+    assert.equal(await h.request(h.wc1, 'display-capture', { mediaTypes: ['video'] }), false);
+    h.setGetSourcesImpl(async () => [{ id: 'screen:1:0', name: 'Display 1' }]);
+
+    // Epoch bump during getSources denies with ZERO dialog call
+    const dialogsBefore = h.counts().showMessageBoxCalls;
+    h.setGetSourcesImpl(async () => {
+      h.ctrl.invalidateWindow(1);
+      return [{ id: 'screen:1:0', name: 'Display 1' }];
+    });
+    assert.equal(await h.request(h.wc1, 'display-capture', { mediaTypes: ['video'] }), false);
+    assert.equal(h.counts().showMessageBoxCalls, dialogsBefore);
+
+    // Epoch bump (or suspend invalidateAll) during showMessageBox aborts signal and denies
+    h.setGetSourcesImpl(async () => [{ id: 'screen:1:0', name: 'Display 1' }]);
+    let releaseBox2;
+    h.setShowMessageBoxImpl(() => new Promise((resolve) => { releaseBox2 = resolve; }));
+    const p2 = h.request(h.wc1, 'display-capture', { mediaTypes: ['video'] });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(h.counts().lastSignal.aborted, false);
+    h.ctrl.invalidateAll();
+    assert.equal(h.counts().lastSignal.aborted, true);
+    releaseBox2({ response: 0 });
+    assert.equal(await p2, false);
   }
 });
