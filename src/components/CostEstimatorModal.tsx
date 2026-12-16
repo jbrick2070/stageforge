@@ -494,6 +494,7 @@ export const CostEstimatorModal: React.FC<CostEstimatorModalProps> = ({
               {paperwork && <PaperworkPanel
                 rig={rig}
                 stage={stage}
+                cableBook={cableBook}
                 paperwork={paperwork}
                 preflight={preflight}
                 preflightAcks={preflightAcks}
@@ -539,6 +540,7 @@ export const CostEstimatorModal: React.FC<CostEstimatorModalProps> = ({
         <PaperworkPrintSheet
           rig={rig}
           stage={stage}
+          cableBook={cableBook}
           paperwork={paperwork}
           mode={paperworkPrintMode}
           titleBlock={titleBlock}

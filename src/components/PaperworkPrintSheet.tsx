@@ -1,11 +1,17 @@
 import React, { useMemo } from 'react';
 import { createPortal } from 'react-dom';
+import type { CableBookDocument } from '../types/cableBookTypes';
 import type { RigConfig } from '../types/show';
 import type { NativeStage } from '../data/showFile';
 import type { FixtureLabelToken } from '../data/fixtureLabel';
+import { buildCableSchedule } from '../data/cableSchedule';
 import {
+  hasPaperworkCableSection,
   PAPERWORK_SIMULATED_MAP_NOTICE,
+  resolvePaperworkBookSections,
+  type PaperworkPrintMode,
   type PaperworkSheetId,
+  type PaperworkViewId,
   type ShowPaperwork,
 } from '../data/showPaperwork';
 import {
@@ -24,12 +30,12 @@ import { PlotPlanPage } from './PlotPlanPage';
 import { RigCenterOfGravitySummary } from './RigCenterOfGravitySummary';
 import { RiggingPowerPrintContent } from './RiggingPowerPrintSheet';
 
-export type PaperworkViewId = 'plot' | PaperworkSheetId | 'commissioning';
-export type PaperworkPrintMode = PaperworkViewId | 'book';
+export type { PaperworkPrintMode, PaperworkSheetId, PaperworkViewId };
 
 interface PaperworkPrintSheetProps {
   rig: RigConfig;
   stage?: NativeStage;
+  cableBook?: CableBookDocument;
   paperwork: ShowPaperwork;
   mode: PaperworkPrintMode;
   titleBlock?: PlotTitleBlockState;
@@ -70,6 +76,7 @@ function UnplacedPrintBanner({ paperwork }: { paperwork: ShowPaperwork }) {
 export const PaperworkPrintSheet: React.FC<PaperworkPrintSheetProps> = ({
   rig,
   stage,
+  cableBook,
   paperwork,
   mode,
   titleBlock = DEFAULT_TITLE_BLOCK,
@@ -80,9 +87,25 @@ export const PaperworkPrintSheet: React.FC<PaperworkPrintSheetProps> = ({
 }) => {
   const generatedDate = formatLocalDate();
   const isBook = mode === 'book';
-  const totalBookSheets = preflight ? 7 : 6;
+  const hasCables = hasPaperworkCableSection(cableBook);
+  const bookSections = useMemo(
+    () => resolvePaperworkBookSections({ hasCables, hasCommissioning: Boolean(preflight) }),
+    [hasCables, preflight],
+  );
+  const sectionById = useMemo(
+    () => new Map(bookSections.map((s) => [s.id, s])),
+    [bookSections],
+  );
+  const totalBookSheets = bookSections.length;
+  const logicalSheetLabel = (id: PaperworkViewId): string =>
+    isBook ? (sectionById.get(id)?.sheetLabel ?? 'Sheet 1 of 1') : 'Sheet 1 of 1';
   const show = (id: PaperworkViewId) => isBook || mode === id;
   const needPlot = show('plot');
+  const needCables = mode === 'cables' || (isBook && hasCables);
+  const cableSchedule = useMemo(
+    () => (needCables ? buildCableSchedule(rig, stage, cableBook) : null),
+    [needCables, rig, stage, cableBook],
+  );
   const plotPlan = useMemo(
     () =>
       needPlot
@@ -91,11 +114,11 @@ export const PaperworkPrintSheet: React.FC<PaperworkPrintSheetProps> = ({
             titleBlock,
             fixtureLabelToken,
             generatedDate,
-            sheetNumber: 1,
+            sheetNumber: sectionById.get('plot')?.sheetNumber ?? 1,
             totalSheets: isBook ? totalBookSheets : 1,
           })
         : null,
-    [needPlot, paperwork, rig, stage, titleBlock, fixtureLabelToken, generatedDate, isBook, totalBookSheets],
+    [needPlot, paperwork, rig, stage, titleBlock, fixtureLabelToken, generatedDate, sectionById, isBook, totalBookSheets],
   );
 
   if (typeof document === 'undefined') return null;
@@ -111,19 +134,20 @@ export const PaperworkPrintSheet: React.FC<PaperworkPrintSheetProps> = ({
           className="print-section plot-page"
           data-paperwork-section="plot"
           data-paper={plotPlan.paper}
+          data-logical-sheet={logicalSheetLabel('plot')}
         >
           <PlotPlanPage plan={plotPlan} />
         </div>
       )}
 
       {show('patch') && (
-        <div className="print-section" data-paperwork-section="patch">
+        <div className="print-section" data-paperwork-section="patch" data-logical-sheet={logicalSheetLabel('patch')}>
           <header className="print-header">
             <div>
               <h1>{paperwork.rigName} — Patch Sheet</h1>
               <p className="print-meta">
                 Venue: {paperwork.venue.toUpperCase()} · {paperwork.totals.unitCount} fixtures · Date: {generatedDate}
-                {isBook ? ` · Sheet 2 of ${totalBookSheets}` : ''}
+                {isBook ? ` · ${logicalSheetLabel('patch')}` : ''}
               </p>
             </div>
             <p className="print-disclaimer">{PAPERWORK_SIMULATED_MAP_NOTICE}</p>
@@ -203,14 +227,14 @@ export const PaperworkPrintSheet: React.FC<PaperworkPrintSheetProps> = ({
       )}
 
       {show('instrument') && (
-        <div className="print-section print-wide" data-paperwork-section="instrument">
+        <div className="print-section print-wide" data-paperwork-section="instrument" data-logical-sheet={logicalSheetLabel('instrument')}>
           <header className="print-header">
             <div>
               <h1>{paperwork.rigName} — Instrument Schedule</h1>
               <p className="print-meta">
                 Venue: {paperwork.venue.toUpperCase()} · {paperwork.positions.length} positions ·{' '}
                 {paperwork.totals.unitCount} fixtures · Date: {generatedDate}
-                {isBook ? ` · Sheet 3 of ${totalBookSheets}` : ''}
+                {isBook ? ` · ${logicalSheetLabel('instrument')}` : ''}
               </p>
             </div>
             <p className="print-disclaimer">
@@ -289,13 +313,13 @@ export const PaperworkPrintSheet: React.FC<PaperworkPrintSheetProps> = ({
       )}
 
       {show('hookup') && (
-        <div className="print-section print-wide" data-paperwork-section="hookup">
+        <div className="print-section print-wide" data-paperwork-section="hookup" data-logical-sheet={logicalSheetLabel('hookup')}>
           <header className="print-header">
             <div>
               <h1>{paperwork.rigName} — Channel Hookup</h1>
               <p className="print-meta">
                 Venue: {paperwork.venue.toUpperCase()} · {paperwork.totals.unitCount} channels · Date: {generatedDate}
-                {isBook ? ` · Sheet 4 of ${totalBookSheets}` : ''}
+                {isBook ? ` · ${logicalSheetLabel('hookup')}` : ''}
               </p>
             </div>
             <p className="print-disclaimer">
@@ -367,13 +391,13 @@ export const PaperworkPrintSheet: React.FC<PaperworkPrintSheetProps> = ({
       )}
 
       {show('power') && (
-        <div className="print-section" data-paperwork-section="power">
+        <div className="print-section" data-paperwork-section="power" data-logical-sheet={logicalSheetLabel('power')}>
           <RiggingPowerPrintContent
             rig={rig}
             loads={paperwork.loads}
             power={paperwork.power}
             generatedDate={generatedDate}
-            sheetLabel={isBook ? `Sheet 5 of ${totalBookSheets}` : undefined}
+            sheetLabel={isBook ? logicalSheetLabel('power') : undefined}
           >
             <RigCenterOfGravitySummary loads={paperwork.loads} print />
           </RiggingPowerPrintContent>
@@ -381,7 +405,7 @@ export const PaperworkPrintSheet: React.FC<PaperworkPrintSheetProps> = ({
       )}
 
       {show('cues') && (
-        <div className="print-section" data-paperwork-section="cues">
+        <div className="print-section" data-paperwork-section="cues" data-logical-sheet={logicalSheetLabel('cues')}>
           <header className="print-header">
             <div>
               <h1>{paperwork.rigName} — Cue Sheet</h1>
@@ -389,7 +413,7 @@ export const PaperworkPrintSheet: React.FC<PaperworkPrintSheetProps> = ({
                 Venue: {paperwork.venue.toUpperCase()} · {paperwork.totals.cueCount} cues
                 {paperwork.timelineFrameRate ? ` · Take TC @ ${paperwork.timelineFrameRate} fps` : ''} · Date:{' '}
                 {generatedDate}
-                {isBook ? ` · Sheet 6 of ${totalBookSheets}` : ''}
+                {isBook ? ` · ${logicalSheetLabel('cues')}` : ''}
               </p>
             </div>
             <p className="print-disclaimer">
@@ -452,14 +476,149 @@ export const PaperworkPrintSheet: React.FC<PaperworkPrintSheetProps> = ({
         </div>
       )}
 
+      {needCables && cableSchedule && (
+        <div
+          className="print-section print-wide"
+          data-paperwork-section="cables"
+          data-paper={titleBlock.paper}
+          data-logical-sheet={logicalSheetLabel('cables')}
+        >
+          <header className="print-header">
+            <div>
+              <h1>{paperwork.rigName} — Cable Schedule</h1>
+              <p className="print-meta">
+                Venue: {titleBlock.venue || paperwork.venue.toUpperCase()}
+                {titleBlock.designer ? ` · Designer: ${titleBlock.designer}` : ''}
+                {titleBlock.revision ? ` · Rev: ${titleBlock.revision}` : ''} · {cableSchedule.runCount} runs ·{' '}
+                {cableSchedule.deviceCount} devices · Paper: {titleBlock.paper.toUpperCase()} · Date:{' '}
+                {titleBlock.date || generatedDate} · {logicalSheetLabel('cables')}
+              </p>
+            </div>
+            <p className="print-disclaimer">
+              Sorted canonically by signal, group, cable #, label, and endpoints. Logical sheet numbering reflects present book sections separately from physical printed page counts.
+            </p>
+          </header>
+
+          <div className="print-summary">
+            <div>
+              <strong>Total Geometric / Required</strong>
+              <span>
+                {cableSchedule.totals.geometricLengthM.toFixed(1)} m / {cableSchedule.totals.requiredLengthM.toFixed(1)} m
+              </span>
+            </div>
+            <div>
+              <strong>Total Rental Pull</strong>
+              <span>
+                {cableSchedule.totals.rentalPullLengthM.toFixed(1)} m
+                {cableSchedule.totals.unroundedRunCount > 0
+                  ? ` (+${cableSchedule.totals.unroundedRunCount} unrounded)`
+                  : ''}
+              </span>
+            </div>
+            <div>
+              <strong>Diagnostics</strong>
+              <span>
+                {cableSchedule.totals.errorCount} error · {cableSchedule.totals.warnCount} warn ·{' '}
+                {cableSchedule.danglingEndpointCount} dangling
+              </span>
+            </div>
+            {cableSchedule.pullSummary.length > 0 && (
+              <div>
+                <strong>Rental Stock Pull List</strong>
+                <span>
+                  {cableSchedule.pullSummary
+                    .map((item) => `${item.signalLabel} ${item.count}×${item.stockLengthM}m`)
+                    .join(' · ')}
+                </span>
+              </div>
+            )}
+          </div>
+
+          <table>
+            <caption>Cable Schedule (Canonical Signal / Group / Cable # Order)</caption>
+            <thead>
+              <tr>
+                <th scope="col">#</th>
+                <th scope="col">Cable # / Label</th>
+                <th scope="col">Group</th>
+                <th scope="col">Signal</th>
+                <th scope="col">From</th>
+                <th scope="col">To</th>
+                <th scope="col">Geo / Req (m)</th>
+                <th scope="col">Rental Pull</th>
+                <th scope="col">Electrical</th>
+                <th scope="col">Status</th>
+                <th scope="col">Diagnostics / Notes</th>
+              </tr>
+            </thead>
+            <tbody>
+              {cableSchedule.rows.length === 0 ? (
+                <tr>
+                  <td colSpan={11}>No cable runs authored in this show.</td>
+                </tr>
+              ) : (
+                cableSchedule.rows.map((row) => (
+                  <tr key={row.runId}>
+                    <td>{row.rowNumber}</td>
+                    <td className="print-wrap">
+                      {row.cableNumber ? `${row.cableNumber}` : ''}
+                      {row.cableNumber && row.label ? ' · ' : ''}
+                      {row.label || (!row.cableNumber ? `#${row.runId.slice(0, 6)}` : '')}
+                    </td>
+                    <td className="print-wrap">{row.diagramGroup || '—'}</td>
+                    <td className="print-wrap">
+                      {row.signalLabel}
+                      {row.phase ? ` (${row.phase})` : ''}
+                      {row.circuits ? ` · ${row.circuits}c` : ''}
+                      {row.media ? ` · ${row.media}` : ''}
+                    </td>
+                    <td className="print-wrap">
+                      {row.fromTarget}
+                      {row.fromPort ? ` · ${row.fromPort}` : ''}
+                      {row.fromConnector ? ` (${row.fromConnector})` : ''}
+                    </td>
+                    <td className="print-wrap">
+                      {row.toTarget}
+                      {row.toPort ? ` · ${row.toPort}` : ''}
+                      {row.toConnector ? ` (${row.toConnector})` : ''}
+                    </td>
+                    <td>
+                      {row.geometricLengthM !== null
+                        ? `${row.geometricLengthM.toFixed(1)} / ${row.requiredLengthM?.toFixed(1) ?? '—'}`
+                        : '—'}
+                    </td>
+                    <td>{row.stockPullLabel}</td>
+                    <td className="print-wrap">
+                      {row.loadWatts !== null
+                        ? `${row.partialLoad ? '≥ ' : ''}${row.loadWatts} W${row.estimatedAmps !== null ? ` · ${row.partialLoad ? '≥ ' : ''}${row.estimatedAmps.toFixed(1)} A` : ''}${row.voltageDropPct !== null ? ` · ΔV ${row.partialLoad ? '≥ ' : ''}${row.voltageDropPct.toFixed(1)}%` : ''}`
+                        : '—'}
+                    </td>
+                    <td>{row.status}</td>
+                    <td className="print-wrap">
+                      {row.diagnosticCodes.length > 0 ? row.diagnosticCodes.join(', ') : ''}
+                      {row.diagnosticCodes.length > 0 && row.notes ? ' — ' : ''}
+                      {row.notes || (row.diagnosticCodes.length === 0 ? '—' : '')}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+
+          <footer className="print-footnote">
+            Advisory cable schedule — verify cable lengths, breaker ratings, and voltage drop on site before load-in.
+          </footer>
+        </div>
+      )}
+
       {show('commissioning') && preflight && (
-        <div className="print-section" data-paperwork-section="commissioning">
+        <div className="print-section" data-paperwork-section="commissioning" data-logical-sheet={logicalSheetLabel('commissioning')}>
           <header className="print-header">
             <div>
               <h1>{paperwork.rigName} — Commissioning Record</h1>
               <p className="print-meta">
                 Venue: {paperwork.venue.toUpperCase()} · Status: {preflight.badgeLabel} · Rev: {preflight.configRevision} · Date: {generatedDate}
-                {isBook ? ` · Sheet 7 of ${totalBookSheets}` : ''}
+                {isBook ? ` · ${logicalSheetLabel('commissioning')}` : ''}
               </p>
             </div>
             <p className="print-disclaimer">

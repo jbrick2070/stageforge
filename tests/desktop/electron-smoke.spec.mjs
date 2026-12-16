@@ -1271,6 +1271,7 @@ test('Gear & production Inventory loads under stageforge:// CSP, prints via wind
     { radio: 'Instrument schedule', suffix: '.instrument-schedule.csv', title: 'Export instrument schedule', header: 'Position,Mount #,Fixture #' },
     { radio: 'Channel hookup', suffix: '.channel-hookup.csv', title: 'Export channel hookup', header: 'Fixture #,Position,Unit #' },
     { radio: 'Cue sheet', suffix: '.cue-sheet.csv', title: 'Export cue sheet', header: 'Cue #,Name,Tag,Fade,Follow' },
+    { radio: 'Cable schedule', suffix: '.cable-schedule.csv', title: 'Export cable schedule', header: 'Row #,Cable #,Label,Diagram Group,Signal' },
     { radio: 'Commissioning record', suffix: '.commissioning-record.csv', title: 'Export commissioning record', header: 'Row ID,Category,Item,Location' },
   ];
   for (const check of pwChecks) {
@@ -1322,6 +1323,34 @@ test('Gear & production Inventory loads under stageforge:// CSP, prints via wind
 
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
+
+  // G3 byte parity: Show Files -> Cable schedule emits byte-for-byte identical CSV through the registered suffix.
+  await page.getByRole('button', { name: 'Show files', exact: true }).click();
+  const filesDialog = page.getByRole('dialog', { name: 'Show files' });
+  await expect(filesDialog).toBeVisible();
+  const sfCableTarget = path.join(tmp, 'showfiles.cable-schedule.csv');
+  await app.evaluate(({ session }, dest) => {
+    const record = globalThis.__stageforgeTest.download = { state: 'waiting' };
+    const listener = (_event, item) => {
+      session.defaultSession.off('will-download', listener);
+      record.filename = item.getFilename();
+      record.options = item.getSaveDialogOptions();
+      item.setSavePath(dest);
+      item.once('done', (_e, state) => { record.state = state; });
+    };
+    session.defaultSession.on('will-download', listener);
+  }, sfCableTarget);
+  await filesDialog.getByRole('button', { name: /Cable schedule/ }).click();
+  await expect.poll(() => app.evaluate(() => globalThis.__stageforgeTest.download.state), { timeout: 15_000 }).toBe('completed');
+  const sfCableDl = await app.evaluate(() => globalThis.__stageforgeTest.download);
+  expect(sfCableDl.filename.endsWith('.cable-schedule.csv')).toBe(true);
+  expect(sfCableDl.options.title).toBe('Export cable schedule');
+  const pwCableBody = await readFile(path.join(tmp, 'paperwork.cable-schedule.csv'), 'utf8');
+  const sfCableBody = await readFile(sfCableTarget, 'utf8');
+  expect(sfCableBody).toBe(pwCableBody);
+  await page.keyboard.press('Escape');
+  await expect(filesDialog).toBeHidden();
+
   expectNoProblems();
 });
 

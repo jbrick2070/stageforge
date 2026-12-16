@@ -8544,6 +8544,12 @@ export const App: React.FC = () => {
       const { buildShowPaperwork, cueSheetCsv } = await loadShowPaperwork();
       const pw = buildShowPaperwork(rig, studioStage, cues, timeline.snapshot());
       downloadStageFile(rig.name, 'cue-sheet.csv', new Blob([cueSheetCsv(pw)], { type: 'text/csv;charset=utf-8' }));
+    } else if (action === 'cableScheduleCsv') {
+      const currentCableBook = cableBookRef.current;
+      const { buildCableSchedule, cableScheduleCsv } = await import('./data/cableSchedule');
+      if (rigRef.current !== rig || cableBookRef.current !== currentCableBook || !capabilitiesRef.current.save) return;
+      const schedule = buildCableSchedule(rig, studioStage, currentCableBook);
+      downloadStageFile(rig.name, 'cable-schedule.csv', new Blob([cableScheduleCsv(schedule)], { type: 'text/csv;charset=utf-8' }));
     } else {
       const { patchCsv } = await import('./data/patchCsv');
       downloadStageFile(rig.name, 'patch.csv', new Blob([patchCsv(rig)], { type: 'text/csv;charset=utf-8' }));

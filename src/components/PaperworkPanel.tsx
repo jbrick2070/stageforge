@@ -1,7 +1,14 @@
 import React, { useMemo, useState } from 'react';
 import { AlertTriangle, BookOpen, Download, Printer, SlidersHorizontal } from 'lucide-react';
+import type { CableBookDocument } from '../types/cableBookTypes';
 import type { RigConfig } from '../types/show';
 import type { NativeStage } from '../data/showFile';
+import {
+  buildCableSchedule,
+  CABLE_SCHEDULE_CSV_SUFFIX,
+  CABLE_SCHEDULE_SENTINEL,
+  cableScheduleCsv,
+} from '../data/cableSchedule';
 import {
   fixtureLabelFieldKeys,
   FIXTURE_LABEL_TOKENS,
@@ -19,9 +26,11 @@ import {
 import {
   channelHookupCsv,
   cueSheetCsv,
+  hasPaperworkCableSection,
   instrumentScheduleCsv,
   PAPERWORK_SIMULATED_MAP_NOTICE,
   patchSheetCsv,
+  resolvePaperworkBookSections,
   type PaperworkSheetId,
   type PaperworkUnitStatus,
   type ShowPaperwork,
@@ -41,6 +50,7 @@ import { RigCenterOfGravitySummary } from './RigCenterOfGravitySummary';
 interface PaperworkPanelProps {
   rig: RigConfig;
   stage?: NativeStage;
+  cableBook?: CableBookDocument;
   paperwork: ShowPaperwork;
   preflight?: PreflightReport;
   preflightAcks?: PreflightAcknowledgementState;
@@ -106,6 +116,13 @@ const SHEET_OPTIONS: ReadonlyArray<{
     csvNotice: 'Exported cue sheet CSV.',
   },
   {
+    id: 'cables',
+    label: 'Cable schedule',
+    shortLabel: 'Cables',
+    csvSuffix: CABLE_SCHEDULE_CSV_SUFFIX,
+    csvNotice: 'Exported cable schedule CSV.',
+  },
+  {
     id: 'commissioning',
     label: 'Commissioning record',
     shortLabel: 'Commission',
@@ -136,6 +153,7 @@ function StatusBadge({ status }: { status: PaperworkUnitStatus }) {
 export const PaperworkPanel: React.FC<PaperworkPanelProps> = ({
   rig,
   stage,
+  cableBook,
   paperwork,
   preflight,
   preflightAcks = EMPTY_PREFLIGHT_ACKS,
@@ -157,7 +175,16 @@ export const PaperworkPanel: React.FC<PaperworkPanelProps> = ({
 
   const currentMeta = SHEET_OPTIONS.find((s) => s.id === activeSheet) ?? SHEET_OPTIONS[1];
   const isPlot = activeSheet === 'plot';
-  const totalBookSheets = preflight ? 7 : 6;
+  const hasCables = hasPaperworkCableSection(cableBook);
+  const bookSections = useMemo(
+    () => resolvePaperworkBookSections({ hasCables, hasCommissioning: Boolean(preflight) }),
+    [hasCables, preflight],
+  );
+  const totalBookSheets = bookSections.length;
+  const cableSchedule = useMemo(
+    () => (activeSheet === 'cables' ? buildCableSchedule(rig, stage, cableBook) : null),
+    [activeSheet, rig, stage, cableBook],
+  );
   const fieldKeys = useMemo(() => fixtureLabelFieldKeys(stage?.organization), [stage?.organization]);
   const selectedField = fixtureLabelToken.startsWith('field:') ? fixtureLabelToken.slice(6) : undefined;
 
@@ -180,7 +207,9 @@ export const PaperworkPanel: React.FC<PaperworkPanelProps> = ({
     else if (activeSheet === 'instrument') csv = instrumentScheduleCsv(paperwork, fixtureLabelToken, stage);
     else if (activeSheet === 'hookup') csv = channelHookupCsv(paperwork);
     else if (activeSheet === 'cues') csv = cueSheetCsv(paperwork);
-    else if (activeSheet === 'commissioning') {
+    else if (activeSheet === 'cables') {
+      csv = cableScheduleCsv(cableSchedule ?? buildCableSchedule(rig, stage, cableBook));
+    } else if (activeSheet === 'commissioning') {
       if (!preflight) return;
       csv = commissioningRecordCsv(preflight, preflightAcks, {
         rigName: paperwork.rigName,
@@ -941,6 +970,169 @@ export const PaperworkPanel: React.FC<PaperworkPanelProps> = ({
                         </td>
                         <td data-label="LED / Media" className="py-2 text-zinc-300">
                           <span>{c.mediaSummary}</span>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {activeSheet === 'cables' && cableSchedule && (
+          <div
+            data-testid="cable-schedule-sheet"
+            data-cable-schedule-sentinel={CABLE_SCHEDULE_SENTINEL}
+            className="space-y-3"
+          >
+            <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3 grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+              <div className="flex flex-col gap-0.5 font-mono-tech text-[11px]">
+                <span className="text-[10px] uppercase text-zinc-400">Runs / Devices</span>
+                <span className="text-white font-semibold">
+                  {cableSchedule.runCount} runs · {cableSchedule.deviceCount} devices
+                </span>
+              </div>
+              <div className="flex flex-col gap-0.5 font-mono-tech text-[11px]">
+                <span className="text-[10px] uppercase text-zinc-400">Geometric / Required</span>
+                <span className="text-zinc-200">
+                  {cableSchedule.totals.geometricLengthM.toFixed(1)} m / {cableSchedule.totals.requiredLengthM.toFixed(1)} m
+                </span>
+              </div>
+              <div className="flex flex-col gap-0.5 font-mono-tech text-[11px]">
+                <span className="text-[10px] uppercase text-zinc-400">Rental Pull Total</span>
+                <span className="text-cyan-200 font-semibold">
+                  {cableSchedule.totals.rentalPullLengthM.toFixed(1)} m
+                  {cableSchedule.totals.unroundedRunCount > 0
+                    ? ` (+${cableSchedule.totals.unroundedRunCount} unrounded)`
+                    : ''}
+                </span>
+              </div>
+              <div className="flex flex-col gap-0.5 font-mono-tech text-[11px]">
+                <span className="text-[10px] uppercase text-zinc-400">Logical Book Sheet</span>
+                <span className="text-zinc-300">
+                  {bookSections.find((s) => s.id === 'cables')?.sheetLabel ?? 'Not in empty book (single-sheet print)'}
+                </span>
+              </div>
+            </div>
+
+            {cableSchedule.pullSummary.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 font-mono-tech text-[11px]">
+                {cableSchedule.pullSummary.map((item) => (
+                  <span
+                    key={`${item.signal}-${item.stockLengthM}`}
+                    className="rounded-md border border-white/10 bg-white/5 px-2 py-0.5 text-zinc-200"
+                  >
+                    {item.signalLabel}: {item.count} × {item.stockLengthM} m ({item.totalLengthM.toFixed(1)} m)
+                  </span>
+                ))}
+              </div>
+            )}
+
+            <p className="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-[11px] text-zinc-300">
+              Sorted canonically by signal, group, cable #, label, and endpoints. Paperwork and Show Files emit identical CSV bytes. Logical sheet numbers track present book sections separately from physical printed page counts.
+            </p>
+
+            <div className="overflow-x-auto">
+              <table className="inventory-table w-full text-left border-collapse text-xs">
+                <caption className="text-left font-mono-tech text-[11px] text-zinc-400 pb-2">
+                  Cable Schedule ({cableSchedule.runCount} runs) — identical rows exported to CSV &amp; print
+                </caption>
+                <thead>
+                  <tr className="border-b border-white/15 font-mono-tech text-[10px] uppercase text-zinc-400">
+                    <th scope="col" className="py-2 pr-3">#</th>
+                    <th scope="col" className="py-2 pr-3">Cable # / Label</th>
+                    <th scope="col" className="py-2 pr-3">Group</th>
+                    <th scope="col" className="py-2 pr-3">Signal</th>
+                    <th scope="col" className="py-2 pr-3">From</th>
+                    <th scope="col" className="py-2 pr-3">To</th>
+                    <th scope="col" className="py-2 pr-3">Geo / Req</th>
+                    <th scope="col" className="py-2 pr-3">Rental Pull</th>
+                    <th scope="col" className="py-2 pr-3">Electrical</th>
+                    <th scope="col" className="py-2 pr-3">Status</th>
+                    <th scope="col" className="py-2">Diagnostics / Notes</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/10">
+                  {cableSchedule.rows.length === 0 ? (
+                    <tr>
+                      <td colSpan={11} className="py-4 text-center text-zinc-400">
+                        No cable runs authored yet. Author devices and runs in the Cable book tab to populate this schedule.
+                      </td>
+                    </tr>
+                  ) : (
+                    cableSchedule.rows.map((row) => (
+                      <tr key={row.runId} data-cable-schedule-row={row.runId} className="hover:bg-white/5">
+                        <td data-label="#" className="py-2 pr-3 font-mono-tech text-zinc-400">
+                          <span>{row.rowNumber}</span>
+                        </td>
+                        <td data-label="Cable # / Label" className="py-2 pr-3 text-white font-medium">
+                          <span>
+                            {row.cableNumber ? `${row.cableNumber}` : ''}
+                            {row.cableNumber && row.label ? ' · ' : ''}
+                            {row.label || (!row.cableNumber ? `#${row.runId.slice(0, 6)}` : '')}
+                          </span>
+                        </td>
+                        <td data-label="Group" className="py-2 pr-3 text-zinc-300">
+                          <span>{row.diagramGroup || '—'}</span>
+                        </td>
+                        <td data-label="Signal" className="py-2 pr-3 font-mono-tech text-cyan-200">
+                          <span>
+                            {row.signalLabel}
+                            {row.phase ? ` (${row.phase})` : ''}
+                            {row.circuits ? ` · ${row.circuits}c` : ''}
+                          </span>
+                        </td>
+                        <td data-label="From" className="py-2 pr-3 text-zinc-200">
+                          <span>
+                            {row.fromTarget}
+                            {row.fromPort ? ` · ${row.fromPort}` : ''}
+                            {row.fromConnector ? ` (${row.fromConnector})` : ''}
+                          </span>
+                        </td>
+                        <td data-label="To" className="py-2 pr-3 text-zinc-200">
+                          <span>
+                            {row.toTarget}
+                            {row.toPort ? ` · ${row.toPort}` : ''}
+                            {row.toConnector ? ` (${row.toConnector})` : ''}
+                          </span>
+                        </td>
+                        <td data-label="Geo / Req" className="py-2 pr-3 font-mono-tech text-zinc-300">
+                          <span>
+                            {row.geometricLengthM !== null
+                              ? `${row.geometricLengthM.toFixed(1)} / ${row.requiredLengthM?.toFixed(1) ?? '—'} m`
+                              : '—'}
+                          </span>
+                        </td>
+                        <td data-label="Rental Pull" className="py-2 pr-3 font-mono-tech text-white">
+                          <span>{row.stockPullLabel}</span>
+                        </td>
+                        <td data-label="Electrical" className="py-2 pr-3 font-mono-tech text-zinc-300">
+                          <span>
+                            {row.loadWatts !== null
+                              ? `${row.partialLoad ? '≥ ' : ''}${row.loadWatts} W${row.estimatedAmps !== null ? ` · ${row.partialLoad ? '≥ ' : ''}${row.estimatedAmps.toFixed(1)} A` : ''}${row.voltageDropPct !== null ? ` · ΔV ${row.partialLoad ? '≥ ' : ''}${row.voltageDropPct.toFixed(1)}%` : ''}`
+                              : '—'}
+                          </span>
+                        </td>
+                        <td data-label="Status" className="py-2 pr-3 font-mono-tech font-semibold">
+                          <span
+                            className={
+                              row.status === 'OK'
+                                ? 'text-emerald-300'
+                                : row.status === 'WARN'
+                                  ? 'text-amber-300'
+                                  : 'text-rose-300'
+                            }
+                          >
+                            {row.status}
+                          </span>
+                        </td>
+                        <td data-label="Diagnostics / Notes" className="py-2 text-zinc-300">
+                          <span>
+                            {row.diagnosticCodes.length > 0 ? row.diagnosticCodes.join(', ') : ''}
+                            {row.diagnosticCodes.length > 0 && row.notes ? ' — ' : ''}
+                            {row.notes || (row.diagnosticCodes.length === 0 ? '—' : '')}
+                          </span>
                         </td>
                       </tr>
                     ))

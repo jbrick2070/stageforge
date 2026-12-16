@@ -22,11 +22,62 @@ import { computePowerReport, unitCircuitIndex, unitCircuitPosKey, type PowerRepo
 import { HARDWARE_ALLOWANCE, KG_TO_LBS } from './productionEstimator';
 import { getTrussProfile, LEGACY_TRUSS_PROFILE, trussDisplayName } from './rigCatalog';
 import { evaluateRigLoads, type RigLoadsReport } from './rigLoads';
+import type { CableBookDocument } from '../types/cableBookTypes';
 import type { NativeStage, ShowTimeline, SmpteFrameRate } from './showFile';
 import { resolveStudioGeometry } from './studioGeometry';
 
 export type PaperworkSheetId = 'patch' | 'instrument' | 'hookup' | 'power' | 'cues';
+export type PaperworkViewId = 'plot' | PaperworkSheetId | 'cables' | 'commissioning';
+export type PaperworkPrintMode = PaperworkViewId | 'book';
 export type PaperworkUnitStatus = 'ok' | 'conflict' | 'overflow';
+
+export interface PaperworkBookSection {
+  id: PaperworkViewId;
+  title: string;
+  /** 1-based logical sheet number derived strictly from present sections (separate from printed page counts). */
+  sheetNumber: number;
+  /** Total logical sections present in this Production Book. */
+  totalSheets: number;
+  /** Formatted logical sheet title-block label, e.g. `Sheet 7 of 8`. */
+  sheetLabel: string;
+}
+
+const BOOK_SECTION_TITLES: Readonly<Record<PaperworkViewId, string>> = {
+  plot: 'Plot Plan',
+  patch: 'Patch Sheet',
+  instrument: 'Instrument Schedule',
+  hookup: 'Channel Hookup',
+  power: 'Power & Load',
+  cues: 'Cue Sheet',
+  cables: 'Cable Schedule',
+  commissioning: 'Commissioning Record',
+};
+
+/** True when a cable book contains authored runs or infrastructure devices warranting a Production Book section. */
+export function hasPaperworkCableSection(cableBook?: CableBookDocument): boolean {
+  return Boolean(cableBook && (cableBook.runs.length > 0 || cableBook.devices.length > 0));
+}
+
+/**
+ * Derive logical Production Book section ordering and 1-based sheet numbering strictly from present sections,
+ * independent of physical CSS printed page counts.
+ */
+export function resolvePaperworkBookSections(options: {
+  hasCables?: boolean;
+  hasCommissioning?: boolean;
+} = {}): PaperworkBookSection[] {
+  const ids: PaperworkViewId[] = ['plot', 'patch', 'instrument', 'hookup', 'power', 'cues'];
+  if (options.hasCables) ids.push('cables');
+  if (options.hasCommissioning) ids.push('commissioning');
+  const totalSheets = ids.length;
+  return ids.map((id, idx) => ({
+    id,
+    title: BOOK_SECTION_TITLES[id],
+    sheetNumber: idx + 1,
+    totalSheets,
+    sheetLabel: `Sheet ${idx + 1} of ${totalSheets}`,
+  }));
+}
 
 export const PAPERWORK_SIMULATED_MAP_NOTICE =
   'StageForge simulated channel map: verify against the GDTF mode.';
