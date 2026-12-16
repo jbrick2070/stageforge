@@ -16,6 +16,7 @@ import { getCatalogEntry, isFieldUnverified } from './equipmentCatalog';
 import { dxfBlockName } from './equipmentSymbols';
 import { resolveOptics } from './fixtureOptics';
 import { placeFixtures } from './fixturePlacement';
+import { DEFAULT_FIXTURE_LABEL_TOKEN, resolveFixtureLabel, type FixtureLabelToken } from './fixtureLabel';
 import { CROWD_SCAN_WARNING } from './laserSafety';
 import { computePowerReport, unitCircuitIndex, unitCircuitPosKey, type PowerReport } from './powerReport';
 import { HARDWARE_ALLOWANCE, KG_TO_LBS } from './productionEstimator';
@@ -677,7 +678,11 @@ export function patchSheetCsv(paperwork: ShowPaperwork): string {
 }
 
 /** Per-unit Instrument Schedule CSV sorted by Hanging Position and mount order (BOM + RFC 4180 + formula-safe). */
-export function instrumentScheduleCsv(paperwork: ShowPaperwork): string {
+export function instrumentScheduleCsv(
+  paperwork: ShowPaperwork,
+  fixtureLabelToken: FixtureLabelToken = DEFAULT_FIXTURE_LABEL_TOKEN,
+  stage?: NativeStage,
+): string {
   const rows: CsvValue[][] = [
     [
       'Position',
@@ -708,6 +713,11 @@ export function instrumentScheduleCsv(paperwork: ShowPaperwork): string {
   ];
   const includeLabels = paperwork.units.some(unit => unit.label || unit.fixtureId);
   if (includeLabels) rows[0].push('Fixture label', 'Original FixtureID');
+  const includePlotLabels = fixtureLabelToken !== DEFAULT_FIXTURE_LABEL_TOKEN;
+  if (includePlotLabels) rows[0].push('Plot label');
+  const members = new Map(fixtureLabelToken.startsWith('field:')
+    ? stage?.organization?.members.map(member => [member.object, member.fields])
+    : undefined);
   for (const u of paperwork.instrumentRows) {
     const row: CsvValue[] = [
       u.positionName,
@@ -736,10 +746,11 @@ export function instrumentScheduleCsv(paperwork: ShowPaperwork): string {
       PAPERWORK_SIMULATED_MAP_NOTICE,
     ];
     if (includeLabels) row.push(u.label, u.fixtureId);
+    if (includePlotLabels) row.push(resolveFixtureLabel(fixtureLabelToken, u, members.get(`fixture:${u.patch.unitId}`)));
     rows.push(row);
   }
   for (const u of paperwork.unplaced) rows.push(unplacedCsvRow(rows[0] as string[], u));
-  return formatCsv(rows, { bom: true });
+  return formatCsv(rows, { bom: true, guardFreeText: includePlotLabels });
 }
 
 /** Per-unit Channel Hookup CSV sorted by Fixture # / Console Channel (BOM + RFC 4180 + formula-safe). */

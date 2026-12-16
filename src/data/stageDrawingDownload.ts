@@ -1,4 +1,5 @@
 import { organizationView, type LayerView } from './stageOrganization';
+import { loadFixtureLabelToken } from './fixtureLabel';
 import type { NativeStage, ShowInterchange } from './showFile';
 import type { RigConfig } from '../types/show';
 
@@ -17,7 +18,9 @@ export async function stageDrawingDownload(
     return { extension: 'dxf', blob: new Blob([exportStageDxf(rig, stage, scope)], { type: 'application/dxf' }) };
   }
   const { exportStageSvg, exportStageFieldsCsv } = await import('./stageDrawing');
-  return action === 'svg'
-    ? { extension: 'svg', blob: new Blob([exportStageSvg(rig, stage, scope)], { type: 'image/svg+xml' }) }
-    : { extension: 'fields.csv', blob: new Blob([exportStageFieldsCsv(rig, stage, scope)], { type: 'text/csv;charset=utf-8' }) };
+  if (action === 'svg') {
+    const svg = exportStageSvg(rig, stage, scope, loadFixtureLabelToken());
+    return { extension: 'svg', blob: new Blob([svg], { type: 'image/svg+xml' }) };
+  }
+  return { extension: 'fields.csv', blob: new Blob([exportStageFieldsCsv(rig, stage, scope)], { type: 'text/csv;charset=utf-8' }) };
 }

@@ -1,6 +1,7 @@
 import type { PlanPoint, RigConfig, TrussPodConfig } from '../types/show';
 import type { CatalogBodyFamily } from './equipmentCatalog';
 import { bodyFamilyFor, symbolForHardware, type EquipmentSymbol } from './equipmentSymbols';
+import { DEFAULT_FIXTURE_LABEL_TOKEN, resolveFixtureLabel, type FixtureLabelToken } from './fixtureLabel';
 import type { RigLoadsReport } from './rigLoads';
 import type { NativeStage } from './showFile';
 import { PAPERWORK_SIMULATED_MAP_NOTICE, type PaperworkUnitStatus, type ShowPaperwork } from './showPaperwork';
@@ -378,6 +379,7 @@ export interface PlotTitleBlockResolved {
 export interface BuildPlotPlanOptions {
   paper?: PlotPaperSize;
   titleBlock?: Partial<PlotTitleBlockState>;
+  fixtureLabelToken?: FixtureLabelToken;
   /** Local YYYY-MM-DD date string supplied by the caller so the builder stays pure. */
   generatedDate?: string;
   sheetNumber?: number;
@@ -1013,6 +1015,10 @@ export function buildPlotPlan(
     };
   };
 
+  const fixtureLabelToken = options.fixtureLabelToken ?? DEFAULT_FIXTURE_LABEL_TOKEN;
+  const members = new Map(fixtureLabelToken.startsWith('field:')
+    ? stage?.organization?.members.map(member => [member.object, member.fields])
+    : undefined);
   const fixtures: PlotFixture[] = preFixtures.map((item, idx) => {
     const { u, family, symbol, pageX, pageY, symbolBox } = item;
     const dense = denseFlags[idx];
@@ -1020,7 +1026,9 @@ export function buildPlotPlan(
     const isIssue = u.status !== 'ok';
     const primaryStr = isIssue ? `${u.fixtureNumber}!` : String(u.fixtureNumber);
 
-    const shortLabel = u.label ? [...u.label].slice(0, 24).join('') + ([...u.label].length > 24 ? '…' : '') : '';
+    const fixtureLabel = resolveFixtureLabel(fixtureLabelToken, u, members.get(`fixture:${u.patch.unitId}`));
+    const labelChars = [...(fixtureLabel ?? '')];
+    const shortLabel = labelChars.length > 24 ? labelChars.slice(0, 24).join('') + '…' : fixtureLabel;
     const fullTitle = shortLabel ? `${primaryStr} ${shortLabel}` : primaryStr;
     const fullW =
       Math.max(estimateTextWidthMm(fullTitle, 2.0, true), estimateTextWidthMm(u.dmxLabel, 1.45, false)) + 0.9;
@@ -1153,7 +1161,7 @@ export function buildPlotPlan(
 
     return {
       fixtureNumber: u.fixtureNumber,
-      fixtureLabel: u.label,
+      fixtureLabel,
       unitNumber: u.unitNumber,
       mountOrder: u.mountOrder,
       positionId: u.positionId,

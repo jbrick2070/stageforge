@@ -18,6 +18,7 @@ import {
 } from '../data/preflight';
 import { INITIAL_SHOW_STATE } from '../data/showSeed';
 import { loadTitleBlock, saveTitleBlock, type PlotTitleBlockState } from '../data/plotPlan';
+import { loadFixtureLabelToken, saveFixtureLabelToken, type FixtureLabelToken } from '../data/fixtureLabel';
 import { CostCrewPanel } from './CostCrewPanel';
 import { InventoryPanel } from './InventoryPanel';
 import { InventoryPrintSheet } from './InventoryPrintSheet';
@@ -102,6 +103,7 @@ export const CostEstimatorModal: React.FC<CostEstimatorModalProps> = ({
   paperworkSheetRef.current = paperworkSheet;
   const [paperworkPrintMode, setPaperworkPrintMode] = useState<PaperworkPrintMode>('patch');
   const [titleBlock, setTitleBlock] = useState<PlotTitleBlockState>(loadTitleBlock);
+  const [fixtureLabelToken, setFixtureLabelToken] = useState(loadFixtureLabelToken);
   const [testerName, setTesterName] = useState('');
   const dialogRef = useRef<HTMLDialogElement>(null);
   const inventoryTabRef = useRef<HTMLButtonElement>(null);
@@ -172,6 +174,11 @@ export const CostEstimatorModal: React.FC<CostEstimatorModalProps> = ({
   const handleTitleBlockChange = (next: PlotTitleBlockState) => {
     setTitleBlock(next);
     saveTitleBlock(next);
+  };
+
+  const handleFixtureLabelChange = (token: FixtureLabelToken) => {
+    setFixtureLabelToken(token);
+    saveFixtureLabelToken(token);
   };
 
   const handlePrintPaperwork = (mode: PaperworkPrintMode) => {
@@ -432,6 +439,8 @@ export const CostEstimatorModal: React.FC<CostEstimatorModalProps> = ({
                 onChangeSheet={handlePaperworkSheetChange}
                 titleBlock={titleBlock}
                 onChangeTitleBlock={handleTitleBlockChange}
+                fixtureLabelToken={fixtureLabelToken}
+                onChangeFixtureLabelToken={handleFixtureLabelChange}
                 onPrint={handlePrintPaperwork}
                 onExportPointLoads={handleExportPointLoads}
                 onJumpToRigging={() => selectTab('rigging', true)}
@@ -469,6 +478,7 @@ export const CostEstimatorModal: React.FC<CostEstimatorModalProps> = ({
           paperwork={paperwork}
           mode={paperworkPrintMode}
           titleBlock={titleBlock}
+          fixtureLabelToken={fixtureLabelToken}
           preflight={preflight}
           preflightAcks={preflightAcks}
           testerName={testerName}

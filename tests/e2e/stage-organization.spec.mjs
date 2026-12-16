@@ -43,6 +43,61 @@ const viewMenu = page => page.locator('summary').filter({ hasText: /^Layers$/ })
 const undo = page => page.getByRole('button', { name: 'Undo document edit', exact: true });
 const redo = page => page.getByRole('button', { name: 'Redo document edit', exact: true });
 
+test('plot fixture tokens follow D4 fields through preview, print and downloads', async ({ page }) => {
+  const show = structuredClone(source);
+  show.version = 20;
+  show.$schema = show.$schema.replace('v3', 'v20');
+  const unitId = '00000000-0000-4000-8000-000000000001';
+  const fixtureKey = 'fixture:' + unitId;
+  show.rig.trussPods[0].fixtures[0].unitOverrides = [{ index: 0, unitId, label: 'Focus' }];
+  show.stage.organization = { layers: [], classes: [], members: [
+    { object: fixtureKey, fields: { purpose: '=CMD("<cue>&")' } },
+    { object: 'wall:side-led', fields: { wallOnly: 'Video' } },
+  ] };
+  await page.addInitScript(() => { window.print = () => {}; });
+  await page.goto('/?probe');
+  await expect(await openJson(page, show)).toBeHidden();
+  const openPaperwork = async () => {
+    await page.getByRole('button', { name: 'Gear, cost and crew', exact: true }).click();
+    const gear = page.getByRole('dialog', { name: 'Gear & production' });
+    await gear.getByRole('tab', { name: 'Paperwork' }).click();
+    const panel = gear.getByRole('tabpanel', { name: /Paperwork/ });
+    await panel.getByRole('radio', { name: 'Plot plan' }).click({ force: true });
+    await panel.getByTestId('plot-settings').locator('summary').click();
+    return { gear, panel, picker: panel.getByLabel('Plot fixture label', { exact: true }) };
+  };
+  const { gear, panel, picker } = await openPaperwork();
+  await expect(picker).toBeVisible();
+  await expect(picker.locator('option[value="field:wallOnly"]')).toHaveCount(0);
+  await picker.selectOption('field:purpose');
+  const preview = panel.locator('.plot-preview');
+  await expect(preview.locator('[data-plot-fixture="1"] title')).toHaveText('=CMD("<cue>&")');
+  await expect(preview.locator('[data-label-fixture="1"] text').first()).toContainText('=CMD("<cue>&")');
+  await panel.getByRole('button', { name: 'Print full book' }).click();
+  await expect(page.locator('.print-sheet [data-label-fixture="1"] text').first()).toContainText('=CMD("<cue>&")');
+  await panel.getByRole('radio', { name: 'Instrument schedule' }).click({ force: true });
+  const csv = await downloadText(page, panel, 'Export CSV');
+  expect(csv).toContain('Plot label');
+  expect(csv).toContain(`"'=CMD(""<cue>&"")"`);
+  await gear.getByRole('button', { name: 'Close gear and production' }).click();
+
+  const files = await filesDialog(page);
+  const svg = await downloadText(page, files, /Stage plan SVG/);
+  expect(svg).toContain(`data-object="${fixtureKey}"><title>=CMD(&quot;&lt;cue&gt;&amp;&quot;)`);
+  expect(await downloadText(page, files, /Instrument schedule CSV/)).toBe(csv);
+  expect((await state(page)).stage.organization).toEqual(show.stage.organization);
+  expect(JSON.stringify(await state(page))).not.toContain('field:purpose');
+
+  await page.reload();
+  const missing = structuredClone(show);
+  delete missing.stage.organization;
+  await expect(await openJson(page, missing)).toBeHidden();
+  const reloaded = await openPaperwork();
+  await expect(reloaded.picker).toHaveValue('field:purpose');
+  await expect(reloaded.picker.locator('option:checked')).toHaveText('purpose (unavailable)');
+  await expect(reloaded.panel.locator('.plot-preview [data-plot-fixture="1"] title')).toHaveText('Focus');
+});
+
 test('legacy MVR layout UUIDs agree across visible and full exports', async ({ page }) => {
   await page.goto('/?probe');
   await expect(await openJson(page, source)).toBeHidden();

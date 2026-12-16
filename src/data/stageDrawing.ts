@@ -1,5 +1,6 @@
 import { formatCsv, type CsvValue } from './csv';
 import { specToSvgPath, symbolForHardware } from './equipmentSymbols';
+import { DEFAULT_FIXTURE_LABEL_TOKEN, resolveFixtureLabel, type FixtureLabelToken } from './fixtureLabel';
 import { linkedSelectionObjects } from './linkedSelection';
 import { stageExportScopeLabel, type StageExportScope } from './stageExportScope';
 import type { NativeStage } from './showFile';
@@ -33,7 +34,10 @@ export function exportStageFieldsCsv(rig: RigConfig, stage?: NativeStage, scope?
 }
 
 /** Standalone top plan with object titles and authored layer IDs, using X/Z in metres. */
-export function exportStageSvg(rig: RigConfig, stage?: NativeStage, scope?: StageExportScope): string {
+export function exportStageSvg(
+  rig: RigConfig, stage?: NativeStage, scope?: StageExportScope,
+  fixtureLabelToken: FixtureLabelToken = DEFAULT_FIXTURE_LABEL_TOKEN,
+): string {
   const members = new Map(stage?.organization?.members.map(member => [member.object, member]));
   let left = -4, top = -2, right = 4, bottom = 2;
   function include(x: number, z: number, margin = 0) {
@@ -47,7 +51,12 @@ export function exportStageSvg(rig: RigConfig, stage?: NativeStage, scope?: Stag
     if (scope?.hidden.has(key)) continue;
     const member = members.get(key);
     const fields = member?.fields ?? {};
-    const title = [label, ...Object.keys(fields).sort().map(field => `${field}: ${fields[field]}`)].join('\n');
+    const fixtureLabel = fixture && resolveFixtureLabel(fixtureLabelToken, {
+      label: fixture.label,
+      modelName: fixture.group.modelName,
+      fixtureId: fixture.fixtureId,
+    }, fields);
+    const title = [fixtureLabel ?? label, ...Object.keys(fields).sort().map(field => `${field}: ${fields[field]}`)].join('\n');
     let shape: string;
     if (fixture) {
       const { x, z } = fixture.position;

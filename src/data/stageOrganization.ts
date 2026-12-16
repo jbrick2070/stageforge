@@ -9,6 +9,7 @@ export const MAX_ORGANIZATION_MEMBERS = 4096;
 export const MAX_ORGANIZATION_BYTES = 512 * 1024;
 export const ORGANIZATION_UUID = /^[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}(?![\s\S])/;
 export const ORGANIZATION_NAME = /^[^\u0000-\u001f\u007f-\u009f\ufffe\uffff]+(?![\s\S])/u;
+export const STAGE_FIELD_KEY = /^(?!(?:constructor|prototype)(?![\s\S]))[A-Za-z][A-Za-z0-9_.-]{0,31}(?![\s\S])/;
 
 export interface StageLayer { id: string; name: string; parentId?: string }
 export interface StageClass { id: string; name: string }

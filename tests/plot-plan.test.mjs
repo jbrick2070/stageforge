@@ -15,7 +15,9 @@ const { RIG_TEMPLATES } = await compiler.ssrLoadModule('/src/data/presets.ts');
 const { SHOW_CUES, INITIAL_SHOW_STATE } = await compiler.ssrLoadModule('/src/data/showSeed.ts');
 const { computeInventory } = await compiler.ssrLoadModule('/src/data/equipmentInventory.ts');
 const { makeShowFile, parseShowFile } = await compiler.ssrLoadModule('/src/data/showFile.ts');
-const { buildShowPaperwork, PAPERWORK_SIMULATED_MAP_NOTICE } = await compiler.ssrLoadModule('/src/data/showPaperwork.ts');
+const { buildShowPaperwork, instrumentScheduleCsv, PAPERWORK_SIMULATED_MAP_NOTICE } = await compiler.ssrLoadModule('/src/data/showPaperwork.ts');
+const { parseFixtureLabelToken, resolveFixtureLabel } = await compiler.ssrLoadModule('/src/data/fixtureLabel.ts');
+const { exportStageSvg } = await compiler.ssrLoadModule('/src/data/stageDrawing.ts');
 const {
   buildPlotPlan,
   estimateTextWidthMm,
@@ -36,6 +38,59 @@ function rectsOverlap(a, b, eps = 0.01) {
     b.y + b.h + eps <= a.y
   );
 }
+
+test('plot labels use allowlisted tokens and own, typed fixture fields with a stable fallback', () => {
+  const fixture = { label: 'Focus', modelName: 'Moving spot', fixtureId: 'Spot-A17' };
+  for (const token of [null, {}, 'unknown', 'field:', 'field:constructor', 'field:__proto__', 'field:prototype',
+    'field:foo\n', 'field:foo[bar]', `field:${'a'.repeat(33)}`]) {
+    assert.equal(parseFixtureLabelToken(token), 'label');
+  }
+  assert.equal(parseFixtureLabelToken(`field:${'a'.repeat(32)}`), `field:${'a'.repeat(32)}`);
+  assert.equal(resolveFixtureLabel('model', fixture), 'Moving spot');
+  assert.equal(resolveFixtureLabel('fixtureId', fixture), 'Spot-A17');
+  assert.equal(resolveFixtureLabel('field:ready', fixture, { ready: false }), 'false');
+  assert.equal(resolveFixtureLabel('field:priority', fixture, { priority: 0 }), '0');
+  assert.equal(resolveFixtureLabel('field:name', fixture, { name: '  ' }), 'Focus');
+  assert.equal(resolveFixtureLabel('field:name', fixture, Object.create({ name: 'Inherited' })), 'Focus');
+  assert.equal(resolveFixtureLabel('field:name', { modelName: 'Spot' }), undefined);
+});
+
+test('the plot, instrument CSV and stage SVG resolve the same durable fixture field', () => {
+  const rig = structuredClone(RIG_TEMPLATES.club_stage);
+  const units = rig.trussPods[0].fixtures[0];
+  const unitId = '00000000-0000-4000-8000-000000000001';
+  const longLabel = '=CMD("<cue>&") ' + 'Wide fixture label '.repeat(9);
+  units.unitOverrides = [{ index: 0, unitId, label: 'Authored' }];
+  const fixtureKey = `fixture:${unitId}`;
+  const stage = { organization: { layers: [], classes: [], members: [
+    { object: fixtureKey, fields: { purpose: longLabel } },
+  ] } };
+  const paperwork = buildShowPaperwork(rig, stage);
+  const unit = paperwork.units.find(u => u.patch.unitId === unitId);
+  for (const paper of ['a4', 'letter']) {
+    const options = { paper, fixtureLabelToken: 'field:purpose', generatedDate: '2026-12-15' };
+    const plan = buildPlotPlan(paperwork, rig, stage, options);
+    const fixture = plan.fixtures.find(f => f.fixtureNumber === unit.fixtureNumber);
+    assert.equal(fixture.fixtureLabel, longLabel.trim());
+    assert.equal(fixture.dmxLabel, unit.dmxLabel);
+    assert.equal(fixture.label.secondaryText, unit.dmxLabel);
+    assert.equal(fixture.label.primaryText, `${unit.fixtureNumber} ${longLabel.slice(0, 24)}…`);
+    const { box } = fixture.label;
+    const { planX, planY, planW, planH } = plan.geometry;
+    assert.ok(box.x >= planX && box.x + box.w <= planX + planW);
+    assert.ok(box.y >= planY && box.y + box.h <= planY + planH);
+    assert.deepEqual(plan.fixtures, buildPlotPlan(paperwork, rig, stage, options).fixtures);
+    const fallback = buildPlotPlan(paperwork, rig, stage, { ...options, fixtureLabelToken: 'field:missing' });
+    assert.equal(fallback.fixtures.find(f => f.fixtureNumber === unit.fixtureNumber).fixtureLabel, 'Authored');
+  }
+  const csv = instrumentScheduleCsv(paperwork, 'field:purpose', stage);
+  assert.ok(csv.split('\r\n')[0].endsWith(',Fixture label,Original FixtureID,Plot label'));
+  assert.ok(csv.includes(`,Authored,,"'${longLabel.trim().replaceAll('"', '""')}"\r\n`));
+  assert.ok(!instrumentScheduleCsv(paperwork).includes('Plot label'));
+  const svg = exportStageSvg(rig, stage, undefined, 'field:purpose');
+  assert.ok(svg.includes(`data-object="${fixtureKey}"><title>=CMD(&quot;&lt;cue&gt;&amp;&quot;)`));
+  assert.ok(!exportStageSvg(rig, stage, { hidden: new Set([fixtureKey]) }, 'field:purpose').includes(fixtureKey));
+});
 
 test('chosen scale fits the page for small (club), arena and festival rigs on A4 and Letter', () => {
   const rigs = [

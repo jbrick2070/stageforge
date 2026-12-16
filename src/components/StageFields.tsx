@@ -1,7 +1,6 @@
 import { useState, type FormEvent } from 'react';
-import type { StageMembership } from '../data/stageOrganization';
+import { STAGE_FIELD_KEY, type StageMembership } from '../data/stageOrganization';
 
-const FIELD_KEY = /^(?!(?:constructor|prototype)(?![\s\S]))[A-Za-z][A-Za-z0-9_.-]{0,31}(?![\s\S])/;
 const DECIMAL_NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
 const INVALID_TEXT = /[\u0000-\u001f\u007f-\u009f\ud800-\udfff\ufffe\uffff]/u;
 const LIMIT = 16;
@@ -29,7 +28,7 @@ export function StageFields({ fields = {}, onChange, onError }: {
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!FIELD_KEY.test(key)) return onError('Enter a field key of 1 to 32 characters. Start with a letter and use letters, digits, periods, underscores or hyphens.');
+    if (!STAGE_FIELD_KEY.test(key)) return onError('Enter a field key of 1 to 32 characters. Start with a letter and use letters, digits, periods, underscores or hyphens.');
     if (key !== current && Object.hasOwn(fields, key)) return onError('That field key already exists on this object.');
     if (!current && keys.length >= LIMIT) return onError('An object can have up to 16 custom fields.');
     let value: FieldValue = input;

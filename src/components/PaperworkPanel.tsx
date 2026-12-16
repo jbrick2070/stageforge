@@ -2,6 +2,12 @@ import React, { useMemo, useState } from 'react';
 import { AlertTriangle, BookOpen, Download, Printer, SlidersHorizontal } from 'lucide-react';
 import type { RigConfig } from '../types/show';
 import type { NativeStage } from '../data/showFile';
+import {
+  fixtureLabelFieldKeys,
+  FIXTURE_LABEL_TOKENS,
+  parseFixtureLabelToken,
+  type FixtureLabelToken,
+} from '../data/fixtureLabel';
 import { downloadStageFile } from '../data/rigImport';
 import { riggingPowerCsv } from '../data/powerReport';
 import {
@@ -44,6 +50,8 @@ interface PaperworkPanelProps {
   onChangeSheet: (next: PaperworkViewId) => void;
   titleBlock: PlotTitleBlockState;
   onChangeTitleBlock: (next: PlotTitleBlockState) => void;
+  fixtureLabelToken: FixtureLabelToken;
+  onChangeFixtureLabelToken: (next: FixtureLabelToken) => void;
   onPrint: (mode: PaperworkPrintMode) => void;
   onExportPointLoads: () => void;
   onJumpToRigging?: () => void;
@@ -137,6 +145,8 @@ export const PaperworkPanel: React.FC<PaperworkPanelProps> = ({
   onChangeSheet,
   titleBlock,
   onChangeTitleBlock,
+  fixtureLabelToken,
+  onChangeFixtureLabelToken,
   onPrint,
   onExportPointLoads,
   onJumpToRigging,
@@ -148,23 +158,26 @@ export const PaperworkPanel: React.FC<PaperworkPanelProps> = ({
   const currentMeta = SHEET_OPTIONS.find((s) => s.id === activeSheet) ?? SHEET_OPTIONS[1];
   const isPlot = activeSheet === 'plot';
   const totalBookSheets = preflight ? 7 : 6;
+  const fieldKeys = useMemo(() => fixtureLabelFieldKeys(stage?.organization), [stage?.organization]);
+  const selectedField = fixtureLabelToken.startsWith('field:') ? fixtureLabelToken.slice(6) : undefined;
 
   const plotPreview = useMemo(() => {
     if (!isPlot) return null;
     return buildPlotPlan(paperwork, rig, stage, {
       paper: titleBlock.paper,
       titleBlock,
+      fixtureLabelToken,
       generatedDate: today,
       sheetNumber: 1,
       totalSheets: totalBookSheets,
     });
-  }, [isPlot, paperwork, rig, stage, titleBlock, today, totalBookSheets]);
+  }, [isPlot, paperwork, rig, stage, titleBlock, fixtureLabelToken, today, totalBookSheets]);
 
   const handleExportCsv = () => {
     if (activeSheet === 'plot' || !currentMeta.csvSuffix || !currentMeta.csvNotice) return;
     let csv: string;
     if (activeSheet === 'patch') csv = patchSheetCsv(paperwork);
-    else if (activeSheet === 'instrument') csv = instrumentScheduleCsv(paperwork);
+    else if (activeSheet === 'instrument') csv = instrumentScheduleCsv(paperwork, fixtureLabelToken, stage);
     else if (activeSheet === 'hookup') csv = channelHookupCsv(paperwork);
     else if (activeSheet === 'cues') csv = cueSheetCsv(paperwork);
     else if (activeSheet === 'commissioning') {
@@ -256,10 +269,10 @@ export const PaperworkPanel: React.FC<PaperworkPanelProps> = ({
           </div>
         </div>
 
-        {/* Collapsible paper size & title block settings (persisted in localStorage, never written to show files) */}
+        {/* Device-local plot settings */}
         <details className="rounded-lg border border-white/10 bg-white/[0.03] px-3 py-1.5" data-testid="plot-settings">
           <summary className="gear-touch-control flex items-center justify-between gap-2 cursor-pointer text-xs font-semibold text-zinc-200 select-none">
-            <span>Plot page &amp; title block</span>
+            <span>Plot settings</span>
             <span className="font-mono-tech text-[11px] text-cyan-200">
               {titleBlock.paper === 'letter' ? 'Letter' : 'A4'} landscape · Rev {titleBlock.revision}
               {titleBlock.designer ? ` · ${titleBlock.designer}` : ''}
@@ -331,8 +344,25 @@ export const PaperworkPanel: React.FC<PaperworkPanelProps> = ({
               />
             </label>
           </div>
+          <label className="flex flex-col gap-1 pb-1 text-[11px] text-zinc-300 sm:max-w-xs">
+            <span>Plot fixture label</span>
+            <select
+              aria-label="Plot fixture label"
+              value={fixtureLabelToken}
+              onChange={(e) => onChangeFixtureLabelToken(parseFixtureLabelToken(e.target.value))}
+              className="gear-touch-control min-w-0 rounded-md border border-white/15 bg-black/60 px-2 py-1 text-xs text-white"
+            >
+              {FIXTURE_LABEL_TOKENS.map(([token, label]) => <option key={token} value={token}>{label}</option>)}
+              {selectedField && !fieldKeys.includes(selectedField) && (
+                <option value={fixtureLabelToken}>{selectedField} (unavailable)</option>
+              )}
+              {fieldKeys.length > 0 && <optgroup label="Fixture custom fields">
+                {fieldKeys.map(key => <option key={key} value={`field:${key}`}>{key}</option>)}
+              </optgroup>}
+            </select>
+          </label>
           <p className="text-[10px] text-zinc-400 pt-1">
-            Stored locally in this browser only; never written into show files.
+            Missing values use the authored label when available. Settings are stored on this device.
           </p>
         </details>
 

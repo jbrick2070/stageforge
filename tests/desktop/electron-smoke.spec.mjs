@@ -1922,9 +1922,14 @@ test('File menu opens and saves Show v20 organization without local view setting
   show.$schema = showSchemaUrl(show.version);
   show.rig.name = 'Desktop layers rehearsal';
   const layerId = '00000000-0000-4000-8000-000000000001';
+  const unitId = '00000000-0000-4000-8000-000000000002';
+  show.rig.trussPods[0].fixtures[0].unitOverrides = [{ index: 0, unitId }];
   const organization = {
     layers: [{ id: layerId, name: 'Screens' }], classes: [],
-    members: [{ object: 'wall:side-led', layerId, fields: { purpose: 'Video' } }],
+    members: [
+      { object: 'wall:side-led', layerId, fields: { purpose: 'Video' } },
+      { object: 'fixture:' + unitId, fields: { label: '=CMD("<cue>&")' } },
+    ],
   };
   show.stage.organization = organization;
   const sourcePath = path.join(tmp, 'layers.stageforge.show.json');
@@ -1939,16 +1944,27 @@ test('File menu opens and saves Show v20 organization without local view setting
   await expect(legend.getByRole('listitem')).toHaveText(['"Video"', 'Unknown / unassigned']);
   await page.getByRole('checkbox', { name: 'Hide layer 1: Screens' }).check();
   await expect(legend.getByRole('listitem')).toHaveText(['Unknown / unassigned']);
+  await page.getByRole('button', { name: 'Gear, cost and crew', exact: true }).click();
+  const gear = page.getByRole('dialog', { name: 'Gear & production' });
+  await gear.getByRole('tab', { name: 'Paperwork' }).click();
+  const panel = gear.getByRole('tabpanel', { name: /Paperwork/ });
+  await panel.getByRole('radio', { name: 'Plot plan' }).click({ force: true });
+  await panel.getByTestId('plot-settings').locator('summary').click();
+  await panel.getByLabel('Plot fixture label', { exact: true }).selectOption('field:label');
+  await expect(panel.locator('.plot-preview [data-plot-fixture="1"] title')).toHaveText('=CMD("<cue>&")');
+  await gear.getByRole('button', { name: 'Close gear and production' }).click();
   await saveCopyThroughMenu('Save show as', savedPath);
   const saved = JSON.parse(await readFile(savedPath, 'utf8'));
   expect(saved.version).toBe(20);
   expect(saved.stage.organization).toEqual(organization);
   expect(JSON.stringify(saved)).not.toContain('field:purpose');
+  expect(JSON.stringify(saved)).not.toContain('field:label');
   await page.getByRole('button', { name: 'Show files', exact: true }).click();
   const files = page.getByRole('dialog', { name: 'Show files' });
   for (const [suffix, label, title, expected] of [
-    ['.svg', /Stage plan SVG/, 'Export stage plan', 'purpose: Video'],
+    ['.svg', /Stage plan SVG/, 'Export stage plan', `data-object="fixture:${unitId}"><title>=CMD(&quot;&lt;cue&gt;&amp;&quot;)`],
     ['.fields.csv', /Custom fields/, 'Export custom fields', ',purpose,string,Video'],
+    ['.instrument-schedule.csv', /Instrument schedule CSV/, 'Export instrument schedule', `"'=CMD(""<cue>&"")"`],
   ]) {
     const target = path.join(tmp, 'drawing' + suffix);
     await app.evaluate(({ session }, destination) => {

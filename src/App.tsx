@@ -8429,9 +8429,12 @@ export const App: React.FC = () => {
       const pw = buildShowPaperwork(rig, studioStage, cues, timeline.snapshot());
       downloadStageFile(rig.name, 'patch-sheet.csv', new Blob([patchSheetCsv(pw)], { type: 'text/csv;charset=utf-8' }));
     } else if (action === 'instrumentScheduleCsv') {
-      const { buildShowPaperwork, instrumentScheduleCsv } = await loadShowPaperwork();
+      const [{ buildShowPaperwork, instrumentScheduleCsv }, { loadFixtureLabelToken }] = await Promise.all([
+        loadShowPaperwork(), import('./data/fixtureLabel'),
+      ]);
       const pw = buildShowPaperwork(rig, studioStage, cues, timeline.snapshot());
-      downloadStageFile(rig.name, 'instrument-schedule.csv', new Blob([instrumentScheduleCsv(pw)], { type: 'text/csv;charset=utf-8' }));
+      const csv = instrumentScheduleCsv(pw, loadFixtureLabelToken(), studioStage);
+      downloadStageFile(rig.name, 'instrument-schedule.csv', new Blob([csv], { type: 'text/csv;charset=utf-8' }));
     } else if (action === 'channelHookupCsv') {
       const { buildShowPaperwork, channelHookupCsv } = await loadShowPaperwork();
       const pw = buildShowPaperwork(rig, studioStage, cues, timeline.snapshot());

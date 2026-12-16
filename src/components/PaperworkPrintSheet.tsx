@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import type { RigConfig } from '../types/show';
 import type { NativeStage } from '../data/showFile';
+import type { FixtureLabelToken } from '../data/fixtureLabel';
 import {
   PAPERWORK_SIMULATED_MAP_NOTICE,
   type PaperworkSheetId,
@@ -32,6 +33,7 @@ interface PaperworkPrintSheetProps {
   paperwork: ShowPaperwork;
   mode: PaperworkPrintMode;
   titleBlock?: PlotTitleBlockState;
+  fixtureLabelToken?: FixtureLabelToken;
   preflight?: PreflightReport;
   preflightAcks?: PreflightAcknowledgementState;
   testerName?: string;
@@ -71,6 +73,7 @@ export const PaperworkPrintSheet: React.FC<PaperworkPrintSheetProps> = ({
   paperwork,
   mode,
   titleBlock = DEFAULT_TITLE_BLOCK,
+  fixtureLabelToken,
   preflight,
   preflightAcks = EMPTY_PREFLIGHT_ACKS,
   testerName = '',
@@ -86,12 +89,13 @@ export const PaperworkPrintSheet: React.FC<PaperworkPrintSheetProps> = ({
         ? buildPlotPlan(paperwork, rig, stage, {
             paper: titleBlock.paper,
             titleBlock,
+            fixtureLabelToken,
             generatedDate,
             sheetNumber: 1,
             totalSheets: isBook ? totalBookSheets : 1,
           })
         : null,
-    [needPlot, paperwork, rig, stage, titleBlock, generatedDate, isBook, totalBookSheets],
+    [needPlot, paperwork, rig, stage, titleBlock, fixtureLabelToken, generatedDate, isBook, totalBookSheets],
   );
 
   if (typeof document === 'undefined') return null;
