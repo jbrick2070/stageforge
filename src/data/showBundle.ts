@@ -14,7 +14,8 @@ export { relinkBundleAssets, type BundleAssetManifestEntry } from './bundleAsset
 
 type AssetKind = 'file' | 'image' | 'video';
 export type MediaEntry = { kind: AssetKind; name: string; path: string; mime: string; bytes: number; sha256: string; durationSec: number | null };
-type ManifestBody = { format: 'stageforge-bundle'; show: { bytes: number; sha256: string }; media: MediaEntry[] };
+export type BundleFormat = 'stageforge-bundle' | 'stageforge-template';
+type ManifestBody = { format: BundleFormat; show: { bytes: number; sha256: string }; media: MediaEntry[] };
 type Manifest = ManifestBody & ({ version: 1 } | { version: 2; assets: readonly BundleAssetManifestEntry[] });
 export type BundleAsset = { kind: AssetKind; file: File };
 
@@ -108,6 +109,8 @@ export interface BundleLimitsPolicy {
 
 export interface OpenShowBundleOptions extends BundleAssetBudgetOptions {
   readonly limits?: BundleLimitsPolicy;
+  /** Only the desk editor opts into opening production templates; Pitch Viewer & XR fail closed. */
+  readonly allowTemplate?: boolean;
 }
 
 /** Strict XR standalone `.stageforge.zip` limits enforced during ZIP directory indexing before extraction. */
@@ -159,14 +162,17 @@ function readDuration(kind: AssetKind, file: File): Promise<number | null> {
 }
 
 export async function createShowBundle(
-  show: StageForgeShowFile, assets: ReadonlyMap<string, { file: File }>, typed?: AssetBundleReference | readonly BundleAssetInput[],
+  show: StageForgeShowFile,
+  assets: ReadonlyMap<string, { file: File }>,
+  typed?: AssetBundleReference | readonly BundleAssetInput[],
+  format: BundleFormat = 'stageforge-bundle',
 ): Promise<Blob> {
   if (typed && 'readAll' in typed) {
     const reference = typed.retain();
-    try { return await writeShowBundle(show, assets, reference.readAll()); }
+    try { return await writeShowBundle(show, assets, reference.readAll(), format); }
     finally { reference.release(); }
   }
-  return writeShowBundle(show, assets, typed ?? []);
+  return writeShowBundle(show, assets, typed ?? [], format);
 }
 
 function referencedDroneTrajectories(doc: SpectacleDocument | undefined): Set<string> {
@@ -256,9 +262,15 @@ export async function recoverCheckpointTrajectories(
 }
 
 async function writeShowBundle(
-  show: StageForgeShowFile, assets: ReadonlyMap<string, { file: File }>, typedInputs: readonly BundleAssetInput[],
+  show: StageForgeShowFile,
+  assets: ReadonlyMap<string, { file: File }>,
+  typedInputs: readonly BundleAssetInput[],
+  format: BundleFormat = 'stageforge-bundle',
 ): Promise<Blob> {
   const refs = [...referencedFiles(show.media, show.cues, show.timeline, show.stage)];
+  if (format === 'stageforge-template' && refs.length) {
+    throw new Error('Production templates cannot embed show media references.');
+  }
   const missing = refs.filter(key => !assets.has(key));
   if (missing.length) throw new Error('Relink these files before saving the bundle: ' + missing.map(key => keyParts(key).name).join(', '));
   const typedEntries = parseBundleAssetEntries(typedInputs.map(input => input.entry));
@@ -267,7 +279,7 @@ async function writeShowBundle(
   }
   const blobs = new Map<string, BundleAssetInput>();
   const present: BundleAssetManifestEntry[] = [];
-  const version = typedEntries.length > 0 ? 2 : 1;
+  const version = format === 'stageforge-template' || typedEntries.length > 0 ? 2 : 1;
   if (version === 2) {
     typedInputs.forEach((input, index) => {
       if (!hasBundleAssetData(input)) return;
@@ -288,8 +300,8 @@ async function writeShowBundle(
   if (archiveSize() > MAX_BUNDLE_BYTES) throw sizeError();
   const showEntry = { bytes: showBytes.length, sha256: DIGEST_STUB };
   const manifest: Manifest = version === 2
-    ? { format: 'stageforge-bundle', version, show: showEntry, media: [], assets: typedEntries }
-    : { format: 'stageforge-bundle', version, show: showEntry, media: [] };
+    ? { format, version, show: showEntry, media: [], assets: typedEntries }
+    : { format, version, show: showEntry, media: [] };
   for (const { ref, file } of media) {
     const durationSec = await readDuration(ref.kind, file);
     manifest.media.push({ ...ref, mime: file.type, durationSec, bytes: file.size, sha256: DIGEST_STUB });
@@ -451,7 +463,14 @@ export async function openShowBundle(archive: Uint8Array, options?: OpenShowBund
   let manifest: Manifest;
   const manifestData = extract('manifest.json')!;
   try { manifest = JSON.parse(strFromU8(manifestData)); } catch { throw new Error('The StageForge bundle manifest is not valid JSON.'); }
-  if (manifest?.format !== 'stageforge-bundle' || (manifest.version !== 1 && manifest.version !== 2) || !Array.isArray(manifest.media))
+  const isTemplate = manifest?.format === 'stageforge-template';
+  if (isTemplate && !options?.allowTemplate) {
+    throw new Error('Production templates must be opened on the StageForge desk to create a new show.');
+  }
+  if ((manifest?.format !== 'stageforge-bundle' && !isTemplate) ||
+      (manifest.version !== 1 && manifest.version !== 2) ||
+      (isTemplate && (manifest.version !== 2 || !Array.isArray(manifest.media) || manifest.media.length > 0)) ||
+      !Array.isArray(manifest.media))
     throw new Error('Unsupported StageForge bundle manifest.');
   const typed = manifest.version === 2 ? parseBundleAssetEntries(manifest.assets) : [];
   if (manifest.media.length + typed.length + 2 > MAX_BUNDLE_ENTRIES) throw new Error('Too many entries in the StageForge bundle manifest.');
@@ -529,7 +548,7 @@ export async function openShowBundle(archive: Uint8Array, options?: OpenShowBund
     if (await sha256(bytes) !== entry.sha256) throw integrityError(entry.name);
     files.push({ kind: entry.kind, file: new File([bytes], entry.name, { type: MIME_FOR[entry.kind].test(entry.mime) ? entry.mime : '' }) });
   }
-  return { show, files, assets, manifestVersion: manifest.version, warnings };
+  return { show, files, assets, manifestVersion: manifest.version, manifestFormat: manifest.format, warnings };
 }
 
 /** The loose bundle envelope keeps the canonical Show JSON independently usable. */

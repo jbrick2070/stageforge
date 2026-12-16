@@ -6806,7 +6806,7 @@ export const App: React.FC = () => {
   };
   const installShowDocument = (file: ReturnType<typeof parseShowFile>, bundledMedia: BundleAsset[] = [],
     reference?: AssetBundleReference, warnings: string[] = [],
-    options?: { preserveRecovery?: boolean; recoveryBase?: TransportFrame; preserveSession?: boolean; fromDesktopPipeline?: boolean },
+    options?: { preserveRecovery?: boolean; recoveryBase?: TransportFrame; preserveSession?: boolean; fromDesktopPipeline?: boolean; fromTemplate?: boolean },
   ) => {
     const nextRig = normalizeDesign(file.rig);
     const referenced = referencedFiles(file.media, file.cues, file.timeline, file.stage);
@@ -6916,7 +6916,9 @@ export const App: React.FC = () => {
       flushRetiredMediaUrls();
       const missingCount = [...referenced].filter(key => !assets.current.has(key)).length;
       const warning = missingCount ? ` · ${missingCount} missing media ${missingCount === 1 ? 'file' : 'files'}` : '';
-      const baseToast = `Opened ${file.rig.name} · ${file.cues.length} cues${warning}.${warnings.length ? ' ' + warnings.join(' ') : ''}`;
+      const baseToast = options?.fromTemplate
+        ? `New show from template "${file.rig.name}" · ${file.cues.length} cues — save with a new name.${warnings.length ? ' ' + warnings.join(' ') : ''}`
+        : `Opened ${file.rig.name} · ${file.cues.length} cues${warning}.${warnings.length ? ' ' + warnings.join(' ') : ''}`;
       showToast(baseToast);
       const mdls = file.stage?.layout?.models;
       const audienceDigests = addCrowdAssetDigests(new Set(), file.crowd, 'standing');
@@ -6988,19 +6990,36 @@ export const App: React.FC = () => {
     bytes: Uint8Array,
     consent: DocumentReplacementConsent,
     fromDesktopPipeline = false,
-  ): Promise<boolean> => {
+  ): Promise<'show' | 'template' | false> => {
     if (!capabilitiesRef.current.edit) return false;
     const { MAX_BUNDLE_BYTES, openShowBundle, cacheOpenedVenueProps } = await loadShowBundle();
     if (bytes.byteLength > MAX_BUNDLE_BYTES) throw new Error('This show exceeds the 512 MiB in-memory bundle limit.');
     if (!hasZipContainerMagic(bytes)) throw new Error('This StageForge show file is not a valid ZIP archive.');
     // Fully verified (hashes, paths, schema) before any desk state changes.
-    const bundle = await openShowBundle(bytes, { checkAssetBudget: entries => bundleAssetStore.checkCapacity(entries) });
+    const bundle = await openShowBundle(bytes, {
+      checkAssetBudget: entries => bundleAssetStore.checkCapacity(entries),
+      allowTemplate: true,
+    });
     if (replacementCancelled(consent)) return false;
+    const isTemplate = bundle.manifestFormat === 'stageforge-template';
+    let showToInstall = bundle.show;
+    if (isTemplate) {
+      const { remapProductionTemplateShow } = await import('./data/productionTemplate');
+      const { show: remapped } = remapProductionTemplateShow(bundle.show);
+      showToInstall = await parseShowFileAsync(JSON.stringify(remapped));
+      if (replacementCancelled(consent)) return false;
+    }
     const reference = bundle.assets.length ? bundleAssetStore.retain(bundle.assets) : undefined;
     cacheOpenedVenueProps(bundle.assets);
-    try { installShowDocument(bundle.show, bundle.files, reference, bundle.warnings, { fromDesktopPipeline }); }
-    finally { reference?.release(); }
-    return true;
+    try {
+      installShowDocument(showToInstall, isTemplate ? [] : bundle.files, reference, bundle.warnings, {
+        fromDesktopPipeline,
+        fromTemplate: isTemplate,
+      });
+      // Instantiated template copies are new unsaved documents: enable discard prompts and recovery checkpoints.
+      if (isTemplate) markSessionDirtyRef.current();
+    } finally { reference?.release(); }
+    return isTemplate ? 'template' : 'show';
   };
   const openLooseOrDocument = async (
     text: string,
@@ -7446,10 +7465,10 @@ export const App: React.FC = () => {
         if (file.size > MAX_BUNDLE_BYTES) throw new Error('This show exceeds the 512 MiB in-memory bundle limit.');
         const bytes = new Uint8Array(await file.arrayBuffer());
         if (replacementCancelled(effectiveConsent)) return false;
-        return await openBundleBytes(bytes, effectiveConsent, false);
+        return Boolean(await openBundleBytes(bytes, effectiveConsent, false));
       }
       if (!lower.endsWith('.json')) {
-        throw new Error('Choose a StageForge show (.sfshow, .stageforge.zip, .stageforge.show.json), rig (.stageforge.json), or MVR scene (.mvr).');
+        throw new Error('Choose a StageForge show (.sfshow, .stageforge.zip, .stageforge.show.json), production template (.stageforge.template.zip), rig (.stageforge.json), or MVR scene (.mvr).');
       }
       if (file.size > MAX_SHOW_JSON_BYTES) throw new Error('This JSON file exceeds the 32 MiB limit.');
       const text = await file.text();
@@ -8329,6 +8348,38 @@ export const App: React.FC = () => {
   const saveDocument = async (action: FileAction, visibleOnly = false) => {
     if (!capabilitiesRef.current.save) return;
     if (action === 'rig') return downloadRig(rig);
+    if (action === 'template') {
+      if (deskSnapshotRef.current) throw new Error(CONCERT_SAVE_MESSAGE);
+      const rigName = rig.name;
+      const reference = activeBundleAssets.current?.retain();
+      try {
+        const { createProductionTemplate, PRODUCTION_TEMPLATE_SUFFIX } = await import('./data/productionTemplate');
+        if (rigRef.current !== rig || !capabilitiesRef.current.save) return;
+        const artifact = await createProductionTemplate({
+          rig,
+          cues,
+          look: showState,
+          activeCueId: cues.some((c) => c.id === activeCueId) ? activeCueId : null,
+          controls: { camera: activeCamera, volume: volumeRef.current },
+          stage: stageWithExportedIds(nativeStage.current),
+          interchange: interchangeRef.current,
+          crowd: crowdRef.current,
+          cameraShots: cameraShotsRef.current,
+          spectacle: fxRef.current.spectacle,
+          bundleAssets: reference,
+        });
+        if (rigRef.current !== rig || !capabilitiesRef.current.save) return;
+        downloadStageFile(rigName, PRODUCTION_TEMPLATE_SUFFIX, artifact.blob);
+        showToast(
+          artifact.droppedPassthrough
+            ? `Saved production template for ${rigName}. Imported MVR passthrough XML was omitted so template copies stay independent.`
+            : `Saved production template for ${rigName}.`,
+        );
+      } finally {
+        reference?.release();
+      }
+      return;
+    }
     if (action === 'sfshow' || action === 'show' || action === 'loose-show' || action === 'bundle') {
       if (deskSnapshotRef.current) throw new Error(CONCERT_SAVE_MESSAGE);
       const bridge = window.stageforgeDesktop;
@@ -8677,8 +8728,13 @@ export const App: React.FC = () => {
         const outcome = await openMvrBytes(source, consent, meta?.displayName || 'MVR scene', meta?.openToken);
         if (outcome === 'cancelled') ackDesktopOpen(meta?.openToken, false);
       } else if (command === 'openBundle' && typeof source !== 'string') {
-        const ok = await openBundleBytes(source, consent, Boolean(meta?.openToken));
-        ackDesktopOpen(meta?.openToken, ok, ok ? rigRef.current.name : undefined);
+        const bundleOutcome = await openBundleBytes(source, consent, Boolean(meta?.openToken));
+        ackDesktopOpen(
+          meta?.openToken,
+          Boolean(bundleOutcome),
+          bundleOutcome ? rigRef.current.name : undefined,
+          bundleOutcome === 'template',
+        );
       } else if (typeof source === 'string') {
         const outcome = await openLooseOrDocument(source, consent, meta?.openToken);
         if (outcome === 'show') ackDesktopOpen(meta?.openToken, true, rigRef.current.name);
@@ -8762,6 +8818,7 @@ export const App: React.FC = () => {
     const lower = file.name.toLowerCase();
     const isStageForgeDrop =
       lower.endsWith('.sfshow')
+      || lower.endsWith('.stageforge.template.zip')
       || lower.endsWith('.stageforge.zip')
       || lower.endsWith('.stageforge.show.json')
       || lower.endsWith('.stageforge.loose.json')
@@ -8791,6 +8848,7 @@ export const App: React.FC = () => {
       const lower = file.name.toLowerCase();
       if (
         lower.endsWith('.sfshow')
+        || lower.endsWith('.stageforge.template.zip')
         || lower.endsWith('.stageforge.zip')
         || lower.endsWith('.stageforge.show.json')
         || lower.endsWith('.stageforge.loose.json')

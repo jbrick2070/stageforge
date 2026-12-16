@@ -47,6 +47,7 @@ const FOCUSABLE_SELECTOR =
 
 function formatKindBadge(kind: string): string {
   if (kind === 'sfshow') return '.sfshow';
+  if (kind === 'template') return 'template';
   if (kind === 'bundle') return '.zip';
   if (kind === 'mvr') return '.mvr';
   if (kind === 'loose-json') return 'loose';

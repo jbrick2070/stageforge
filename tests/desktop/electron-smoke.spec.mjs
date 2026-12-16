@@ -2027,3 +2027,189 @@ test('File menu opens and saves Show v22 concertOptics without session glare and
   });
   expectNoProblems();
 });
+
+test('production template exports via registered suffix, prevents overwrite on Save/Save As (including renamed), rejects viewer, and stops live DMX', async () => {
+  const show = structuredClone(fixture);
+  show.version = 20;
+  show.$schema = showSchemaUrl(20);
+  show.rig.name = 'Desktop Template Source';
+  const unitId = '00000000-0000-4000-8000-0000000000A1';
+  const layerId = '00000000-0000-4000-8000-0000000000B2';
+  show.rig.trussPods[0].fixtures[0].unitOverrides = [{ index: 0, unitId, label: 'Template Spot' }];
+  show.stage.organization = {
+    layers: [{ id: layerId, name: 'Template Layer' }],
+    classes: [],
+    members: [{ object: `fixture:${unitId}`, layerId, fields: { role: 'Key' } }],
+  };
+  const sourcePath = path.join(tmp, 'template-source.stageforge.show.json');
+  const templatePath = path.join(tmp, 'desktop-tour.stageforge.template.zip');
+  const renamedTemplatePath = path.join(tmp, 'renamed-template.stageforge.zip');
+  const savedCopyPath = path.join(tmp, 'instantiated-copy.sfshow');
+  await writeFile(sourcePath, JSON.stringify(show));
+  await openThroughMenu(sourcePath);
+  await expect(page.getByText('Opened Desktop Template Source', { exact: false }).first()).toBeVisible();
+
+  // 1. Export production template through Show files -> verifies desktop/main.cjs exportsBySuffix registration.
+  await page.getByRole('button', { name: 'Show files', exact: true }).click();
+  const files = page.getByRole('dialog', { name: 'Show files' });
+  await app.evaluate(({ session }, destination) => {
+    const record = globalThis.__stageforgeTest.download = { state: 'waiting' };
+    session.defaultSession.once('will-download', (_event, item) => {
+      record.filename = item.getFilename();
+      record.options = item.getSaveDialogOptions();
+      item.setSavePath(destination);
+      item.once('done', (_e, state) => { record.state = state; });
+    });
+  }, templatePath);
+  await files.getByRole('button', { name: 'Save production template', exact: true }).click();
+  await expect.poll(() => app.evaluate(() => globalThis.__stageforgeTest.download.state), { timeout: 15_000 }).toBe('completed');
+  const dl = await app.evaluate(() => globalThis.__stageforgeTest.download);
+  expect(dl.filename.endsWith('.stageforge.template.zip')).toBe(true);
+  expect(dl.options.title).toBe('Save production template');
+  await files.getByRole('button', { name: 'Close Show files' }).click();
+
+  const templateBytesBefore = await readFile(templatePath);
+  await writeFile(renamedTemplatePath, templateBytesBefore);
+
+  // 2. Open `.stageforge.template.zip` -> Ctrl+S MUST open Save As and refuse overwriting the template path.
+  await openThroughMenu(templatePath);
+  await expect(page.getByText(/New show from template/).first()).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.stageforgeDesktop.documentAction({ type: 'getState' }))).toMatchObject({
+    hasPendingOpen: false,
+    canDirectSave: false,
+    displayName: path.basename(templatePath),
+  });
+  await app.evaluate(({ dialog }, target) => {
+    globalThis.__stageforgeTest.saveCalls = 0;
+    dialog.showSaveDialog = async (_window, options) => {
+      globalThis.__stageforgeTest.saveCalls += 1;
+      globalThis.__stageforgeTest.saveOptions = options;
+      return { canceled: false, filePath: target };
+    };
+  }, templatePath);
+  let beforeAlertCount = problems.length;
+  await clickFileMenu('Save');
+  await expect.poll(() => app.evaluate(() => globalThis.__stageforgeTest.saveCalls)).toBe(1);
+  await expect.poll(() => problems.length).toBeGreaterThan(beforeAlertCount);
+  expect(problems.splice(beforeAlertCount).join(' ')).toMatch(/Production templates are read-only sources/);
+  expect(Buffer.compare(await readFile(templatePath), templateBytesBefore)).toBe(0);
+
+  // Saving to a fresh `.sfshow` path succeeds cleanly.
+  await app.evaluate(({ dialog }, target) => {
+    dialog.showSaveDialog = async (_window, options) => {
+      globalThis.__stageforgeTest.saveOptions = options;
+      return { canceled: false, filePath: target };
+    };
+  }, savedCopyPath);
+  await clickFileMenu('Save');
+  await expect(page.getByText(`Saved ${path.basename(savedCopyPath)}.`, { exact: true })).toBeVisible();
+
+  // 3. Open renamed `.stageforge.zip` template -> Ctrl+S MUST open Save As and refuse overwriting it too.
+  await openThroughMenu(renamedTemplatePath);
+  await expect(page.getByText(/New show from template/).first()).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.stageforgeDesktop.documentAction({ type: 'getState' }))).toMatchObject({
+    hasPendingOpen: false,
+    canDirectSave: false,
+    displayName: path.basename(renamedTemplatePath),
+  });
+  await app.evaluate(({ dialog }, target) => {
+    globalThis.__stageforgeTest.saveCalls = 0;
+    dialog.showSaveDialog = async (_window, options) => {
+      globalThis.__stageforgeTest.saveCalls += 1;
+      return { canceled: false, filePath: target };
+    };
+  }, renamedTemplatePath);
+  beforeAlertCount = problems.length;
+  await clickFileMenu('Save');
+  await expect.poll(() => app.evaluate(() => globalThis.__stageforgeTest.saveCalls)).toBe(1);
+  await expect.poll(() => problems.length).toBeGreaterThan(beforeAlertCount);
+  expect(problems.splice(beforeAlertCount).join(' ')).toMatch(/Production templates are read-only sources/);
+  expect(Buffer.compare(await readFile(renamedTemplatePath), templateBytesBefore)).toBe(0);
+
+  // 4. Open in viewer MUST reject both `.stageforge.template.zip` and renamed `.stageforge.zip` template.
+  await app.evaluate(() => { globalThis.__stageforgeTest.errorBox = undefined; });
+  await app.evaluate((_e, file) => { globalThis.__stageforgeTest.nextOpen = file; }, templatePath);
+  await clickFileMenu('Open in viewer');
+  await expect.poll(() => app.evaluate(() => globalThis.__stageforgeTest.errorBox)).toContain('Pitch viewer opens StageForge shows');
+  await app.evaluate(() => { globalThis.__stageforgeTest.errorBox = undefined; });
+
+  const beforeProblems = problems.length;
+  await app.evaluate((_e, file) => { globalThis.__stageforgeTest.nextOpen = file; }, renamedTemplatePath);
+  await clickFileMenu('Open in viewer');
+  await expect.poll(() => problems.length).toBeGreaterThan(beforeProblems);
+  expect(problems.splice(beforeProblems).join(' ')).toMatch(/Production templates must be opened on the StageForge desk/);
+  await expect(page.getByText(/Pitch viewer/i)).toHaveCount(0);
+
+  // 5. Instantiating a template while live DMX loopback is streaming MUST stop output and require pre-flight again.
+  const receiver = dgram.createSocket('udp4');
+  await new Promise((resolve, reject) => {
+    receiver.once('error', reject);
+    receiver.bind(0, '127.0.0.1', resolve);
+  });
+  const port = receiver.address().port;
+  const dmxTmp = await mkdtemp(path.join(os.tmpdir(), 'stageforge-template-dmx-'));
+  let dmxApp;
+  try {
+    const packaged = process.env.STAGEFORGE_DESKTOP_EXE;
+    const profile = `--user-data-dir=${path.join(dmxTmp, 'profile')}`;
+    dmxApp = await electron.launch(packaged
+      ? { executablePath: path.resolve(packaged), args: [profile] }
+      : {
+          executablePath: createRequire(import.meta.url)('electron'),
+          args: [appDir, profile],
+          env: { ...process.env, STAGEFORGE_DMX_TEST_PORT: String(port) },
+        });
+    const dmxPage = await dmxApp.firstWindow();
+    await dmxPage.waitForLoadState('domcontentloaded');
+    await dmxApp.evaluate(({ dialog }, target) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [target] });
+      dialog.showMessageBoxSync = (_win, opts) => (opts?.buttons?.[0] === 'Discard changes' ? 0 : 1);
+    }, templatePath);
+
+    await dmxPage.getByRole('button', { name: 'Rig builder', exact: true }).click();
+    await dmxPage.getByRole('button', { name: /Arena World Tour Rig/ }).click();
+    await dmxPage.getByRole('button', { name: /Choose equipment model for MAC Aura Pro RGBW/ }).first().click();
+    const eqPicker = dmxPage.getByRole('dialog', { name: /Equipment catalogue for/ });
+    await eqPicker.getByRole('searchbox', { name: 'Search equipment catalogue' }).fill('ColorSource PAR');
+    await eqPicker.getByRole('button', { name: /ETC ColorSource PAR/ }).click();
+    await eqPicker.getByRole('button', { name: 'Apply model' }).click();
+    await dmxPage.getByRole('button', { name: 'Close Rig Builder' }).click();
+
+    await dmxPage.getByRole('button', { name: 'DMX monitor', exact: true }).click();
+    await dmxPage.getByTestId('dmx-advanced-summary').click();
+    await dmxPage.getByTestId('dmx-output-mode-sacn').click();
+    await dmxPage.getByTestId('dmx-output-iface').selectOption('127.0.0.1');
+    await dmxPage.getByTestId('dmx-output-sacn-unicast').click();
+    await dmxPage.getByTestId('dmx-output-sacn-targets').fill('127.0.0.1');
+    await dmxPage.getByTestId('dmx-open-preflight').click();
+    const pfPanel = dmxPage.getByTestId('preflight-panel');
+    await pfPanel.getByTestId('preflight-run-check').click();
+    const ackBoxes = pfPanel.locator('input[type="checkbox"][data-testid^="preflight-ack-"]');
+    for (let i = 0; i < (await ackBoxes.count()); i++) await ackBoxes.nth(i).check();
+    const laserBoxes = pfPanel.locator('input[type="checkbox"][data-testid^="preflight-laser-inhibit-"]');
+    for (let i = 0; i < (await laserBoxes.count()); i++) await laserBoxes.nth(i).check();
+    await expect(pfPanel.getByTestId('preflight-eligibility')).toContainText('Eligible to arm');
+    await pfPanel.getByRole('button', { name: 'Done', exact: true }).click();
+    await dmxPage.getByTestId('dmx-output-arm').click();
+    await dmxPage.getByTestId('dmx-output-go-live').click();
+    await expect(dmxPage.getByTestId('live-dmx-badge')).toBeVisible();
+    await dmxPage.getByRole('button', { name: 'Close DMX monitor', exact: true }).click();
+
+    await dmxApp.evaluate(({ Menu }) => {
+      const file = Menu.getApplicationMenu().items.find(item => item.label === 'File');
+      file?.submenu.items.find(item => item.label?.startsWith('Open show or rig'))?.click();
+    });
+    await expect(dmxPage.getByText(/New show from template/).first()).toBeVisible();
+    await expect(dmxPage.getByTestId('live-dmx-badge')).toHaveCount(0);
+    const statusAfter = await dmxPage.evaluate(() => window.stageforgeDesktop.dmxControl({ type: 'getStatus' }));
+    expect(statusAfter.enabled).toBe(false);
+    await dmxPage.getByRole('button', { name: 'DMX monitor', exact: true }).click();
+    await expect(dmxPage.getByTestId('dmx-output-arm')).toBeDisabled();
+  } finally {
+    await dmxApp?.close();
+    receiver.close();
+    await rm(dmxTmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+
+  expectNoProblems();
+});

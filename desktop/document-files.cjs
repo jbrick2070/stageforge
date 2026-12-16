@@ -11,6 +11,7 @@ const MAX_RECENT_FILES = 10;
 // Suffixes accepted from OS argv / open-file events (strict: never hijack generic .zip or .json from OS!).
 const OS_OPEN_SUFFIXES = Object.freeze([
   '.sfshow',
+  '.stageforge.template.zip',
   '.stageforge.zip',
   '.stageforge.show.json',
   '.stageforge.loose.json',
@@ -51,6 +52,10 @@ function classifyDocumentSuffix(filePath, { allowGenericDialogExt = false } = {}
   const lower = filePath.trim().toLowerCase();
   if (lower.endsWith('.sfshow')) {
     return { kind: 'sfshow', command: 'openBundle', binary: true, canDirectSave: true, saveFormat: 'sfshow' };
+  }
+  if (lower.endsWith('.stageforge.template.zip')) {
+    // Production templates always instantiate an unsaved show and require Save As to a new path.
+    return { kind: 'template', command: 'openBundle', binary: true, canDirectSave: false, saveFormat: null };
   }
   if (lower.endsWith('.stageforge.zip') || (allowGenericDialogExt && lower.endsWith('.zip'))) {
     return { kind: 'bundle', command: 'openBundle', binary: true, canDirectSave: true, saveFormat: 'bundle' };
@@ -112,10 +117,10 @@ async function readValidatedDocumentFile(filePath, { viewerOnly = false, allowGe
     throw new Error(
       viewerOnly
         ? 'Pitch viewer opens StageForge shows (.sfshow, .stageforge.zip, .stageforge.show.json).'
-        : 'Choose a StageForge show (.sfshow, .stageforge.zip, .stageforge.show.json), rig (.stageforge.json), or MVR scene (.mvr).',
+        : 'Choose a StageForge show (.sfshow, .stageforge.zip, .stageforge.show.json), production template (.stageforge.template.zip), rig (.stageforge.json), or MVR scene (.mvr).',
     );
   }
-  if (viewerOnly && (info.kind === 'mvr' || info.kind === 'rig-json')) {
+  if (viewerOnly && (info.kind === 'mvr' || info.kind === 'rig-json' || info.kind === 'template')) {
     throw new Error('Pitch viewer opens StageForge shows (.sfshow, .stageforge.zip, .stageforge.show.json).');
   }
 
@@ -314,6 +319,9 @@ function normalizeSaveTargetPath(filePath, format) {
   const ext = path.extname(trimmed).toLowerCase();
   const lower = trimmed.toLowerCase();
 
+  if (lower.endsWith('.stageforge.template.zip')) {
+    throw new Error('Production templates are read-only sources. Save this show to a different filename.');
+  }
   if (format === 'sfshow') {
     if (!ext) return path.resolve(trimmed + '.sfshow');
     if (lower.endsWith('.sfshow') || lower.endsWith('.stageforge.zip')) return path.resolve(trimmed);
@@ -335,6 +343,23 @@ function normalizeSaveTargetPath(filePath, format) {
     throw new Error('Save show JSON requires a .stageforge.show.json filename.');
   }
   throw new Error('Unsupported save format.');
+}
+
+async function assertNotProtectedTemplatePath(targetPath, protectedSourcePath) {
+  if (!protectedSourcePath) return;
+  const norm = (p) => (process.platform === 'win32' || process.platform === 'darwin' ? p.toLowerCase() : p);
+  const resolvedTarget = path.resolve(targetPath);
+  const resolvedProtected = path.resolve(protectedSourcePath);
+  if (norm(resolvedTarget) === norm(resolvedProtected)) {
+    throw new Error('Production templates are read-only sources. Save this show to a different filename.');
+  }
+  const [realTarget, realProtected] = await Promise.all([
+    realpath(resolvedTarget).catch(() => resolvedTarget),
+    realpath(resolvedProtected).catch(() => resolvedProtected),
+  ]);
+  if (norm(realTarget) === norm(realProtected)) {
+    throw new Error('Production templates are read-only sources. Save this show to a different filename.');
+  }
 }
 
 /**
@@ -479,15 +504,19 @@ function createDocumentSessionManager({ userDataDir, onRecentChanged } = {}) {
     if (canDirectSave && resolvedSaveFormat === 'loose-show' && (pending.kind === 'show-json' || pending.kind === 'loose-json')) {
       saveFormat = 'loose-show';
     }
+    const isTemplateSource =
+      pending.kind === 'template' ||
+      (restrictDirectSave && (pending.kind === 'bundle' || pending.kind === 'sfshow'));
     const docGeneration = `doc-gen-${++docGenSeq}`;
     bumpWindowEpoch(wcId);
     currentDocs.set(wcId, {
       docGeneration,
       filePath: pending.filePath,
       displayName: pending.displayName,
-      kind: pending.kind,
+      kind: isTemplateSource ? 'template' : pending.kind,
       canDirectSave,
       saveFormat,
+      ...(isTemplateSource ? { protectedSourcePath: path.resolve(pending.filePath) } : {}),
     });
     await recordRecent(pending.filePath, title || pending.displayName);
     return {
@@ -655,6 +684,7 @@ module.exports = {
   classifyDocumentSuffix,
   extractOpenPathFromArgv,
   readValidatedDocumentFile,
+  assertNotProtectedTemplatePath,
   writeFileAtomic,
   createDocumentSaveQueue,
   normalizeSaveTargetPath,

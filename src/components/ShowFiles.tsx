@@ -15,6 +15,7 @@ export type FileAction =
   | 'show'
   | 'loose-show'
   | 'bundle'
+  | 'template'
   | 'rig'
   | 'dxf'
   | 'svg'
@@ -217,13 +218,14 @@ export function ShowFiles({ name, media, stage, timeline, missing, bundleAssets,
       <button disabled={busy} onClick={() => void job(() => onSave('show'))}>Save show JSON</button>
       {bundleAssets && bundleAssets.entries.length > 0 && <button disabled={busy} onClick={() => void job(() => onSave('loose-show'))}>Save loose show + assets</button>}
       <button disabled={busy} onClick={() => void job(() => onSave('bundle'))}>Save show bundle</button>
+      <button disabled={busy} onClick={() => void job(() => onSave('template'))}>Save production template</button>
       {onOpenMvrXchange && <button disabled={busy} onClick={onOpenMvrXchange}>MVR-xchange</button>}
       <input type="file" hidden ref={picker} accept=".sfshow,.json,.zip,.mvr,application/json,application/zip" aria-label="Open show file"
         onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void job(async () => { if (await onOpen(f, f.name)) done(); }); }}/>
       {onOpenInViewer && <input type="file" hidden ref={viewerPicker} accept=".sfshow,.json,.zip,application/json,application/zip" aria-label="Open show in viewer"
         onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void job(async () => { if (await onOpenInViewer(f)) done(); }); }}/>}
     </div>
-    <p>Portable <code>.sfshow</code> files and <code>.stageforge.zip</code> show bundles include the rig, cues, linked media and attached assets for offline use.</p>
+    <p>Portable <code>.sfshow</code> files and <code>.stageforge.zip</code> show bundles include the rig, cues, linked media and attached assets for offline use. Production templates (<code>.stageforge.template.zip</code>) save reusable rigs, stages and embedded assets, and mint fresh IDs each time they open.</p>
     {Boolean(trajectoryAssets?.length) && <p>Show JSON stores trajectory references. Save a bundle to include the drone trajectory files.</p>}
     {recentFiles && recentFiles.length > 0 && onOpenRecent && <>
       <h3>Recent shows</h3>

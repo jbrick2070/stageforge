@@ -87,12 +87,14 @@ const F_FORBIDDEN_MARKERS = [
 
 const GEAR_MARKER = { label: 'Look 3 stock gear loader or assembly', pattern: /Invalid gear housing mesh|stock-scenery-tint/ };
 const STAGE_DETAIL_MARKER = { label: 'Look 2 Studio stage detail', pattern: /brushed-truss-v1/ };
+const PRODUCTION_TEMPLATE_MARKER = { label: 'D6 Production Template sentinel', pattern: /stageforge\.productionTemplate\.v1/ };
 const FORBIDDEN_MARKERS = [
   { label: 'JSON Schema ($defs / show-v*.schema.json)', pattern: SCHEMA_MARKER_RE },
   { label: 'TransformControls addon', pattern: /\bTransformControls\b/ },
   { label: 'Wave E OfflineAudioContext (XR closure)', pattern: /\bOfflineAudioContext\b/ },
   GEAR_MARKER,
   STAGE_DETAIL_MARKER,
+  PRODUCTION_TEMPLATE_MARKER,
   ...D4_FORBIDDEN_MARKERS,
   ...E_FORBIDDEN_MARKERS,
   ...F_FORBIDDEN_MARKERS,
@@ -101,6 +103,7 @@ const FORBIDDEN_MARKERS = [
 const D4_LAZY_CHUNK_RE = /(?:CaptureExportModal|captureSession|stillCapture|realtimeRecorder|recordingCapabilities|savedShots)/i;
 const E_LAZY_CHUNK_RE = /(?:cinematicPipeline|contactAoPass|contactAo|heroShadows|fxLayerSplit|depthAwareFx|offlineExport|offlineAudio|offlineClock|offlineSession|codecProbe|mp4Muxer|webmMuxer|cameraTrackPanel)/i;
 const GEAR_LAZY_CHUNK_RE = /(?:^|\/)(?:gearModels|gearAssemblies)-[^/]+\.js$/i;
+const PRODUCTION_TEMPLATE_LAZY_CHUNK_RE = /(?:^|\/)productionTemplate-[^/]+\.js$/i;
 // `consolePanels` is the shared lazy chunk for the Camera Track + Spectacle builder console tabs.
 const F_LAZY_CHUNK_RE = /(?:spectacleRuntime|spectacleHost|spectaclePanelEngine|programScheduler|spectacleEdit|SpectacleBuilderPanel|TimelineOverview|consolePanels|csvReader|roomFlashGovernor|xrAdmission|blackoutGate|ltcDecoder|ltcWorklet|ltcWorkletProcessor|ltcHostClock|ltcTrackMap|LtcEditor|flameSystem|fountainSystem|flameShader|waterShader|fountainPatterns|flameRxPreview|emitterDepthHook|FlameFountainEditor|fireworkSystem|fireworkShader|shellCompiler|effectLibrary|finale3dImport|boomBank|boomMix|FireworksEditor|droneSwarm|sfTrajectory|formationPlanner|clearanceQa|clearanceWorker|clearanceRunner|formationWorker|formationRunner|skybrushSpec|skybrushImport|boundedZip|droneCsvImport|droneImportCommon|droneImportWorker|droneImportRunner|DroneEditor|lagoonVenue|lagoonShow)/i;
 const INDEX_SCHEMA_CHUNK_RE = /(?:^|\/)showFile-[^/]+\.js$/;
@@ -453,6 +456,9 @@ if (existsSync(INDEX_HTML_PATH)) {
     if (GEAR_LAZY_CHUNK_RE.test(rel)) {
       violations.push(`Look 3 gear chunk leaked into index.html static startup closure: ${rel}`);
     }
+    if (PRODUCTION_TEMPLATE_LAZY_CHUNK_RE.test(rel)) {
+      violations.push(`D6 production template chunk leaked into index.html static startup closure: ${rel}`);
+    }
     if (PER_VERSION_SCHEMA_CHUNK_RE.test(rel)) {
       violations.push(`Per-version show schema chunk leaked into index.html static startup closure: ${rel}`);
     }
@@ -473,7 +479,7 @@ if (existsSync(INDEX_HTML_PATH)) {
     if (INDEX_SCHEMA_CHUNK_RE.test(rel) && /(?:import\.meta\.env\.SSR|;\s*await\s+[A-Za-z_$][\w$]*\(\s*\)\s*;)/.test(text)) {
       violations.push(`SSR schema auto-preload leaked into client showFile chunk: ${rel}`);
     }
-    for (const marker of [...D4_FORBIDDEN_MARKERS, ...E_FORBIDDEN_MARKERS, ...F_FORBIDDEN_MARKERS, GEAR_MARKER, STAGE_DETAIL_MARKER]) {
+    for (const marker of [...D4_FORBIDDEN_MARKERS, ...E_FORBIDDEN_MARKERS, ...F_FORBIDDEN_MARKERS, GEAR_MARKER, STAGE_DETAIL_MARKER, PRODUCTION_TEMPLATE_MARKER]) {
       if (marker.pattern.test(text)) {
         violations.push(`${marker.label} leaked into index.html static startup chunk: ${rel}`);
       }
@@ -500,6 +506,9 @@ for (const rel of visited) {
   }
   if (GEAR_LAZY_CHUNK_RE.test(rel)) {
     violations.push(`Look 3 gear chunk leaked into xr-show.html static startup closure: ${rel}`);
+  }
+  if (PRODUCTION_TEMPLATE_LAZY_CHUNK_RE.test(rel)) {
+    violations.push(`D6 production template chunk leaked into xr-show.html static startup closure: ${rel}`);
   }
 }
 

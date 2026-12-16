@@ -34,6 +34,7 @@ const { createAiBridgeService } = require('./ai-bridge-service.cjs');
 const { createAiBridgeIpcHandlers } = require('./ai-bridge-ipc.cjs');
 const { formatShowSchemaRange } = require('./schema-registry.cjs');
 const {
+  assertNotProtectedTemplatePath,
   createDocumentSaveQueue,
   createDocumentSessionManager,
   extractOpenPathFromArgv,
@@ -53,17 +54,19 @@ const showSchemaRange = formatShowSchemaRange();
 const rigFilters = [{ name: 'StageForge rig', extensions: ['json'] }];
 const showFilters = [{ name: `StageForge show JSON (${showSchemaRange})`, extensions: ['json'] }];
 const bundleFilters = [{ name: 'StageForge show bundle', extensions: ['zip'] }];
+const templateFilters = [{ name: 'StageForge production template (.stageforge.template.zip)', extensions: ['zip'] }];
 const sfshowFilters = [
   { name: 'StageForge Show (.sfshow)', extensions: ['sfshow'] },
   { name: 'StageForge show bundle (.stageforge.zip)', extensions: ['zip'] },
 ];
 const openFilters = [
-  { name: `StageForge shows (${showSchemaRange}), bundles, rigs and MVR scenes`, extensions: ['sfshow', 'json', 'zip', 'mvr'] },
+  { name: `StageForge shows (${showSchemaRange}), bundles, templates, rigs and MVR scenes`, extensions: ['sfshow', 'json', 'zip', 'mvr'] },
 ];
 const mvrOnlyFilters = [{ name: 'MVR scene (DIN SPEC 15801)', extensions: ['mvr'] }];
 const viewerOpenFilters = [{ name: `StageForge shows (${showSchemaRange}) and bundles`, extensions: ['sfshow', 'json', 'zip'] }];
 const exportsBySuffix = [
   ['.sfshow', 'Save show (.sfshow)', sfshowFilters],
+  ['.stageforge.template.zip', 'Save production template', templateFilters],
   ['.stageforge.zip', 'Save show bundle', bundleFilters],
   ['.mvr', 'Export MVR scene', mvrOnlyFilters],
   ['.stageforge.show.json', 'Save show', showFilters],
@@ -885,6 +888,7 @@ function registerDesktopIpc() {
             if (!isCurrent()) return stale;
             targetPath = normalizeSaveTargetPath(filePath, command.format);
           }
+          await assertNotProtectedTemplatePath(targetPath, current?.protectedSourcePath);
           if (!await transaction.write(targetPath, payload, isCurrent)) return stale;
           if (saveCopy) {
             return { saved: true, stale: !isCurrent(), displayName: path.basename(targetPath) };

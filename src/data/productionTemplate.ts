@@ -1,0 +1,549 @@
+/**
+ * D6 Slice 2: Reusable rig & stage production templates (`.stageforge.template.zip`).
+ *
+ * Kept strictly lazy so zero bytes enter `index.html` or `xr-show.html` static startup closures.
+ * Uses the V2 show-bundle container with `manifest.format = 'stageforge-template'` and no show-schema bump.
+ */
+
+import { getCachedAsset, type CachedAssetRecord } from './assetCache';
+import {
+  createBundleAsset,
+  gdtfSpecKey,
+  hasBundleAssetData,
+  isGdtfBundleAsset,
+  type AssetBundleReference,
+  type BundleAssetInput,
+} from './bundleAssets';
+import { addCrowdAssetDigests, type CrowdLayout } from './crowdPlacement';
+import type { ShowCameraShot } from './cameraShotTypes';
+import {
+  makeShowFileAsync,
+  normalizeInterchange,
+  parseShowFileAsync,
+  type NativeStage,
+  type ShowControls,
+  type ShowInterchange,
+  type StageForgeShowFile,
+} from './showFile';
+import { createShowBundle, openShowBundle, trajectoryAttachment, type OpenShowBundleOptions } from './showBundle';
+import type { RigConfig, ShowCue, ShowState } from '../types/show';
+import type { SpectacleDocument } from '../types/spectacleTypes';
+
+export const PRODUCTION_TEMPLATE_SENTINEL = 'stageforge.productionTemplate.v1';
+export const PRODUCTION_TEMPLATE_SUFFIX = 'stageforge.template.zip';
+
+const UUID_PATTERN = /^[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}$/;
+const REMAP_MEMBER_PREFIXES = ['fixture:', 'span:', 'hang:', 'prop:', 'model:'] as const;
+
+export interface CreateProductionTemplateParams {
+  rig: RigConfig;
+  cues: ShowCue[];
+  look: ShowState;
+  activeCueId: string | null;
+  controls?: ShowControls;
+  stage?: NativeStage;
+  interchange?: ShowInterchange;
+  crowd?: CrowdLayout;
+  cameraShots?: readonly ShowCameraShot[];
+  spectacle?: SpectacleDocument;
+  bundleAssets?: AssetBundleReference | readonly BundleAssetInput[];
+  resolveCachedAsset?: (digest: string) => Promise<CachedAssetRecord | null>;
+}
+
+export interface ProductionTemplateArtifact {
+  blob: Blob;
+  show: StageForgeShowFile;
+  embeddedAssets: readonly BundleAssetInput[];
+  droppedPassthrough: boolean;
+}
+
+export interface InstantiatedProductionTemplate {
+  show: StageForgeShowFile;
+  assets: readonly BundleAssetInput[];
+  warnings: string[];
+  idMap: ReadonlyMap<string, string>;
+}
+
+function stripTemplateInterchange(interchange?: ShowInterchange): {
+  interchange: ShowInterchange | undefined;
+  droppedPassthrough: boolean;
+} {
+  const mvr = interchange?.mvr;
+  if (!mvr) return { interchange: undefined, droppedPassthrough: false };
+  const droppedPassthrough = Boolean(
+    mvr.passthrough?.userData?.length ||
+    mvr.passthrough?.auxData?.length ||
+    mvr.passthrough?.sceneNodes?.length ||
+    (mvr.passthrough?.objectExtras && Object.keys(mvr.passthrough.objectExtras).length > 0),
+  );
+  const cleaned = normalizeInterchange({
+    mvr: {
+      ...(mvr.synthetic?.length ? { synthetic: [...mvr.synthetic] } : {}),
+      ...(mvr.fixtureSpecs && Object.keys(mvr.fixtureSpecs).length ? { fixtureSpecs: { ...mvr.fixtureSpecs } } : {}),
+    },
+  });
+  return { interchange: cleaned, droppedPassthrough };
+}
+
+function stripTemplateStage(stage?: NativeStage): NativeStage | undefined {
+  if (!stage) return undefined;
+  return {
+    ...stage,
+    walls: stage.walls.map(wall => ({ ...wall })),
+    screenEvents: [],
+  };
+}
+
+function stripTemplateCues(cues: readonly ShowCue[]): ShowCue[] {
+  return cues.map(cue => {
+    if (cue.screen === undefined) return { ...cue };
+    const { screen: _dropped, ...rest } = cue;
+    return rest;
+  });
+}
+
+function collectReferencedTrajectories(spectacle?: SpectacleDocument): Set<string> {
+  const ids = new Set<string>();
+  for (const group of spectacle?.droneGroups ?? []) {
+    if (group.assetId) ids.add(group.assetId);
+  }
+  for (const program of spectacle?.programs ?? []) {
+    for (const track of program.droneTracks ?? []) {
+      if (track.trajectoryAssetId) ids.add(track.trajectoryAssetId);
+    }
+  }
+  return ids;
+}
+
+async function gatherTemplateAssets(
+  show: StageForgeShowFile,
+  sourceAssets: readonly BundleAssetInput[],
+  resolveCached: (digest: string) => Promise<CachedAssetRecord | null>,
+): Promise<BundleAssetInput[]> {
+  const embedded: BundleAssetInput[] = [];
+  const seenKeys = new Set<string>();
+  const addInput = (input: BundleAssetInput) => {
+    const key = `${input.entry.role}:${input.entry.id}`;
+    if (seenKeys.has(key)) return;
+    seenKeys.add(key);
+    embedded.push(input);
+  };
+
+  // 1. GDTF profiles referenced by kept MVR fixtureSpecs.
+  const specKeys = new Set(
+    Object.values(show.interchange?.mvr?.fixtureSpecs ?? {}).map(({ spec }) => gdtfSpecKey(spec)),
+  );
+  if (specKeys.size > 0) {
+    for (const input of sourceAssets) {
+      if (!isGdtfBundleAsset(input.entry) || !specKeys.has(gdtfSpecKey(input.entry.name))) continue;
+      if (input.corrupt || !hasBundleAssetData(input)) {
+        throw new Error(`Missing or corrupt GDTF profile "${input.entry.name}". Relink it in Show files before saving a production template.`);
+      }
+      addInput(input);
+    }
+  }
+
+  // 2. Stage model GLBs and custom audience GLBs (fail closed if any referenced GLB is missing).
+  const glbLabels = new Map<string, string>();
+  for (const model of show.stage?.layout?.models ?? []) {
+    const digest = model.assetSha256.toLowerCase();
+    if (!glbLabels.has(digest)) glbLabels.set(digest, `3D model "${model.name}"`);
+  }
+  const audienceDigests = addCrowdAssetDigests(new Set(), show.crowd);
+  for (const digest of audienceDigests) {
+    const lower = digest.toLowerCase();
+    if (!glbLabels.has(lower)) glbLabels.set(lower, `custom audience 3D model (${lower.slice(0, 12)})`);
+  }
+
+  const byGlbDigest = new Map<string, BundleAssetInput>();
+  for (const input of sourceAssets) {
+    if (input.entry.role === 'venue-prop-glb' && hasBundleAssetData(input) && !input.corrupt) {
+      byGlbDigest.set(input.entry.sha256.toLowerCase(), input);
+    }
+  }
+
+  for (const [digest, label] of glbLabels) {
+    const attached = byGlbDigest.get(digest);
+    if (attached) {
+      addInput(attached);
+      continue;
+    }
+    const cached = await resolveCached(digest);
+    if (!cached) {
+      throw new Error(`Missing embedded ${label}. Reopen or relink the GLB before saving this production template.`);
+    }
+    const safeName = (cached.name || `${digest.slice(0, 12)}.glb`).replace(/[\\/:\x00-\x1f\x7f]/gu, '_');
+    const created = await createBundleAsset({
+      id: digest,
+      role: 'venue-prop-glb',
+      name: safeName.toLowerCase().endsWith('.glb') ? safeName : `${safeName}.glb`,
+      mime: cached.mime || 'model/gltf-binary',
+      required: false,
+      provenance: {
+        source: 'production-template',
+        importedAt: new Date().toISOString(),
+        originalName: safeName,
+      },
+    }, cached.bytes);
+    addInput(created);
+  }
+
+  // 3. Drone trajectory assets referenced by kept spectacle programs/groups.
+  if (show.spectacle?.assets?.length) {
+    const requiredTrajIds = collectReferencedTrajectories(show.spectacle);
+    const byTrajId = new Map<string, BundleAssetInput>();
+    for (const input of sourceAssets) {
+      if (input.entry.role === 'drone-trajectory' && hasBundleAssetData(input) && !input.corrupt) {
+        byTrajId.set(input.entry.id, input);
+      }
+    }
+    for (const asset of show.spectacle.assets) {
+      const required = requiredTrajIds.has(asset.id);
+      const attached = byTrajId.get(asset.id);
+      if (attached && attached.entry.sha256 === asset.sha256 && attached.entry.bytes === asset.bytes) {
+        addInput(attached);
+        continue;
+      }
+      const cached = await resolveCached(asset.sha256);
+      if (cached && cached.bytes.byteLength === asset.bytes) {
+        const meta = trajectoryAttachment(asset);
+        const created = await createBundleAsset({
+          id: meta.id,
+          role: meta.role,
+          name: meta.name,
+          mime: meta.mime,
+          required: meta.required,
+          provenance: meta.provenance,
+        }, cached.bytes);
+        addInput(created);
+        continue;
+      }
+      if (required) {
+        throw new Error(`Missing required drone trajectory asset "${asset.id}". Relink it in Show files before saving this production template.`);
+      }
+    }
+  }
+
+  return embedded;
+}
+
+/**
+ * Package the current rig, stage, organization, look, cues, and referenced V2 assets into a
+ * portable `.stageforge.template.zip` archive. Strips timeline, media, audio LTC, MVR UUIDs,
+ * and MVR passthrough XML.
+ */
+export async function createProductionTemplate(
+  params: CreateProductionTemplateParams,
+): Promise<ProductionTemplateArtifact> {
+  const { interchange, droppedPassthrough } = stripTemplateInterchange(params.interchange);
+  const templateStage = stripTemplateStage(params.stage);
+  const templateCues = stripTemplateCues(params.cues);
+  const templateShow = await makeShowFileAsync(
+    params.rig,
+    templateCues,
+    params.look,
+    params.activeCueId,
+    params.controls,
+    undefined, // strip timeline
+    undefined, // strip media
+    templateStage,
+    interchange,
+    params.crowd,
+    params.cameraShots,
+    params.spectacle ? { spectacle: params.spectacle } : undefined, // strip audioLtc
+  );
+
+  const resolveCached = params.resolveCachedAsset ?? ((digest: string) => getCachedAsset(digest));
+  let embeddedAssets: BundleAssetInput[];
+  if (params.bundleAssets && 'readAll' in params.bundleAssets) {
+    const lease = params.bundleAssets.retain();
+    try {
+      embeddedAssets = await gatherTemplateAssets(templateShow, lease.readAll(), resolveCached);
+    } finally {
+      lease.release();
+    }
+  } else {
+    embeddedAssets = await gatherTemplateAssets(templateShow, params.bundleAssets ?? [], resolveCached);
+  }
+
+  const blob = await createShowBundle(templateShow, new Map(), embeddedAssets, 'stageforge-template');
+  return { blob, show: templateShow, embeddedAssets, droppedPassthrough };
+}
+
+interface RefCounts {
+  unitIds: number;
+  layoutIds: number;
+  layerIds: number;
+  classIds: number;
+  members: number;
+  laserUnitKeys: number;
+  laserTotalKeys: number;
+  audioUnitKeys: number;
+  audioTotalKeys: number;
+}
+
+function countDurableRefs(show: StageForgeShowFile): RefCounts {
+  let unitIds = 0;
+  for (const pod of show.rig.trussPods) {
+    for (const group of pod.fixtures) {
+      for (const override of group.unitOverrides ?? []) {
+        if (override.unitId) unitIds += 1;
+      }
+    }
+  }
+  for (const fx of show.rig.floorFx) {
+    for (const override of fx.unitOverrides ?? []) {
+      if (override.unitId) unitIds += 1;
+    }
+  }
+
+  const layout = show.stage?.layout;
+  const layoutIds =
+    (layout?.trusses?.filter(t => t.id !== undefined).length ?? 0) +
+    (layout?.hangs?.filter(h => h.id !== undefined).length ?? 0) +
+    (layout?.props?.filter(p => p.id !== undefined).length ?? 0) +
+    (layout?.models?.filter(m => m.id !== undefined).length ?? 0);
+
+  const org = show.stage?.organization;
+  const layerIds = org?.layers.length ?? 0;
+  const classIds = org?.classes.length ?? 0;
+  const members = org?.members.length ?? 0;
+
+  let laserUnitKeys = 0;
+  let laserTotalKeys = 0;
+  let audioUnitKeys = 0;
+  let audioTotalKeys = 0;
+  const countLook = (look?: Partial<ShowState>) => {
+    if (!look) return;
+    for (const key of Object.keys(look.laser?.projectors ?? {})) {
+      laserTotalKeys += 1;
+      if (key.startsWith('unit:')) laserUnitKeys += 1;
+    }
+    for (const mapping of look.audioMap?.mappings ?? []) {
+      const pk = mapping.target?.projectorKey;
+      if (pk) {
+        audioTotalKeys += 1;
+        if (pk.startsWith('unit:')) audioUnitKeys += 1;
+      }
+    }
+  };
+  countLook(show.look);
+  for (const cue of show.cues) countLook(cue.state);
+
+  return { unitIds, layoutIds, layerIds, classIds, members, laserUnitKeys, laserTotalKeys, audioUnitKeys, audioTotalKeys };
+}
+
+function remapLookLaserIds<T extends Partial<ShowState>>(
+  look: T,
+  idMap: ReadonlyMap<string, string>,
+): T {
+  let next = look;
+  const projectors = look.laser?.projectors;
+  if (projectors) {
+    const rewritten: NonNullable<ShowState['laser']['projectors']> = {};
+    let changed = false;
+    for (const [key, value] of Object.entries(projectors)) {
+      if (key.startsWith('unit:')) {
+        const rawId = key.slice(5).toUpperCase();
+        const mapped = idMap.get(rawId);
+        if (!mapped) {
+          throw new Error(`Production template references unknown laser unit ID "${key}".`);
+        }
+        rewritten[`unit:${mapped}`] = value;
+        changed = true;
+      } else {
+        rewritten[key] = value;
+      }
+    }
+    if (changed) {
+      next = { ...next, laser: { ...next.laser!, projectors: rewritten } };
+    }
+  }
+  const mappings = next.audioMap?.mappings;
+  if (mappings?.some(m => m.target?.projectorKey?.startsWith('unit:'))) {
+    const rewrittenMappings = mappings.map(mapping => {
+      const pk = mapping.target?.projectorKey;
+      if (!pk || !pk.startsWith('unit:')) return mapping;
+      const rawId = pk.slice(5).toUpperCase();
+      const mapped = idMap.get(rawId);
+      if (!mapped) {
+        throw new Error(`Production template audio mapping references unknown laser unit ID "${pk}".`);
+      }
+      return { ...mapping, target: { ...mapping.target, projectorKey: `unit:${mapped}` } };
+    });
+    next = { ...next, audioMap: { mappings: rewrittenMappings } };
+  }
+  return next;
+}
+
+/**
+ * Purely clone a template's inner show, strip any show-local/passthrough leftovers,
+ * mint fresh uppercase UUIDs for all UUID-type durable IDs, and remap every internal reference
+ * by exact field and prefix.
+ */
+export function remapProductionTemplateShow(
+  source: StageForgeShowFile,
+  mintUuid: () => string = () => crypto.randomUUID().toUpperCase(),
+): { show: StageForgeShowFile; idMap: Map<string, string> } {
+  const show = structuredClone(source);
+
+  // Defense-in-depth strip of show-specific and foreign-UUID fields even on hand-edited templates.
+  delete show.timeline;
+  delete show.media;
+  delete show.audioLtc;
+  if (show.stage) show.stage.screenEvents = [];
+  for (const cue of show.cues) delete cue.screen;
+  if (show.interchange) {
+    const { interchange } = stripTemplateInterchange(show.interchange);
+    if (interchange) show.interchange = interchange;
+    else delete show.interchange;
+  }
+
+  const beforeCounts = countDurableRefs(show);
+
+  // Pass 1: Collect every existing durable UUID (uppercased) so fresh IDs can never collide with old or new IDs.
+  const reserved = new Set<string>();
+  const oldIdsInOrder: string[] = [];
+  const registerOldId = (raw?: string) => {
+    if (!raw) return;
+    const upper = raw.toUpperCase();
+    if (!reserved.has(upper)) {
+      reserved.add(upper);
+      oldIdsInOrder.push(upper);
+    }
+  };
+
+  for (const pod of show.rig.trussPods) {
+    for (const group of pod.fixtures) {
+      for (const override of group.unitOverrides ?? []) registerOldId(override.unitId);
+    }
+  }
+  for (const fx of show.rig.floorFx) {
+    for (const override of fx.unitOverrides ?? []) registerOldId(override.unitId);
+  }
+  for (const span of show.stage?.layout?.trusses ?? []) registerOldId(span.id);
+  for (const hang of show.stage?.layout?.hangs ?? []) registerOldId(hang.id);
+  for (const prop of show.stage?.layout?.props ?? []) registerOldId(prop.id);
+  for (const model of show.stage?.layout?.models ?? []) registerOldId(model.id);
+  for (const layer of show.stage?.organization?.layers ?? []) registerOldId(layer.id);
+  for (const cls of show.stage?.organization?.classes ?? []) registerOldId(cls.id);
+
+  // Pass 2: Mint fresh unique uppercase UUIDs.
+  const idMap = new Map<string, string>();
+  const allocateFresh = () => {
+    for (let attempt = 0; attempt < 32; attempt += 1) {
+      const candidate = mintUuid().toUpperCase();
+      if (!UUID_PATTERN.test(candidate)) {
+        throw new Error(`Invalid minted UUID "${candidate}".`);
+      }
+      if (!reserved.has(candidate)) {
+        reserved.add(candidate);
+        return candidate;
+      }
+    }
+    throw new Error('Could not allocate a unique durable ID for template instantiation.');
+  };
+  for (const oldId of oldIdsInOrder) {
+    idMap.set(oldId, allocateFresh());
+  }
+
+  const requireMapped = (raw: string, context: string) => {
+    const mapped = idMap.get(raw.toUpperCase());
+    if (!mapped) throw new Error(`Production template has an unmapped ${context} reference "${raw}".`);
+    return mapped;
+  };
+
+  // Pass 3: Rewrite durable UUID fields and exact-prefix cross-references.
+  for (const pod of show.rig.trussPods) {
+    for (const group of pod.fixtures) {
+      for (const override of group.unitOverrides ?? []) {
+        if (override.unitId) override.unitId = requireMapped(override.unitId, 'fixture unitId');
+      }
+    }
+  }
+  for (const fx of show.rig.floorFx) {
+    for (const override of fx.unitOverrides ?? []) {
+      if (override.unitId) override.unitId = requireMapped(override.unitId, 'floor fixture unitId');
+    }
+  }
+
+  if (show.stage?.layout) {
+    for (const span of show.stage.layout.trusses ?? []) {
+      if (span.id !== undefined) span.id = requireMapped(span.id, 'layout truss');
+    }
+    for (const hang of show.stage.layout.hangs ?? []) {
+      if (hang.id !== undefined) hang.id = requireMapped(hang.id, 'layout hang');
+    }
+    for (const prop of show.stage.layout.props ?? []) {
+      if (prop.id !== undefined) prop.id = requireMapped(prop.id, 'layout prop');
+    }
+    for (const model of show.stage.layout.models ?? []) {
+      model.id = requireMapped(model.id, 'layout model');
+    }
+  }
+
+  if (show.stage?.organization) {
+    const org = show.stage.organization;
+    for (const layer of org.layers) {
+      layer.id = requireMapped(layer.id, 'layer');
+      if (layer.parentId !== undefined) {
+        layer.parentId = requireMapped(layer.parentId, 'layer parentId');
+      }
+    }
+    for (const cls of org.classes) {
+      cls.id = requireMapped(cls.id, 'class');
+    }
+    for (const member of org.members) {
+      if (member.layerId !== undefined) {
+        member.layerId = requireMapped(member.layerId, 'member layerId');
+      }
+      if (member.classIds) {
+        member.classIds = member.classIds.map(cid => requireMapped(cid, 'member classId'));
+      }
+      for (const prefix of REMAP_MEMBER_PREFIXES) {
+        if (member.object.startsWith(prefix)) {
+          const oldId = member.object.slice(prefix.length);
+          member.object = prefix + requireMapped(oldId, `organization member (${prefix})`);
+          break;
+        }
+      }
+    }
+  }
+
+  show.look = remapLookLaserIds(show.look, idMap);
+  show.cues = show.cues.map(cue => ({
+    ...cue,
+    state: remapLookLaserIds(cue.state, idMap),
+  }));
+
+  const afterCounts = countDurableRefs(show);
+  for (const key of Object.keys(beforeCounts) as (keyof RefCounts)[]) {
+    if (beforeCounts[key] !== afterCounts[key]) {
+      throw new Error(`Production template remap integrity check failed (${key}: ${beforeCounts[key]} -> ${afterCounts[key]}).`);
+    }
+  }
+
+  return { show, idMap };
+}
+
+/**
+ * Parse a `.stageforge.template.zip` archive from bytes, mint fresh durable IDs, remap internal
+ * references, and strictly re-validate the resulting show before returning.
+ */
+export async function instantiateProductionTemplate(
+  archive: Uint8Array,
+  options?: OpenShowBundleOptions & { mintUuid?: () => string },
+): Promise<InstantiatedProductionTemplate> {
+  const bundle = await openShowBundle(archive, { ...options, allowTemplate: true });
+  if (bundle.manifestFormat !== 'stageforge-template') {
+    throw new Error('Choose a StageForge production template (.stageforge.template.zip).');
+  }
+  const { show: remapped, idMap } = remapProductionTemplateShow(bundle.show, options?.mintUuid);
+  const validated = await parseShowFileAsync(JSON.stringify(remapped));
+  return {
+    show: validated,
+    assets: bundle.assets,
+    warnings: bundle.warnings,
+    idMap,
+  };
+}
