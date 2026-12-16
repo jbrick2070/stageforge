@@ -632,13 +632,13 @@ export function AvProjectorMappingEditor({
                   <input
                     type="number"
                     step="any"
-                    min={0.2}
-                    max={8}
+                    min={0.3}
+                    max={6}
                     aria-label="Throw ratio"
                     value={selectedProjector.throwRatio}
                     onChange={(e) => {
                       const v = Number(e.target.value);
-                      if (Number.isFinite(v) && v > 0) patchProjector(selectedProjector.id, { throwRatio: clamp(v, 0.2, 8) });
+                      if (Number.isFinite(v) && v > 0) patchProjector(selectedProjector.id, { throwRatio: clamp(v, 0.3, 6) });
                     }}
                   />
                 </label>
@@ -664,11 +664,14 @@ export function AvProjectorMappingEditor({
                   <input
                     type="number"
                     step="any"
-                    min={-1}
-                    max={1}
+                    min={-0.6}
+                    max={0.6}
                     aria-label="Lens shift H"
                     value={selectedProjector.lensShiftH ?? 0}
-                    onChange={(e) => patchProjector(selectedProjector.id, { lensShiftH: clamp(Number(e.target.value) || 0, -1, 1) })}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      if (Number.isFinite(v)) patchProjector(selectedProjector.id, { lensShiftH: clamp(v, -0.6, 0.6) });
+                    }}
                   />
                 </label>
                 <label>
@@ -676,11 +679,14 @@ export function AvProjectorMappingEditor({
                   <input
                     type="number"
                     step="any"
-                    min={-1}
-                    max={1}
+                    min={-0.6}
+                    max={0.6}
                     aria-label="Lens shift V"
                     value={selectedProjector.lensShiftV ?? 0}
-                    onChange={(e) => patchProjector(selectedProjector.id, { lensShiftV: clamp(Number(e.target.value) || 0, -1, 1) })}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      if (Number.isFinite(v)) patchProjector(selectedProjector.id, { lensShiftV: clamp(v, -0.6, 0.6) });
+                    }}
                   />
                 </label>
                 <label>
@@ -688,11 +694,14 @@ export function AvProjectorMappingEditor({
                   <input
                     type="number"
                     step="any"
-                    min={100}
-                    max={200000}
+                    min={500}
+                    max={100000}
                     aria-label="Projector lumens"
                     value={selectedProjector.lumens ?? 12000}
-                    onChange={(e) => patchProjector(selectedProjector.id, { lumens: clamp(Number(e.target.value) || 12000, 100, 200000) })}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      if (Number.isFinite(v) && v > 0) patchProjector(selectedProjector.id, { lumens: clamp(v, 500, 100000) });
+                    }}
                   />
                 </label>
               </div>
@@ -774,10 +783,13 @@ export function AvProjectorMappingEditor({
                       type="number"
                       step="any"
                       min={1}
-                      max={4}
+                      max={3}
                       aria-label="Blend gamma"
                       value={selectedProjector.blendEdge?.gamma ?? 2.2}
-                      onChange={(e) => patchBlendEdge(selectedProjector.id, { gamma: clamp(Number(e.target.value) || 2.2, 1, 4) })}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        if (Number.isFinite(v)) patchBlendEdge(selectedProjector.id, { gamma: clamp(v, 1, 3) });
+                      }}
                     />
                   </label>
                 </div>

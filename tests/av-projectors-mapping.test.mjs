@@ -41,6 +41,7 @@ const {
   collectAvDanglingRefWarnings,
   removeAvVideoMappingFromStage,
   validateConvexUvQuad,
+  validateStageAvSchema,
 } = await compiler.ssrLoadModule('/src/data/avStageValidate.ts');
 const {
   AV_MAPPING_SENTINEL,
@@ -675,4 +676,26 @@ test('Sprint 62 QA regressions: offline overlay suspend/resume, wall-normal lift
   } finally {
     globalThis.document = origDoc;
   }
+
+  // 4. Schema-parity bounds check in validateStageAvSchema (throwRatio 0.3..6, lensShift -0.6..0.6, lumens 500..100000, gamma 1..3)
+  const validProj = {
+    id: 'A2000000-0000-4000-8000-000000000499',
+    label: 'Bounds Check',
+    position: { x: 0, y: 4, z: 10 },
+    yaw: 180,
+    pitch: 0,
+    throwRatio: 0.3,
+    aspectRatio: 16 / 9,
+    lensShiftH: -0.6,
+    lensShiftV: 0.6,
+    lumens: 500,
+    blendEdge: { left: 0.2, gamma: 3 },
+  };
+  const fail = (path, reason) => { throw new Error(`${path}: ${reason}`); };
+  validateStageAvSchema({ walls: [], av: { projectors: [validProj] } }, fail);
+  assert.throws(() => validateStageAvSchema({ walls: [], av: { projectors: [{ ...validProj, throwRatio: 0.25 }] } }, fail), /throwRatio/);
+  assert.throws(() => validateStageAvSchema({ walls: [], av: { projectors: [{ ...validProj, throwRatio: 7 }] } }, fail), /throwRatio/);
+  assert.throws(() => validateStageAvSchema({ walls: [], av: { projectors: [{ ...validProj, lensShiftH: 0.8 }] } }, fail), /lensShiftH/);
+  assert.throws(() => validateStageAvSchema({ walls: [], av: { projectors: [{ ...validProj, lumens: 100 }] } }, fail), /lumens/);
+  assert.throws(() => validateStageAvSchema({ walls: [], av: { projectors: [{ ...validProj, blendEdge: { left: 0.2, gamma: 3.5 } }] } }, fail), /gamma/);
 });

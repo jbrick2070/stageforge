@@ -102,7 +102,7 @@ function addScaled3(base: WallBasisVec3, dir: WallBasisVec3, t: number): WallBas
  */
 export function resolveProjectorOptics(projector: AvProjector): ProjectorOptics {
   const basis = resolveWallBasis(projector.yaw, projector.pitch, projector.roll ?? 0);
-  const throwRatio = Math.max(0.2, Math.min(8, projector.throwRatio));
+  const throwRatio = Math.max(0.3, Math.min(6, projector.throwRatio));
   const aspectRatio = Math.max(0.5, Math.min(4, projector.aspectRatio));
   const shiftH = projector.lensShiftH ?? 0;
   const shiftV = projector.lensShiftV ?? 0;

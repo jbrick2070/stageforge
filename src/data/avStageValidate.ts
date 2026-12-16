@@ -137,11 +137,30 @@ export function validateStageAvSchema(
       invalid(`${pPath}.mappingId`, `references unknown video mapping "${p.mappingId}"`);
     }
 
+    if (!Number.isFinite(p.throwRatio) || p.throwRatio < 0.3 || p.throwRatio > 6) {
+      invalid(`${pPath}.throwRatio`, 'must be between 0.3 and 6');
+    }
+    if (!Number.isFinite(p.aspectRatio) || p.aspectRatio < 0.5 || p.aspectRatio > 4) {
+      invalid(`${pPath}.aspectRatio`, 'must be between 0.5 and 4');
+    }
+    if (p.lensShiftH !== undefined && (!Number.isFinite(p.lensShiftH) || p.lensShiftH < -0.6 || p.lensShiftH > 0.6)) {
+      invalid(`${pPath}.lensShiftH`, 'must be between -0.6 and 0.6');
+    }
+    if (p.lensShiftV !== undefined && (!Number.isFinite(p.lensShiftV) || p.lensShiftV < -0.6 || p.lensShiftV > 0.6)) {
+      invalid(`${pPath}.lensShiftV`, 'must be between -0.6 and 0.6');
+    }
+    if (p.lumens !== undefined && (!Number.isFinite(p.lumens) || p.lumens < 500 || p.lumens > 100000)) {
+      invalid(`${pPath}.lumens`, 'must be between 500 and 100000');
+    }
+
     if (p.blendEdge) {
       const lr = (p.blendEdge.left ?? 0) + (p.blendEdge.right ?? 0);
       const tb = (p.blendEdge.top ?? 0) + (p.blendEdge.bottom ?? 0);
       if (lr > 1 + 1e-9) invalid(`${pPath}.blendEdge`, 'left + right blend cannot exceed 1.0');
       if (tb > 1 + 1e-9) invalid(`${pPath}.blendEdge`, 'top + bottom blend cannot exceed 1.0');
+      if (p.blendEdge.gamma !== undefined && (!Number.isFinite(p.blendEdge.gamma) || p.blendEdge.gamma < 1 || p.blendEdge.gamma > 3)) {
+        invalid(`${pPath}.blendEdge.gamma`, 'must be between 1 and 3');
+      }
     }
 
     if (p.outputCorners) {
