@@ -1473,6 +1473,7 @@ function buildTheatreHouse(
   supportedSeats: ReadonlySet<string>,
   mainScreenOn = false,
   hideProceduralShell = false,
+  hideProceduralSeating = false,
 ): { room: VenueRoom | null; seats: TheatreSeatAnchor[] } {
   const front = stageDepth / 2;
   const prosZ = front - 1.5; // 1.5 m apron (forestage) in front of the proscenium line
@@ -1545,29 +1546,32 @@ function buildTheatreHouse(
   }
 
   // Orchestra-pit rail, then a raked stalls split by two aisles into three banks.
-  const rail = AUDIENCE_FRONT_RAILS.theatre;
-  addBox(group, plaster, 0, rail.height / 2, front + rail.offset, houseW - 2, rail.height, rail.depth);
   const { rows, pitch, firstRowOffset, rearFloorDepth } = THEATRE_STALLS;
-  const rise = 0.17,
-    firstZ = front + firstRowOffset,
-    seatW = 0.52;
-  const halfUsable = houseW / 2 - 1.3; // side aisles along the walls
-  const aisleX = halfUsable * 0.38;
-  const seats = theatreSeatAnchors({ venue: 'theatre', stageWidth, stageDepth });
-  for (let r = 0; r < rows; r++) {
-    const y = r * rise,
-      z = firstZ + r * pitch;
-    if (y > 0) addBox(group, tierMat, 0, y / 2, z, houseW - 0.6, y, pitch);
-    for (const seat of seats) {
-      if (seat.row !== r) continue;
-      const x = seat.x;
-      const supported = supportedSeats.has(theatreSeatLocation(seat));
-      const cushionZ = supported ? z + seatedHumanSupport.cushionCentreFromRowZ : z;
-      const cushionDepth = supported ? seatedHumanSupport.cushionDepth : 0.46;
-      addBox(group, seatMat, x, y + 0.42, cushionZ, seatW - 0.05, 0.1, cushionDepth);
-      addBox(group, seatMat, x, y + 0.72, z + 0.26, seatW - 0.05, 0.6, 0.08);
+  const firstZ = front + firstRowOffset;
+  let seats: TheatreSeatAnchor[] = [];
+  if (!hideProceduralSeating) {
+    const rail = AUDIENCE_FRONT_RAILS.theatre;
+    addBox(group, plaster, 0, rail.height / 2, front + rail.offset, houseW - 2, rail.height, rail.depth);
+    const rise = 0.17,
+      seatW = 0.52;
+    const halfUsable = houseW / 2 - 1.3; // side aisles along the walls
+    const aisleX = halfUsable * 0.38;
+    seats = theatreSeatAnchors({ venue: 'theatre', stageWidth, stageDepth });
+    for (let r = 0; r < rows; r++) {
+      const y = r * rise,
+        z = firstZ + r * pitch;
+      if (y > 0) addBox(group, tierMat, 0, y / 2, z, houseW - 0.6, y, pitch);
+      for (const seat of seats) {
+        if (seat.row !== r) continue;
+        const x = seat.x;
+        const supported = supportedSeats.has(theatreSeatLocation(seat));
+        const cushionZ = supported ? z + seatedHumanSupport.cushionCentreFromRowZ : z;
+        const cushionDepth = supported ? seatedHumanSupport.cushionDepth : 0.46;
+        addBox(group, seatMat, x, y + 0.42, cushionZ, seatW - 0.05, 0.1, cushionDepth);
+        addBox(group, seatMat, x, y + 0.72, z + 0.26, seatW - 0.05, 0.6, 0.08);
+      }
+      for (const s of [-1, 1]) addBox(group, houseLamp, s * aisleX, y + 0.06, z - 0.42, 0.06, 0.03, 0.06);
     }
-    for (const s of [-1, 1]) addBox(group, houseLamp, s * aisleX, y + 0.06, z - 0.42, 0.06, 0.03, 0.06);
   }
 
   const rearZ = firstZ + rows * pitch + rearFloorDepth;
@@ -1735,7 +1739,7 @@ export function buildVenueArchitecture(
   concertPhoneGlowUniform?: { value: number },
   omitConcertFootprints = false,
   detail?: (tower: boolean) => TrussDetail,
-  venueOptions?: { mainScreenOn?: boolean; hideProceduralShell?: boolean },
+  venueOptions?: { mainScreenOn?: boolean; hideProceduralShell?: boolean; hideProceduralSeating?: boolean },
 ): {
   group: THREE.Group;
   crowdMesh: THREE.InstancedMesh | null;
@@ -1777,12 +1781,14 @@ export function buildVenueArchitecture(
     supportedPeople.has(person) ? SEATED_HUMAN_SOURCE : person.modelId;
   const mainScreenOn = venueOptions?.mainScreenOn === true;
   const hideProceduralShell = venueOptions?.hideProceduralShell === true;
+  const hideProceduralSeating = venueOptions?.hideProceduralSeating === true;
   group.userData.mainScreenOn = mainScreenOn;
   group.userData.hideProceduralShell = hideProceduralShell;
+  group.userData.hideProceduralSeating = hideProceduralSeating;
   if (venue === 'theatre') {
     const supportedSeats = new Set(Array.from(supportedPeople, theatreSeatLocation));
     ({ room, seats } = buildTheatreHouse(group, mats, practicals as THREE.MeshBasicMaterial[], houseLamp,
-      stageWidth, stageDepth, stageHeight, roofY, supportedSeats, mainScreenOn, hideProceduralShell));
+      stageWidth, stageDepth, stageHeight, roofY, supportedSeats, mainScreenOn, hideProceduralShell, hideProceduralSeating));
   } else if (venue === 'club') {
     ({ room, floor: standingFloor } = buildClubRoom(group, mats, practicals as THREE.MeshBasicMaterial[],
       stageWidth, stageDepth, roofY, hideProceduralShell));
@@ -1837,7 +1843,7 @@ export function buildVenueArchitecture(
       }
 
       // Arena tiered side bleachers in the shadows
-      if (venue === 'arena') {
+      if (venue === 'arena' && !hideProceduralSeating) {
         for (let tier = 0; tier < 5; tier++) {
           const edgeX = side * (hallW / 2 - 1.5 - (4 - tier) * 1.4);
           const top = ARENA_SEAT_RISERS.firstTop + tier * ARENA_SEAT_RISERS.rise;
@@ -2255,6 +2261,6 @@ export function buildVenueArchitecture(
 
   return {
     group, practicals, crowdMesh, phonesMesh, crowdBatches, placementBindings, resourceAdmission,
-    crowdBaseTransforms, roofY, room, seated: !!seats,
+    crowdBaseTransforms, roofY, room, seated: Boolean(seats?.length),
   };
 }

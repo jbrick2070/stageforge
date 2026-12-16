@@ -12,7 +12,7 @@ import { placeFixtures, type FixturePlacement } from './fixturePlacement';
 import { dxfBlockName, symbolForHardware } from './equipmentSymbols';
 import type { NativeStage } from './showFile';
 import { authoredWallFrames, resolveStudioGeometry } from './studioGeometry';
-import { wallPlanSegments } from './venueArchitecture';
+import { resolveSeatingBlock, wallPlanSegments } from './venueArchitecture';
 
 type Equipment = FixtureType | FloorFxType;
 type ShapeWriter = Pick<DxfWriter, 'addLWPolyline' | 'addLine' | 'addCircle'>;
@@ -88,7 +88,7 @@ export function exportStageDxf(sourceRig: RigConfig, stage?: NativeStage, scope?
   drawing.setVariable('$ACADVER', { 1: 'AC1024' });
   drawing.setUnits(Units.Meters);
   drawing.setVariable('$MEASUREMENT', { 70: 1 });
-  for (const [name, color] of [['DECKS',4],['TRUSSES',2],['FIXTURES',1],['PROPS',3],['LABELS',7],['PATCH_TAGS',-7],['VENUE_WALLS',8]] as const) {
+  for (const [name, color] of [['DECKS',4],['TRUSSES',2],['FIXTURES',1],['PROPS',3],['LABELS',7],['PATCH_TAGS',-7],['VENUE_WALLS',8],['VENUE_SEATING',5]] as const) {
     drawing.addLayer(name, color, 'Continuous');
   }
   const organization = stageExportOrganization(stage?.organization, scope);
@@ -254,6 +254,27 @@ export function exportStageDxf(sourceRig: RigConfig, stage?: NativeStage, scope?
     }
     const mid = { x: (wall.x1 + wall.x2) / 2, z: (wall.z1 + wall.z2) / 2 };
     label(wall.label?.trim() || `Venue wall ${idx + 1}`, mid, elev);
+  }
+  for (const block of stage?.venue?.seating?.blocks ?? []) {
+    const resolved = resolveSeatingBlock(block);
+    const halfW = resolved.totalWidthM / 2;
+    const toW = (lx: number, lz: number): PlanPoint => ({
+      x: block.origin.x + lx * resolved.cosYaw + lz * resolved.sinYaw,
+      z: block.origin.z - lx * resolved.sinYaw + lz * resolved.cosYaw,
+    });
+    const corners = [
+      toW(-halfW, 0),
+      toW(halfW, 0),
+      toW(halfW, resolved.totalDepthM),
+      toW(-halfW, resolved.totalDepthM),
+    ];
+    outline(drawing, corners, block.origin.y, 'VENUE_SEATING', true);
+    corners.forEach(include);
+    for (const run of resolved.seatRuns) {
+      outline(drawing, [toW(run.localMinX, run.localCenterZ), toW(run.localMaxX, run.localCenterZ)], run.worldY, 'VENUE_SEATING', false);
+    }
+    const inv = resolved.inventory;
+    label(`${block.label} (${inv.regularSeats} seats, ${inv.wheelchairSpots} ADA)`, toW(0, resolved.totalDepthM / 2), block.origin.y);
   }
   label(stageExportScopeLabel(scope), { x: minX, z: downstage + 1.65 }, 0, 0.22);
   if (organization?.layers.some(layer => layer.parentId)) {

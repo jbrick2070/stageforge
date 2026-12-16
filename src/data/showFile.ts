@@ -961,7 +961,7 @@ export function parseDesignContent(value: unknown, { schemaVersion, unitOverride
   if (design.stage) checkNativeStage(design.stage, design.stage.screenEvents.at(-1)?.atMs ?? 0, rig);
   if (design.stage?.organization) checkOrganization(design.stage.organization, rig, design.stage);
   if (design.crowd) resolveCrowdLayout(rig, design.crowd);
-  schema[SHOW_SCHEMA_CHECK]?.({ rig, stage: design.stage } as unknown as StageForgeShowFile, invalid);
+  schema[SHOW_SCHEMA_CHECK]?.({ rig, stage: design.stage, crowd: design.crowd } as unknown as StageForgeShowFile, invalid);
   return { ...design, rig };
 }
 

@@ -13,6 +13,7 @@ import type {
 } from '../types/venueTypes';
 import type { NativeStage } from './showFile';
 import type { SchemaInvalidFn } from './cableBookValidate';
+import { formatCsv, type CsvValue } from './csv';
 import {
   AUDIENCE_KEEPOUT_HEIGHT_M,
   VENUE_FLOOR_HALF_EXTENT_M,
@@ -163,6 +164,19 @@ export interface ResolvedWheelchairPlacement {
   readonly worldY: number;
 }
 
+export interface ResolvedSeatRun {
+  /** 1-based row index. */
+  readonly row: number;
+  /** 1-based inclusive seat range `[startSeat, endSeat]` (contiguous without aisles, removals, or wheelchair spans). */
+  readonly startSeat: number;
+  readonly endSeat: number;
+  readonly seatCount: number;
+  readonly localMinX: number;
+  readonly localMaxX: number;
+  readonly localCenterZ: number;
+  readonly worldY: number;
+}
+
 export interface ResolvedSeatingBlock {
   readonly id: string;
   readonly label: string;
@@ -174,11 +188,15 @@ export interface ResolvedSeatingBlock {
   readonly totalDepthM: number;
   readonly minY: number;
   readonly maxTierY: number;
+  readonly materialStyle: 'arena' | 'theatre' | 'club';
   /** Block-local bounding box covering all risers + 3.0 m keep-out for fast ray rejection. */
   readonly localKeepoutBounds: AudienceZoneBox;
   readonly tiers: readonly ResolvedSeatingTier[];
   readonly seats: readonly ResolvedSeatPlacement[];
+  /** Contiguous non-excluded seat runs per row (splits cleanly at aisles, wheelchair spans, and removed seats). */
+  readonly seatRuns: readonly ResolvedSeatRun[];
   readonly wheelchairSpots: readonly ResolvedWheelchairPlacement[];
+  readonly removedPositions: readonly { readonly row: number; readonly seat: number; readonly localX: number; readonly localZ: number }[];
   readonly inventory: VenueSeatingBlockInventory;
 }
 
@@ -430,12 +448,38 @@ export function resolveSeatingBlock(block: VenueSeatingBlock): ResolvedSeatingBl
   }
 
   const seats: ResolvedSeatPlacement[] = [];
+  const seatRuns: ResolvedSeatRun[] = [];
+  const removedPositions: Array<{ row: number; seat: number; localX: number; localZ: number }> = [];
   for (let r = 1; r <= block.rows; r++) {
     const lz = (rowMinZ[r - 1] + rowMaxZ[r - 1]) * 0.5;
     const wy = rowTopY[r - 1];
+    let runStart = -1;
+    const flushRun = (endSeat: number) => {
+      if (runStart < 0) return;
+      seatRuns.push({
+        row: r,
+        startSeat: runStart,
+        endSeat,
+        seatCount: endSeat - runStart + 1,
+        localMinX: seatMinX[runStart - 1],
+        localMaxX: seatMaxX[endSeat - 1],
+        localCenterZ: lz,
+        worldY: wy,
+      });
+      runStart = -1;
+    };
     for (let s = 1; s <= block.seatsPerRow; s++) {
       const cell = `${r}:${s}`;
-      if (wheelchairCells.has(cell) || removedCells.has(cell)) continue;
+      const isWheelchair = wheelchairCells.has(cell);
+      const isRemoved = removedCells.has(cell);
+      if (isRemoved) {
+        removedPositions.push({ row: r, seat: s, localX: (seatMinX[s - 1] + seatMaxX[s - 1]) * 0.5, localZ: lz });
+      }
+      if (isWheelchair || isRemoved) {
+        flushRun(s - 1);
+        continue;
+      }
+      if (runStart < 0) runStart = s;
       const lx = (seatMinX[s - 1] + seatMaxX[s - 1]) * 0.5;
       seats.push({
         key: seatKey(block.id, r, s),
@@ -447,7 +491,9 @@ export function resolveSeatingBlock(block: VenueSeatingBlock): ResolvedSeatingBl
         worldY: wy,
         worldZ: block.origin.z - lx * sinYaw + lz * cosYaw,
       });
+      if (verticalAisles.has(s)) flushRun(s);
     }
+    flushRun(block.seatsPerRow);
   }
 
   const gridCells = block.rows * block.seatsPerRow;
@@ -475,6 +521,7 @@ export function resolveSeatingBlock(block: VenueSeatingBlock): ResolvedSeatingBl
     totalDepthM,
     minY: block.origin.y,
     maxTierY,
+    materialStyle: block.materialStyle ?? 'arena',
     localKeepoutBounds: {
       minX: -halfWidth,
       maxX: halfWidth,
@@ -485,7 +532,9 @@ export function resolveSeatingBlock(block: VenueSeatingBlock): ResolvedSeatingBl
     },
     tiers,
     seats,
+    seatRuns,
     wheelchairSpots,
+    removedPositions,
     inventory,
   };
 }
@@ -923,6 +972,20 @@ export function validateVenueSchema(show: Record<string, unknown>, invalid: Sche
 
   const seating: VenueSeating | undefined = venue.seating;
   if (seating) {
+    // When procedural seating is replaced in a theatre, reject explicit seated crowd placements targeting hidden stalls.
+    const rig = show.rig as RigConfig | undefined;
+    if (seating.replaceProcedural === true && rig?.venue === 'theatre') {
+      const crowd = show.crowd as { placements?: Array<{ pose?: string; seatId?: string }> } | undefined;
+      for (let pi = 0; pi < (crowd?.placements ?? []).length; pi++) {
+        const p = crowd!.placements![pi];
+        if (p.pose === 'seated' || (typeof p.seatId === 'string' && p.seatId.length > 0)) {
+          invalid(
+            `show.crowd.placements[${pi}]`,
+            'cannot seat a figure on hidden procedural theatre stalls when seating.replaceProcedural is enabled',
+          );
+        }
+      }
+    }
     const blocks = seating.blocks ?? [];
     if (blocks.length > VENUE_V4_LIMITS.MAX_SEATING_BLOCKS) {
       invalid(`${basePath}.seating.blocks`, `exceeds the maximum of ${VENUE_V4_LIMITS.MAX_SEATING_BLOCKS} blocks`);
@@ -1154,4 +1217,101 @@ export function wallPlanSegments(wall: VenueWallSegment): {
     solid.push({ x1: p1.x, z1: p1.z, x2: p2.x, z2: p2.z });
   }
   return { solid, openings: openingSegs };
+}
+
+/** Deterministic starter seating block positioned cleanly downstage of the deck. */
+export function createDefaultSeatingBlock(
+  rig: Pick<RigConfig, 'venue' | 'stageDepth'>,
+  usedIds: ReadonlySet<string>,
+  existingCount = 0,
+): VenueSeatingBlock {
+  const used = new Set(usedIds);
+  const nextId = () => {
+    const id = allocateVenueUuid(used);
+    used.add(id);
+    return id;
+  };
+  const style: VenueSeatingBlock['materialStyle'] =
+    rig.venue === 'theatre' ? 'theatre' : rig.venue === 'club' ? 'club' : 'arena';
+  const zOrigin = Math.min(VENUE_V4_LIMITS.COORD_MAX - 10, Math.round((rig.stageDepth / 2 + 4 + existingCount * 2) * 100) / 100);
+  return {
+    id: nextId(),
+    label: `Seating block ${existingCount + 1}`,
+    origin: { x: 0, y: 0, z: zOrigin },
+    yawDeg: 0,
+    rows: 6,
+    seatsPerRow: 12,
+    rowPitchM: 0.95,
+    seatPitchM: 0.52,
+    risePerRowM: 0.17,
+    aisles: [
+      { id: nextId(), kind: 'vertical', afterIndex: 6, widthM: 1.2 },
+    ],
+    wheelchairSpots: [
+      { id: nextId(), row: 1, seat: 1, spanSeats: 2, label: 'ADA 1' },
+    ],
+    materialStyle: style,
+  };
+}
+
+/** Deterministic RFC 4180 UTF-8 BOM CSV export of authored seating inventory with formula neutralization. */
+export function seatingInventoryCsv(seating?: VenueSeating, showName = 'StageForge'): string {
+  const inv = computeSeatingInventory(seating);
+  const blocks = seating?.blocks ?? [];
+  const rows: CsvValue[][] = [[
+    'Show',
+    'Block ID',
+    'Block',
+    'Style',
+    'Rows',
+    'Seats/Row',
+    'Rake (m/row)',
+    'Aisles',
+    'Grid Cells',
+    'Regular Seats',
+    'Wheelchair Spots',
+    'Wheelchair Cells',
+    'Removed Seats',
+    'Total Capacity',
+    'Planning Note',
+  ]];
+  for (let i = 0; i < inv.blocks.length; i++) {
+    const b = inv.blocks[i];
+    const src = blocks[i];
+    rows.push([
+      showName,
+      b.blockId,
+      b.label,
+      src?.materialStyle ?? 'arena',
+      src?.rows ?? 0,
+      src?.seatsPerRow ?? 0,
+      src?.risePerRowM ?? 0,
+      src?.aisles?.length ?? 0,
+      b.gridCells,
+      b.regularSeats,
+      b.wheelchairSpots,
+      b.wheelchairCoveredCells,
+      b.removedSeats,
+      b.totalCapacity,
+      '',
+    ]);
+  }
+  rows.push([
+    showName,
+    'TOTAL',
+    'All authored blocks',
+    '',
+    '',
+    '',
+    '',
+    '',
+    inv.gridCells,
+    inv.regularSeats,
+    inv.wheelchairSpots,
+    inv.wheelchairCoveredCells,
+    inv.removedSeats,
+    inv.totalCapacity,
+    inv.planningNote,
+  ]);
+  return '\ufeff' + formatCsv(rows, { guardFreeText: true });
 }

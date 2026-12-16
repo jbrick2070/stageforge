@@ -102,7 +102,7 @@ export interface VenueSeatingBlock {
 }
 
 export interface VenueSeating {
-  /** Reserved for Sprint 58 3D seating renderer/crowd suppression; validated and active in v28 schema & ray keep-outs. */
+  /** When true, hides procedural theatre/arena seating, suppresses generated theatre seated crowd, and rejects explicit seated theatre placements. */
   replaceProcedural?: boolean;
   blocks: VenueSeatingBlock[];
 }

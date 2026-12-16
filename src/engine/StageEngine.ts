@@ -6528,7 +6528,9 @@ export class StageEngine {
     this.lastBuiltCrowdCastMode = this.crowdCastMode;
     // The fallback audience is only drawn. Keep it out of the authored state and saved show.
     this.rigRebuildCount++;
-    const resolvedCrowd = authoredCrowd ?? this.defaultAudience(rig, effectivePresentation);
+    const hideProceduralSeating = stage?.venue?.seating?.replaceProcedural === true;
+    const suppressTheatreCrowd = hideProceduralSeating && rig.venue === 'theatre';
+    const resolvedCrowd = authoredCrowd ?? (suppressTheatreCrowd ? undefined : this.defaultAudience(rig, effectivePresentation));
     this.clearPreviewSpotlight();
     this.beamPools?.dispose();
     this.measureSurfacesCache = null;
@@ -6577,7 +6579,7 @@ export class StageEngine {
     this.djStripMat = null;
 
     // 1. Venue architecture + animated arena crowd
-    const legacyDensity = resolvedCrowd ? 0 : rig.audioRig.crowdDensity;
+    const legacyDensity = (resolvedCrowd || suppressTheatreCrowd) ? 0 : rig.audioRig.crowdDensity;
     const omitConcertFootprints = Boolean(
       this.xrShowLighting && effectivePresentation === 'concert' && this.crowdCastMode === 'mixed',
     );
@@ -6587,7 +6589,7 @@ export class StageEngine {
     const venueBuild = buildVenueArchitecture(rig.venue, legacyDensity, this.mats, rig.stageWidth,
       rig.stageDepth, rig.stageHeight, resolvedCrowd, this.renderTier, effectivePresentation,
       concertMod, this.opticsDirector?.getConcertPhoneGlowUniform(), omitConcertFootprints,
-      undefined, { mainScreenOn, hideProceduralShell });
+      undefined, { mainScreenOn, hideProceduralShell, hideProceduralSeating });
     venueBuild.group.name = 'Venue';
     this.venueRoot = venueBuild.group;
     this.rigGroup.add(venueBuild.group);
@@ -6624,7 +6626,7 @@ export class StageEngine {
     this.crowdSeated = venueBuild.seated;
     this.bindCrowdDance(rig.stageDepth / 2);
     this.bindCrowdLighting();
-    const detailedLayout = crowd ?? this.defaultAudienceCache?.layout;
+    const detailedLayout = crowd ?? (suppressTheatreCrowd ? undefined : this.defaultAudienceCache?.layout);
     if (this.renderTier === 'high') this.bindDetailedVenue(venueBuild.group, rig, detailedLayout);
     this.lastCrowdFrameInputs.stageWidth = rig.stageWidth;
     this.lastCrowdFrameInputs.stageDepth = rig.stageDepth;

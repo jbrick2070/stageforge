@@ -870,3 +870,62 @@
 .sd-plan-venue-wall line.sd-vw-opening {
   stroke: #5fb4dc;
 }
+.sd-venue-subtabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+.sd-venue-subtabs button[aria-pressed='true'] {
+  border-color: #7cc4b5;
+  background: #243839;
+  color: #f0f9f7;
+}
+.sd-venue-inventory {
+  padding: 6px 8px;
+  border: 1px solid #35444a;
+  border-radius: 4px;
+  background: rgba(15, 22, 27, 0.72);
+}
+.sd-venue-inv-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 8px;
+  font-size: 11px;
+  color: #c2d1d2;
+}
+.sd-venue-inv-grid strong {
+  color: #eef6f5;
+  text-align: right;
+}
+.sd-venue-removed-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.sd-venue-chip {
+  padding: 2px 6px;
+  font-size: 10px;
+  border: 1px solid #59413a;
+  border-radius: 3px;
+  background: rgba(110, 52, 42, 0.35);
+  color: #f3c8be;
+  cursor: pointer;
+}
+.sd-plan-seating-block {
+  cursor: pointer;
+}
+.sd-plan-seating-block rect.sd-vs-outline {
+  fill: rgba(112, 132, 157, 0.14);
+  stroke: #7d96b3;
+}
+.sd-plan-seating-block.is-selected rect.sd-vs-outline {
+  stroke: #7fe0c8;
+}
+.sd-plan-seating-block rect.sd-vs-run {
+  fill: rgba(122, 146, 175, 0.48);
+  stroke: none;
+}
+.sd-plan-seating-block rect.sd-vs-wc {
+  fill: rgba(44, 110, 155, 0.72);
+  stroke: #7cc8f0;
+}

@@ -61,7 +61,8 @@ import {
 import { FixtureAutoPlacePanel } from './FixtureAutoPlacePanel';
 import { GlbImportPreviewCard, StageModelInspector, useGlbImportPreview } from './StageModelInspector';
 import { VenueShellEditor } from './VenueShellEditor';
-import { wallPlanSegments } from '../data/venueArchitecture';
+import { VenueSeatingEditor } from './VenueSeatingEditor';
+import { resolveSeatingBlock, wallPlanSegments } from '../data/venueArchitecture';
 import { CustomAudienceImport } from './CustomAudienceImport';
 import {
   CROWD_MODEL_PRESETS,
@@ -567,6 +568,8 @@ export function StageDesigner({
   const crowdUpgrade = pendingCrowdUpgrade && pendingCrowdUpgrade.draft === crowdDraft && pendingCrowdUpgrade.rig === draft ? pendingCrowdUpgrade : undefined;
   const [tool, setTool] = useState<Tool>('select');
   const [selectedVenueWallId, setSelectedVenueWallId] = useState<string | null>(null);
+  const [selectedSeatingBlockId, setSelectedSeatingBlockId] = useState<string | null>(null);
+  const [venueEditorTab, setVenueEditorTab] = useState<'shell' | 'seating'>('shell');
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
   const [applying, setApplying] = useState(false);
   const applyGateRef = useRef<DesignerApplyGate | null>(null);
@@ -2168,6 +2171,61 @@ export function StageDesigner({
                   })}
                 </g>
               )}
+              {stageDraft?.venue?.seating?.blocks?.length ? (
+                <g data-testid="plan-venue-seating" aria-label="Authored seating blocks">
+                  {stageDraft.venue.seating.blocks.map((block, bIdx) => {
+                    const resolved = resolveSeatingBlock(block);
+                    const isSel = selectedSeatingBlockId === block.id;
+                    // In SVG (X right, Z down), Three.js rotationY(+yaw) rotates local +X toward (cos, -sin) -> SVG rotate(-yawDeg).
+                    return (
+                      <g
+                        key={block.id}
+                        data-testid={`plan-seating-block-${bIdx}`}
+                        aria-label={`${block.label}, ${resolved.inventory.regularSeats} seats`}
+                        className={`sd-plan-seating-block${isSel ? ' is-selected' : ''}`}
+                        transform={`translate(${block.origin.x} ${block.origin.z}) rotate(${-block.yawDeg})`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelected(undefined);
+                          setSelectedSeatingBlockId(block.id);
+                          setVenueEditorTab('seating');
+                          setTool('venue');
+                        }}
+                      >
+                        <rect
+                          className="sd-vs-outline"
+                          x={-resolved.totalWidthM / 2}
+                          y={0}
+                          width={resolved.totalWidthM}
+                          height={resolved.totalDepthM}
+                          strokeWidth={1.6 * units}
+                        />
+                        {resolved.seatRuns.map((run, ri) => (
+                          <rect
+                            key={`r${ri}`}
+                            className="sd-vs-run"
+                            x={run.localMinX + 0.03}
+                            y={run.localCenterZ - 0.22}
+                            width={Math.max(0.1, run.localMaxX - run.localMinX - 0.06)}
+                            height={0.44}
+                          />
+                        ))}
+                        {resolved.wheelchairSpots.map((wc) => (
+                          <rect
+                            key={wc.id}
+                            className="sd-vs-wc"
+                            x={wc.localMinX + 0.03}
+                            y={wc.localMinZ + 0.04}
+                            width={Math.max(0.2, wc.localMaxX - wc.localMinX - 0.06)}
+                            height={Math.max(0.2, wc.localMaxZ - wc.localMinZ - 0.08)}
+                            strokeWidth={1.2 * units}
+                          />
+                        ))}
+                      </g>
+                    );
+                  })}
+                </g>
+              ) : null}
               {layoutProps.map((p, i) => (
                 <g key={'o' + i} data-item="prop" {...planVisibility('prop:' + p.id)} data-id={i} aria-label={`${p.type === 'inflatable' ? 'Inflatable' : 'Scenic'} prop ${i + 1}`}
                   className={objectClass('prop', selected?.kind === 'prop' && index === i)}>
@@ -2382,14 +2440,45 @@ export function StageDesigner({
                 <button onClick={() => choose('select')}>Cancel drawing</button>
               </>
             ) : tool === 'venue' ? (
-              <VenueShellEditor
-                rig={draft}
-                stage={stageDraft}
-                selectedWallId={selectedVenueWallId}
-                onSelectWall={setSelectedVenueWallId}
-                onCommitStage={commitStage}
-                onStatus={setMessage}
-              />
+              <>
+                <div className="sd-venue-subtabs" role="group" aria-label="Venue editor section">
+                  <button
+                    type="button"
+                    aria-pressed={venueEditorTab === 'shell'}
+                    data-testid="venue-tab-shell"
+                    onClick={() => setVenueEditorTab('shell')}
+                  >
+                    Shell
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={venueEditorTab === 'seating'}
+                    data-testid="venue-tab-seating"
+                    onClick={() => setVenueEditorTab('seating')}
+                  >
+                    Seating
+                  </button>
+                </div>
+                {venueEditorTab === 'shell' ? (
+                  <VenueShellEditor
+                    rig={draft}
+                    stage={stageDraft}
+                    selectedWallId={selectedVenueWallId}
+                    onSelectWall={setSelectedVenueWallId}
+                    onCommitStage={commitStage}
+                    onStatus={setMessage}
+                  />
+                ) : (
+                  <VenueSeatingEditor
+                    rig={draft}
+                    stage={stageDraft}
+                    selectedBlockId={selectedSeatingBlockId}
+                    onSelectBlock={setSelectedSeatingBlockId}
+                    onCommitStage={commitStage}
+                    onStatus={setMessage}
+                  />
+                )}
+              </>
             ) : tool === 'prop' ? (
               <>
                 <label className="sd-field">
@@ -2666,6 +2755,14 @@ export function StageDesigner({
                       stage={stageDraft}
                       selectedWallId={selectedVenueWallId}
                       onSelectWall={setSelectedVenueWallId}
+                      onCommitStage={commitStage}
+                      onStatus={setMessage}
+                    />
+                    <VenueSeatingEditor
+                      rig={draft}
+                      stage={stageDraft}
+                      selectedBlockId={selectedSeatingBlockId}
+                      onSelectBlock={setSelectedSeatingBlockId}
                       onCommitStage={commitStage}
                       onStatus={setMessage}
                     />

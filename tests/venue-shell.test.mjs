@@ -37,6 +37,7 @@ const {
   createRectangularRoomShell,
   resolveSeatingBlock,
   resolveVenueWall,
+  seatingInventoryCsv,
   VENUE_PROXY_DOCUMENTATION,
   VENUE_RAY_RESOLVER,
 } = await compiler.ssrLoadModule('/src/data/venueArchitecture.ts');
@@ -54,6 +55,7 @@ const { buildAuthoredVenueShellGroup } = await compiler.ssrLoadModule('/src/engi
 const { exportStageGlb } = await compiler.ssrLoadModule('/src/engine/stageGlb.ts');
 const { fitAuthoredOverhead } = await compiler.ssrLoadModule('/src/engine/fohFraming.ts');
 const { ledPlacement } = await compiler.ssrLoadModule('/src/data/stageEquipment.ts');
+const { theatreSeatAnchors } = await compiler.ssrLoadModule('/src/data/crowdPlacement.ts');
 
 const createSharedMaterials = () =>
   new Proxy({}, { get: (cache, key) => (cache[key] ??= new THREE.MeshStandardMaterial()) });
@@ -732,4 +734,147 @@ test('V4 regression: yawed seating block ray/keep-out math and theatre GLB expor
   const jsonLen = view.getUint32(12, true);
   const gltfJson = new TextDecoder().decode(glbBytes.subarray(20, 20 + jsonLen));
   assert.match(gltfJson, /Authored Venue Shell/);
+});
+
+test('Sprint 58: Sprint 88 seating materials, merged-run 8000-seat Quest budget, CSV/SVG/DXF exports, and procedural seating/crowd suppression', async () => {
+  const { readFile } = await import('node:fs/promises');
+
+  // 1. Sprint 88 seating material reuse across arena/theatre/club styles & vertex-color AO
+  const multiStyleSeating = {
+    blocks: [
+      {
+        id: BLOCK_ID,
+        label: '=VIP, "Arena"',
+        origin: { x: 0, y: 0, z: 8 },
+        yawDeg: 0,
+        rows: 5,
+        seatsPerRow: 10,
+        rowPitchM: 0.95,
+        seatPitchM: 0.52,
+        risePerRowM: 0.25,
+        aisles: [{ id: AISLE_V_ID, kind: 'vertical', afterIndex: 5, widthM: 1.2 }],
+        wheelchairSpots: [{ id: WC_1_ID, row: 1, seat: 1, spanSeats: 2, label: 'ADA 1' }],
+        removedSeats: [{ row: 3, seat: 7 }],
+        materialStyle: 'arena',
+      },
+      {
+        id: WC_2_ID,
+        label: 'Theatre stalls',
+        origin: { x: -10, y: 0, z: 10 },
+        yawDeg: 15,
+        rows: 3,
+        seatsPerRow: 6,
+        rowPitchM: 0.92,
+        seatPitchM: 0.52,
+        risePerRowM: 0.17,
+        materialStyle: 'theatre',
+      },
+    ],
+  };
+
+  const meshGroup = buildAuthoredVenueShellGroup({ seating: multiStyleSeating });
+  assert.ok(meshGroup);
+  const arenaSeats = meshGroup.getObjectByName('Authored seats (arena)');
+  const theatreSeats = meshGroup.getObjectByName('Authored seats (theatre)');
+  const wcMesh = meshGroup.getObjectByName('Authored wheelchair spots');
+  assert.ok(arenaSeats?.isMesh && theatreSeats?.isMesh && wcMesh?.isMesh);
+  assert.equal(arenaSeats.material.name, 'Arena seats');
+  assert.equal(arenaSeats.material.vertexColors, true);
+  assert.equal(arenaSeats.material.userData.staticVenueColors, true);
+  assert.ok(arenaSeats.geometry.getAttribute('color')?.count > 0, 'Sprint 88 AO vertex colors must be populated');
+  assert.equal(theatreSeats.material.name, 'Theatre seats');
+  assert.equal(theatreSeats.material.vertexColors, true);
+
+  // 2. Quest 3S / XR triangle budget: 8,000-seat arena with 3 vertical aisles uses merged seat runs!
+  const megaSeating = {
+    blocks: [{
+      id: BLOCK_ID,
+      label: 'Full Arena Bowl',
+      origin: { x: 0, y: 0, z: 8 },
+      yawDeg: 0,
+      rows: 80,
+      seatsPerRow: 100, // 8,000 grid cells (exact cap!)
+      rowPitchM: 0.9,
+      seatPitchM: 0.5,
+      risePerRowM: 0.18,
+      aisles: [
+        { id: AISLE_V_ID, kind: 'vertical', afterIndex: 25, widthM: 1.2 },
+        { id: AISLE_C_ID, kind: 'vertical', afterIndex: 50, widthM: 1.2 },
+        { id: WC_1_ID, kind: 'vertical', afterIndex: 75, widthM: 1.2 },
+      ],
+      materialStyle: 'arena',
+    }],
+  };
+  const megaGroup = buildAuthoredVenueShellGroup({ seating: megaSeating });
+  let megaDraws = 0;
+  let megaTris = 0;
+  megaGroup.traverse((obj) => {
+    if (obj.isMesh) {
+      megaDraws++;
+      const idx = obj.geometry.getIndex();
+      megaTris += idx ? idx.count / 3 : obj.geometry.getAttribute('position').count / 3;
+    }
+  });
+  assert.ok(megaDraws <= 4, `expected <= 4 draws for 8,000-seat bowl, got ${megaDraws}`);
+  assert.ok(megaTris < 25_000, `expected merged-run 8,000-seat bowl < 25,000 tris (Quest budget), got ${megaTris}`);
+
+  // 3. Procedural seating suppression on theatre and arena
+  const mats = createSharedMaterials();
+  const tRig = structuredClone(RIG_TEMPLATES.small_theatre);
+  const tHidden = buildVenueArchitecture(
+    'theatre', 0, mats, tRig.stageWidth, tRig.stageDepth, tRig.stageHeight,
+    undefined, 'high', 'library', null, undefined, false, undefined, { hideProceduralSeating: true },
+  );
+  assert.equal(tHidden.seated, false);
+  assert.equal(tHidden.group.children.some((c) => c.isMesh && c.material?.color?.getHex?.() === 0x4b1a21), false);
+
+  const aRig = structuredClone(RIG_TEMPLATES.arena_mainstage);
+  const aHidden = buildVenueArchitecture(
+    'arena', 0, mats, aRig.stageWidth, aRig.stageDepth, aRig.stageHeight,
+    undefined, 'high', 'library', null, undefined, false, undefined, { hideProceduralSeating: true },
+  );
+  assert.equal(aHidden.group.children.some((c) => c.isMesh && c.material?.name === 'Arena seats'), false);
+
+  // 4. Explicit seated theatre crowd rejected when seating.replaceProcedural is true
+  const portableTheatreLook = makeShowFile(tRig, [], INITIAL_SHOW_STATE, null).look;
+  const firstTheatreSeat = theatreSeatAnchors(tRig)[0];
+  assert.ok(firstTheatreSeat, 'small_theatre should expose procedural seat anchors');
+  const badCrowdShow = {
+    $schema: 'https://jbrick2070.github.io/stageforge/schemas/show-v28.schema.json',
+    format: 'stageforge-show',
+    version: 28,
+    rig: tRig,
+    stage: sampleVenueStage({ seating: { replaceProcedural: true, blocks: [] } }),
+    crowd: {
+      generatorVersion: 2,
+      seed: 1,
+      zones: [],
+      exclusions: [],
+      placements: [{
+        id: 'seated-1',
+        modelId: 'stageforge-human-v1',
+        pose: 'seated',
+        seatId: firstTheatreSeat.id,
+        yaw: 0,
+      }],
+    },
+    cues: [],
+    look: portableTheatreLook,
+    activeCueId: null,
+  };
+  assert.throws(() => parseShowFile(JSON.stringify(badCrowdShow)), /seating\.replaceProcedural/);
+
+  // 5. Seating CSV formula guarding + hand-counted totals + SVG/DXF exports + Desktop suffix registration
+  const csv = seatingInventoryCsv(multiStyleSeating, 'Arena Show');
+  assert.equal(csv.charCodeAt(0), 0xfeff, 'CSV must include UTF-8 BOM');
+  assert.match(csv, /"'=VIP, ""Arena"""/, 'CSV must neutralize leading = formula characters');
+  assert.match(csv, /TOTAL,All authored blocks,,,,,,68,65,1,2,1,66,/);
+  assert.match(csv, /planning guidance only/i);
+
+  const stage = sampleVenueStage({ seating: multiStyleSeating });
+  assert.match(exportStageSvg(aRig, stage), /data-object="venue:seating"/);
+  assert.match(exportStageDxf(aRig, stage), /VENUE_SEATING/);
+
+  const mainCjs = await readFile(new URL('../desktop/main.cjs', import.meta.url), 'utf8');
+  assert.match(mainCjs, /\['\.seating-inventory\.csv',\s*'Export seating inventory'/);
 });

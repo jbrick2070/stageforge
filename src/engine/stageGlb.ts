@@ -103,6 +103,7 @@ function buildStageSnapshot(rig: RigConfig, roots: THREE.Object3D[], mats: Share
         rig.stageDepth, rig.stageHeight, undefined, 'high', 'library', null, undefined, false, undefined, {
           mainScreenOn: source.userData.mainScreenOn === true,
           hideProceduralShell: source.userData.hideProceduralShell === true,
+          hideProceduralSeating: source.userData.hideProceduralSeating === true,
         }).group;
       for (const child of source.children) {
         if (child.userData.kind === 'authoredVenueShell') rebuilt.add(child.clone(true));

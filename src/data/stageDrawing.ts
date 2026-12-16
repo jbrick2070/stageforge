@@ -5,7 +5,7 @@ import { linkedSelectionObjects } from './linkedSelection';
 import { stageExportScopeLabel, type StageExportScope } from './stageExportScope';
 import type { NativeStage } from './showFile';
 import type { RigConfig } from '../types/show';
-import { wallPlanSegments } from './venueArchitecture';
+import { resolveSeatingBlock, wallPlanSegments } from './venueArchitecture';
 
 const XML_ENTITIES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' };
 function xml(value: string) {
@@ -91,6 +91,48 @@ export function exportStageSvg(
       segs.push(`<g data-object="venue-wall:${xml(wall.id)}"><title>${xml(label)}</title>${solidMarkup}${openMarkup}</g>`);
     }
     groups.push(`<g data-object="venue:shell">${segs.join('')}</g>`);
+  }
+  const seatingBlocks = stage?.venue?.seating?.blocks ?? [];
+  if (seatingBlocks.length) {
+    const blockMarkup: string[] = [];
+    for (const block of seatingBlocks) {
+      const resolved = resolveSeatingBlock(block);
+      const halfW = resolved.totalWidthM / 2;
+      const toW = (lx: number, lz: number) => ({
+        x: block.origin.x + lx * resolved.cosYaw + lz * resolved.sinYaw,
+        z: block.origin.z - lx * resolved.sinYaw + lz * resolved.cosYaw,
+      });
+      const corners = [
+        toW(-halfW, 0),
+        toW(halfW, 0),
+        toW(halfW, resolved.totalDepthM),
+        toW(-halfW, resolved.totalDepthM),
+      ];
+      for (const p of corners) include(p.x, p.z, 0.3);
+      const outlinePts = corners.map(p => `${p.x},${p.z}`).join(' ');
+      const runLines = resolved.seatRuns
+        .map((run) => {
+          const a = toW(run.localMinX, run.localCenterZ);
+          const b = toW(run.localMaxX, run.localCenterZ);
+          return `<line x1="${a.x}" y1="${a.z}" x2="${b.x}" y2="${b.z}" stroke="#5a6f88" stroke-width="0.22"/>`;
+        })
+        .join('');
+      const wcPolys = resolved.wheelchairSpots
+        .map((wc) => {
+          const pts = [
+            toW(wc.localMinX, wc.localMinZ),
+            toW(wc.localMaxX, wc.localMinZ),
+            toW(wc.localMaxX, wc.localMaxZ),
+            toW(wc.localMinX, wc.localMaxZ),
+          ].map(p => `${p.x},${p.z}`).join(' ');
+          return `<polygon points="${pts}" stroke="#2c6e9b" stroke-width="0.08"/>`;
+        })
+        .join('');
+      const inv = resolved.inventory;
+      const title = `${block.label} (${inv.regularSeats} seats, ${inv.wheelchairSpots} ADA, ${inv.removedSeats} removed)`;
+      blockMarkup.push(`<g data-object="venue-seating:${xml(block.id)}"><title>${xml(title)}</title><polygon points="${outlinePts}" stroke="#3f546d" stroke-width="0.08"/>${runLines}${wcPolys}</g>`);
+    }
+    groups.push(`<g data-object="venue:seating">${blockMarkup.join('')}</g>`);
   }
   const width = right - left + 2;
   const heading = `${rig.name} · Plan in metres`;
