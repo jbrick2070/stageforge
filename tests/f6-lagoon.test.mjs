@@ -1,4 +1,4 @@
-﻿import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import os from 'node:os';
@@ -143,7 +143,7 @@ test('Lagoon Nocturne & Blank Lagoon Canvas are bit-exact deterministic across r
   assert.equal(blankHash, GOLDEN_BLANK_LAGOON_SHA256, 'Blank Lagoon Canvas golden SHA-256');
 });
 
-test('Lagoon Nocturne matches converged Â§6 counts: barge rig, 48 flames, 64 fountains, 32 lights, 600 shells (all 9 families), 1,000 drones, 5 acts, 360 s blackout', () => {
+test('Lagoon Nocturne matches converged §6 counts: barge rig, 48 flames, 64 fountains, 32 lights, 600 shells (all 9 families), 1,000 drones, 5 acts, 360 s blackout', () => {
   const show = lagoonShow.buildLagoonNocturneShow();
   const { rig, spectacle, cues, timeline } = show;
 
@@ -260,7 +260,7 @@ test('Lagoon Nocturne 1,000-drone formation compiles < 300 ms and passes continu
 test('Lagoon Nocturne 360 s PCM + boom bank fits <= 256 MiB preflight and mixes 600 booms deterministically', () => {
   const show = lagoonShow.buildLagoonNocturneShow();
 
-  // Arithmetic verification from converged plan Â§6 / Appendix:
+  // Arithmetic verification from converged plan §6 / Appendix:
   // 360 s * 48,000 Hz * 2 ch * 4 bytes (float32) = 138,240,000 B + 9,216,000 B boom bank = 147,456,000 B (140.6 MiB <= 256 MiB)
   const demoScorePcmBytes = 360 * 48_000 * 2 * 4;
   assert.equal(demoScorePcmBytes, 138_240_000);
@@ -307,7 +307,7 @@ test('Lagoon Nocturne 360 s PCM + boom bank fits <= 256 MiB preflight and mixes 
   assert.ok(r1.peak > 0.05 && r1.peak <= 1.0, `bounded audible boom peak (${r1.peak.toFixed(3)})`);
 });
 
-test('Lagoon venue obeys FL12 (0 new lights), EL8 (0 RTs), Â§6 draw/tri budgets, castle 45 m height, and non-invasive festival mask/restore', async () => {
+test('Lagoon venue obeys FL12 (0 new lights), EL8 (0 RTs), §6 draw/tri budgets, castle 45 m height, and non-invasive festival mask/restore', async () => {
   const scene = new THREE.Scene();
 
   // Simulate StageEngine's legacy festival Venue group (flat ground PlaneGeometry at y=0, unseeded Points stars, plus a truss mesh to keep visible)
@@ -340,7 +340,7 @@ test('Lagoon venue obeys FL12 (0 new lights), EL8 (0 RTs), Â§6 draw/tri budget
   });
   assert.equal(lightCount, 0, '0 new THREE.Lights in Lagoon venue');
 
-  // Per-category draw & triangle budgets from converged plan Â§6.
+  // Per-category draw & triangle budgets from converged plan §6.
   const bDesk = venue.getVenueBreakdown();
   assert.equal(bDesk.water.drawCalls, 2, 'water = 2 draws (surface + basin floor)');
   assert.ok(bDesk.water.triangles <= 8192, `desktop water tris ${bDesk.water.triangles} <= 8,192`);
@@ -377,7 +377,7 @@ test('Lagoon venue obeys FL12 (0 new lights), EL8 (0 RTs), Â§6 draw/tri budget
   assert.ok(spires, 'castle spires mesh exists');
   spires.geometry.computeBoundingBox();
   const maxSpireY = spires.geometry.boundingBox.max.y;
-  assert.ok(maxSpireY >= 44.0 && maxSpireY <= 46.0, `castle spire peak ${maxSpireY.toFixed(2)} m â‰ˆ 45 m`);
+  assert.ok(maxSpireY >= 44.0 && maxSpireY <= 46.0, `castle spire peak ${maxSpireY.toFixed(2)} m ≈ 45 m`);
 
   // Dynamic XR transition swaps water mesh geometry cleanly without recreating ShaderMaterial (FL12).
   const waterMesh = venue.group.getObjectByName('lagoon-water-surface');

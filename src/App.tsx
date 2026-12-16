@@ -5771,16 +5771,17 @@ export const App: React.FC = () => {
     const ok = cameraDirectorRef.current?.jumpToShot(bindings, shot) ?? false;
     showToast(ok ? `Jumped to "${shot.name}"` : 'Camera jump is unavailable while VR is active.');
   };
-  const handleUpdateShowCameraShot = (updated: ShowCameraShot) => {
-    if (!capabilitiesRef.current.edit) return;
+  const handleUpdateShowCameraShot = (updated: ShowCameraShot): boolean => {
+    if (!capabilitiesRef.current.edit) return false;
     if (timelineRef.current.mode !== 'idle') {
       showToast('Stop take recording or playback before editing camera shot lenses.');
-      return;
+      return false;
     }
-    if (!cameraShotsRef.current.some((s) => s.id === updated.id)) return;
+    if (!cameraShotsRef.current.some((s) => s.id === updated.id)) return false;
     applyDocumentEdit('Updated camera shot lens', () => {
       installCameraShots(cameraShotsRef.current.map((s) => (s.id === updated.id ? updated : s)));
     });
+    return true;
   };
   const handleDeleteShowCameraShot = (shotId: string) => {
     if (!capabilitiesRef.current.edit) return;

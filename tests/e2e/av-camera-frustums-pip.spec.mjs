@@ -32,9 +32,17 @@ test('Sprint 63 A2 Slice 2: telephoto 200mm sensor/lens FOV (6.87°), 2D/3D frus
   const shotId = await shotItem.getAttribute('data-shot-id');
   expect(shotId).toBeTruthy();
 
-  // 2. Open Lens editor, apply Full-Frame 35mm + 200mm focal length (6.87° V), and set overlay Near/Far.
+  // 2. Open Lens editor; blurring untouched fields on a legacy shot MUST NOT convert its FOV or push Undo (Sonnet recheck M1).
   await page.getByTestId(`camera-lens-btn-${shotId}`).click();
   await expect(page.getByTestId('camera-lens-editor')).toBeVisible();
+  const initialFovText = await page.getByTestId('camera-lens-derived-fov').textContent();
+  await page.getByTestId('camera-sensor-width-input').focus();
+  await page.getByTestId('camera-sensor-width-input').blur();
+  await page.getByTestId('camera-focal-length-input').focus();
+  await page.getByTestId('camera-focal-length-input').blur();
+  await expect(page.getByTestId('camera-lens-derived-fov')).toHaveText(initialFovText ?? '');
+
+  // Now apply Full-Frame 35mm + 200mm focal length (6.87° V), and set overlay Near/Far.
   await page.getByTestId('camera-sensor-preset-full-frame').click();
   await page.getByTestId('camera-focal-preset-200').click();
   await expect(page.getByTestId('camera-lens-derived-fov')).toContainText('6.87° V');

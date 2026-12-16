@@ -392,7 +392,8 @@ test('bounded PiP fits sensor aspect inside 320x180, isolates renderer state & i
 });
 
 test('Wave N review regressions: legacy near/far edit preserves exact fov (Sonnet L2) and StageEngine XR/recording/idle-PiP guards (Opus M2/M3/L1, Sonnet M2)', () => {
-  // Sonnet L2: Editing only nearM/farM on a legacy shot preserves its exact fov verbatim
+  // Sonnet L2: Editing only nearM/farM on a legacy shot preserves its exact fov verbatim,
+  // while clearing lens fields on a telephoto shot without explicit patch.fov still clamps safely back to >= 15 deg.
   const legacy = { id: 'shot-legacy', name: 'Legacy', position: [0, 2, 12], target: [0, 2, 0], fov: 52.37 };
   const nearOnly = buildUpdatedCameraShot(legacy, { nearM: 1.5, farM: 45 });
   assert.equal(nearOnly.ok, true);
@@ -400,6 +401,12 @@ test('Wave N review regressions: legacy near/far edit preserves exact fov (Sonne
   assert.equal(nearOnly.shot.nearM, 1.5);
   assert.equal(nearOnly.shot.farM, 45);
   assert.equal(nearOnly.shot.focalLengthMm, undefined);
+
+  const teleShot = buildUpdatedCameraShot(legacy, { sensorWidthMm: 36, sensorHeightMm: 24, focalLengthMm: 200 }).shot;
+  const clearedNoFov = buildUpdatedCameraShot(teleShot, { sensorWidthMm: null, sensorHeightMm: null, focalLengthMm: null });
+  assert.equal(clearedNoFov.ok, true);
+  assert.equal(clearedNoFov.shot.fov, 15);
+  assert.equal(clearedNoFov.shot.focalLengthMm, undefined);
 
   // StageEngine source guards: XR bypasses avRuntimeHost completely, captureFrameObserver hides planning overlays,
   // pendingAvMappingStates replays on host creation, and pipBlackout never treats idle master<=0.001 as blackout.

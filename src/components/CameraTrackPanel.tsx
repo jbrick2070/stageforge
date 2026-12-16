@@ -29,7 +29,7 @@ export interface CameraTrackPanelProps {
   readonly onCaptureShot: (name: string) => void;
   readonly onJumpShot: (shot: ShowCameraShot) => void;
   readonly onDeleteShot: (shotId: string) => void;
-  readonly onUpdateShot?: (shot: ShowCameraShot) => void;
+  readonly onUpdateShot?: (shot: ShowCameraShot) => boolean | void;
   readonly onBindCueShot: (cueId: string, binding: CameraShotBinding | null) => void;
   readonly onSetTimelineShot: (atMs: number, binding: CameraShotBinding | null) => void;
   readonly onSeekTake?: (atMs: number) => void;
@@ -143,13 +143,19 @@ export const CameraTrackPanel: React.FC<CameraTrackPanelProps> = ({
       return false;
     }
     setOpticsError(null);
-    onUpdateShot(res.shot);
-    return true;
+    return onUpdateShot(res.shot) !== false;
   };
 
   const commitOpticsDraft = (field: 'sw' | 'sh' | 'fl' | 'near' | 'far') => {
     if (!editingShot) return;
     const raw = opticsDrafts[field].trim();
+    const displayed =
+      field === 'sw' ? String(editingShot.sensorWidthMm ?? 36)
+        : field === 'sh' ? String(editingShot.sensorHeightMm ?? 24)
+          : field === 'fl' ? String(editingShot.focalLengthMm ?? 50)
+            : field === 'near' ? String(editingShot.nearM ?? 0.5)
+              : String(effectiveFarFor(editingShot));
+    if (raw === displayed) return;
     const v = Number(raw);
     if (!raw || !Number.isFinite(v) || v <= 0) {
       syncDraftsFromShot(editingShot);
@@ -157,35 +163,30 @@ export const CameraTrackPanel: React.FC<CameraTrackPanelProps> = ({
     }
     let ok = false;
     if (field === 'sw') {
-      if (editingShot.sensorWidthMm === v) return;
       ok = applyOpticsPatch(editingShot, {
         sensorWidthMm: v,
         sensorHeightMm: editingShot.sensorHeightMm ?? 24,
         focalLengthMm: editingShot.focalLengthMm ?? 50,
       });
     } else if (field === 'sh') {
-      if (editingShot.sensorHeightMm === v) return;
       ok = applyOpticsPatch(editingShot, {
         sensorWidthMm: editingShot.sensorWidthMm ?? 36,
         sensorHeightMm: v,
         focalLengthMm: editingShot.focalLengthMm ?? 50,
       });
     } else if (field === 'fl') {
-      if (editingShot.focalLengthMm === v) return;
       ok = applyOpticsPatch(editingShot, {
         sensorWidthMm: editingShot.sensorWidthMm ?? 36,
         sensorHeightMm: editingShot.sensorHeightMm ?? 24,
         focalLengthMm: v,
       });
     } else if (field === 'near') {
-      if (editingShot.nearM === v) return;
       const patch: CameraShotOpticsPatch =
         editingShot.farM === undefined && v >= 35
           ? { nearM: v, farM: Math.min(500, Math.round((v + 5) * 10) / 10) }
           : { nearM: v };
       ok = applyOpticsPatch(editingShot, patch);
     } else if (field === 'far') {
-      if (editingShot.farM === v) return;
       ok = applyOpticsPatch(editingShot, { farM: v });
     }
     if (!ok) syncDraftsFromShot(editingShot);
