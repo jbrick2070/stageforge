@@ -593,6 +593,9 @@ export const CableBookPanel: React.FC<CableBookPanelProps> = ({
           {report.totals.positionedRunCount > 0 && (
             <span className="cb-badge font-mono-tech" data-cable-total-lengths>
               Geo: {report.totals.geometricLengthM.toFixed(1)} m · Pull: {report.totals.rentalPullLengthM.toFixed(1)} m
+              {report.totals.positionedRunCount > report.totals.roundedRunCount
+                ? ` (+${report.totals.positionedRunCount - report.totals.roundedRunCount} unrounded)`
+                : ''}
             </span>
           )}
           {resolved.summary.danglingEndpointCount > 0 ? (
@@ -863,7 +866,9 @@ export const CableBookPanel: React.FC<CableBookPanelProps> = ({
                           <span>
                             Geometric: <strong>{length.geometricLengthM.toFixed(2)} m</strong>
                             {length.source === 'override'
-                              ? ' (override)'
+                              ? length.slackM > 0
+                                ? ' (override + slack)'
+                                : ' (override)'
                               : totalDrops > 0
                                 ? ` (poly ${length.polylineLengthM?.toFixed(2)} + drops ${totalDrops.toFixed(2)})`
                                 : ''}
@@ -888,8 +893,12 @@ export const CableBookPanel: React.FC<CableBookPanelProps> = ({
                       </span>
                       {electrical.isPowerSignal && electrical.estimatedAmps !== null && (
                         <span className="cb-muted">
-                          {electrical.downstreamWatts} W · {electrical.estimatedAmps.toFixed(1)} A
-                          {electrical.voltageDropPct !== null ? ` · ΔV ${electrical.voltageDropPct.toFixed(2)}%` : ''}
+                          {electrical.hasUnknownDownstreamLoad ? '≥ ' : ''}
+                          {electrical.downstreamWatts} W · {electrical.hasUnknownDownstreamLoad ? '≥ ' : ''}
+                          {electrical.estimatedAmps.toFixed(1)} A
+                          {electrical.voltageDropPct !== null
+                            ? ` · ΔV ${electrical.hasUnknownDownstreamLoad ? '≥ ' : ''}${electrical.voltageDropPct.toFixed(2)}%`
+                            : ''}
                         </span>
                       )}
                     </div>

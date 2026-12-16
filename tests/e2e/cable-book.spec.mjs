@@ -270,11 +270,23 @@ test('G2 route length distinguishes geometric, slack, and rental pull length and
 
   // Open Rules & diagnostics board and verify EVERY distinct diagnostic code appears cleanly!
   await dialog.getByRole('button', { name: /Rules & diagnostics/ }).click();
+  await expect(dialog.locator('[data-cable-total-lengths]')).toContainText('(+1 unrounded)');
   const board = dialog.locator('[data-cable-diagnostics-board]');
   await expect(board.locator('[data-cable-board-diag="EXCEEDS_LONGEST_STOCK"]')).toBeVisible();
   await expect(board.locator('[data-cable-board-diag="DUPLICATE_PORT_ATTACHMENT"]')).toBeVisible();
   await expect(board.locator('[data-cable-board-diag="INVALID_POWER_LOOP"]')).toBeVisible();
   await expect(board.locator('[data-cable-board-diag="VALID_NETWORK_RING"]')).toBeVisible();
+
+  // Create & delete a custom rule profile, then delete Short Stock to verify dangling stock-table diagnostic.
+  await dialog.getByLabel('New profile name').fill('Touring Strict');
+  await dialog.getByLabel('New profile max length').fill('8');
+  await dialog.locator('section[aria-label="Custom rule profiles"]').getByRole('button', { name: 'Add' }).click();
+  await expect(dialog.getByRole('button', { name: 'Delete rule profile Touring Strict' })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Delete rule profile Touring Strict' }).click();
+  await expect(dialog.getByRole('button', { name: 'Delete rule profile Touring Strict' })).toHaveCount(0);
+
+  await dialog.getByRole('button', { name: 'Delete stock table Short Stock' }).click();
+  await expect(board.locator('[data-cable-board-diag="MISSING_STOCK_TABLE"]')).toBeVisible();
   await closeGear(dialog);
 
   // Export v27 JSON without any schema bump and confirm G2 stock tables & redundancy persisted.

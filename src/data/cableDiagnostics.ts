@@ -406,6 +406,13 @@ function resolveRuleProfile(
   return builtinProfileForSignal(run.signal);
 }
 
+function validSortedStockLengths(table?: CableStockTable | null): number[] {
+  if (!table) return [];
+  return [...table.lengthsM]
+    .filter((n) => Number.isFinite(n) && n > 0)
+    .sort((a, b) => a - b);
+}
+
 /**
  * Compute metric route length for one resolved run:
  *   metric waypoint polyline -> automatic vertical drop ONLY where absent -> slack ONCE -> stock rounding.
@@ -449,9 +456,7 @@ export function estimateRunLength(
       };
     }
 
-    const lengths = [...(table?.lengthsM ?? [])]
-      .filter((n) => Number.isFinite(n) && n > 0)
-      .sort((a, b) => a - b);
+    const lengths = validSortedStockLengths(table);
 
     if (lengths.length === 0) {
       return {
@@ -518,6 +523,7 @@ export function estimateRunLength(
   const p0 = from.status === 'connected' ? from.position : null;
   const p1 = to.status === 'connected' ? to.position : null;
   if (!p0 || !p1) {
+    const validLengths = validSortedStockLengths(table);
     return {
       source: 'unpositioned',
       polylineLengthM: null,
@@ -532,7 +538,7 @@ export function estimateRunLength(
       stockStatus: 'unpositioned',
       stockTableId: missingId ?? table?.id ?? null,
       stockTableName: table?.name ?? null,
-      longestStockM: table?.lengthsM.length ? Math.max(...table.lengthsM) : null,
+      longestStockM: validLengths.length > 0 ? validLengths[validLengths.length - 1] : null,
     };
   }
 
@@ -563,10 +569,13 @@ export function estimateRunLength(
   if (autoVerticalDrop) {
     const horiz = dist2XZ(p0, p1);
     if (hasManualFrom && !hasManualTo) {
-      return finalizeWithGeometric('computed', horiz, manualDropFromM, 0, 0, deltaY);
+      // Only add the remaining uncovered elevation delta at the absent end so a full manual drop is never double-counted.
+      const autoTo = Math.max(0, deltaY - manualDropFromM);
+      return finalizeWithGeometric('computed', horiz, manualDropFromM, 0, 0, autoTo);
     }
     if (!hasManualFrom && hasManualTo) {
-      return finalizeWithGeometric('computed', horiz, 0, manualDropToM, deltaY, 0);
+      const autoFrom = Math.max(0, deltaY - manualDropToM);
+      return finalizeWithGeometric('computed', horiz, 0, manualDropToM, autoFrom, 0);
     }
     // Neither end has an explicit drop: attribute elevation delta to the higher end once.
     const autoFrom = p0.y >= p1.y ? deltaY : 0;
@@ -578,49 +587,203 @@ export function estimateRunLength(
   return finalizeWithGeometric('computed', dist3(p0, p1), manualDropFromM, manualDropToM, 0, 0);
 }
 
-/** Collect downstream targets reachable from a starting endpoint along runs of compatible signal family. */
-function collectDownstreamTargets(
-  startRunId: string,
-  startEndpoint: ResolvedCableEndpointConnected,
-  allRuns: readonly ResolvedCableRun[],
-  signal: CableSignal,
-  excludeTargetKey?: string,
-): { targets: ResolvedCableTarget[]; dmxFixtureCount: number } {
-  const visitedTargets = new Set<string>([startEndpoint.target.target]);
-  if (excludeTargetKey) visitedTargets.add(excludeTargetKey);
-  const queue: ResolvedCableTarget[] = [startEndpoint.target];
-  const found: ResolvedCableTarget[] = [startEndpoint.target];
+interface OutgoingCableEdge {
+  runId: string;
+  signal: CableSignal;
+  fromPort: CablePort;
+  toTarget: ResolvedCableTarget;
+}
 
-  while (queue.length > 0) {
-    const current = queue.shift()!;
-    for (const r of allRuns) {
-      if (r.run.id === startRunId) continue;
-      if (!signalsCompatible(r.run.signal, signal)) continue;
-      if (r.from.status !== 'connected' || r.to.status !== 'connected') continue;
-      // Traverse out/thru/bidir -> in/thru/bidir downstream.
-      let nextTarget: ResolvedCableTarget | null = null;
-      if (
-        r.from.target.target === current.target &&
-        (r.from.port.direction === 'out' || r.from.port.direction === 'thru' || r.from.port.direction === 'bidir')
-      ) {
-        nextTarget = r.to.target;
-      } else if (
-        r.to.target.target === current.target &&
-        (r.to.port.direction === 'out' || r.to.port.direction === 'thru' || r.to.port.direction === 'bidir') &&
-        r.from.port.direction === 'in'
-      ) {
-        nextTarget = r.from.target;
-      }
-      if (nextTarget && !visitedTargets.has(nextTarget.target)) {
-        visitedTargets.add(nextTarget.target);
-        found.push(nextTarget);
-        queue.push(nextTarget);
+interface DownstreamSummary {
+  downstreamWatts: number;
+  hasUnknownDownstreamLoad: boolean;
+  dmxFixtureCount: number;
+}
+
+interface SignalDownstreamIndex {
+  isDmx: boolean;
+  outgoingByTarget: Map<string, OutgoingCableEdge[]>;
+  cyclicNodes: Set<string>;
+  memo: Map<string, DownstreamSummary>;
+}
+
+/** DMX opto-splitters, nodes, and consoles optically/electrically isolate buffered `out` ports from their input bus. */
+function isDmxIsolatingDevice(target: ResolvedCableTarget): boolean {
+  const cat = target.device?.category;
+  return cat === 'dmx_splitter' || cat === 'dmx_node' || cat === 'lighting_console';
+}
+
+function targetLoadContribution(target: ResolvedCableTarget): { watts: number; unknown: boolean } {
+  // Passive adapters/fanouts without loadWatts are pass-throughs, not unknown loads.
+  if (target.device && (target.device.role === 'adapter' || target.device.role === 'fanout') && target.watts === null) {
+    return { watts: 0, unknown: false };
+  }
+  if (target.watts !== null) return { watts: target.watts, unknown: false };
+  return { watts: 0, unknown: true };
+}
+
+function buildDownstreamIndex(
+  runs: readonly ResolvedCableRun[],
+  family: string,
+  cycles: readonly ResolvedCableRun[][],
+): SignalDownstreamIndex {
+  const outgoingByTarget = new Map<string, OutgoingCableEdge[]>();
+  const undirectedAdj = new Map<string, string[]>();
+  const cyclicSeeds = new Set<string>();
+
+  for (const r of runs) {
+    if (r.from.status !== 'connected' || r.to.status !== 'connected') continue;
+    if (signalFamily(r.run.signal) !== family) continue;
+    const u = r.from.target.target;
+    const v = r.to.target.target;
+    if (!undirectedAdj.has(u)) undirectedAdj.set(u, []);
+    if (!undirectedAdj.has(v)) undirectedAdj.set(v, []);
+    undirectedAdj.get(u)!.push(v);
+    undirectedAdj.get(v)!.push(u);
+    if (u === v) cyclicSeeds.add(u);
+
+    if (r.from.port.direction === 'out' || r.from.port.direction === 'thru' || r.from.port.direction === 'bidir') {
+      const list = outgoingByTarget.get(u) ?? [];
+      list.push({ runId: r.run.id, signal: r.run.signal, fromPort: r.from.port, toTarget: r.to.target });
+      outgoingByTarget.set(u, list);
+    } else if (
+      (r.to.port.direction === 'out' || r.to.port.direction === 'thru' || r.to.port.direction === 'bidir') &&
+      r.from.port.direction === 'in'
+    ) {
+      const list = outgoingByTarget.get(v) ?? [];
+      list.push({ runId: r.run.id, signal: r.run.signal, fromPort: r.to.port, toTarget: r.from.target });
+      outgoingByTarget.set(v, list);
+    }
+  }
+
+  for (const cycle of cycles) {
+    for (const r of cycle) {
+      if (r.from.status === 'connected') cyclicSeeds.add(r.from.target.target);
+      if (r.to.status === 'connected') cyclicSeeds.add(r.to.target.target);
+    }
+  }
+
+  // Mark every target in any connected component that contains a cycle or self-loop.
+  const cyclicNodes = new Set<string>(cyclicSeeds);
+  const queue = [...cyclicSeeds];
+  let head = 0;
+  while (head < queue.length) {
+    const cur = queue[head++];
+    for (const next of undirectedAdj.get(cur) ?? []) {
+      if (!cyclicNodes.has(next)) {
+        cyclicNodes.add(next);
+        queue.push(next);
       }
     }
   }
 
-  const dmxFixtureCount = found.filter((t) => t.source === 'fixture').length;
-  return { targets: found, dmxFixtureCount };
+  return {
+    isDmx: family === 'dmx',
+    outgoingByTarget,
+    cyclicNodes,
+    memo: new Map<string, DownstreamSummary>(),
+  };
+}
+
+/** Collect downstream load & DMX fixture count in O(1) amortized on acyclic trees and indexed BFS on cyclic graphs. */
+function queryDownstreamSummary(
+  index: SignalDownstreamIndex,
+  startRunId: string,
+  startTarget: ResolvedCableTarget,
+  excludeTargetKey?: string,
+): DownstreamSummary {
+  const canFollow = (current: ResolvedCableTarget, edge: OutgoingCableEdge): boolean => {
+    if (index.isDmx && isDmxIsolatingDevice(current) && edge.fromPort.direction !== 'thru') {
+      // Buffered `out` ports on an opto-splitter/node/console start their own electrically isolated DMX bus;
+      // only passive `thru` ports remain on the upstream EIA-485 bus.
+      return false;
+    }
+    return true;
+  };
+
+  // Acyclic component fast path: iterative post-order DP memoized by (target, excludedParent).
+  if (!index.cyclicNodes.has(startTarget.target)) {
+    const rootExclude = excludeTargetKey ?? '';
+    const rootKey = `${startTarget.target}|${rootExclude}`;
+    const cachedRoot = index.memo.get(rootKey);
+    if (cachedRoot) return cachedRoot;
+
+    interface Frame {
+      target: ResolvedCableTarget;
+      exclude: string;
+      key: string;
+      expanded: boolean;
+      childKeys: string[];
+    }
+    const stack: Frame[] = [{ target: startTarget, exclude: rootExclude, key: rootKey, expanded: false, childKeys: [] }];
+
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1];
+      if (index.memo.has(frame.key)) {
+        stack.pop();
+        continue;
+      }
+      if (!frame.expanded) {
+        frame.expanded = true;
+        const edges = index.outgoingByTarget.get(frame.target.target) ?? [];
+        for (const edge of edges) {
+          if (edge.runId === startRunId && frame.target.target === startTarget.target) continue;
+          if (edge.toTarget.target === frame.exclude || edge.toTarget.target === frame.target.target) continue;
+          if (!canFollow(frame.target, edge)) continue;
+          const childExclude = frame.target.target;
+          const childKey = `${edge.toTarget.target}|${childExclude}`;
+          frame.childKeys.push(childKey);
+          if (!index.memo.has(childKey)) {
+            stack.push({ target: edge.toTarget, exclude: childExclude, key: childKey, expanded: false, childKeys: [] });
+          }
+        }
+      } else {
+        stack.pop();
+        const own = targetLoadContribution(frame.target);
+        let downstreamWatts = own.watts;
+        let hasUnknownDownstreamLoad = own.unknown;
+        let dmxFixtureCount = frame.target.source === 'fixture' ? 1 : 0;
+        for (const ck of frame.childKeys) {
+          const sub = index.memo.get(ck);
+          if (!sub) continue;
+          downstreamWatts += sub.downstreamWatts;
+          hasUnknownDownstreamLoad = hasUnknownDownstreamLoad || sub.hasUnknownDownstreamLoad;
+          dmxFixtureCount += sub.dmxFixtureCount;
+        }
+        index.memo.set(frame.key, { downstreamWatts, hasUnknownDownstreamLoad, dmxFixtureCount });
+      }
+    }
+
+    return index.memo.get(rootKey) ?? { downstreamWatts: 0, hasUnknownDownstreamLoad: false, dmxFixtureCount: 0 };
+  }
+
+  // Cyclic component fallback: indexed BFS with head pointer (no quadratic scans or Array.shift).
+  const visitedTargets = new Set<string>([startTarget.target]);
+  if (excludeTargetKey) visitedTargets.add(excludeTargetKey);
+  const queue: ResolvedCableTarget[] = [startTarget];
+  let head = 0;
+  let downstreamWatts = 0;
+  let hasUnknownDownstreamLoad = false;
+  let dmxFixtureCount = 0;
+
+  while (head < queue.length) {
+    const current = queue[head++];
+    const own = targetLoadContribution(current);
+    downstreamWatts += own.watts;
+    hasUnknownDownstreamLoad = hasUnknownDownstreamLoad || own.unknown;
+    if (current.source === 'fixture') dmxFixtureCount += 1;
+
+    for (const edge of index.outgoingByTarget.get(current.target) ?? []) {
+      if (edge.runId === startRunId) continue;
+      if (!canFollow(current, edge)) continue;
+      if (!visitedTargets.has(edge.toTarget.target)) {
+        visitedTargets.add(edge.toTarget.target);
+        queue.push(edge.toTarget);
+      }
+    }
+  }
+
+  return { downstreamWatts, hasUnknownDownstreamLoad, dmxFixtureCount };
 }
 
 /** Find undirected cycles within a signal domain using spanning-tree edge checks. */
@@ -709,7 +872,7 @@ function findCycleRunGroups(edges: readonly DomainEdge[]): ResolvedCableRun[][] 
 
 function evaluateRunElectrical(
   resolvedRun: ResolvedCableRun,
-  allRuns: readonly ResolvedCableRun[],
+  downstreamIndex: SignalDownstreamIndex | undefined,
   length: RunLengthEstimate,
   profile: CableRuleProfile | null,
   book?: CableBookDocument,
@@ -759,25 +922,15 @@ function evaluateRunElectrical(
   const sourceSide = loadSide === toConn ? fromConn : toConn;
   let downstreamWatts = 0;
   let hasUnknownDownstreamLoad = false;
-  if (loadSide) {
-    const { targets } = collectDownstreamTargets(
+  if (loadSide && downstreamIndex) {
+    const ds = queryDownstreamSummary(
+      downstreamIndex,
       run.id,
-      loadSide,
-      allRuns,
-      run.signal,
+      loadSide.target,
       sourceSide?.target.target,
     );
-    for (const t of targets) {
-      // Passive adapters/fanouts without loadWatts are pass-throughs, not unknown loads.
-      if (t.device && (t.device.role === 'adapter' || t.device.role === 'fanout') && t.watts === null) {
-        continue;
-      }
-      if (t.watts !== null) {
-        downstreamWatts += t.watts;
-      } else {
-        hasUnknownDownstreamLoad = true;
-      }
-    }
+    downstreamWatts = ds.downstreamWatts;
+    hasUnknownDownstreamLoad = ds.hasUnknownDownstreamLoad;
   } else {
     hasUnknownDownstreamLoad = true;
   }
@@ -822,7 +975,9 @@ function evaluateRunElectrical(
   const effectiveMaxAmps = ratedMaxAmps !== null ? round3(ratedMaxAmps * deratingFactor) : null;
 
   const missingRatings: string[] = [];
-  if (downstreamWatts <= 0 && hasUnknownDownstreamLoad) missingRatings.push('load watts');
+  if (hasUnknownDownstreamLoad) {
+    missingRatings.push(downstreamWatts > 0 ? 'load watts (partial)' : 'load watts');
+  }
   if (voltageV === null) missingRatings.push('voltage');
   if (ratedMaxAmps === null) missingRatings.push('ampacity');
 
@@ -856,13 +1011,15 @@ function evaluateRunElectrical(
   const targetKeys = [fromConn?.target.target, toConn?.target.target].filter((k): k is string => Boolean(k));
   const label = run.label || run.cableNumber || `#${run.id.slice(0, 6)}`;
 
+  const approxPrefix = hasUnknownDownstreamLoad ? '≥ ' : '';
+
   // Conditional electrical warnings: fire ONLY when all required rated inputs exist!
   if (estimatedAmps !== null && effectiveMaxAmps !== null) {
     if (estimatedAmps > effectiveMaxAmps + 1e-6) {
       diagnostics.push({
         code: 'ELECTRICAL_OVERLOAD',
         severity: 'error',
-        message: `${label}: estimated ${estimatedAmps.toFixed(1)} A exceeds derated capacity ${effectiveMaxAmps.toFixed(1)} A (${ratedMaxAmps} A × ${deratingFactor} ${installation}).`,
+        message: `${label}: estimated ${approxPrefix}${estimatedAmps.toFixed(1)} A exceeds derated capacity ${effectiveMaxAmps.toFixed(1)} A (${ratedMaxAmps} A × ${deratingFactor} ${installation}).`,
         runIds: [run.id],
         targetKeys,
       });
@@ -870,7 +1027,7 @@ function evaluateRunElectrical(
       diagnostics.push({
         code: 'ELECTRICAL_CONTINUOUS_CAUTION',
         severity: 'warn',
-        message: `${label}: estimated ${estimatedAmps.toFixed(1)} A exceeds ${Math.round(continuousFactor * 100)}% continuous guidance (${(effectiveMaxAmps * continuousFactor).toFixed(1)} A of ${effectiveMaxAmps.toFixed(1)} A derated).`,
+        message: `${label}: estimated ${approxPrefix}${estimatedAmps.toFixed(1)} A exceeds ${Math.round(continuousFactor * 100)}% continuous guidance (${(effectiveMaxAmps * continuousFactor).toFixed(1)} A of ${effectiveMaxAmps.toFixed(1)} A derated).`,
         runIds: [run.id],
         targetKeys,
       });
@@ -884,7 +1041,7 @@ function evaluateRunElectrical(
       diagnostics.push({
         code: 'VOLTAGE_DROP_EXCEEDED',
         severity: 'error',
-        message: `${label}: estimated voltage drop ${voltageDropPct.toFixed(2)}% (${voltageDropV?.toFixed(2)} V) exceeds ${failPct}% fail limit over ${evalLengthM?.toFixed(1)} m.`,
+        message: `${label}: estimated voltage drop ${approxPrefix}${voltageDropPct.toFixed(2)}% (${approxPrefix}${voltageDropV?.toFixed(2)} V) exceeds ${failPct}% fail limit over ${evalLengthM?.toFixed(1)} m.`,
         runIds: [run.id],
         targetKeys,
       });
@@ -892,7 +1049,7 @@ function evaluateRunElectrical(
       diagnostics.push({
         code: 'VOLTAGE_DROP_WARN',
         severity: 'warn',
-        message: `${label}: estimated voltage drop ${voltageDropPct.toFixed(2)}% (${voltageDropV?.toFixed(2)} V) exceeds ${warnPct}% advisory threshold over ${evalLengthM?.toFixed(1)} m.`,
+        message: `${label}: estimated voltage drop ${approxPrefix}${voltageDropPct.toFixed(2)}% (${approxPrefix}${voltageDropV?.toFixed(2)} V) exceeds ${warnPct}% advisory threshold over ${evalLengthM?.toFixed(1)} m.`,
         runIds: [run.id],
         targetKeys,
       });
@@ -1009,6 +1166,38 @@ export function diagnoseCableBook(
       portAttachments.set(key, { target: conn.target, port: conn.port, runIds: [runId] });
     }
   };
+
+  // Pre-compute signal domain edges, cycles, and indexed downstream lookups once for linear performance.
+  const powerEdges: DomainEdge[] = [];
+  const networkEdges: DomainEdge[] = [];
+  const dmxEdges: DomainEdge[] = [];
+  const hasIncomingDmxTarget = new Set<string>();
+
+  for (const r of resolved.runs) {
+    if (r.from.status !== 'connected' || r.to.status !== 'connected') continue;
+    if (isDmxSignal(r.run.signal)) {
+      if (r.to.port.direction === 'in' || r.to.port.direction === 'thru' || r.to.port.direction === 'bidir') {
+        hasIncomingDmxTarget.add(r.to.target.target);
+      }
+    }
+    // Same-port self-loops are already reported separately as SELF_LOOP_SAME_PORT.
+    if (r.from.target.target === r.to.target.target && r.from.port.id === r.to.port.id) continue;
+    const edge: DomainEdge = { run: r, u: r.from.target.target, v: r.to.target.target };
+    if (isPowerSignal(r.run.signal)) powerEdges.push(edge);
+    else if (isNetworkSignal(r.run.signal)) networkEdges.push(edge);
+    else if (isDmxSignal(r.run.signal)) dmxEdges.push(edge);
+  }
+
+  const powerCycles = findCycleRunGroups(powerEdges);
+  const dmxCycles = findCycleRunGroups(dmxEdges);
+  const networkCycles = findCycleRunGroups(networkEdges);
+
+  const downstreamIndices = new Map<string, SignalDownstreamIndex>([
+    ['dmx', buildDownstreamIndex(resolved.runs, 'dmx', dmxCycles)],
+    ['power_ac_1p', buildDownstreamIndex(resolved.runs, 'power_ac_1p', powerCycles)],
+    ['power_ac_3p', buildDownstreamIndex(resolved.runs, 'power_ac_3p', powerCycles)],
+    ['power_dc', buildDownstreamIndex(resolved.runs, 'power_dc', powerCycles)],
+  ]);
 
   let geometricLengthM = 0;
   let slackLengthM = 0;
@@ -1153,10 +1342,22 @@ export function diagnoseCableBook(
       });
     }
 
-    // DMX unit-load check.
-    if (isDmxSignal(run.signal) && toConn && (!fromConn || fromConn.target.source === 'device')) {
+    // DMX unit-load check (evaluated at the head of each electrically isolated DMX bus).
+    const isDmxBusHead =
+      !fromConn ||
+      fromConn.target.source === 'device' ||
+      !hasIncomingDmxTarget.has(fromConn.target.target);
+    if (isDmxSignal(run.signal) && toConn && isDmxBusHead) {
       const limit = profile?.maxDmxFixturesPerRun ?? 32;
-      const { dmxFixtureCount } = collectDownstreamTargets(run.id, toConn, resolved.runs, run.signal);
+      const dmxIdx = downstreamIndices.get('dmx')!;
+      const { dmxFixtureCount: downstreamFixtures } = queryDownstreamSummary(
+        dmxIdx,
+        run.id,
+        toConn.target,
+        fromConn?.target.target,
+      );
+      const headFixture = fromConn?.target.source === 'fixture' ? 1 : 0;
+      const dmxFixtureCount = downstreamFixtures + headFixture;
       if (dmxFixtureCount > limit) {
         runDiags.push({
           code: 'DMX_CHAIN_LOAD',
@@ -1169,7 +1370,13 @@ export function diagnoseCableBook(
     }
 
     // Conditional electrical diagnostics.
-    const electricalResult = evaluateRunElectrical(resolvedRun, resolved.runs, length, profile, book);
+    const electricalResult = evaluateRunElectrical(
+      resolvedRun,
+      downstreamIndices.get(signalFamily(run.signal)),
+      length,
+      profile,
+      book,
+    );
     runDiags.push(...electricalResult.diagnostics);
 
     diagnosedRuns.push({
@@ -1206,21 +1413,7 @@ export function diagnoseCableBook(
   }
 
   // Graph cycle analysis per signal domain: power loop (error) vs valid network ring (info) vs unmanaged network loop (warn) vs DMX loop (error).
-  const powerEdges: DomainEdge[] = [];
-  const networkEdges: DomainEdge[] = [];
-  const dmxEdges: DomainEdge[] = [];
-
-  for (const r of resolved.runs) {
-    if (r.from.status !== 'connected' || r.to.status !== 'connected') continue;
-    // Same-port self-loops are already reported separately as SELF_LOOP_SAME_PORT.
-    if (r.from.target.target === r.to.target.target && r.from.port.id === r.to.port.id) continue;
-    const edge: DomainEdge = { run: r, u: r.from.target.target, v: r.to.target.target };
-    if (isPowerSignal(r.run.signal)) powerEdges.push(edge);
-    else if (isNetworkSignal(r.run.signal)) networkEdges.push(edge);
-    else if (isDmxSignal(r.run.signal)) dmxEdges.push(edge);
-  }
-
-  for (const cycle of findCycleRunGroups(powerEdges)) {
+  for (const cycle of powerCycles) {
     const runIds = cycle.map((r) => r.run.id);
     const targetKeys = [...new Set(cycle.flatMap((r) => [
       r.from.status === 'connected' ? r.from.target.target : '',
@@ -1237,7 +1430,7 @@ export function diagnoseCableBook(
     for (const id of runIds) runById.get(id)?.diagnostics.push(diag);
   }
 
-  for (const cycle of findCycleRunGroups(dmxEdges)) {
+  for (const cycle of dmxCycles) {
     const runIds = cycle.map((r) => r.run.id);
     const targetKeys = [...new Set(cycle.flatMap((r) => [
       r.from.status === 'connected' ? r.from.target.target : '',
@@ -1254,27 +1447,50 @@ export function diagnoseCableBook(
     for (const id of runIds) runById.get(id)?.diagnostics.push(diag);
   }
 
-  for (const cycle of findCycleRunGroups(networkEdges)) {
+  // Pre-verify which ring IDs form closed single-ID rings (order-independent even when two managed rings share a trunk link).
+  const edgesByRingId = new Map<string, DomainEdge[]>();
+  for (const edge of networkEdges) {
+    const red = edge.run.run.redundancy;
+    const p = runById.get(edge.run.run.id)?.profile;
+    if (red?.kind === 'ring' && red.id.trim().length > 0 && p?.allowNetworkRing !== false) {
+      const list = edgesByRingId.get(red.id) ?? [];
+      list.push(edge);
+      edgesByRingId.set(red.id, list);
+    }
+  }
+  const closedRingIds = new Set<string>();
+  for (const [ringId, rEdges] of edgesByRingId.entries()) {
+    if (findCycleRunGroups(rEdges).length > 0) closedRingIds.add(ringId);
+  }
+
+  for (const cycle of networkCycles) {
     const runIds = cycle.map((r) => r.run.id);
     const targetKeys = [...new Set(cycle.flatMap((r) => [
       r.from.status === 'connected' ? r.from.target.target : '',
       r.to.status === 'connected' ? r.to.target.target : '',
     ]).filter(Boolean))];
-    const ringIds = new Set(cycle.map((r) => (r.run.redundancy?.kind === 'ring' ? r.run.redundancy.id : '')));
+    const ringIds = new Set(cycle.map((r) => (r.run.redundancy?.kind === 'ring' ? r.run.redundancy.id.trim() : '')));
     const profileAllowsRing = cycle.every((r) => {
       const p = runById.get(r.run.id)?.profile;
       return p?.allowNetworkRing !== false;
     });
-    const isValidRing =
+    const allMarkedRings =
       profileAllowsRing &&
       cycle.every((r) => r.run.redundancy?.kind === 'ring') &&
-      ringIds.size === 1 &&
       !ringIds.has('');
+    const hasClosedRingInCycle = [...ringIds].some((id) => closedRingIds.has(id));
+    const everySecondaryRingSubstantial = [...ringIds].every(
+      (id) => closedRingIds.has(id) || (edgesByRingId.get(id)?.length ?? 0) >= 2,
+    );
+    const isValidRing =
+      allMarkedRings &&
+      (ringIds.size === 1 || (hasClosedRingInCycle && everySecondaryRingSubstantial));
+    const ringLabel = [...ringIds].sort().join(' + ');
     const diag: CableDiagnostic = isValidRing
       ? {
           code: 'VALID_NETWORK_RING',
           severity: 'info',
-          message: `Valid redundant network ring "${[...ringIds][0]}" verified across ${cycle.length} link(s).`,
+          message: `Valid redundant network ring "${ringLabel}" verified across ${cycle.length} link(s).`,
           runIds,
           targetKeys,
         }
