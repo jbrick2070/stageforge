@@ -517,12 +517,16 @@ export function computeSeatingInventory(seating?: VenueSeating): VenueSeatingInv
   };
 }
 
-/** Resolve all walls, ceiling, and seating blocks into one shared geometry/ray structure. */
+const venueRayCache = new WeakMap<VenueArchitecture, InternalVenueRayData>();
+
+/** Resolve all walls, ceiling, and seating blocks into one shared geometry/ray structure (cached per immutable venue ref). */
 export function buildVenueRayData(venue: VenueArchitecture): InternalVenueRayData {
+  const cached = venueRayCache.get(venue);
+  if (cached) return cached;
   const walls = (venue.shell?.walls ?? []).map((w, i) => resolveVenueWall(w, i));
   const ceiling = venue.shell?.ceiling ?? null;
   const seatingBlocks = (venue.seating?.blocks ?? []).map(resolveSeatingBlock);
-  return {
+  const resolved: InternalVenueRayData = {
     replaceProceduralShell: venue.shell?.replaceProcedural === true,
     hasWallsOrCeiling: walls.length > 0 || ceiling !== null,
     hasSeatingTiers: seatingBlocks.length > 0,
@@ -530,6 +534,8 @@ export function buildVenueRayData(venue: VenueArchitecture): InternalVenueRayDat
     ceiling,
     seatingBlocks,
   };
+  venueRayCache.set(venue, resolved);
+  return resolved;
 }
 
 /** Ray vs axis-aligned box in any orthonormal local frame, returning entry t and outward local normal. */

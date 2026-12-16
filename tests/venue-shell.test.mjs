@@ -29,6 +29,7 @@ const { computeVenueBounds } = await compiler.ssrLoadModule('/src/data/venueBoun
 const {
   buildSceneRaySurfaces,
   castRayToScene,
+  intersectRayAudienceZones,
   registerVenueRayResolver,
 } = await compiler.ssrLoadModule('/src/data/sceneRays.ts');
 const {
@@ -50,6 +51,7 @@ const {
 } = await compiler.ssrLoadModule('/src/data/productionTemplate.ts');
 const { buildVenueArchitecture } = await compiler.ssrLoadModule('/src/engine/geometryBuilders.ts');
 const { buildAuthoredVenueShellGroup } = await compiler.ssrLoadModule('/src/engine/venueShellMesh.ts');
+const { exportStageGlb } = await compiler.ssrLoadModule('/src/engine/stageGlb.ts');
 const { fitAuthoredOverhead } = await compiler.ssrLoadModule('/src/engine/fohFraming.ts');
 const { ledPlacement } = await compiler.ssrLoadModule('/src/data/stageEquipment.ts');
 
@@ -658,4 +660,76 @@ test('V4 lazy 3D mesh builder stays <= 7 draws and SVG/DXF plan exports include 
 
   const dxf = exportStageDxf(rig, stage);
   assert.match(dxf, /VENUE_WALLS/);
+});
+
+test('V4 regression: yawed seating block ray/keep-out math and theatre GLB export with authored shell', async (t) => {
+  // Yawed 90 deg seating block at origin (10, 0, 10): local +Z maps to world +X, local +X maps to world -Z.
+  // 2 rows (rowPitchM = 1.0, risePerRowM = 2.0): Row 2 spans local z in [1, 2] -> world x in [11, 12], topY = 2.0 m!
+  const rig = structuredClone(RIG_TEMPLATES.festival_mega);
+  const yawStage = sampleVenueStage({
+    seating: {
+      blocks: [{
+        id: BLOCK_ID,
+        label: 'Side balcony',
+        origin: { x: 10, y: 0, z: 10 },
+        yawDeg: 90,
+        rows: 2,
+        seatsPerRow: 4,
+        rowPitchM: 1.0,
+        seatPitchM: 0.5,
+        risePerRowM: 2.0,
+      }],
+    },
+  });
+  const surfaces = buildSceneRaySurfaces(rig, yawStage);
+  // Downward ray at (11.5, 6, 10) hits Row 2 top at y = 2.0 (distance = 4.0 m).
+  const hit = castRayToScene({ x: 11.5, y: 6, z: 10 }, { x: 0, y: -1, z: 0 }, surfaces);
+  assert.equal(hit.kind, 'deck');
+  assert.equal(hit.surfaceLabel, 'Side balcony Row 2');
+  assert.ok(Math.abs(hit.distanceM - 4.0) < 1e-4, `expected 4.0 m hit, got ${hit.distanceM}`);
+
+  // Horizontal ray at y = 4.2 m along +X through (11.5, 4.2, 10): clears flat floor (4.2 m),
+  // but over Row 2 (topY = 2.0 m) has exact clearance 4.2 - 2.0 = 2.2 m (< 3.0 m)!
+  const crossing = intersectRayAudienceZones(
+    { x: 0, y: 4.2, z: 10 },
+    { x: 1, y: 0, z: 0 },
+    surfaces.bounds.audienceZone,
+    surfaces.venue,
+    25,
+  );
+  assert.equal(crossing.enters, true);
+  assert.ok(Math.abs(crossing.minClearanceM - 2.2) < 1e-4, `expected 2.2 m clearance, got ${crossing.minClearanceM}`);
+
+  // Theatre GLB export preserves authored venue shell when stageGlb rebuilds empty theatre house
+  const mats = createSharedMaterials();
+  const tRig = structuredClone(RIG_TEMPLATES.small_theatre);
+  tRig.ledWall.enabled = true;
+  const venueBuild = buildVenueArchitecture(
+    'theatre', 0, mats, tRig.stageWidth, tRig.stageDepth, tRig.stageHeight,
+    undefined, 'high', 'library', null, undefined, false, undefined, { mainScreenOn: true },
+  );
+  const shell = createRectangularRoomShell({ minX: -9, maxX: 9, minZ: -6, maxZ: 14, heightM: 8 });
+  const shellGroup = buildAuthoredVenueShellGroup({ shell });
+  assert.ok(shellGroup);
+  venueBuild.group.add(shellGroup);
+
+  const prevFileReader = globalThis.FileReader;
+  globalThis.FileReader = class {
+    readAsArrayBuffer(blob) {
+      void blob.arrayBuffer().then((result) => {
+        this.result = result;
+        this.onloadend?.();
+      });
+    }
+  };
+  t.after(() => { globalThis.FileReader = prevFileReader; });
+
+  const blob = await exportStageGlb(tRig, [venueBuild.group], mats);
+  const glbBytes = new Uint8Array(await blob.arrayBuffer());
+  assert.ok(glbBytes.length > 100);
+  // Decode glTF JSON chunk (bytes 20..20+jsonLen) to verify Authored Venue Shell node survived theatre rebuild!
+  const view = new DataView(glbBytes.buffer, glbBytes.byteOffset, glbBytes.byteLength);
+  const jsonLen = view.getUint32(12, true);
+  const gltfJson = new TextDecoder().decode(glbBytes.subarray(20, 20 + jsonLen));
+  assert.match(gltfJson, /Authored Venue Shell/);
 });

@@ -10,7 +10,8 @@ after(() => compiler.close());
 const { aimSpotlightAxis, createSpotlightPose, pickSpotlightPoint, returnSpotlightToCue, stepSpotlightPose, sweepSpotlight } =
   await compiler.ssrLoadModule('/src/engine/previewSpotlight.ts');
 const { PAN_LIMIT, TILT_LIMIT } = await compiler.ssrLoadModule('/src/engine/focusAim.ts');
-const { castRayToScene, computeVenueBounds } = await compiler.ssrLoadModule('/src/data/venueBounds.ts');
+const { computeVenueBounds } = await compiler.ssrLoadModule('/src/data/venueBounds.ts');
+const { castRayToScene } = await compiler.ssrLoadModule('/src/data/sceneRays.ts');
 
 test('Spotlight screen picks are nearest, depth-aware and deterministic inside the CSS hit radius', () => {
   const points = [

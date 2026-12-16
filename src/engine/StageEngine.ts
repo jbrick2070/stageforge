@@ -5944,7 +5944,11 @@ export class StageEngine {
 
   public async exportCurrentStageGlb(): Promise<Blob> {
     if (!this.currentRig || this.disposed) throw new Error('There is no stage to export.');
-    if (this.pendingVenueShellLoad) await this.pendingVenueShellLoad;
+    while (this.pendingVenueShellLoad) {
+      const pending = this.pendingVenueShellLoad;
+      await pending;
+      if (this.pendingVenueShellLoad === pending) break;
+    }
     const { exportStageGlb } = await import('./stageGlb');
     if (!this.currentRig || this.disposed) throw new Error('There is no stage to export.');
     const roots = [...this.rigGroup.children, ...Array.from(this.scenicPieces.values(), piece => piece.root)];
@@ -6487,7 +6491,9 @@ export class StageEngine {
     const layoutWithoutModels = stage?.layout
       ? { ...stage.layout, models: undefined }
       : null;
-    const layoutKey = JSON.stringify([layoutWithoutModels, this.screenLayout ?? null, stage?.venue ?? null]);
+    const layoutKey = stage?.venue
+      ? JSON.stringify([layoutWithoutModels, this.screenLayout ?? null, stage.venue])
+      : JSON.stringify([layoutWithoutModels, this.screenLayout ?? null]);
     const sameLayout = layoutKey === this.geometryKey;
     const geometry = sameLayout && this.geometrySource === sourceRig && this.geometryCache
       ? this.geometryCache : resolveStudioGeometry(sourceRig, stage?.layout);
@@ -6597,13 +6603,16 @@ export class StageEngine {
       if (this.venueShellMod) {
         attachShell(this.venueShellMod);
       } else {
-        this.pendingVenueShellLoad = import('./venueShellMesh').then(mod => {
+        const load = import('./venueShellMesh').then(mod => {
           this.venueShellMod = mod;
           if (this.disposed || this.rigRebuildCount !== gen || this.venueRoot !== venueBuild.group) return;
           attachShell(mod);
           this.measureSurfacesCache = null;
           this.batcher?.rebuild(this.rigGroup);
-        }).catch(() => {});
+        }).catch(() => {}).finally(() => {
+          if (this.pendingVenueShellLoad === load) this.pendingVenueShellLoad = null;
+        });
+        this.pendingVenueShellLoad = load;
       }
     }
     this.houseColors = venueBuild.practicals.map(material => ({ color: material.color, full: material.color.clone() }));
