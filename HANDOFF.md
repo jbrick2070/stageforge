@@ -985,22 +985,6 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ## Overnight log
 
-### 2026-12-14 Sprint 81 — OSC shutdown, feedback consent and controller completeness
-
-- `5322b79..b0c7716` implements Findings 20 and 21. Native OSC stop closes the owned listener even when feedback validation fails. Retired sockets and queued IPC events cannot drive the desk. Desktop shows confirmed receiver state. Loopback covers invalid feedback, a busy port, a late event and feedback edits after native stop.
-- Browser input loads the OSC codec on Connect. Feedback has separate, default-off consent that clears on disconnect. Production mocks verify input and fresh consent after local and remote closes.
-- Akai's mkII protocol table lists Stop at note 92 (`0x5C`). The mapping covers front-panel Play/pause, Clip Stop and Stop All Clips. Mock MIDI exercised all 147 bindings, learn, held releases, replacement and Resolume forwarding. Master dimmer, Clear to dark and both blackouts stayed in StageForge.
-- Sonnet 5.5 verified `5322b79..2c7af78` in `sprint-81-qa-2c7af78.md`. `b0c7716` fixed the invalid replacement URL finding with an OSC socket and consent regression. The Art-Net TC validation Low was deferred because it predates the OSC UDP shutdown change.
-- Read-only Sonnet 5.5 reviewed the full code diff `5322b79..b0c7716` in `sprint-81-qa-b0c7716.md` and found zero Critical, High or Medium issues. The native-stop regression remains covered by built Desktop.
-- Final QA Lows reviewed. Main-frame navigation already shuts down show control. The browser test holds the lazy chunk request and the bundle gate enforces startup size. Additional suggested cases are deferred given the client unit test, Electron rejection and lifecycle checks, and the service's config shape validation.
-- The earlier browser runs exposed a service-worker test timing assumption and a 28-program Signal Tower sample. The test setup fix is `ff2b31d`. Isolated rebuilds at `ba9aa5f`, `8dcd75d` and `b0c7716` measured 27 programs in 11 total samples, and the final four-worker run met the unchanged cap of 27.
-- Prior `gate-wave-20261214-223041.log` passed typecheck, 1,303 units, build and bundle, 529 browser cases with 11 configured skips, 32 serial performance cases and 47 built Desktop cases with one configured skip. Pages passed and restored the default build. Studio/XR deltas were −6,750/−1,786 B by default and −6,651/−1,665 B for Pages.
-- Integrated Neon review `wave-f-agy-693cb0e.md` verified `576e1c8..693cb0e` with one Low. Browser OSC feedback now blocks new consent during outbound suspension and permits revocation. The two suspension sources share one guard.
-- Sonnet `sprint-81-wave-f-correction-qa-693cb0e.md` confirmed the fix with two coverage Lows. `focused-osc-feedback-20261214-230328.log` verifies silence with prior consent, revocation, blocked enabling and normal feedback after fresh consent. Capture exercises the shared suspension flag. `sprint-81-wave-f-correction-recheck-693cb0e.md` was CLEAN.
-- Correction wave `gate-wave-20261214-230110.log` passed typecheck, 1,303 units, build and default bundle before the browser test was strengthened. `gate-wave-20261214-230339.log` passed 530 browser cases with 11 skips and recorded two inconclusive phone measurements. `focused-phone-benchmark-20261214-231854.log` passed both at unchanged budgets. `gate-wave-20261214-231933.log` passed all 32 serial cases and 47 built Desktop cases with one skip.
-- Correction Studio/XR startup deltas were −6,649/−1,786 B by default and −6,550/−1,665 B in `pages-bundle-20261214-231933.log`. `restore-20261214-231933.log` rebuilt the default app and the `/` bundle guard passed. No stray StageForge test processes.
-- Pending Wave F Q17–Q19 witnesses and deployment. The physical APC40, other-controller and Resolume checks are in the [Deep House hardware checklist](docs/apc40-deep-house.md#remaining-hardware-checks).
-
 ### 2026-12-15 Sprint 51 — Custom stage performers (Wave G)
 
 - `7bac9e4..304b3f9` adds GLB performer import to Stage Designer, human validation before GPU allocation, Studio lighting and Show Bundle retention by digest. Placement supports rotation and scale.
@@ -1060,3 +1044,18 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - `gate-wave-20261215-203838.log` passed typecheck, 1,318 units, build, bundle, 536 browser cases with 11 configured skips, all 32 serial cases and 49 built Desktop cases with one skip. Signal Tower and Detroit XR checks passed. Physical Quest qualification is separate.
 - Studio/XR startup deltas were −4,306/+422 B by default and −4,207/+543 B on Pages. PowerShell verified `/stageforge/` and restored the default build. The default bundle check passed again.
 - Final reports are in `%LOCALAPPDATA%\stageforge-overnight\verification\sprint-48`. Earlier temporary logs disappeared during cleanup.
+
+### 2026-12-15 Sprint 49 - D6 fixture label tokens
+
+- `143146a..e09f8ea` adds a device-local allowlist for authored labels, models, original FixtureIDs and D4 fixture fields. Preview and print keep fixture numbers and DMX addresses.
+- Labels resolve by durable fixture ID. Missing and blank values use the authored label when present. A4 and Letter retain truncation and the dense number-only fallback.
+- Instrument CSV adds an opt-in Plot label column with formula guarding. Stage SVG escapes resolved fixture titles and preserves the selected export scope.
+- No advisor was needed. Local settings use `stageforge.fixtureLabel` and require no show schema bump.
+- Sonnet 5.5 `sprint-49-qa-e09f8ea.md` reported zero Critical, High and Medium findings and four Lows.
+- L1: the default CSV keeps its existing guard. Selecting a token enables the stricter guard for the opt-in CSV. L2: unplaced units have no corresponding plot label.
+- L3: Paperwork keeps its current selection and Show Files reads the device preference. Cross-tab synchronization is outside this slice. L4: the browser regression already opens a second show and checks unavailable-field fallback.
+- `gate-fast-20261215-210930.log` passed typecheck, 1,320 unit and packaging tests, build, bundle, 305 parallel browser safety tests with seven skips, and all 12 serial safety tests.
+- The initial browser test exposed an ambiguous picker name. An explicit accessible name fixed it. Eight focused production browser tests passed.
+- Built Desktop passed 22 safety cases with one configured skip plus the focused SVG and CSV save-dialog case. Mocks and loopback only.
+- Final Studio/XR startup deltas were -3,964/+512 B by default and -3,865/+633 B for Pages. Pages passed with the XR warning at 600 B. The default build was restored and verified.
+- Wave I closeout and Q24-Q25 witnesses remain pending. No stray StageForge Vite, Playwright or Electron processes.
