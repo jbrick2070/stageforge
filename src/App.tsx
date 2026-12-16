@@ -186,6 +186,7 @@ import {
   type AiProposalCandidate,
 } from './aiBridge/aiBridgeProtocol';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import type { SightlineLineBuffers } from './data/venueSightlines';
 import {
   DEFAULT_MEASURE_OVERLAY_OPTIONS,
   isMeasureOverlayActive,
@@ -1428,6 +1429,9 @@ export const App: React.FC = () => {
   const [measureOptions, setMeasureOptions] = useState<MeasureOverlayOptions>(DEFAULT_MEASURE_OVERLAY_OPTIONS);
   const measureOptionsRef = useRef(measureOptions);
   measureOptionsRef.current = measureOptions;
+  const handleSightlineData = useCallback((data: SightlineLineBuffers | null) => {
+    engineRef.current?.setSightlineData(data);
+  }, []);
   const [preflightOpen, setPreflightOpen] = useState(false);
   const preflightOpenRef = useRef(preflightOpen);
   preflightOpenRef.current = preflightOpen;
@@ -11245,7 +11249,7 @@ export const App: React.FC = () => {
             loads={preflightLoads}
             rig={rig}
             stage={studioStage}
-            onSightlineData={(data) => engineRef.current?.setSightlineData(data)}
+            onSightlineData={handleSightlineData}
             onChangeOptions={(patch) => {
               setMeasureOptions((prev) => ({ ...prev, ...patch }));
             }}

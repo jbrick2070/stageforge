@@ -389,7 +389,7 @@ export function VenueSightlinesEditor({
       <div className="sd-venue-card">
         <strong>Design Criteria (persisted)</strong>
         <label className="sd-field">
-          <span>Display units</span>
+          <span>Report display units</span>
           <select
             aria-label="Sightline display units"
             data-testid="venue-sightline-units"
@@ -449,6 +449,24 @@ export function VenueSightlinesEditor({
             step={1}
             unit="°"
             onCommit={(v) => updateCriteria({ maxDownAngleDeg: v })}
+          />
+          <SlNumInput
+            label="Max up angle"
+            value={criteria.maxUpAngleDeg ?? DEFAULT_SIGHTLINE_CRITERIA.maxUpAngleDeg}
+            min={5}
+            max={80}
+            step={1}
+            unit="°"
+            onCommit={(v) => updateCriteria({ maxUpAngleDeg: v })}
+          />
+          <SlNumInput
+            label="Max horizontal angle"
+            value={criteria.maxHorizontalAngleDeg ?? DEFAULT_SIGHTLINE_CRITERIA.maxHorizontalAngleDeg}
+            min={10}
+            max={85}
+            step={1}
+            unit="°"
+            onCommit={(v) => updateCriteria({ maxHorizontalAngleDeg: v })}
           />
         </div>
       </div>

@@ -120,6 +120,16 @@ export function authoredWallFrames(rig: RigConfig, stage?: NativeStage): WallFra
   return (stage?.walls ?? []).filter(w => w.id !== 'main-led' || isCustomMainWall(w)).map(w => resolveWallFrame(rig, w));
 }
 
+/** True only when `stage.venue` holds V4 physical shell or seating that enters `SceneRaySurfaces` (never V5 sightlines/drapes). */
+export function hasVenueRayContent(v?: VenueArchitecture): boolean {
+  return Boolean(
+    v && (
+      v.shell?.replaceProcedural || v.shell?.walls?.length || v.shell?.ceiling ||
+      v.seating?.replaceProcedural || v.seating?.blocks?.length
+    ),
+  );
+}
+
 /** Fast runtime check for whether `stage.venue` holds any V4 or V5 authored venue content. */
 export function hasVenueContent(v?: VenueArchitecture): boolean {
   const s = v?.sightlines;

@@ -681,3 +681,39 @@ test('Sprint 59 exports & 3D buffer parity: buildSightlineLineBuffers, CSV (BOM 
   const mainCjs = readFileSync('desktop/main.cjs', 'utf8');
   assert.ok(mainCjs.includes('.sightlines.csv'), 'desktop/main.cjs must register .sightlines.csv suffix');
 });
+
+test('Sprint 59 QA regressions (M1, L1, L3): V5-only buildSceneRaySurfaces without resolver loaded, stable HUD callback without per-render teardown, and full angle/unit controls', () => {
+  const rig = structuredClone(RIG_TEMPLATES.festival_mega);
+
+  // L1: V5-only venue (sightlines + drapes + stairs + ramps + replaceAutoAccess, NO V4 shell/seating)
+  // must NOT invoke the lazy V4 ray resolver or throw when resolver is unregistered.
+  const v5OnlyStage = stageWithVenue({
+    sightlines: fullV5Venue().sightlines,
+    replaceAutoAccess: true,
+    stairs: fullV5Venue().stairs,
+    ramps: fullV5Venue().ramps,
+    drapes: fullV5Venue().drapes,
+  });
+  const baseSurfaces = buildSceneRaySurfaces(rig);
+  registerVenueRayResolver(null);
+  try {
+    const v5OnlySurfaces = buildSceneRaySurfaces(rig, v5OnlyStage);
+    assert.deepEqual(v5OnlySurfaces, baseSurfaces, 'V5-only venue must not require V4 ray resolver or alter SceneRaySurfaces');
+  } finally {
+    registerVenueRayResolver(VENUE_RAY_RESOLVER);
+  }
+
+  // M1: App.tsx passes stable memoized handleSightlineData and MeasureOverlayHud does not tear down on unrelated re-renders
+  const appSrc = readFileSync('src/App.tsx', 'utf8');
+  assert.match(appSrc, /const handleSightlineData = useCallback\(/, 'App.tsx must memoize onSightlineData callback');
+  assert.match(appSrc, /onSightlineData=\{handleSightlineData\}/, 'App.tsx must pass stable handleSightlineData prop');
+  const hudSrc = readFileSync('src/components/MeasureOverlayHud.tsx', 'utf8');
+  assert.match(hudSrc, /onSightlineDataRef\.current = onSightlineData;/, 'MeasureOverlayHud must store callback in a ref');
+  assert.doesNotMatch(hudSrc, /\[sightlineReport,\s*onSightlineData\]/, 'MeasureOverlayHud must not depend on onSightlineData identity');
+
+  // L3: Editor exposes Report display units plus all 3 viewing-angle criteria inputs
+  const editorSrc = readFileSync('src/components/VenueSightlinesEditor.tsx', 'utf8');
+  assert.ok(editorSrc.includes('Report display units'));
+  assert.ok(editorSrc.includes('Max up angle'));
+  assert.ok(editorSrc.includes('Max horizontal angle'));
+});

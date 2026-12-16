@@ -3,7 +3,7 @@ import type { VenueArchitecture } from '../types/venueTypes';
 import type { NativeStage } from './showFile';
 import { getPlatforms } from './stageDesign';
 import { ledPlacement } from './stageEquipment';
-import { authoredWallFrames, hasVenueContent, isCustomMainWall, resolveStudioGeometry } from './studioGeometryCore';
+import { authoredWallFrames, hasVenueRayContent, isCustomMainWall, resolveStudioGeometry } from './studioGeometryCore';
 import {
   computeVenueBounds,
   type AudienceZoneBox,
@@ -105,7 +105,7 @@ export function registerVenueRayResolver(resolver: VenueRayResolver | null): voi
 
 /** Fail closed if authored V4 venue data is evaluated before the lazy venue resolver is registered. */
 export function resolveVenueRayData(venue?: VenueArchitecture): ResolvedVenueRayData | undefined {
-  if (!hasVenueContent(venue)) return undefined;
+  if (!hasVenueRayContent(venue)) return undefined;
   if (!venueRayResolver) throw new Error('Venue resolver not loaded.');
   return venueRayResolver.build(venue!);
 }

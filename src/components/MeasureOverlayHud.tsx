@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { AlertTriangle, Crosshair, Download, Eye, Ruler, ShieldAlert, X } from 'lucide-react';
 import type { FixtureMeasurement, LaserHazardZone, MeasureSnapshot } from '../data/measure';
 import { AIM_CALIBRATION_NOTE, LASER_LSO_NOTICE } from '../data/measure';
@@ -102,10 +102,14 @@ export const MeasureOverlayHud: React.FC<MeasureOverlayHudProps> = ({
     () => (options.showSightlines ? evaluateVenueSightlines(rig, stage) : null),
     [options.showSightlines, rig, stage],
   );
+  const onSightlineDataRef = useRef(onSightlineData);
+  onSightlineDataRef.current = onSightlineData;
   useEffect(() => {
-    onSightlineData?.(sightlineReport ? buildSightlineLineBuffers(sightlineReport) : null);
-    return () => onSightlineData?.(null);
-  }, [sightlineReport, onSightlineData]);
+    onSightlineDataRef.current?.(sightlineReport ? buildSightlineLineBuffers(sightlineReport) : null);
+  }, [sightlineReport]);
+  useEffect(() => () => {
+    onSightlineDataRef.current?.(null);
+  }, []);
 
   const exportSightlinesCsv = () => {
     if (!sightlineReport) return;

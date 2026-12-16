@@ -19,6 +19,7 @@ export {
   authoredWallSurface,
   defaultSpeakerHangs,
   hasVenueContent,
+  hasVenueRayContent,
   isCustomMainWall,
   MAX_WALL_HEIGHT,
   MAX_WALL_WIDTH,
