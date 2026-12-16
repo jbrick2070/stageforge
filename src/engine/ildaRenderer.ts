@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { normalizeIldaCoord, type IldaClip } from '../data/ilda';
+import { normalizeIldaCoord, type IldaClip } from '../data/ildaCore';
 import { ildaScanTangents, LASER_APERTURE_Z_M, LASER_BEAM_LENGTH_M } from '../data/laserAim';
 import { IldaScanEnergyProjector } from './ildaScanEnergy';
 

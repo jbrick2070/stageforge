@@ -92,7 +92,7 @@ import { addCrowdAssetDigests, crowdLayoutResizeError, type CrowdCastMode, type 
 import { ledPlacement } from './data/stageEquipment';
 import { hasCatalogFixtures } from './data/equipmentCatalog';
 import { summarizePhysicalDrive } from './dmx/physicalDmx';
-import { DEMO_ILDA_PRESETS, generateDemoIlda, ILDA_MAX_BYTES, parseIlda, type DemoIldaKind, type IldaClip } from './data/ilda';
+import { DEMO_ILDA_PRESETS, ILDA_MAX_BYTES, type DemoIldaKind, type IldaClip } from './data/ildaCore';
 import type { IldaRenderMode } from './engine/ildaRenderer';
 import type { MusicRef, ScreenRef, TimelineEvent } from './data/showFile';
 import type { BundleAsset } from './data/showBundle';
@@ -2544,15 +2544,19 @@ export const App: React.FC = () => {
 
   const handleLoadDemoIlda = useCallback((kind: DemoIldaKind) => {
     if (!capabilitiesRef.current.edit) return;
-    try {
-      const preset = DEMO_ILDA_PRESETS.find((p) => p.id === kind);
-      const bytes = generateDemoIlda(kind);
-      const tier = engineRef.current?.getRenderTier() ?? 'high';
-      const clip = parseIlda(bytes, { name: preset?.label ?? kind, tier });
-      applyLoadedIlda(clip);
-    } catch (error) {
-      showToast(error instanceof Error ? error.message : 'Could not load demo ILDA clip.');
-    }
+    const epoch = sessionEpochRef.current;
+    void import('./data/ilda')
+      .then(({ generateDemoIlda, parseIlda }) => {
+        if (epoch !== sessionEpochRef.current || !capabilitiesRef.current.edit) return;
+        const preset = DEMO_ILDA_PRESETS.find((p) => p.id === kind);
+        const bytes = generateDemoIlda(kind);
+        const tier = engineRef.current?.getRenderTier() ?? 'high';
+        const clip = parseIlda(bytes, { name: preset?.label ?? kind, tier });
+        applyLoadedIlda(clip);
+      })
+      .catch((error) => {
+        showToast(error instanceof Error ? error.message : 'Could not load demo ILDA clip.');
+      });
   }, [applyLoadedIlda, showToast]);
 
   const handleUploadIlda = useCallback(async (file: File) => {
@@ -2562,7 +2566,7 @@ export const App: React.FC = () => {
       if (file.size > ILDA_MAX_BYTES) {
         throw new Error(`ILDA file is too large (${(file.size / (1024 * 1024)).toFixed(1)} MB; limit is ${ILDA_MAX_BYTES / (1024 * 1024)} MB).`);
       }
-      const buffer = await file.arrayBuffer();
+      const [buffer, { parseIlda }] = await Promise.all([file.arrayBuffer(), import('./data/ilda')]);
       if (epoch !== sessionEpochRef.current || !capabilitiesRef.current.edit) return;
       const tier = engineRef.current?.getRenderTier() ?? 'high';
       const clip = parseIlda(buffer, { name: file.name, tier });

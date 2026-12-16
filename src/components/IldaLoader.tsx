@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { FileUp, Play, X } from 'lucide-react';
-import { DEMO_ILDA_PRESETS, type DemoIldaKind, type IldaClip } from '../data/ilda';
+import { DEMO_ILDA_PRESETS, type DemoIldaKind, type IldaClip } from '../data/ildaCore';
 import type { IldaRenderMode } from '../engine/ildaRenderer';
 
 const FPS_OPTIONS = [12, 24, 30, 45, 60] as const;

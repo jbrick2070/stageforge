@@ -12,76 +12,44 @@
  * and every structural error throws a readable Error naming the byte offset.
  */
 
-export const ILDA_MAX_BYTES = 8 * 1024 * 1024; // 8 MiB
-export const ILDA_MAX_FRAMES = 2_000;
-export const ILDA_MAX_POINTS_PER_FRAME = 4_000;
-export const ILDA_MAX_TOTAL_POINTS_HIGH = 200_000;
-export const ILDA_MAX_TOTAL_POINTS_LOW = 60_000;
-export const ILDA_HEADER_BYTES = 32;
-export const ILDA_STATUS_LAST_POINT = 0x80;
-export const ILDA_STATUS_BLANKED = 0x40;
+import {
+  ILDA_HEADER_BYTES,
+  ILDA_MAX_BYTES,
+  ILDA_MAX_FRAMES,
+  ILDA_MAX_POINTS_PER_FRAME,
+  ILDA_MAX_TOTAL_POINTS_HIGH,
+  ILDA_MAX_TOTAL_POINTS_LOW,
+  ILDA_STATUS_BLANKED,
+  ILDA_STATUS_LAST_POINT,
+  normalizeIldaCoord,
+  type DemoIldaKind,
+  type IldaBounds,
+  type IldaClip,
+  type IldaFormatCode,
+  type IldaFrameSlice,
+  type IldaTier,
+  type ParseIldaOptions,
+} from './ildaCore';
 
-export type IldaFormatCode = 0 | 1 | 2 | 4 | 5;
-export type IldaTier = 'high' | 'low';
-
-export interface IldaFrameSlice {
-  /** Frame name from the 8-byte ASCII header field (trimmed). */
-  readonly name: string;
-  /** Company name from the 8-byte ASCII header field (trimmed). */
-  readonly company: string;
-  /** ILDA format code for this frame (0, 1, 4, or 5). */
-  readonly format: 0 | 1 | 4 | 5;
-  /** Starting point index in the clip's flat typed arrays. */
-  readonly offset: number;
-  /** Total point count in this frame (lit + blanked). */
-  readonly count: number;
-  /** Count of unblanked (visible) points in this frame. */
-  readonly litCount: number;
-  /** Normalized angular span of lit points in [-1, 1] X/Y coordinates (0 if < 2 lit points). */
-  readonly litSpanX: number;
-  readonly litSpanY: number;
-  /** Minimum normalized Y of lit points in [-1, 1], or 0 when no lit points exist. */
-  readonly minLitY: number;
-  /** Maximum normalized Y of lit points in [-1, 1], or 0 when no lit points exist. */
-  readonly maxLitY: number;
-  /** Minimum/maximum normalized X of lit points in [-1, 1]. */
-  readonly minLitX: number;
-  readonly maxLitX: number;
-}
-
-export interface IldaBounds {
-  readonly minX: number;
-  readonly maxX: number;
-  readonly minY: number;
-  readonly maxY: number;
-  readonly hasLitPoints: boolean;
-}
-
-export interface IldaClip {
-  readonly name: string;
-  readonly frames: readonly IldaFrameSlice[];
-  /** Interleaved int16 X, Y coordinates (length = totalPoints * 2). */
-  readonly xy: Int16Array;
-  /** Optional int16 Z coordinates (present when any 3D format 0/4 frame exists; length = totalPoints). */
-  readonly z?: Int16Array;
-  /** Interleaved uint8 R, G, B values (length = totalPoints * 3). */
-  readonly rgb: Uint8Array;
-  /** 1 = blanked, 0 = lit (length = totalPoints). */
-  readonly blank: Uint8Array;
-  /** Total points across all frames. */
-  readonly totalPoints: number;
-  /** Normalized lit-point bounds across all frames in [-1, 1]. */
-  readonly bounds: IldaBounds;
-  /** Non-fatal parse warnings (e.g. trailing bytes after EOF, clamped palette indices). */
-  readonly warnings: readonly string[];
-}
-
-export interface ParseIldaOptions {
-  /** Optional display label for the clip. */
-  name?: string;
-  /** Render tier sets the total-point cap (200k high / 60k low). Defaults to 'high'. */
-  tier?: IldaTier;
-}
+export {
+  DEMO_ILDA_PRESETS,
+  ILDA_HEADER_BYTES,
+  ILDA_MAX_BYTES,
+  ILDA_MAX_FRAMES,
+  ILDA_MAX_POINTS_PER_FRAME,
+  ILDA_MAX_TOTAL_POINTS_HIGH,
+  ILDA_MAX_TOTAL_POINTS_LOW,
+  ILDA_STATUS_BLANKED,
+  ILDA_STATUS_LAST_POINT,
+  normalizeIldaCoord,
+  type DemoIldaKind,
+  type IldaBounds,
+  type IldaClip,
+  type IldaFormatCode,
+  type IldaFrameSlice,
+  type IldaTier,
+  type ParseIldaOptions,
+} from './ildaCore';
 
 /**
  * Standard 64-color ILDA default palette (IDTF Revision 011, Section 4.1).
@@ -186,11 +154,6 @@ function writeAscii8(bytes: Uint8Array, offset: number, text: string) {
 }
 
 /** Normalize an int16 ILDA coordinate [-32768..32767] to [-1, 1]. */
-export function normalizeIldaCoord(value: number): number {
-  const n = value / 32768;
-  return Number.isFinite(n) ? Math.max(-1, Math.min(1, n)) : 0;
-}
-
 class BoundedReader {
   private readonly view: DataView;
   readonly bytes: Uint8Array;
@@ -625,15 +588,6 @@ export function encodeIlda(
 
   return out;
 }
-
-export type DemoIldaKind = 'tour_show' | 'circle_tunnel' | 'graphic_star' | 'static_spot';
-
-export const DEMO_ILDA_PRESETS: readonly { id: DemoIldaKind; label: string; desc: string }[] = [
-  { id: 'tour_show', label: 'Tour Showreel (36 frames)', desc: 'Animated tunnel, wave & geometric graphic frames' },
-  { id: 'circle_tunnel', label: 'Liquid Tunnel (24 frames)', desc: 'Rotating cyan/magenta beam tunnel' },
-  { id: 'graphic_star', label: 'Vector Star (18 frames)', desc: 'Spinning multi-color laser graphic' },
-  { id: 'static_spot', label: 'Static Dwell Test (1 frame)', desc: 'Single-point test frame (triggers stationary safety alert)' },
-];
 
 /**
  * Generate a real binary ILDA Format 5 (.ild) demo clip through our own encoder.

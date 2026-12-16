@@ -1,7 +1,7 @@
 import { withExportRole } from './exportRole';
 import * as THREE from 'three';
 import { DIRECT_OUTPUT_ADDITIVE_TAIL_GLSL } from './shaders';
-import { ILDA_MAX_POINTS_PER_FRAME, normalizeIldaCoord, type IldaClip, type IldaFrameSlice } from '../data/ilda';
+import { ILDA_MAX_POINTS_PER_FRAME, normalizeIldaCoord, type IldaClip, type IldaFrameSlice } from '../data/ildaCore';
 import { LASER_APERTURE_Z_M, LASER_BEAM_LENGTH_M } from '../data/laserAim';
 import type { RenderTier } from './hardwareMaterials';
 import type { IldaRenderMode } from './ildaRenderer';
