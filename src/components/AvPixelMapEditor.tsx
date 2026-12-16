@@ -10,6 +10,7 @@ import {
   type AvPixelOrientation,
   type AvPixelUniverseBoundaryRule,
   type AvUvCrop,
+  type AvVideoMapping,
 } from '../types/avTypes';
 import type { NativeStage } from '../data/showFile';
 import {
@@ -35,6 +36,8 @@ import {
 } from '../engine/avPixelMapPreview';
 
 export const AV_PIXEL_MAP_EDITOR_SENTINEL = AV_PIXEL_MAP_SENTINEL;
+
+const EMPTY_MAPPINGS: readonly AvVideoMapping[] = [];
 
 const CROP_PRESETS: ReadonlyArray<{ label: string; crop?: AvUvCrop }> = [
   { label: 'Full', crop: undefined },
@@ -82,7 +85,6 @@ export interface AvPixelMapPreviewPaneProps {
   getLiveSampleSource?: (mappingId: string) => PixelMapLiveSource | null;
   getMasterLevel?: () => number;
   getBlackout?: () => boolean;
-  onToggleBlackout?: () => void;
   compact?: boolean;
 }
 
@@ -90,6 +92,7 @@ export interface AvPixelMapPreviewPaneProps {
  * Live bounded (`<= 15 Hz`) 2D pixel-map preview pane.
  * Samples ONLY the single currently selected visible map into private DMX preview buffers.
  * Never imports or transmits to physical DMX output modules (wire output remains gated on P7).
+ * Preview blackout is strictly local and never toggles live operator/show blackout.
  */
 export function AvPixelMapPreviewPane({
   rig,
@@ -98,7 +101,6 @@ export function AvPixelMapPreviewPane({
   getLiveSampleSource,
   getMasterLevel,
   getBlackout,
-  onToggleBlackout,
   compact = false,
 }: AvPixelMapPreviewPaneProps) {
   const samplerRef = useRef<AvPixelMapPreviewSampler | null>(null);
@@ -107,21 +109,38 @@ export function AvPixelMapPreviewPane({
   const sourceCanvasRef = useRef<HTMLCanvasElement>(null);
   const testPatternCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [showAllPixels, setShowAllPixels] = useState(false);
+  const [previewBlackout, setPreviewBlackout] = useState(false);
+  const [showBlackoutActive, setShowBlackoutActive] = useState(() => Boolean(getBlackout?.()));
 
-  const mappings = stage?.av?.videoMappings ?? [];
+  const mappings = stage?.av?.videoMappings ?? EMPTY_MAPPINGS;
   const mappingIdSet = useMemo(() => new Set(mappings.map((m) => m.id)), [mappings]);
+
+  // Keep volatile callbacks & lookup state in refs so App re-renders never restart the 15 Hz interval
+  // or trigger unthrottled forced samples (Opus M1 / Sonnet H1 & H2).
+  const mappingIdSetRef = useRef(mappingIdSet);
+  mappingIdSetRef.current = mappingIdSet;
+  const getLiveSampleSourceRef = useRef(getLiveSampleSource);
+  getLiveSampleSourceRef.current = getLiveSampleSource;
+  const getMasterLevelRef = useRef(getMasterLevel);
+  getMasterLevelRef.current = getMasterLevel;
+  const getBlackoutRef = useRef(getBlackout);
+  getBlackoutRef.current = getBlackout;
+  const previewBlackoutRef = useRef(previewBlackout);
+  previewBlackoutRef.current = previewBlackout;
+  const mapRef = useRef(map);
+  mapRef.current = map;
 
   const [frame, setFrame] = useState<PixelMapSampleFrame>(() => {
     const s = new AvPixelMapPreviewSampler();
     samplerRef.current = s;
     const rawLevel = getMasterLevel ? getMasterLevel() : 1;
-    const isBlack = getBlackout ? getBlackout() : rawLevel <= 0.001;
+    const isShowBlack = getBlackout ? getBlackout() : false;
     return s.sample({
       map,
       hasMapping: (id) => mappingIdSet.has(id),
       getLiveSampleSource,
-      masterLevel: isBlack ? 0 : rawLevel,
-      blackout: isBlack,
+      masterLevel: isShowBlack ? 0 : rawLevel,
+      blackout: isShowBlack,
       force: true,
     });
   });
@@ -138,6 +157,7 @@ export function AvPixelMapPreviewPane({
     };
   }, []);
 
+  // Single bounded <= 15 Hz timer; never restarts on App callback churn.
   useEffect(() => {
     let alive = true;
     const runSample = (force: boolean) => {
@@ -148,21 +168,22 @@ export function AvPixelMapPreviewPane({
         sampler = new AvPixelMapPreviewSampler();
         samplerRef.current = sampler;
       }
-      const rawLevel = getMasterLevel ? getMasterLevel() : 1;
-      const isBlack = getBlackout ? getBlackout() : rawLevel <= 0.001;
+      const rawLevel = getMasterLevelRef.current ? getMasterLevelRef.current() : 1;
+      const isShowBlack = getBlackoutRef.current ? getBlackoutRef.current() : false;
+      const isEffectiveBlack = isShowBlack || previewBlackoutRef.current;
+      setShowBlackoutActive((prev) => (prev === isShowBlack ? prev : isShowBlack));
       const next = sampler.sample({
-        map,
-        hasMapping: (id) => mappingIdSet.has(id),
-        getLiveSampleSource,
-        masterLevel: isBlack ? 0 : rawLevel,
-        blackout: isBlack,
+        map: mapRef.current,
+        hasMapping: (id) => mappingIdSetRef.current.has(id),
+        getLiveSampleSource: getLiveSampleSourceRef.current,
+        masterLevel: isEffectiveBlack ? 0 : rawLevel,
+        blackout: isEffectiveBlack,
         force,
       });
       setFrame(next);
     };
 
     sampleNowRef.current = () => runSample(true);
-    runSample(true);
     // Strict <= 15 Hz preview budget (70 ms ≈ 14.3 Hz)
     const intervalId = window.setInterval(() => {
       runSample(false);
@@ -173,7 +194,17 @@ export function AvPixelMapPreviewPane({
       sampleNowRef.current = null;
       window.clearInterval(intervalId);
     };
-  }, [map, mappingIdSet, getLiveSampleSource, getMasterLevel, getBlackout]);
+  }, []);
+
+  // Trigger one immediate sample when the authored map, mapping membership, or preview-local blackout changes.
+  const firstMountRef = useRef(true);
+  useEffect(() => {
+    if (firstMountRef.current) {
+      firstMountRef.current = false;
+      return;
+    }
+    sampleNowRef.current?.();
+  }, [map, mappingIdSet, previewBlackout]);
 
   // Draw 2D fixture pixel grid + small source thumbnail whenever `frame` updates
   useEffect(() => {
@@ -202,7 +233,7 @@ export function AvPixelMapPreviewPane({
             }
             sctx.drawImage(testPatternCanvasRef.current, 0, 0, srcCanvas.width, srcCanvas.height);
           } else if (map.source.mappingId) {
-            const live = getLiveSampleSource?.(map.source.mappingId) ?? null;
+            const live = getLiveSampleSourceRef.current?.(map.source.mappingId) ?? null;
             if (live) {
               try {
                 sctx.drawImage(live.source, 0, 0, srcCanvas.width, srcCanvas.height);
@@ -224,7 +255,7 @@ export function AvPixelMapPreviewPane({
         }
       }
     }
-  }, [frame, map.cols, map.rows, map.source.kind, map.source.mappingId, map.crop, compact, getLiveSampleSource]);
+  }, [frame, map.cols, map.rows, map.source.kind, map.source.mappingId, map.crop, compact]);
 
   const overlaps = useMemo(
     () => detectPixelMapOverlaps(stage?.av?.pixelMaps, rig).filter((w) => w.mapId === map.id || w.otherId === map.id),
@@ -271,11 +302,14 @@ export function AvPixelMapPreviewPane({
       status: frame.sourceStatus,
       isDark: frame.isDark,
       blackout: frame.blackout,
+      previewBlackout,
+      showBlackout: showBlackoutActive,
+      sampleCount: samplerRef.current?.getStats().sampleCount ?? 0,
       universes: frame.layout.universes,
       end: `U${frame.layout.endUniverse}:${frame.layout.endChannel}`,
       first8,
     });
-  }, [frame]);
+  }, [frame, previewBlackout, showBlackoutActive]);
 
   return (
     <div
@@ -328,24 +362,36 @@ export function AvPixelMapPreviewPane({
         </span>
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
           <span style={{ fontSize: '10px', opacity: 0.75 }}>Budget &le; {PIXEL_MAP_MAX_PREVIEW_HZ} Hz</span>
-          {onToggleBlackout && (
-            <button
-              type="button"
-              data-testid="pixel-map-blackout-btn"
-              onClick={() => {
-                onToggleBlackout();
-                sampleNowRef.current?.();
-              }}
+          {showBlackoutActive && (
+            <span
+              data-testid="pixel-map-show-blackout-badge"
               style={{
-                fontSize: '11px',
-                padding: '2px 8px',
-                background: frame.blackout ? '#dc2626' : undefined,
-                color: frame.blackout ? '#fff' : undefined,
+                fontSize: '10px',
+                padding: '2px 6px',
+                borderRadius: '4px',
+                background: 'rgba(220, 38, 38, 0.25)',
+                border: '1px solid rgba(248, 113, 113, 0.6)',
+                color: '#fecaca',
               }}
             >
-              {frame.blackout ? 'Blackout ON' : 'Blackout'}
-            </button>
+              Show Blackout ACTIVE
+            </span>
           )}
+          <button
+            type="button"
+            data-testid="pixel-map-blackout-btn"
+            aria-pressed={previewBlackout}
+            title="Preview-local blackout only (never changes live stage or DMX blackout)"
+            onClick={() => setPreviewBlackout((v) => !v)}
+            style={{
+              fontSize: '11px',
+              padding: '2px 8px',
+              background: previewBlackout ? '#dc2626' : undefined,
+              color: previewBlackout ? '#fff' : undefined,
+            }}
+          >
+            {previewBlackout ? 'Preview Blackout ON' : 'Preview Blackout'}
+          </button>
         </div>
       </div>
 
@@ -483,7 +529,6 @@ export interface AvPixelMapEditorProps {
   getLiveSampleSource?: (mappingId: string) => PixelMapLiveSource | null;
   getMasterLevel?: () => number;
   getBlackout?: () => boolean;
-  onToggleBlackout?: () => void;
   onOpenPixelMapPreview?: (pixelMapId?: string) => void;
   onStatus?: (message: string) => void;
 }
@@ -496,7 +541,6 @@ export function AvPixelMapEditor({
   getLiveSampleSource,
   getMasterLevel,
   getBlackout,
-  onToggleBlackout,
   onOpenPixelMapPreview,
   onStatus,
 }: AvPixelMapEditorProps) {
@@ -995,7 +1039,10 @@ export function AvPixelMapEditor({
                       onChange={(e) => {
                         const val = clamp(Number(e.target.value) || 0, 0, 1);
                         const nextCrop = { ...selectedMap.crop!, [k]: round3(val) };
-                        if (nextCrop.u1 - nextCrop.u0 < 0.01 || nextCrop.v1 - nextCrop.v0 < 0.01) return;
+                        if (nextCrop.u1 - nextCrop.u0 < 0.01 || nextCrop.v1 - nextCrop.v0 < 0.01) {
+                          setEditError('Source crop requires u1 - u0 >= 0.01 and v1 - v0 >= 0.01.');
+                          return;
+                        }
                         tryPatchSelected({ crop: nextCrop });
                       }}
                     />
@@ -1012,7 +1059,6 @@ export function AvPixelMapEditor({
             getLiveSampleSource={getLiveSampleSource}
             getMasterLevel={getMasterLevel}
             getBlackout={getBlackout}
-            onToggleBlackout={onToggleBlackout}
             compact
           />
 
@@ -1052,7 +1098,6 @@ export interface AvPixelMapPreviewModalProps {
   getLiveSampleSource?: (mappingId: string) => PixelMapLiveSource | null;
   getMasterLevel?: () => number;
   getBlackout?: () => boolean;
-  onToggleBlackout?: () => void;
   onClose: () => void;
 }
 
@@ -1063,10 +1108,10 @@ export function AvPixelMapPreviewModal({
   getLiveSampleSource,
   getMasterLevel,
   getBlackout,
-  onToggleBlackout,
   onClose,
 }: AvPixelMapPreviewModalProps) {
   const pixelMaps = stage?.av?.pixelMaps ?? [];
+  const dialogRef = useRef<HTMLDialogElement>(null);
   const [selectedId, setSelectedId] = useState<string>(() => {
     if (initialPixelMapId && pixelMaps.some((pm) => pm.id === initialPixelMapId)) return initialPixelMapId;
     return pixelMaps[0]?.id ?? '';
@@ -1080,42 +1125,53 @@ export function AvPixelMapPreviewModal({
     }
   }, [pixelMaps, selectedId]);
 
+  // Open via native top-layer `showModal()` so opening from inside Stage Designer `<dialog>`
+  // stacks above Stage Designer, and Escape cancels only this dialog without closing Stage Designer.
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        onClose();
+    const el = dialogRef.current;
+    if (!el) return;
+    if (!el.open && typeof el.showModal === 'function') {
+      try {
+        el.showModal();
+      } catch {
+        // Fallback when jsdom lacks showModal
       }
+    }
+    return () => {
+      if (el.open && typeof el.close === 'function') el.close();
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  }, []);
 
   const activeMap = pixelMaps.find((pm) => pm.id === selectedId) ?? null;
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
+    <dialog
+      ref={dialogRef}
       aria-label="Pixel-map preview"
       data-testid="av-pixel-map-preview-modal"
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 1200,
-        background: 'rgba(2, 6, 23, 0.82)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: '20px',
+      onCancel={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
       }}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
+      style={{
+        margin: 'auto',
+        padding: 0,
+        border: 'none',
+        background: 'transparent',
+        maxWidth: 'min(760px, 96vw)',
+        width: 'min(760px, 96vw)',
+        maxHeight: '90vh',
+        overflow: 'visible',
+        color: '#f8fafc',
+      }}
     >
       <div
         style={{
-          width: 'min(760px, 96vw)',
+          width: '100%',
           maxHeight: '90vh',
           overflowY: 'auto',
           background: '#0f172a',
@@ -1123,6 +1179,7 @@ export function AvPixelMapPreviewModal({
           borderRadius: '10px',
           padding: '16px',
           color: '#f8fafc',
+          boxShadow: '0 24px 64px rgba(0, 0, 0, 0.7)',
         }}
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
@@ -1156,7 +1213,6 @@ export function AvPixelMapPreviewModal({
             getLiveSampleSource={getLiveSampleSource}
             getMasterLevel={getMasterLevel}
             getBlackout={getBlackout}
-            onToggleBlackout={onToggleBlackout}
           />
         ) : (
           <p style={{ fontSize: '13px', opacity: 0.8 }}>
@@ -1164,6 +1220,6 @@ export function AvPixelMapPreviewModal({
           </p>
         )}
       </div>
-    </div>
+    </dialog>
   );
 }

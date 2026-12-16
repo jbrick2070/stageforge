@@ -33,12 +33,21 @@ test('Sprint 65 A4: asymmetric U2/U3 pixel-map preview, boundary rules, color or
   await expect(designer.getByTestId('av-tab-pixel-maps')).toBeVisible();
   await designer.getByTestId('av-tab-pixel-maps').click();
   await expect(designer.getByTestId('av-pixel-map-editor')).toBeVisible();
+  // Opus L1: Video Mappings controls must NOT render on the Pixel Maps tab
+  await expect(designer.getByTestId('av-add-mapping')).toHaveCount(0);
 
   // 2. Add U2/U3 Test Map (4x2, 3-ch RGB, tl-row, U2:505, no-split-pixel)
   await designer.getByTestId('av-add-u2u3-pixel-map').click();
   await expect(designer.getByTestId('pixel-map-preview-pane')).toBeVisible();
   await expect(designer.getByTestId('pixel-map-wire-gate-notice')).toContainText(/gated on P7/i);
   await expect(designer.getByTestId('av-pixel-map-extent')).toContainText('U2:505 → U3:18');
+
+  // Opus M1 / Sonnet H1 & H2: On a stage with NO videoMappings, verify sample rate stays <= 15 Hz (no render loop!)
+  const beforeCount = (await readPixelSummary(page))?.sampleCount ?? 0;
+  await page.waitForTimeout(500);
+  const afterCount = (await readPixelSummary(page))?.sampleCount ?? 0;
+  expect(afterCount - beforeCount).toBeGreaterThanOrEqual(2);
+  expect(afterCount - beforeCount).toBeLessThanOrEqual(11);
 
   // Verify exact Opus U2:505 no-split-pixel mapping across U2 and U3 + non-black canvas
   // Initial show state boots with masterDimmer = 0.95: without dimmerOffset, colors scale by master!
@@ -124,7 +133,18 @@ test('Sprint 65 A4: asymmetric U2/U3 pixel-map preview, boundary rules, color or
   await designer.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect.poll(async () => (await readPixelSummary(page))?.status).toBe('test-pattern');
 
-  // 8. Save Stage Designer -> open Studio Pixel-Map Preview Modal & verify live Blackout toggle
+  // 7b. Opus M3 / Sonnet L2: Open Pixel-Map Preview Window FROM INSIDE Stage Designer -> must stack in top layer above Stage Designer,
+  // and pressing Escape must close ONLY the preview modal while Stage Designer remains open!
+  await designer.getByTestId('av-open-pixel-map-preview').click();
+  const designerPreviewModal = page.getByTestId('av-pixel-map-preview-modal');
+  await expect(designerPreviewModal).toBeVisible();
+  const modalIsTopLayerOpen = await designerPreviewModal.evaluate((el) => el.tagName === 'DIALOG' && el.open === true);
+  expect(modalIsTopLayerOpen).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(designerPreviewModal).toBeHidden();
+  await expect(designer).toBeVisible();
+
+  // 8. Save Stage Designer -> open Studio Pixel-Map Preview Modal & verify preview-local blackout isolation (Sonnet M1)
   await designer.getByRole('button', { name: /Apply|Use this rig|Done|Save/i }).first().click();
   await expect(page.getByTestId('studio-av-pixel-map-preview-btn')).toBeVisible();
   await page.getByTestId('studio-av-pixel-map-preview-btn').click();
@@ -135,15 +155,18 @@ test('Sprint 65 A4: asymmetric U2/U3 pixel-map preview, boundary rules, color or
     status: 'test-pattern',
     isDark: false,
     blackout: false,
+    previewBlackout: false,
   });
 
-  // Toggle Blackout ON -> every DMX preview byte immediately drops to 0
+  // Toggle Preview Blackout ON -> every DMX preview byte drops to 0 WITHOUT changing live stage/operator blackout!
   await modal.getByTestId('pixel-map-blackout-btn').click();
   await expect.poll(() => readPixelSummary(page)).toMatchObject({
     status: 'blackout',
     isDark: true,
     blackout: true,
+    previewBlackout: true,
   });
+  expect(await page.evaluate(() => window.stageforgeProbe.showStateSummary().blackout)).toBe(false);
   const blackoutSummary = await readPixelSummary(page);
   for (const px of blackoutSummary.first8) {
     for (const entry of px.v) {
@@ -151,15 +174,36 @@ test('Sprint 65 A4: asymmetric U2/U3 pixel-map preview, boundary rules, color or
     }
   }
 
-  // Toggle Blackout OFF -> asymmetric test colors immediately restore
+  // Toggle Preview Blackout OFF -> asymmetric test colors immediately restore
   await modal.getByTestId('pixel-map-blackout-btn').click();
   await expect.poll(() => readPixelSummary(page)).toMatchObject({
     status: 'test-pattern',
     isDark: false,
     blackout: false,
+    previewBlackout: false,
   });
+
+  // Real operator blackout (Space) blacks out the preview pane with a read-only Show Blackout badge,
+  // and clicking Preview Blackout CANNOT un-blackout live stage output!
   await modal.getByTestId('pixel-map-modal-close').click();
   await expect(modal).toBeHidden();
+  await page.keyboard.press('Space');
+  expect(await page.evaluate(() => window.stageforgeProbe.showStateSummary().blackout)).toBe(true);
+  await page.getByTestId('studio-av-pixel-map-preview-btn').click();
+  await expect(modal).toBeVisible();
+  await expect(modal.getByTestId('pixel-map-show-blackout-badge')).toBeVisible();
+  await expect.poll(() => readPixelSummary(page)).toMatchObject({
+    status: 'blackout',
+    isDark: true,
+    blackout: true,
+    showBlackout: true,
+  });
+  await modal.getByTestId('pixel-map-blackout-btn').click();
+  await modal.getByTestId('pixel-map-blackout-btn').click();
+  expect(await page.evaluate(() => window.stageforgeProbe.showStateSummary().blackout)).toBe(true);
+  await modal.getByTestId('pixel-map-modal-close').click();
+  await page.keyboard.press('Space');
+  expect(await page.evaluate(() => window.stageforgeProbe.showStateSummary().blackout)).toBe(false);
 
   // 9. Save Show JSON -> verify v31 with pixelMaps intact
   const files = await openFilesDialog(page);

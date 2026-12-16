@@ -178,10 +178,14 @@ test('Sprint 64 A3: mocked live window & camera capture across multi-surface + p
     trackState: window.__avLiveMock.trackSummary()[2]?.readyState,
   }))).toEqual({ active: 0, trackState: 'ended' });
 
-  // 7b. Re-connect live window once more and click visible Stop live control -> track stopped & fallback restored.
+  // 7b. Re-connect live window, open Stage Designer -> Opus L3 indicator + Stop remain visible inside Stage Designer!
   await page.getByTestId(`av-live-window-btn-${mappingId}`).click();
   await expect(page.getByTestId('av-live-capture-indicator')).toBeVisible();
-  await page.getByTestId('av-live-capture-stop-all').click();
+  const designerWhileLive = await openDesigner(page);
+  await expect(designerWhileLive.getByTestId('sd-av-live-capture-indicator')).toBeVisible();
+  await designerWhileLive.getByTestId('sd-av-live-capture-stop').click();
+  await expect(designerWhileLive.getByTestId('sd-av-live-capture-indicator')).toBeHidden();
+  await designerWhileLive.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(page.getByTestId('av-live-capture-indicator')).toBeHidden();
   await expect.poll(async () => page.evaluate(() => window.__avLiveMock.trackSummary()[3]?.readyState)).toBe('ended');
 

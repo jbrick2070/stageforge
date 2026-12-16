@@ -1600,7 +1600,7 @@ export const App: React.FC = () => {
   }, [designerRig]);
   const [designerSavedDraft, setDesignerSavedDraft] = useState<SavedDesignRecord['current'] | null>(null);
   const [designerLinkedTarget, setDesignerLinkedTarget] = useState<LinkedSelectionTarget | null>(null);
-  const closeDesigner = () => { setDesignerSavedDraft(null); setDesignerRig(null); setDesignerLinkedTarget(null); };
+  const closeDesigner = () => { setDesignerSavedDraft(null); setDesignerRig(null); setDesignerLinkedTarget(null); setAvOutputPreview(null); setAvPixelMapPreview(null); };
   const designerOpenRef = useRef(false);
   const wasDesignerOpen = designerOpenRef.current;
   designerOpenRef.current = !!designerRig;
@@ -1758,6 +1758,7 @@ export const App: React.FC = () => {
     stage?: NativeStage;
     pixelMapId?: string;
   } | null>(null);
+  const [avLiveActiveCount, setAvLiveActiveCount] = useState(0);
   const [cameraFrustumsVisible, setCameraFrustumsVisible] = useState(false);
   const [cameraPipShotId, setCameraPipShotId] = useState<string | null>(null);
   const [narrowPane, setNarrowPane] = useState<LinkedPane>('stage');
@@ -10760,22 +10761,29 @@ export const App: React.FC = () => {
             ) : null}
             {!viewerMode && !designerRig && (studioStage?.av?.pixelMaps?.length ?? 0) > 0 ? (
               <button type="button" className="av-out-btn" data-testid="studio-av-pixel-map-preview-btn"
-                style={{ left: (studioStage?.av?.projectors?.length || studioStage?.av?.videoMappings?.length) ? '196px' : undefined }}
+                style={{ bottom: (studioStage?.av?.projectors?.length || studioStage?.av?.videoMappings?.length) ? '50px' : undefined }}
                 onClick={(e) => { e.stopPropagation(); setAvPixelMapPreview({}); }}>
                 Pixel-Map Preview
               </button>
             ) : null}
             {!viewerMode && (studioStage?.av?.videoMappings?.length ?? 0) > 0 ? (
-              <AvLiveCaptureDock
-                stage={studioStage}
-                mainWallEnabled={rig.ledWall.enabled}
-                canEdit={() => capabilitiesRef.current.edit && !viewerModeRef.current}
-                ensureAvHost={() => engineRef.current ? engineRef.current.ensureAvHost() : Promise.resolve(null)}
-                onClaimMainWall={() => { stopLiveWallRef.current(); }}
-                onStatus={showToast}
-                onRegisterManager={registerAvLiveManager}
-                hidden={Boolean(designerRig)}
-              />
+              <ErrorBoundary
+                label="AV live capture"
+                fallback={null}
+                onError={() => showToast('Live capture module could not load.')}
+              >
+                <AvLiveCaptureDock
+                  stage={studioStage}
+                  mainWallEnabled={rig.ledWall.enabled}
+                  canEdit={() => capabilitiesRef.current.edit && !viewerModeRef.current}
+                  ensureAvHost={() => engineRef.current ? engineRef.current.ensureAvHost() : Promise.resolve(null)}
+                  onClaimMainWall={() => { stopLiveWallRef.current(); }}
+                  onStatus={showToast}
+                  onRegisterManager={registerAvLiveManager}
+                  onActiveCountChange={setAvLiveActiveCount}
+                  hidden={Boolean(designerRig)}
+                />
+              </ErrorBoundary>
             ) : null}
             {!viewerMode && !captureRecordingActive && cameraPipShotId && (() => {
               const pipShot = cameraShots.find((s) => s.id === cameraPipShotId);
@@ -11573,7 +11581,8 @@ export const App: React.FC = () => {
             getAvLiveSampleSource={(id) => engineRef.current?.getAvHost()?.getLiveSampleSource(id) ?? null}
             getAvMasterLevel={() => showStateRef.current.masterDimmer}
             getAvBlackout={() => Boolean(showStateRef.current.blackout || operatorBlackoutRef.current)}
-            onToggleBlackout={() => applyOperatorBlackout()}
+            avLiveActiveCount={avLiveActiveCount}
+            onStopAvLiveCapture={() => { avLiveManagerRef.current?.stopAll('Live capture stopped.'); }}
             crowd={designerSavedDraft ? designerSavedDraft.crowd : studioCrowd} laserState={showState.laser} ildaClip={ildaClip} onClose={closeDesigner} onChange={(next, stage, crowd, replacing, stagedAssets) => {
             if (!capabilitiesRef.current.edit || !designerOpenRef.current) return false;
             const mountedAt = designerMountEpochRef.current;
@@ -11711,7 +11720,6 @@ export const App: React.FC = () => {
             getLiveSampleSource={(id) => engineRef.current?.getAvHost()?.getLiveSampleSource(id) ?? null}
             getMasterLevel={() => showStateRef.current.masterDimmer}
             getBlackout={() => Boolean(showStateRef.current.blackout || operatorBlackoutRef.current)}
-            onToggleBlackout={() => applyOperatorBlackout()}
             onClose={() => setAvPixelMapPreview(null)}
           />
         </ErrorBoundary>

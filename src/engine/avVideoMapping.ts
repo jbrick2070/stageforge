@@ -213,6 +213,7 @@ export interface AvMappingRuntimeEntry {
   readonly sourceUrl: string | null;
   readonly videoEl: HTMLVideoElement | null;
   imageEl: HTMLImageElement | HTMLCanvasElement | null;
+  pendingImageEl?: HTMLImageElement | null;
   texture: THREE.Texture;
   readonly receiverWallIds: string[];
   readonly generation: number;
@@ -376,6 +377,7 @@ export class AvVideoMappingController {
         sourceUrl: desired.url,
         videoEl: null,
         imageEl: null,
+        pendingImageEl: img,
         texture,
         receiverWallIds: [],
         generation: gen,
@@ -391,6 +393,7 @@ export class AvVideoMappingController {
         imgTex.needsUpdate = true;
         entry.texture.dispose();
         entry.imageEl = img;
+        entry.pendingImageEl = null;
         entry.texture = imgTex;
         this.attachReceivers(entry);
       };
@@ -403,6 +406,7 @@ export class AvVideoMappingController {
         failTex.needsUpdate = true;
         entry.texture.dispose();
         entry.sourceKind = 'missing';
+        entry.pendingImageEl = null;
         entry.imageEl = typeof document !== 'undefined' ? (failTex.image as HTMLCanvasElement) : null;
         entry.texture = failTex;
         this.attachReceivers(entry);
@@ -652,6 +656,7 @@ export class AvVideoMappingController {
   getLiveSampleSource(mappingId: string): { source: CanvasImageSource; kind: 'video' | 'image' | 'live' } | null {
     const entry = this.entries.get(mappingId);
     if (!entry) return null;
+    if (entry.sourceKind === 'live' && this.liveCaptureMasked) return null;
     if ((entry.sourceKind === 'video' || entry.sourceKind === 'live') && entry.videoEl && entry.videoEl.readyState >= 2) {
       return { source: entry.videoEl, kind: entry.sourceKind };
     }
@@ -709,6 +714,32 @@ export class AvVideoMappingController {
           video.addEventListener('loadeddata', finish, { once: true });
           video.addEventListener('canplay', finish, { once: true });
           video.addEventListener('error', finish, { once: true });
+        }));
+      } else if (entry.sourceKind === 'image' && !entry.imageEl && entry.pendingImageEl) {
+        const img = entry.pendingImageEl;
+        if (img.complete) continue;
+        pending.push(new Promise<void>((resolve) => {
+          let done = false;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            signal?.removeEventListener('abort', finish);
+            img.removeEventListener?.('load', finish);
+            img.removeEventListener?.('error', finish);
+            resolve();
+          };
+          const timer = setTimeout(finish, timeoutMs);
+          signal?.addEventListener('abort', finish, { once: true });
+          if (typeof img.addEventListener === 'function') {
+            img.addEventListener('load', finish, { once: true });
+            img.addEventListener('error', finish, { once: true });
+          } else {
+            const origLoad = img.onload;
+            const origErr = img.onerror;
+            img.onload = (ev) => { origLoad?.call(img, ev); finish(); };
+            img.onerror = (ev) => { origErr?.call(img, ev); finish(); };
+          }
         }));
       }
     }

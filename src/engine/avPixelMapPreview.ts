@@ -248,6 +248,7 @@ export class AvPixelMapPreviewSampler {
     try {
       ctx.clearRect(0, 0, map.cols, map.rows);
       ctx.imageSmoothingEnabled = true;
+      if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(liveSource.source, sx, sy, sw, sh, 0, 0, map.cols, map.rows);
       rgba = ctx.getImageData(0, 0, map.cols, map.rows).data;
     } catch {

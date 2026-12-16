@@ -207,7 +207,8 @@ type EditorProps = {
   getAvLiveSampleSource?: (mappingId: string) => { source: CanvasImageSource; kind: 'video' | 'image' | 'live' } | null;
   getAvMasterLevel?: () => number;
   getAvBlackout?: () => boolean;
-  onToggleBlackout?: () => void;
+  avLiveActiveCount?: number;
+  onStopAvLiveCapture?: () => void;
   /** Return false to keep the designer open (for example when the user declines a discard prompt). */
   onChange: (
     rig: RigConfig,
@@ -554,7 +555,7 @@ function SavedCrowdControls({ settings, venue, placed, onChange }: {
 export function StageDesigner({
   rig, stage, crowd, legacyFixtureUuids, laserState, ildaClip, layerView, onLayerView, overlayMode, onOverlayMode,
   initialLinkedTarget, linkedSourceStage, availableAssetDigests, retainedAssetBytes = 0, resolveAssetBytes, modelLoadErrors, reservedWallIds,
-  availableMedia, onRegisterMediaFile, onOpenAvOutputPreview, onOpenAvPixelMapPreview, getAvLiveSampleSource, getAvMasterLevel, getAvBlackout, onToggleBlackout, onChange, onClose,
+  availableMedia, onRegisterMediaFile, onOpenAvOutputPreview, onOpenAvPixelMapPreview, getAvLiveSampleSource, getAvMasterLevel, getAvBlackout, avLiveActiveCount = 0, onStopAvLiveCapture, onChange, onClose,
 }: EditorProps) {
   const [history, setHistory] = useState(() => ({
     past: [] as Draft[],
@@ -1788,6 +1789,45 @@ export function StageDesigner({
           <div className="sd-heading-title">
             <DraftingCompass />
             <h2 id="sd-title">Stage designer</h2>
+            {avLiveActiveCount > 0 && (
+              <span
+                data-testid="sd-av-live-capture-indicator"
+                role="status"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  marginLeft: '8px',
+                  padding: '2px 8px',
+                  borderRadius: '999px',
+                  background: 'rgba(220, 38, 38, 0.22)',
+                  border: '1px solid rgba(248, 113, 113, 0.7)',
+                  color: '#fecaca',
+                  fontSize: '11px',
+                  fontWeight: 600,
+                }}
+              >
+                LIVE · {avLiveActiveCount} active
+                {onStopAvLiveCapture && (
+                  <button
+                    type="button"
+                    data-testid="sd-av-live-capture-stop"
+                    onClick={onStopAvLiveCapture}
+                    style={{
+                      padding: '1px 6px',
+                      fontSize: '11px',
+                      background: '#dc2626',
+                      color: '#fff',
+                      border: 'none',
+                      borderRadius: '4px',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Stop live
+                  </button>
+                )}
+              </span>
+            )}
           </div>
           <div className="sd-rig-name">
             <NameField
@@ -2817,7 +2857,6 @@ export function StageDesigner({
                   getLiveSampleSource={getAvLiveSampleSource}
                   getMasterLevel={getAvMasterLevel}
                   getBlackout={getAvBlackout}
-                  onToggleBlackout={onToggleBlackout}
                   onStatus={setMessage}
                 />
               </Suspense>

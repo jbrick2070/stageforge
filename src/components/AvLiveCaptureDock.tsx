@@ -26,6 +26,7 @@ export interface AvLiveCaptureDockProps {
   readonly onClaimMainWall: () => void;
   readonly onStatus: (message: string) => void;
   readonly onRegisterManager: (manager: AvLiveCaptureManager | null) => void;
+  readonly onActiveCountChange?: (count: number) => void;
   readonly hidden?: boolean;
 }
 
@@ -37,6 +38,7 @@ export function AvLiveCaptureDock({
   onClaimMainWall,
   onStatus,
   onRegisterManager,
+  onActiveCountChange,
   hidden = false,
 }: AvLiveCaptureDockProps) {
   const managerRef = useRef<AvLiveCaptureManager | null>(null);
@@ -46,6 +48,8 @@ export function AvLiveCaptureDock({
 
   const stageRef = useRef(stage);
   stageRef.current = stage;
+  const onActiveCountChangeRef = useRef(onActiveCountChange);
+  onActiveCountChangeRef.current = onActiveCountChange;
 
   const [open, setOpen] = useState(false);
   const [snap, setSnap] = useState<AvLiveCaptureSnapshot>(() => managerRef.current!.getSnapshot());
@@ -57,9 +61,14 @@ export function AvLiveCaptureDock({
     onRegisterManager(mgr);
     return () => {
       onRegisterManager(null);
+      onActiveCountChangeRef.current?.(0);
       mgr.dispose();
     };
   }, [onRegisterManager]);
+
+  useEffect(() => {
+    onActiveCountChangeRef.current?.(snap.activeCount);
+  }, [snap.activeCount]);
 
   // Reconcile active live sessions whenever stage mappings or walls change (wall deletion / mapping deletion).
   useEffect(() => {

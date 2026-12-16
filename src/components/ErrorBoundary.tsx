@@ -5,6 +5,8 @@ import { isViewerUrlSearch } from '../viewer/capabilities';
 
 interface ErrorBoundaryProps {
   label?: string;
+  fallback?: React.ReactNode;
+  onError?: (error: Error) => void;
   onReset?: () => void;
   onExportRig?: () => void;
   rigExportIssue?: string;
@@ -29,6 +31,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
 
   componentDidCatch(error: Error, info: React.ErrorInfo) {
     console.error(`[StageForge:${this.props.label ?? 'app'}]`, error, info.componentStack);
+    this.props.onError?.(error);
   }
 
   private reset = () => {
@@ -50,6 +53,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
 
   render() {
     if (!this.state.error) return this.props.children;
+    if (this.props.fallback !== undefined) return this.props.fallback;
     const { label, onReset, onExportRig, rigExportIssue, onExportShow } = this.props;
     const canExportShow = onExportShow || (!label && !isViewerUrlSearch(window.location.search));
     return (

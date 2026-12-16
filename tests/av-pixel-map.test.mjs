@@ -318,7 +318,7 @@ test('Asymmetric two-color test image uniquely distinguishes all 8 orientations,
   }
 });
 
-test('Missing texture, unlinked/dangling mapping, slates, incomplete images, tainted canvas & <=15Hz budget', () => {
+test('Missing texture, unlinked/dangling mapping, slates, incomplete images, tainted canvas & <=15Hz budget', async () => {
   const sampler = new AvPixelMapPreviewSampler();
 
   // 1. Missing mapping ID renders strictly dark
@@ -532,6 +532,31 @@ test('Missing texture, unlinked/dangling mapping, slates, incomplete images, tai
     assert.ok(live);
     assert.equal(live.kind, 'image');
     assert.equal(live.source, img);
+
+    // Opus L2: waitForRecordedFallbacksReady waits for pending image fallbacks before offline frame 0
+    ctrl.sync([
+      { id: 'M-IMG-WAIT', label: 'Pending Image', source: { mediaName: 'ready.png' }, receivers: [] },
+    ]);
+    const pendingImg = createdImages[createdImages.length - 1];
+    let fallbackResolved = false;
+    const waitPromise = ctrl.waitForRecordedFallbacksReady(500).then(() => { fallbackResolved = true; });
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(fallbackResolved, false);
+    pendingImg.complete = true;
+    pendingImg.naturalWidth = 64;
+    pendingImg.naturalHeight = 64;
+    pendingImg.onload?.();
+    await waitPromise;
+    assert.equal(fallbackResolved, true);
+
+    // Sonnet L4: getLiveSampleSource returns null while setLiveCaptureMasked(true) is active
+    const fakeLiveVideo = { readyState: 2, videoWidth: 64, videoHeight: 36, addEventListener() {}, removeEventListener() {} };
+    ctrl.commitLiveStream('M-IMG-WAIT', {}, fakeLiveVideo, { dispose() {}, colorSpace: '' });
+    assert.equal(ctrl.getLiveSampleSource('M-IMG-WAIT')?.kind, 'live');
+    ctrl.setLiveCaptureMasked(true);
+    assert.equal(ctrl.getLiveSampleSource('M-IMG-WAIT'), null);
+    ctrl.setLiveCaptureMasked(false);
+    assert.equal(ctrl.getLiveSampleSource('M-IMG-WAIT')?.kind, 'live');
     ctrl.dispose();
   } finally {
     globalThis.document = prevDoc2;

@@ -45,7 +45,6 @@ export interface AvProjectorMappingEditorProps {
   getLiveSampleSource?: (mappingId: string) => { source: CanvasImageSource; kind: 'video' | 'image' | 'live' } | null;
   getMasterLevel?: () => number;
   getBlackout?: () => boolean;
-  onToggleBlackout?: () => void;
   onStatus?: (message: string) => void;
 }
 
@@ -177,7 +176,6 @@ export function AvProjectorMappingEditor({
   getLiveSampleSource,
   getMasterLevel,
   getBlackout,
-  onToggleBlackout,
   onStatus,
 }: AvProjectorMappingEditorProps) {
   const [subtab, setSubtab] = useState<'projectors' | 'mappings' | 'pixelMaps'>('projectors');
@@ -603,7 +601,7 @@ export function AvProjectorMappingEditor({
         </div>
       )}
 
-      {subtab === 'projectors' ? (
+      {subtab === 'projectors' && (
         <div>
           <div style={{ display: 'flex', gap: '6px', marginBottom: '8px', flexWrap: 'wrap' }}>
             <button type="button" data-testid="av-add-projector" onClick={addProjector}>
@@ -973,7 +971,9 @@ export function AvProjectorMappingEditor({
             </div>
           )}
         </div>
-      ) : (
+      )}
+
+      {subtab === 'mappings' && (
         <div>
           <div style={{ display: 'flex', gap: '6px', marginBottom: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
             <button type="button" data-testid="av-add-mapping" onClick={addMapping}>
@@ -1333,7 +1333,6 @@ export function AvProjectorMappingEditor({
             getLiveSampleSource={getLiveSampleSource}
             getMasterLevel={getMasterLevel}
             getBlackout={getBlackout}
-            onToggleBlackout={onToggleBlackout}
             onOpenPixelMapPreview={onOpenPixelMapPreview}
             onStatus={onStatus}
           />
