@@ -68,4 +68,15 @@ export const SHOW_SCHEMA_LOADERS: Readonly<Record<ShowSchemaVersion, () => Promi
       avMod.validateAvAndCameraSchema(show, invalid);
     }),
   ),
+  31: () => Promise.all([
+    import('./show-v31.schema.json'),
+    import('../data/venueArchitecture'),
+    import('../data/avValidate'),
+  ]).then(([schemaMod, venueMod, avMod]) =>
+    attachSchemaCheck(schemaMod.default, (show, invalid) => {
+      validateCableBookSchema(show, invalid);
+      venueMod.validateVenueSchema(show, invalid);
+      avMod.validateAvAndCameraSchema(show, invalid);
+    }),
+  ),
 };

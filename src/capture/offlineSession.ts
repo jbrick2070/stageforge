@@ -75,7 +75,11 @@ export interface OfflineSessionHost {
   blinderTungsten: TungstenFilamentState;
   crowdDanceTransport?: CrowdDanceTransport;
   detailedHumans?: { beginOfflineSuspend(): void; endOfflineSuspend(): void } | null;
-  avHost?: { beginOfflineSuspend(): unknown; endOfflineSuspend(wasVisible: unknown): void } | null;
+  avHost?: {
+    beginOfflineSuspend(): unknown;
+    endOfflineSuspend(wasVisible: unknown): void;
+    waitForRecordedFallbacksReady?(timeoutMs?: number, signal?: AbortSignal): Promise<void>;
+  } | null;
   modelCache?: { gear?: { beginOfflineSuspend(): void; endOfflineSuspend(): void } };
   atmosphereLook?: AtmosphereLookController | null;
   fog?: { color: { setRGB(r: number, g: number, b: number): unknown } } | null;

@@ -98,6 +98,7 @@ function stripTemplateAv(av?: NativeStage['av']): NativeStage['av'] {
         return structuredClone(rest);
       }),
     } : {}),
+    ...(av.pixelMaps ? { pixelMaps: av.pixelMaps.map(pm => structuredClone(pm)) } : {}),
   };
 }
 
@@ -310,6 +311,11 @@ interface RefCounts {
   cableDeviceIds: number;
   cableRunIds: number;
   cableUuidTargets: number;
+  avProjectorIds: number;
+  avMappingIds: number;
+  avReceiverIds: number;
+  avPixelMapIds: number;
+  avPixelMapSourceMappingRefs: number;
 }
 
 function countDurableRefs(show: StageForgeShowFile): RefCounts {
@@ -374,9 +380,17 @@ function countDurableRefs(show: StageForgeShowFile): RefCounts {
   }
   for (const entry of cableBook?.unitPorts ?? []) countCableTarget(entry.target);
 
+  const av = show.stage?.av;
+  const avProjectorIds = av?.projectors?.length ?? 0;
+  const avMappingIds = av?.videoMappings?.length ?? 0;
+  const avReceiverIds = (av?.videoMappings ?? []).reduce((sum, m) => sum + m.receivers.length, 0);
+  const avPixelMapIds = av?.pixelMaps?.length ?? 0;
+  const avPixelMapSourceMappingRefs = (av?.pixelMaps ?? []).filter((pm) => pm.source.mappingId !== undefined).length;
+
   return {
     unitIds, layoutIds, layerIds, classIds, members, laserUnitKeys, laserTotalKeys, audioUnitKeys, audioTotalKeys,
     cableDeviceIds, cableRunIds, cableUuidTargets,
+    avProjectorIds, avMappingIds, avReceiverIds, avPixelMapIds, avPixelMapSourceMappingRefs,
   };
 }
 
@@ -507,6 +521,11 @@ export function remapProductionTemplateShow(
   for (const mapping of show.stage?.av?.videoMappings ?? []) {
     registerOldId(mapping.id);
     for (const receiver of mapping.receivers) registerOldId(receiver.id);
+  }
+  for (const pm of show.stage?.av?.pixelMaps ?? []) {
+    registerOldId(pm.id);
+    // Register even dangling mappingId references before remapping so instantiation never throws.
+    if (pm.source.mappingId) registerOldId(pm.source.mappingId);
   }
   const registerCableTargetUuid = (target?: string) => {
     if (!target) return;
@@ -662,6 +681,12 @@ export function remapProductionTemplateShow(
       mapping.id = requireMapped(mapping.id, 'AV video mapping');
       for (const receiver of mapping.receivers) {
         receiver.id = requireMapped(receiver.id, 'AV video receiver');
+      }
+    }
+    for (const pm of show.stage.av.pixelMaps ?? []) {
+      pm.id = requireMapped(pm.id, 'AV pixel map');
+      if (pm.source.mappingId) {
+        pm.source.mappingId = requireMapped(pm.source.mappingId, 'AV pixel map source.mappingId');
       }
     }
   }

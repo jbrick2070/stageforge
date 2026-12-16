@@ -305,6 +305,7 @@ test('legacy fixtures load cleanly and published show schema hashes stay pinned'
     28: '08aa3fe21e313fccf6174ef3e5b24c333736fbca7472c10efcd5a65c1ad9de91',
     29: 'f7148ee410ecb62ead17bd324deefc05ba659dc0e6e4a7583ae3cc43b35d6829',
     30: 'b3d1750635cf8a86cba58ef7c3dd00409184f4439d01179123e803c4b995130d',
+    31: 'd4d0fe31e8c8cddfbf691baf1f59333793d67ec400b64981e4907a6eb412e810',
   };
   assert.deepEqual(Object.keys(expectedHashes).map(Number), SHOW_SCHEMA_VERSIONS);
   for (const [ver, hash] of Object.entries(expectedHashes)) {

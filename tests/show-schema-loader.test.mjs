@@ -533,6 +533,31 @@ async function buildAllVersionFixtures() {
   ];
   recordVersion(draft, 30);
 
+  // Show v31: Wave O AV relinkable live-capture placeholders & pixel-map preview addressing
+  draft.stage.av.videoMappings[0].livePlaceholder = {
+    kind: 'camera',
+    label: 'Stage Feed A',
+  };
+  draft.stage.av.pixelMaps = [{
+    id: 'A4000000-0000-4000-8000-000000000001',
+    label: 'U2/U3 Test Grid',
+    source: {
+      kind: 'mapping',
+      mappingId: draft.stage.av.videoMappings[0].id,
+    },
+    cols: 4,
+    rows: 2,
+    colorOrder: 'RGB',
+    orientation: 'tl-row',
+    serpentine: false,
+    fixtureFootprint: { channels: 3, colorOffset: 0 },
+    startUniverse: 2,
+    startChannel: 505,
+    universeBoundaryRule: 'no-split-pixel',
+    enabled: true,
+  }];
+  recordVersion(draft, 31);
+
   assert.deepEqual([...byVersion.keys()].sort((a, b) => a - b), [...SHOW_SCHEMA_VERSIONS]);
   return byVersion;
 }

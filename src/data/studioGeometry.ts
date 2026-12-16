@@ -23,6 +23,7 @@ export {
   hasStageAvContent,
   hasV30StageContent,
   hasV30WallFields,
+  hasV31StageContent,
   hasVenueContent,
   hasVenueRayContent,
   isCustomMainWall,
@@ -178,6 +179,7 @@ export function pruneStageAv(av?: StageAvConfig): StageAvConfig | undefined {
   const out: StageAvConfig = {};
   if (av.projectors?.length) out.projectors = av.projectors;
   if (av.videoMappings?.length) out.videoMappings = av.videoMappings;
+  if (av.pixelMaps?.length) out.pixelMaps = av.pixelMaps;
   return hasStageAvContent(out) ? out : undefined;
 }
 
@@ -310,6 +312,7 @@ export function removeStageWall(rig: RigConfig, stage: NativeStage | undefined, 
       receivers: m.receivers.filter((r) => r.wallId !== wallId),
     }));
     const prunedAv = pruneStageAv({
+      ...next.av,
       ...(projectors ? { projectors } : {}),
       ...(videoMappings ? { videoMappings } : {}),
     });

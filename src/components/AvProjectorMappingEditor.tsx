@@ -5,6 +5,7 @@ import {
   MAX_AV_PROJECTORS,
   MAX_AV_VIDEO_MAPPINGS,
   type AvBlendEdge,
+  type AvLiveCaptureKind,
   type AvProjector,
   type AvUvCrop,
   type AvUvQuad,
@@ -24,6 +25,7 @@ import {
   collectAvDanglingRefWarnings,
   removeAvVideoMappingFromStage,
   validateConvexUvQuad,
+  validateLivePlaceholderLabel,
   validateStageAvSchema,
 } from '../data/avStageValidate';
 
@@ -77,6 +79,7 @@ function collectUsedIds(rig: RigConfig, stage?: NativeStage): Set<string> {
     ids.add(m.id.toUpperCase());
     for (const r of m.receivers) ids.add(r.id.toUpperCase());
   }
+  for (const pm of stage?.av?.pixelMaps ?? []) ids.add(pm.id.toUpperCase());
   return ids;
 }
 
@@ -109,10 +112,12 @@ function pruneAvConfig(av: StageAvConfig | undefined): StageAvConfig | undefined
   if (!av) return undefined;
   const projectors = av.projectors?.length ? av.projectors : undefined;
   const videoMappings = av.videoMappings?.length ? av.videoMappings : undefined;
-  if (!projectors && !videoMappings) return undefined;
+  const pixelMaps = av.pixelMaps?.length ? av.pixelMaps : undefined;
+  if (!projectors && !videoMappings && !pixelMaps) return undefined;
   return {
     ...(projectors ? { projectors } : {}),
     ...(videoMappings ? { videoMappings } : {}),
+    ...(pixelMaps ? { pixelMaps } : {}),
   };
 }
 
@@ -167,6 +172,9 @@ export function AvProjectorMappingEditor({
   const [selectedProjectorId, setSelectedProjectorId] = useState<string | null>(projectors[0]?.id ?? null);
   const [selectedMappingId, setSelectedMappingId] = useState<string | null>(mappings[0]?.id ?? null);
   const [quadError, setQuadError] = useState<string | null>(null);
+  const [liveLabelDraft, setLiveLabelDraft] = useState<string>('');
+  const [liveLabelError, setLiveLabelError] = useState<string | null>(null);
+  const [liveSlotWallId, setLiveSlotWallId] = useState<string>('');
 
   useEffect(() => {
     if (selectedProjectorId && !projectors.some((p) => p.id === selectedProjectorId)) {
@@ -216,6 +224,59 @@ export function AvProjectorMappingEditor({
   const selectedProjector = projectors.find((p) => p.id === selectedProjectorId) ?? null;
   const selectedFootprint = footprints.find((f) => f.projectorId === selectedProjectorId) ?? null;
   const selectedMapping = mappings.find((m) => m.id === selectedMappingId) ?? null;
+
+  useEffect(() => {
+    setLiveLabelDraft(selectedMapping?.livePlaceholder?.label ?? '');
+    setLiveLabelError(null);
+  }, [selectedMapping?.id, selectedMapping?.livePlaceholder?.label]);
+
+  const addLiveWallSlot = (kind: AvLiveCaptureKind = 'camera') => {
+    if (mappings.length >= MAX_AV_VIDEO_MAPPINGS) {
+      onStatus?.(`Video mapping limit reached (${MAX_AV_VIDEO_MAPPINGS}).`);
+      return;
+    }
+    const claimed = new Set(mappings.flatMap((m) => m.receivers.map((r) => r.wallId)));
+    const preferredWall =
+      (liveSlotWallId && !claimed.has(liveSlotWallId) && wallOptions.find((w) => w.id === liveSlotWallId)) ||
+      wallOptions.find((w) => w.id !== 'main-led' && !claimed.has(w.id)) ||
+      wallOptions.find((w) => !claimed.has(w.id));
+    if (!preferredWall) {
+      onStatus?.('All LED walls are already claimed by existing video mappings.');
+      return;
+    }
+    const used = collectUsedIds(rig, stage);
+    const id = allocateAvUuid(used);
+    const next: AvVideoMapping = {
+      id,
+      label: `Live ${preferredWall.label}`.slice(0, 64),
+      livePlaceholder: { kind },
+      receivers: [{ id: allocateAvUuid(used), wallId: preferredWall.id }],
+    };
+    updateMappings([...mappings, next], `Added relinkable live input slot on ${preferredWall.label}.`);
+    setSelectedMappingId(id);
+  };
+
+  const commitLivePlaceholderLabel = () => {
+    if (!selectedMapping?.livePlaceholder) return;
+    const raw = liveLabelDraft.trim();
+    const cur = selectedMapping.livePlaceholder.label ?? '';
+    if (raw === cur) return;
+    if (!raw) {
+      setLiveLabelError(null);
+      patchMapping(selectedMapping.id, { livePlaceholder: { kind: selectedMapping.livePlaceholder.kind } });
+      return;
+    }
+    const check = validateLivePlaceholderLabel(raw);
+    if (!check.ok) {
+      setLiveLabelError(check.reason);
+      setLiveLabelDraft(cur);
+      return;
+    }
+    setLiveLabelError(null);
+    patchMapping(selectedMapping.id, {
+      livePlaceholder: { kind: selectedMapping.livePlaceholder.kind, label: check.value },
+    });
+  };
 
   const updateProjectors = (nextList: AvProjector[], message?: string) => {
     const ok = commitAv(rig, stage, { ...stage?.av, projectors: nextList }, onCommitStage, onStatus);
@@ -890,10 +951,27 @@ export function AvProjectorMappingEditor({
         </div>
       ) : (
         <div>
-          <div style={{ display: 'flex', gap: '6px', marginBottom: '8px', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: '6px', marginBottom: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
             <button type="button" data-testid="av-add-mapping" onClick={addMapping}>
               + Add Video Mapping
             </button>
+            <button type="button" data-testid="av-add-live-wall-slot" onClick={() => addLiveWallSlot('camera')}>
+              + Live Wall Slot
+            </button>
+            {wallOptions.length > 1 && (
+              <select
+                aria-label="Target wall for new live slot"
+                data-testid="av-live-slot-wall-select"
+                value={liveSlotWallId}
+                onChange={(e) => setLiveSlotWallId(e.target.value)}
+                style={{ fontSize: '11px' }}
+              >
+                <option value="">Auto free wall</option>
+                {wallOptions.map((w) => (
+                  <option key={w.id} value={w.id}>{w.label}</option>
+                ))}
+              </select>
+            )}
           </div>
 
           {mappings.length > 0 && (
@@ -966,6 +1044,70 @@ export function AvProjectorMappingEditor({
                   />
                 </label>
               )}
+
+              <fieldset
+                data-testid="av-live-placeholder-fieldset"
+                style={{ border: '1px solid rgba(148,163,184,0.22)', borderRadius: '6px', padding: '6px', marginTop: '6px', fontSize: '11px' }}
+              >
+                <legend style={{ fontSize: '11px' }}>Relinkable Live Placeholder (Show v31)</legend>
+                <label style={{ display: 'block' }}>
+                  <span>Live input kind (saves placeholder only — never device IDs or pixels)</span>
+                  <select
+                    aria-label="Mapping live capture placeholder kind"
+                    data-testid="av-mapping-live-kind-select"
+                    value={selectedMapping.livePlaceholder?.kind ?? ''}
+                    onChange={(e) => {
+                      const val = e.target.value as '' | AvLiveCaptureKind;
+                      setLiveLabelError(null);
+                      if (!val) {
+                        const copy = { ...selectedMapping };
+                        delete copy.livePlaceholder;
+                        updateMappings(mappings.map((m) => (m.id === selectedMapping.id ? copy : m)));
+                      } else {
+                        patchMapping(selectedMapping.id, {
+                          livePlaceholder: {
+                            kind: val,
+                            ...(selectedMapping.livePlaceholder?.label ? { label: selectedMapping.livePlaceholder.label } : {}),
+                          },
+                        });
+                      }
+                    }}
+                  >
+                    <option value="">None (recorded or test card only)</option>
+                    <option value="camera">Live camera (relinkable)</option>
+                    <option value="window">Live window (relinkable)</option>
+                  </select>
+                </label>
+                {selectedMapping.livePlaceholder && (
+                  <label style={{ display: 'block', marginTop: '4px' }}>
+                    <span>Generic slot label (optional, e.g. Stage Cam A)</span>
+                    <input
+                      type="text"
+                      maxLength={80}
+                      placeholder={selectedMapping.livePlaceholder.kind === 'camera' ? 'Live camera' : 'Live window'}
+                      aria-label="Live placeholder label"
+                      data-testid="av-mapping-live-label-input"
+                      value={liveLabelDraft}
+                      onChange={(e) => setLiveLabelDraft(e.target.value)}
+                      onBlur={commitLivePlaceholderLabel}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          commitLivePlaceholderLabel();
+                        } else if (e.key === 'Escape') {
+                          setLiveLabelError(null);
+                          setLiveLabelDraft(selectedMapping.livePlaceholder?.label ?? '');
+                        }
+                      }}
+                    />
+                  </label>
+                )}
+                {liveLabelError && (
+                  <div role="alert" style={{ color: '#fda4af', marginTop: '3px', fontSize: '10px' }}>
+                    {liveLabelError}
+                  </div>
+                )}
+              </fieldset>
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '8px', gap: '4px' }}>
                 <strong style={{ fontSize: '12px' }}>Receivers ({selectedMapping.receivers.length})</strong>

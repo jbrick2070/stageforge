@@ -2747,6 +2747,7 @@ async function executeOfflineFramePump(params: SharedOfflineFramePumpParams): Pr
     let segCursor = 0;
     let prevShowMs = initialShowMs;
     let frameCount = 0;
+    await sessionHost.avHost?.waitForRecordedFallbacksReady?.(2000, signal);
     while (!clock.done) {
       const tick = clock.next()!;
       throwIfAborted(signal);

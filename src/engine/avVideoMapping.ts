@@ -159,8 +159,34 @@ export function createMappingTestCardCanvas(label = 'AV MAPPING', width = 1024, 
   return canvas;
 }
 
+/** Distinct dark slate shown for an authored relinkable live-capture placeholder with no recorded fallback. */
+export function createLiveUnlinkedSlateCanvas(label = 'Live input', width = 1024, height = 576): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return canvas;
+
+  ctx.fillStyle = '#0b1120';
+  ctx.fillRect(0, 0, width, height);
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(18, 18, width - 36, height - 36);
+
+  ctx.fillStyle = '#f59e0b';
+  ctx.font = 'bold 34px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('LIVE INPUT NOT CONNECTED', width / 2, height / 2 - 28);
+
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = '26px monospace';
+  ctx.fillText(label.slice(0, 40), width / 2, height / 2 + 28);
+  return canvas;
+}
+
 export interface AvMappingMediaResolution {
-  readonly kind: 'video' | 'image' | 'test-card' | 'missing';
+  readonly kind: 'video' | 'image' | 'test-card' | 'missing' | 'live-unlinked';
   readonly url?: string;
   readonly name: string;
 }
@@ -170,6 +196,8 @@ export interface AvMappingHost {
   setWallBorrowedTexture(wallId: string, texture: THREE.Texture | null, isVideo: boolean): void;
   resolveMediaByName?(mediaName: string): { kind: 'video' | 'image'; url: string } | null;
   onError?(message: string): void;
+  onLiveCaptureActive?(): void;
+  onStopLiveCapture?(): void;
 }
 
 export interface AvMappingTransportState {
@@ -181,7 +209,7 @@ export interface AvMappingTransportState {
 
 export interface AvMappingRuntimeEntry {
   mapping: AvVideoMapping;
-  sourceKind: 'video' | 'image' | 'test-card' | 'missing' | 'live';
+  sourceKind: 'video' | 'image' | 'test-card' | 'missing' | 'live' | 'live-unlinked';
   readonly sourceUrl: string | null;
   readonly videoEl: HTMLVideoElement | null;
   imageEl: HTMLImageElement | HTMLCanvasElement | null;
@@ -216,7 +244,9 @@ export class AvVideoMappingController {
   private readonly entries = new Map<string, AvMappingRuntimeEntry>();
   private readonly patchedMaterials = new Set<THREE.ShaderMaterial>();
   private readonly claimedWalls = new Set<string>();
-  private readonly liveStreams = new Map<string, { stream: MediaStream; video: HTMLVideoElement; texture: THREE.VideoTexture }>();
+  private readonly liveStreams = new Map<string, { stream: MediaStream; video: HTMLVideoElement; texture: THREE.VideoTexture; onError?: () => void }>();
+  private maskBlackTex: THREE.DataTexture | null = null;
+  private liveCaptureMasked = false;
   private masterLevel = 1;
   private generation = 0;
 
@@ -224,9 +254,9 @@ export class AvVideoMappingController {
 
   sync(mappings: readonly AvVideoMapping[]): void {
     const nextIds = new Set(mappings.map((m) => m.id));
-    // Remove deleted mappings first so walls can be cleanly reclaimed.
+    // Remove deleted mappings first so walls can be cleanly reclaimed (dropping any live binding so Undo never revives it).
     for (const [id] of this.entries) {
-      if (!nextIds.has(id)) this.releaseEntry(id);
+      if (!nextIds.has(id)) this.releaseEntry(id, true);
     }
 
     // Unpatch currently claimed walls so removed receivers restore exact unmodified shaders.
@@ -261,14 +291,19 @@ export class AvVideoMappingController {
 
   private resolveSource(mapping: AvVideoMapping): AvMappingMediaResolution {
     const mediaName = mapping.source?.mediaName?.trim();
-    if (!mediaName) {
-      return { kind: 'test-card', name: mapping.label };
+    if (mediaName) {
+      const resolved = this.host.resolveMediaByName?.(mediaName);
+      if (resolved?.url) {
+        return { kind: resolved.kind, url: resolved.url, name: mediaName };
+      }
+      return { kind: 'missing', name: mediaName };
     }
-    const resolved = this.host.resolveMediaByName?.(mediaName);
-    if (resolved?.url) {
-      return { kind: resolved.kind, url: resolved.url, name: mediaName };
+    if (mapping.livePlaceholder) {
+      const fallbackLabel = mapping.livePlaceholder.label?.trim() ||
+        (mapping.livePlaceholder.kind === 'camera' ? 'Live camera' : 'Live window');
+      return { kind: 'live-unlinked', name: fallbackLabel };
     }
-    return { kind: 'missing', name: mediaName };
+    return { kind: 'test-card', name: mapping.label };
   }
 
   private createEntry(
@@ -395,6 +430,45 @@ export class AvVideoMappingController {
       };
     }
 
+    if (desired.kind === 'live-unlinked') {
+      if (typeof document !== 'undefined') {
+        const canvas = createLiveUnlinkedSlateCanvas(desired.name);
+        const slateTex = new THREE.CanvasTexture(canvas);
+        slateTex.colorSpace = THREE.SRGBColorSpace;
+        return {
+          mapping,
+          sourceKind: 'live-unlinked',
+          sourceUrl: null,
+          videoEl: null,
+          imageEl: canvas,
+          texture: slateTex,
+          receiverWallIds: [],
+          generation: gen,
+          playing: false,
+          offsetSeconds: 0,
+          anchoredAtMs: nowMs,
+          hasTransport: false,
+        };
+      }
+      const darkTex = new THREE.DataTexture(new Uint8Array([12, 16, 24, 255]), 1, 1);
+      darkTex.colorSpace = THREE.SRGBColorSpace;
+      darkTex.needsUpdate = true;
+      return {
+        mapping,
+        sourceKind: 'live-unlinked',
+        sourceUrl: null,
+        videoEl: null,
+        imageEl: null,
+        texture: darkTex,
+        receiverWallIds: [],
+        generation: gen,
+        playing: false,
+        offsetSeconds: 0,
+        anchoredAtMs: nowMs,
+        hasTransport: false,
+      };
+    }
+
     // Default test-card (unbound slot or headless Node tests)
     if (typeof document !== 'undefined') {
       const canvas = createMappingTestCardCanvas(mapping.label);
@@ -447,9 +521,20 @@ export class AvVideoMappingController {
     this.patchedMaterials.clear();
   }
 
+  private getMaskBlackTex(): THREE.DataTexture {
+    if (!this.maskBlackTex) {
+      this.maskBlackTex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
+      this.maskBlackTex.colorSpace = THREE.SRGBColorSpace;
+      this.maskBlackTex.needsUpdate = true;
+    }
+    return this.maskBlackTex;
+  }
+
   private attachReceivers(entry: AvMappingRuntimeEntry): void {
     entry.receiverWallIds.length = 0;
-    const isVideo = entry.sourceKind === 'video' || entry.sourceKind === 'live';
+    const maskedLive = this.liveCaptureMasked && entry.sourceKind === 'live';
+    const tex = maskedLive ? this.getMaskBlackTex() : entry.texture;
+    const isVideo = !maskedLive && (entry.sourceKind === 'video' || entry.sourceKind === 'live');
     for (const receiver of entry.mapping.receivers) {
       const mat = this.host.getLedMaterialForWall(receiver.wallId);
       if (!mat) continue;
@@ -457,7 +542,7 @@ export class AvVideoMappingController {
       patchLedMaterialForAvMapping(mat, invHomography, cropRect);
       this.patchedMaterials.add(mat);
       this.claimedWalls.add(receiver.wallId);
-      this.host.setWallBorrowedTexture(receiver.wallId, entry.texture, isVideo);
+      this.host.setWallBorrowedTexture(receiver.wallId, tex, isVideo);
       if (this.masterLevel <= 0) {
         mat.uniforms.uBrightness.value = 0;
       }
@@ -560,16 +645,136 @@ export class AvVideoMappingController {
     return null;
   }
 
-  /** Bind a live `MediaStream` (Sprint 64 hook) to an existing mapping slot without mutating saved state. */
-  bindLiveStream(mappingId: string, stream: MediaStream | null): void {
+  /**
+   * Return strictly real media/live source for pixel-map sampling (Sprint 65).
+   * Missing-media slates, unlinked live slates, and calibration test cards return `null` so missing maps render dark.
+   */
+  getLiveSampleSource(mappingId: string): { source: CanvasImageSource; kind: 'video' | 'image' | 'live' } | null {
+    const entry = this.entries.get(mappingId);
+    if (!entry) return null;
+    if ((entry.sourceKind === 'video' || entry.sourceKind === 'live') && entry.videoEl && entry.videoEl.readyState >= 2) {
+      return { source: entry.videoEl, kind: entry.sourceKind };
+    }
+    if (entry.sourceKind === 'image' && entry.imageEl) {
+      return { source: entry.imageEl, kind: 'image' };
+    }
+    return null;
+  }
+
+  /** Synchronously swap all active live-capture wall textures to opaque black during AI JPEG capture, then restore. */
+  setLiveCaptureMasked(masked: boolean): void {
+    if (this.liveCaptureMasked === masked) return;
+    this.liveCaptureMasked = masked;
+    const black = masked ? this.getMaskBlackTex() : null;
+    for (const entry of this.entries.values()) {
+      if (entry.sourceKind !== 'live') continue;
+      for (const wallId of entry.receiverWallIds) {
+        this.host.setWallBorrowedTexture(wallId, masked ? black : entry.texture, !masked);
+      }
+    }
+  }
+
+  hasActiveLiveCapture(): boolean {
+    return this.liveStreams.size > 0;
+  }
+
+  getMappingReceiverWallIds(mappingId: string): readonly string[] {
+    return this.entries.get(mappingId)?.receiverWallIds ?? [];
+  }
+
+  /** Wait briefly for recorded fallback media to load after stopping live capture (before offline export frame 0). */
+  async waitForRecordedFallbacksReady(timeoutMs = 2000, signal?: AbortSignal): Promise<void> {
+    const pending: Promise<void>[] = [];
+    for (const entry of this.entries.values()) {
+      if (entry.sourceKind === 'video' && entry.videoEl && entry.videoEl.readyState < 2) {
+        const video = entry.videoEl;
+        pending.push(new Promise<void>((resolve) => {
+          let done = false;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            signal?.removeEventListener('abort', finish);
+            video.removeEventListener('loadeddata', finish);
+            video.removeEventListener('canplay', finish);
+            video.removeEventListener('error', finish);
+            resolve();
+          };
+          const timer = setTimeout(finish, timeoutMs);
+          signal?.addEventListener('abort', finish, { once: true });
+          video.addEventListener('loadeddata', finish, { once: true });
+          video.addEventListener('canplay', finish, { once: true });
+          video.addEventListener('error', finish, { once: true });
+        }));
+      }
+    }
+    if (pending.length) await Promise.all(pending);
+  }
+
+  /** Commit a playback-ready live `MediaStream` + video + texture onto an existing mapping slot. */
+  commitLiveStream(
+    mappingId: string,
+    stream: MediaStream,
+    video: HTMLVideoElement,
+    texture: THREE.VideoTexture,
+    onVideoError?: () => void,
+  ): void {
     const prev = this.liveStreams.get(mappingId);
+    const errorHandler = onVideoError
+      ? () => {
+          if (this.liveStreams.get(mappingId)?.texture === texture) onVideoError();
+        }
+      : undefined;
+    if (errorHandler) {
+      video.addEventListener('error', errorHandler, { once: true });
+    }
+    this.liveStreams.set(mappingId, { stream, video, texture, onError: errorHandler });
+    const current = [...this.entries.values()].map((e) => e.mapping);
+    if (current.length) this.sync(current);
     if (prev) {
+      if (prev.onError) prev.video.removeEventListener('error', prev.onError);
       prev.video.pause();
       prev.video.srcObject = null;
       prev.texture.dispose();
-      this.liveStreams.delete(mappingId);
     }
-    if (stream && typeof document !== 'undefined') {
+    this.host.onLiveCaptureActive?.();
+  }
+
+  /** Clear a mapping's live stream, dispose its video/texture, and re-sync back to its recorded/unlinked fallback. */
+  clearLiveStream(mappingId: string): boolean {
+    const prev = this.liveStreams.get(mappingId);
+    if (!prev) return false;
+    this.liveStreams.delete(mappingId);
+    if (prev.onError) prev.video.removeEventListener('error', prev.onError);
+    prev.video.pause();
+    prev.video.srcObject = null;
+    prev.texture.dispose();
+    const current = [...this.entries.values()].map((e) => e.mapping);
+    if (current.length) this.sync(current);
+    return true;
+  }
+
+  clearAllLiveStreams(): boolean {
+    if (this.liveStreams.size === 0) return false;
+    for (const [id, prev] of [...this.liveStreams]) {
+      this.liveStreams.delete(id);
+      if (prev.onError) prev.video.removeEventListener('error', prev.onError);
+      prev.video.pause();
+      prev.video.srcObject = null;
+      prev.texture.dispose();
+    }
+    const current = [...this.entries.values()].map((e) => e.mapping);
+    if (current.length) this.sync(current);
+    return true;
+  }
+
+  /** Bind a live `MediaStream` directly (helper kept for lightweight tests and non-gesture bindings). */
+  bindLiveStream(mappingId: string, stream: MediaStream | null): void {
+    if (!stream) {
+      this.clearLiveStream(mappingId);
+      return;
+    }
+    if (typeof document !== 'undefined') {
       const video = document.createElement('video');
       video.muted = true;
       video.playsInline = true;
@@ -577,10 +782,8 @@ export class AvVideoMappingController {
       void video.play().catch(() => {});
       const texture = new THREE.VideoTexture(video);
       texture.colorSpace = THREE.SRGBColorSpace;
-      this.liveStreams.set(mappingId, { stream, video, texture });
+      this.commitLiveStream(mappingId, stream, video, texture);
     }
-    const current = [...this.entries.values()].map((e) => e.mapping);
-    if (current.length) this.sync(current);
   }
 
   diagnostics(): AvMappingDiagnostic[] {
@@ -597,10 +800,21 @@ export class AvVideoMappingController {
     }));
   }
 
-  private releaseEntry(mappingId: string): void {
+  private releaseEntry(mappingId: string, dropLive = false): void {
     const entry = this.entries.get(mappingId);
     if (!entry) return;
     this.entries.delete(mappingId);
+    if (dropLive) {
+      const live = this.liveStreams.get(mappingId);
+      if (live) {
+        // Remove live binding on deleted mapping so Undo can never silently resurrect a live stream.
+        this.liveStreams.delete(mappingId);
+        if (live.onError) live.video.removeEventListener('error', live.onError);
+        live.video.pause();
+        live.video.srcObject = null;
+        live.texture.dispose();
+      }
+    }
     if (entry.sourceKind !== 'live') {
       if (entry.videoEl) {
         entry.videoEl.onloadedmetadata = entry.videoEl.onerror = null;
@@ -618,11 +832,15 @@ export class AvVideoMappingController {
       this.releaseEntry(id);
     }
     for (const [, live] of this.liveStreams) {
+      if (live.onError) live.video.removeEventListener('error', live.onError);
       live.video.pause();
       live.video.srcObject = null;
       live.texture.dispose();
     }
     this.liveStreams.clear();
+    this.maskBlackTex?.dispose();
+    this.maskBlackTex = null;
+    this.liveCaptureMasked = false;
   }
 }
 

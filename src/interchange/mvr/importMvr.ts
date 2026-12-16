@@ -74,6 +74,7 @@ export type MvrFindingCode =
   | 'object-dropped'
   | 'object-skipped'
   | 'organization-change'
+  | 'av-preserved'
   | 'resource-dropped'
   | 'passthrough-truncated'
   | 'payload-damaged';
@@ -89,6 +90,8 @@ export interface MvrFinding {
 export interface MvrImportReport {
   /** "stageforge" when the file carried StageForge's payload (lossless); "mvr" for other tools. */
   source: 'stageforge' | 'mvr';
+  /** Embedded StageForge MVR payload version when `source === 'stageforge'`. */
+  payloadVersion?: number;
   provider: string;
   fixtures: number;
   trusses: number;
@@ -734,10 +737,18 @@ function restore(
   )) {
     throw new Error('Pitched LED walls and stage.av data require embedded StageForge MVR version 9.');
   }
+  const rawAv = payload.stage?.av as Record<string, unknown> | undefined;
+  const rawMappings = Array.isArray(rawAv?.videoMappings) ? (rawAv!.videoMappings as Array<Record<string, unknown>>) : [];
+  if (payload.version < 10 && rawAv && (
+    Object.hasOwn(rawAv, 'pixelMaps') ||
+    rawMappings.some(m => m && typeof m === 'object' && Object.hasOwn(m, 'livePlaceholder'))
+  )) {
+    throw new Error('AV live-capture placeholders and pixel maps require embedded StageForge MVR version 10.');
+  }
   try {
     const candidate = payload.stage !== undefined
       ? parseDesignContent({ rig, stage: payload.stage }, {
-        schemaVersion: payload.version >= 9 ? 30 : payload.version >= 8 ? 29 : payload.version >= 7 ? 28 : payload.version >= 6 ? 20 : payload.version >= 5 ? 19 : 18,
+        schemaVersion: payload.version >= 10 ? 31 : payload.version >= 9 ? 30 : payload.version >= 8 ? 29 : payload.version >= 7 ? 28 : payload.version >= 6 ? 20 : payload.version >= 5 ? 19 : 18,
         unitOverrideLevel: overrideLevel,
       }).stage
       : undefined;
@@ -948,7 +959,7 @@ function restore(
   return {
     rig, stage, interchange: finalInterchange, resources: resources.size ? resources : undefined,
     report: {
-      source: 'stageforge', provider,
+      source: 'stageforge', payloadVersion: payload.version, provider,
       fixtures: fixtures.length,
       trusses: items.filter((i) => i.kind === 'Truss').length,
       screens: items.filter((i) => i.kind === 'VideoScreen').length,
@@ -1043,7 +1054,7 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
       payload = undefined;
     }
     if (payload?.format === 'stageforge-mvr') {
-      if (payload.version !== 1 && payload.version !== 2 && payload.version !== 3 && payload.version !== 4 && payload.version !== 5 && payload.version !== 6 && payload.version !== 7 && payload.version !== 8 && payload.version !== 9) {
+      if (payload.version !== 1 && payload.version !== 2 && payload.version !== 3 && payload.version !== 4 && payload.version !== 5 && payload.version !== 6 && payload.version !== 7 && payload.version !== 8 && payload.version !== 9 && payload.version !== 10) {
         throw new Error('Unsupported embedded StageForge MVR version.');
       }
       if (payload.version >= 3 && !payload.rig) throw new Error('The embedded StageForge MVR rig is missing.');

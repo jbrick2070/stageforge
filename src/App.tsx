@@ -110,7 +110,7 @@ import {
 } from './data/bundleAssets';
 import { getCachedAsset } from './data/assetCache';
 import { commitDraggedFixturePose, findFixtureBySelectionKey, fixtureSelectionKey, type FixtureWorldPose } from './data/fixtureDrag';
-import { commitGizmoPose, gizmoCapabilities, resolveGizmoTarget, type GizmoMode } from './data/viewportTransform';
+import type { GizmoCapabilities, GizmoMode } from './data/viewportTransform';
 import type { GizmoCommitPayload } from './engine/ViewportTransformController';
 import type { CableBookDocument } from './types/cableBookTypes';
 import type { SpectacleGizmoCommit, SpectacleShowFields } from './types/spectacleTypes';
@@ -289,6 +289,7 @@ const PreflightPanel = deferredComponent(() => import('./components/PreflightPan
 const HelpTutorialModal = deferredComponent(() => import('./components/HelpTutorialModal').then((m) => m.HelpTutorialModal));
 const CaptureExportModal = deferredComponent(() => import('./components/CaptureExportModal').then((m) => m.CaptureExportModal));
 const AvOutputPreviewModal = deferredComponent(() => import('./components/AvOutputPreviewModal').then((m) => m.AvOutputPreviewModal));
+const AvLiveCaptureDock = deferredComponent(() => import('./components/AvLiveCaptureDock').then((m) => m.AvLiveCaptureDock));
 import { createLiveStore, useLive } from './state/liveTelemetry';
 import { deferredComponent } from './components/deferred';
 import { RIG_TEMPLATES } from './data/presets';
@@ -1700,6 +1701,11 @@ export const App: React.FC = () => {
   const activeWallCamera = useRef<LiveCamera | null>(null);
   const cameraListRequest = useRef(0);
   const stopLiveWallRef = useRef<() => boolean>(() => false);
+  const avLiveManagerRef = useRef<import('./engine/avLiveCapture').AvLiveCaptureManager | null>(null);
+  const stopAllAvLiveRef = useRef<() => void>(() => { avLiveManagerRef.current?.stopAll(); });
+  const registerAvLiveManager = useCallback((mgr: import('./engine/avLiveCapture').AvLiveCaptureManager | null) => {
+    avLiveManagerRef.current = mgr;
+  }, []);
   // The cameras this browser can open, by name, and the one picked for the wall. A browser only names its
   // cameras once one has been allowed, so the picker appears after the first use.
   const [liveCameras, setLiveCameras] = useState<LiveCamera[]>([]);
@@ -1786,13 +1792,26 @@ export const App: React.FC = () => {
   );
   const linkedKey = linkedTarget ? linkedSelectionKey(linkedTarget) : null;
   const linkedSelection = linkedKey ? linkedObjects.find(object => linkedSelectionKey(object.target) === linkedKey) ?? null : null;
-  const selectedGizmoCaps = useMemo(
-    () => gizmoCapabilities(linkedSelection, rig, studioStage, viewMode, layerView),
-    [linkedSelection, rig, studioStage, viewMode, layerView],
+  const [vtMod, setVtMod] = useState<typeof import('./data/viewportTransform') | null>(null);
+  const vtModRef = useRef<typeof import('./data/viewportTransform') | null>(null);
+  useEffect(() => {
+    if (!linkedSelection || vtMod) return;
+    let live = true;
+    void import('./data/viewportTransform').then((m) => {
+      vtModRef.current = m;
+      if (live) setVtMod(m);
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [linkedSelection, vtMod]);
+  const selectedGizmoCaps = useMemo<GizmoCapabilities>(
+    () => (linkedSelection && vtMod
+      ? vtMod.gizmoCapabilities(linkedSelection, rig, studioStage, viewMode, layerView)
+      : { supported: false, translate: false, rotate: false, axes: { x: false, y: false, z: false } }),
+    [linkedSelection, vtMod, rig, studioStage, viewMode, layerView],
   );
   const selectedGizmoStartPose = useMemo(
-    () => resolveGizmoTarget(linkedSelection, rig, studioStage, layerView),
-    [linkedSelection, rig, studioStage, layerView],
+    () => (linkedSelection && vtMod ? vtMod.resolveGizmoTarget(linkedSelection, rig, studioStage, layerView) : null),
+    [linkedSelection, vtMod, rig, studioStage, layerView],
   );
   const sectionRange = useMemo(() => {
     const axis = section.axis;
@@ -2630,6 +2649,12 @@ export const App: React.FC = () => {
     return i?.url ? { kind: 'image', url: i.url } : null;
   };
   useEffect(() => { engineRef.current?.setAvMediaResolver(resolveAvMedia); }, [linkedVersion]);
+  useEffect(() => { engineRef.current?.setAvLiveStopCallback(() => stopAllAvLiveRef.current()); }, []);
+  useEffect(() => {
+    if (studioStage?.av?.videoMappings?.some((m) => m.receivers.some((r) => r.wallId === 'main-led'))) {
+      stopLiveWallRef.current();
+    }
+  }, [studioStage]);
   useEffect(() => { engineRef.current?.setAvProjectorOverlayAllowed(!viewerMode); }, [viewerMode]);
   useEffect(() => {
     const activePip = !viewerMode && !captureRecordingActive && cameraPipShotId && cameraShots.some((s) => s.id === cameraPipShotId)
@@ -3881,6 +3906,7 @@ export const App: React.FC = () => {
       avProjectorOverlayVisible: () => engine.getAvHost()?.getOverlayGroup().visible ?? false,
       avCameraFrustums: () => engine.getAvHost()?.frustumSnapshot() ?? null,
       avCameraPip: () => engine.getAvHost()?.pipDiagnostics() ?? null,
+      avLiveCapture: () => avLiveManagerRef.current?.getSnapshot() ?? { activeCount: 0, openingMappingId: null, sessions: [] },
       bundleAssetsDiagnostics: () => ({
         ...bundleAssetStore.diagnostics(),
         activeAssets: activeBundleAssets.current?.entries ?? [],
@@ -5252,6 +5278,10 @@ export const App: React.FC = () => {
       return;
     }
     if (liveWallRequest.current) return;
+    if (nativeStage.current?.av?.videoMappings?.some((m) => m.receivers.some((r) => r.wallId === 'main-led'))) {
+      showToast('Main LED wall is driven by a video mapping; use Live Inputs to feed it.');
+      return;
+    }
     const media = navigator.mediaDevices;
     if (source === 'window' && window.stageforgeDesktop) {
       showToast('Live window sharing is not yet available in the desktop app.');
@@ -6127,6 +6157,7 @@ export const App: React.FC = () => {
       ((mode === 'preset' || mode === 'concert') && isSignalTower(next)));
     const replacing = mode === 'document' || mode === 'preset' || mode === 'replace' || mode === 'concert';
     if (replacing || !hasMainWall(next, nativeStage.current)) stopLiveWallRef.current();
+    if (replacing) stopAllAvLiveRef.current();
     if (replacing) advanceInputDocument();
     const nextShotDocId = deriveShowShotDocumentId(next);
     if (!deskSnapshotRef.current && (mode === 'preset' || mode === 'replace')) {
@@ -6249,7 +6280,9 @@ export const App: React.FC = () => {
         try {
           const selKey = payload.start.fixture ? fixtureSelectionKey(payload.start.fixture) : undefined;
           const legacyUuid = selKey ? interchangeRef.current?.mvr?.uuids?.[selKey] : undefined;
-          const result = commitGizmoPose(
+          const commit = vtModRef.current?.commitGizmoPose;
+          if (!commit) return false;
+          const result = commit(
             rigRef.current,
             nativeStage.current,
             payload.start,
@@ -6499,6 +6532,7 @@ export const App: React.FC = () => {
     const snap = deskSnapshotRef.current;
     deskSnapshotRef.current = null;
     stopLiveWallRef.current();
+    stopAllAvLiveRef.current();
     revokeSessionMedia();
     if (!snap) return false;
     try { restoreDeskSession(snap); }
@@ -6703,6 +6737,7 @@ export const App: React.FC = () => {
       setLiveBpmStatus({ state: 'off' });
       setBeatGridStatus({ state: 'idle' });
       stopLiveWallRef.current();
+      stopAllAvLiveRef.current();
       deskSnapshotRef.current = captureDeskSession();
       // Close every editor drawer/modal and clear momentary bumps.
       setRigDrawer('closed');
@@ -6875,6 +6910,7 @@ export const App: React.FC = () => {
         resetMvrDocument();
         cancelDemoLoads();
         stopLiveWallRef.current();
+        stopAllAvLiveRef.current();
         setPendingMvr(null);
         installMvrReport(null);
         aiBridgeRef.current?.notifyDocumentChanged();
@@ -6916,6 +6952,7 @@ export const App: React.FC = () => {
         deskSnapshotRef.current = null;
       }
       stopLiveWallRef.current();
+      stopAllAvLiveRef.current();
       setPendingMvr(null);
       installMvrReport(null);
       aiBridgeRef.current?.notifyDocumentChanged();
@@ -10713,6 +10750,18 @@ export const App: React.FC = () => {
                 onClick={(e) => { e.stopPropagation(); setAvOutputPreview({ stage: studioStage }); }}>
                 Mapped Output Preview
               </button>
+            ) : null}
+            {!viewerMode && (studioStage?.av?.videoMappings?.length ?? 0) > 0 ? (
+              <AvLiveCaptureDock
+                stage={studioStage}
+                mainWallEnabled={rig.ledWall.enabled}
+                canEdit={() => capabilitiesRef.current.edit && !viewerModeRef.current}
+                ensureAvHost={() => engineRef.current ? engineRef.current.ensureAvHost() : Promise.resolve(null)}
+                onClaimMainWall={() => { stopLiveWallRef.current(); }}
+                onStatus={showToast}
+                onRegisterManager={registerAvLiveManager}
+                hidden={Boolean(designerRig)}
+              />
             ) : null}
             {!viewerMode && !captureRecordingActive && cameraPipShotId && (() => {
               const pipShot = cameraShots.find((s) => s.id === cameraPipShotId);

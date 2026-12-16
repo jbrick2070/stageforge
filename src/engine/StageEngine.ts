@@ -946,6 +946,7 @@ export class StageEngine {
   private avCameraFrustumsEnabled = false;
   private avPipShotId: string | null = null;
   private avMediaResolver?: (mediaName: string) => { kind: 'video' | 'image'; url: string } | null;
+  private avLiveStopCallback?: () => void;
   private pendingAvMappingStates: { states: Readonly<Record<string, SecondaryScreenState>>; anchoredAtMs: number } | null = null;
   private avSyncGen = 0;
   private screenWantsPlay = true;
@@ -2367,6 +2368,8 @@ export class StageEngine {
     this.webXrLease = lease;
     this.opticsDirector.onWebXrEnter();
     this.setLuxOverlayEnabled(false);
+    this.avLiveStopCallback?.();
+    this.avHost?.clearAllLiveStreams();
     this.avHost?.hideOverlay();
     this.avHost?.disposePip();
     try {
@@ -4310,6 +4313,8 @@ export class StageEngine {
       const highlightVisible = highlight?.visible;
       const avOverlays = this.avHost?.getPlanningOverlayGroups() ?? [];
       const avOverlayVis = avOverlays.map((o) => o.visible);
+      const maskAvLive = Boolean(this.avHost?.hasActiveLiveCapture());
+      if (maskAvLive) this.avHost?.setLiveCaptureMasked(true);
       if (this.post) this.post.camera = this.camera;
       if (highlight) highlight.visible = false;
       for (const o of avOverlays) o.visible = false;
@@ -4322,6 +4327,7 @@ export class StageEngine {
         if (this.post) this.post.camera = viewportCamera;
         if (highlight) highlight.visible = highlightVisible!;
         for (let i = 0; i < avOverlays.length; i++) avOverlays[i].visible = avOverlayVis[i];
+        if (maskAvLive) this.avHost?.setLiveCaptureMasked(false);
         if (excludeLive) {
           this.bindScreenTexture();
           primary.uniforms.uMode.value = mode;
@@ -6142,7 +6148,48 @@ export class StageEngine {
     if (frustumsEnabled || pipShotId) this.syncStageAv();
   }
 
+  public setAvLiveStopCallback(cb?: () => void): void {
+    this.avLiveStopCallback = cb;
+  }
+
   public getAvHost(): AvRuntimeHost | null {
+    return this.avHost;
+  }
+
+  public async ensureAvHost(): Promise<AvRuntimeHost | null> {
+    if (this.disposed || this.xrShowLighting) return null;
+    if (this.avHost) return this.avHost;
+    return this.loadAvHost(null);
+  }
+
+  private async loadAvHost(gen: number | null): Promise<AvRuntimeHost | null> {
+    const { AvRuntimeHost } = await import('./avRuntimeHost');
+    if (this.disposed || this.xrShowLighting || (gen !== null && gen !== this.avSyncGen)) return null;
+    if (!this.avHost) {
+      this.avHost = new AvRuntimeHost(this.scene, {
+        getLedMaterialForWall: (wallId) =>
+          wallId === 'main-led' ? this.ledWallMats[0] : this.secondaryPlayers.get(wallId)?.getMaterial(),
+        setWallBorrowedTexture: (wallId, texture, isVideo) => {
+          if (wallId === 'main-led') {
+            this.mainBorrowedTex = texture;
+            this.mainBorrowedIsVideo = Boolean(texture && isVideo);
+            this.bindScreenTexture();
+          } else {
+            this.secondaryPlayers.get(wallId)?.setBorrowedTexture(texture, isVideo);
+          }
+        },
+        resolveMediaByName: (name) => this.avMediaResolver?.(name) ?? null,
+        onError: (msg) => this.onMediaError?.(msg),
+        onLiveCaptureActive: () => { this.liveWallWokeViewport = true; },
+        onStopLiveCapture: () => { this.avLiveStopCallback?.(); },
+      });
+    }
+    const allow = !this.webXrLease && !this.offlineSession && this.avOverlayAllowed;
+    this.avHost.sync(this.currentRig, this.lastRebuildStage, allow);
+    if (this.pendingAvMappingStates) {
+      this.avHost.syncSecondaryStates(this.pendingAvMappingStates.states, this.pendingAvMappingStates.anchoredAtMs);
+    }
+    this.avHost.syncCameraTools(this.avCameraShots, this.avCameraFrustumsEnabled, this.avPipShotId, allow);
     return this.avHost;
   }
 
@@ -6163,32 +6210,7 @@ export class StageEngine {
       return;
     }
     if (!av?.videoMappings?.length && !av?.projectors?.length && !this.avCameraFrustumsEnabled && !this.avPipShotId) return;
-    void import('./avRuntimeHost').then(({ AvRuntimeHost }) => {
-      if (this.disposed || this.xrShowLighting || gen !== this.avSyncGen) return;
-      if (!this.avHost) {
-        this.avHost = new AvRuntimeHost(this.scene, {
-          getLedMaterialForWall: (wallId) =>
-            wallId === 'main-led' ? this.ledWallMats[0] : this.secondaryPlayers.get(wallId)?.getMaterial(),
-          setWallBorrowedTexture: (wallId, texture, isVideo) => {
-            if (wallId === 'main-led') {
-              this.mainBorrowedTex = texture;
-              this.mainBorrowedIsVideo = Boolean(texture && isVideo);
-              this.bindScreenTexture();
-            } else {
-              this.secondaryPlayers.get(wallId)?.setBorrowedTexture(texture, isVideo);
-            }
-          },
-          resolveMediaByName: (name) => this.avMediaResolver?.(name) ?? null,
-          onError: (msg) => this.onMediaError?.(msg),
-        });
-      }
-      const nextAllow = !this.webXrLease && !this.offlineSession && this.avOverlayAllowed;
-      this.avHost.sync(this.currentRig, this.lastRebuildStage, nextAllow);
-      if (this.pendingAvMappingStates) {
-        this.avHost.syncSecondaryStates(this.pendingAvMappingStates.states, this.pendingAvMappingStates.anchoredAtMs);
-      }
-      this.avHost.syncCameraTools(this.avCameraShots, this.avCameraFrustumsEnabled, this.avPipShotId, nextAllow);
-    }).catch(() => {});
+    void this.loadAvHost(gen).catch(() => {});
   }
 
   public screenDiagnostics() {
@@ -10575,6 +10597,8 @@ export class StageEngine {
     this.dmxFrameListener = undefined;
     this.avSyncGen++;
     this.pendingAvMappingStates = null;
+    this.avLiveStopCallback?.();
+    this.avLiveStopCallback = undefined;
     this.avHost?.dispose();
     this.avHost = null;
     this.mainBorrowedTex = null;

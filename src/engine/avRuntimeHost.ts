@@ -158,6 +158,8 @@ export class AvRuntimeHost {
     this.projectorOverlay.group.visible = false;
     this.cameraFrustums.group.visible = false;
     this.cameraPip.dispose();
+    this.mappingHost.onStopLiveCapture?.();
+    this.clearAllLiveStreams();
     return state;
   }
 
@@ -206,8 +208,57 @@ export class AvRuntimeHost {
     return this.mappings.getPreviewSource(mappingId);
   }
 
+  getLiveSampleSource(mappingId: string): { source: CanvasImageSource; kind: 'video' | 'image' | 'live' } | null {
+    return this.mappings.getLiveSampleSource(mappingId);
+  }
+
   getOfflineExportVideos(showSeconds: number): Array<{ video: HTMLVideoElement; targetSeconds: number; texture: THREE.Texture }> {
     return this.mappings.getOfflineExportVideos(showSeconds, this.lastStage);
+  }
+
+  commitLiveStream(
+    mappingId: string,
+    stream: MediaStream,
+    video: HTMLVideoElement,
+    texture: THREE.VideoTexture,
+    onVideoError?: () => void,
+  ): void {
+    this.mappings.commitLiveStream(mappingId, stream, video, texture, onVideoError);
+  }
+
+  clearLiveStream(mappingId: string): boolean {
+    const cleared = this.mappings.clearLiveStream(mappingId);
+    if (cleared) {
+      const transport = this.transportStates.get(mappingId);
+      if (transport) this.mappings.applyTransport(mappingId, transport);
+    }
+    return cleared;
+  }
+
+  clearAllLiveStreams(): boolean {
+    const cleared = this.mappings.clearAllLiveStreams();
+    if (cleared) {
+      for (const [id, transport] of this.transportStates) {
+        this.mappings.applyTransport(id, transport);
+      }
+    }
+    return cleared;
+  }
+
+  setLiveCaptureMasked(masked: boolean): void {
+    this.mappings.setLiveCaptureMasked(masked);
+  }
+
+  hasActiveLiveCapture(): boolean {
+    return this.mappings.hasActiveLiveCapture();
+  }
+
+  getMappingReceiverWallIds(mappingId: string): readonly string[] {
+    return this.mappings.getMappingReceiverWallIds(mappingId);
+  }
+
+  waitForRecordedFallbacksReady(timeoutMs = 2000, signal?: AbortSignal): Promise<void> {
+    return this.mappings.waitForRecordedFallbacksReady(timeoutMs, signal);
   }
 
   bindLiveStream(mappingId: string, stream: MediaStream | null): void {
@@ -215,6 +266,7 @@ export class AvRuntimeHost {
   }
 
   dispose(): void {
+    this.mappingHost.onStopLiveCapture?.();
     this.mappings.dispose();
     this.transportStates.clear();
     this.cameraPip.dispose();

@@ -89,7 +89,7 @@ const GEAR_MARKER = { label: 'Look 3 stock gear loader or assembly', pattern: /I
 const STAGE_DETAIL_MARKER = { label: 'Look 2 Studio stage detail', pattern: /brushed-truss-v1/ };
 const PRODUCTION_TEMPLATE_MARKER = { label: 'D6 Production Template sentinel', pattern: /stageforge\.productionTemplate\.v1/ };
 const CABLE_BOOK_MARKER = { label: 'G1/G2/G3 Cable Book sentinel', pattern: /stageforge\.cable(?:Book|Diagnostics|Schedule|Diagrams)\.v1/ };
-const AV_MARKER = { label: 'Wave N AV lazy sentinel', pattern: /stageforge\.av\.(?:validate|projectors|mapping|runtime|pip|frustums)\.v1/ };
+const AV_MARKER = { label: 'Wave N/O AV lazy sentinel', pattern: /stageforge\.av\.(?:validate|projectors|mapping|runtime|pip|frustums|liveCapture|pixelMap)\.v1/ };
 const FORBIDDEN_MARKERS = [
   { label: 'JSON Schema ($defs / show-v*.schema.json)', pattern: SCHEMA_MARKER_RE },
   { label: 'TransformControls addon', pattern: /\bTransformControls\b/ },
@@ -109,7 +109,7 @@ const E_LAZY_CHUNK_RE = /(?:cinematicPipeline|contactAoPass|contactAo|heroShadow
 const GEAR_LAZY_CHUNK_RE = /(?:^|\/)(?:gearModels|gearAssemblies)-[^/]+\.js$/i;
 const PRODUCTION_TEMPLATE_LAZY_CHUNK_RE = /(?:^|\/)productionTemplate-[^/]+\.js$/i;
 const CABLE_BOOK_LAZY_CHUNK_RE = /(?:^|\/)(?:cableBook|cableDiagnostics|cableSchedule|cableDiagrams|CableBookPanel|CableDiagramView)-[^/]+\.js$/i;
-const AV_LAZY_CHUNK_RE = /(?:^|\/)(?:avValidate|avStageValidate|avProjectors|avVideoMapping|avProjectorOverlay3D|avRuntimeHost|avCameraFrustums|avCameraPip|AvProjectorMappingEditor|AvOutputPreviewModal|AvProjectorEditor|AvMappingEditor)-[^/]+\.js$/i;
+const AV_LAZY_CHUNK_RE = /(?:^|\/)(?:avValidate|avStageValidate|avProjectors|avVideoMapping|avProjectorOverlay3D|avRuntimeHost|avCameraFrustums|avCameraPip|avLiveCapture|avPixelMap|avPixelMapPreview|AvProjectorMappingEditor|AvOutputPreviewModal|AvLiveCaptureDock|AvPixelMapEditor|AvProjectorEditor|AvMappingEditor)-[^/]+\.js$/i;
 // `consolePanels` is the shared lazy chunk for the Camera Track + Spectacle builder console tabs.
 const F_LAZY_CHUNK_RE = /(?:spectacleRuntime|spectacleHost|spectaclePanelEngine|programScheduler|spectacleEdit|SpectacleBuilderPanel|TimelineOverview|consolePanels|csvReader|roomFlashGovernor|xrAdmission|blackoutGate|ltcDecoder|ltcWorklet|ltcWorkletProcessor|ltcHostClock|ltcTrackMap|LtcEditor|flameSystem|fountainSystem|flameShader|waterShader|fountainPatterns|flameRxPreview|emitterDepthHook|FlameFountainEditor|fireworkSystem|fireworkShader|shellCompiler|effectLibrary|finale3dImport|boomBank|boomMix|FireworksEditor|droneSwarm|sfTrajectory|formationPlanner|clearanceQa|clearanceWorker|clearanceRunner|formationWorker|formationRunner|skybrushSpec|skybrushImport|boundedZip|droneCsvImport|droneImportCommon|droneImportWorker|droneImportRunner|DroneEditor|lagoonVenue|lagoonShow)/i;
 const INDEX_SCHEMA_CHUNK_RE = /(?:^|\/)showFile-[^/]+\.js$/;

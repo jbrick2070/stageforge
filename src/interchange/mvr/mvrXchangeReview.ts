@@ -6,7 +6,7 @@ import { getPlatforms, normalizeDesign } from '../../data/stageDesign';
 import { orderedOrganizationEntries, organizationObjects, type StageOrganization } from '../../data/stageOrganization';
 import { effectiveHangs, planWalls } from '../../data/stagePlan';
 import { placeFixtures } from '../../data/fixturePlacement';
-import { hasStageAvContent, hasV30StageContent, hasV30WallFields, hasVenueV5Content, resolveStudioGeometry } from '../../data/studioGeometry';
+import { hasStageAvContent, hasV30StageContent, hasV30WallFields, hasV31StageContent, hasVenueV5Content, resolveStudioGeometry } from '../../data/studioGeometry';
 import { allowsNegativeAmount, HAZE_MIN_ATTACK_MS, HAZE_MIN_RELEASE_MS, isValidAudioTargetParam } from '../../engine/audioModulation';
 import { focusMarks } from '../../engine/focusAim';
 import type { AudioTargetGroup, AudioTargetParam, RigConfig, ScreenRef, ShowCue, ShowState } from '../../types/show';
@@ -121,7 +121,7 @@ function reconcileOrganization(local: SceneDesk, remote: SceneDesk): { organizat
   return { organization };
 }
 
-function candidateScene(result: MvrImport, local: SceneDesk): SceneDesk & { organizationFinding?: MvrFinding } {
+function candidateScene(result: MvrImport, local: SceneDesk): SceneDesk & { organizationFinding?: MvrFinding; avPreservedFinding?: MvrFinding } {
   const uuids = { ...result.interchange?.mvr?.uuids };
   const native = result.report.source === 'stageforge';
   const source = native ? result.rig : {
@@ -193,6 +193,7 @@ function candidateScene(result: MvrImport, local: SceneDesk): SceneDesk & { orga
           receivers: m.receivers.map(r => renamedSet.has(r.wallId) ? { ...r, wallId: 'main-led' } : r),
         })),
       } : {}),
+      ...(local.stage.av.pixelMaps ? { pixelMaps: local.stage.av.pixelMaps } : {}),
     } : undefined;
     if (walls.length || hangs !== undefined || props?.length || venue !== undefined || hasStageAvContent(av)) {
       stage = { format: 'stageforge-native-stage', version: 1, walls, screenEvents: [],
@@ -227,12 +228,56 @@ function candidateScene(result: MvrImport, local: SceneDesk): SceneDesk & { orga
         },
       };
     }
-    // Preserve local Wave N stage.av and wall pitch/roll/support when accepting an older (< v9) StageForge peer revision.
+    // Preserve local Wave N/O stage.av and wall pitch/roll/support when accepting an older StageForge peer revision.
+    let avPreservedFinding: MvrFinding | undefined;
+    const peerVer = result.report.payloadVersion ?? 0;
     if (!hasStageAvContent(stage?.av) && hasStageAvContent(local.stage?.av)) {
       stage = {
         ...(stage ?? { format: 'stageforge-native-stage', version: 1, walls: [], screenEvents: [] }),
         av: local.stage!.av,
       };
+      if (peerVer < 10 && hasV31StageContent(local.stage)) {
+        const count =
+          (local.stage!.av?.pixelMaps?.length ?? 0) +
+          (local.stage!.av?.videoMappings?.filter(m => m.livePlaceholder !== undefined).length ?? 0);
+        avPreservedFinding = {
+          severity: 'warn',
+          code: 'av-preserved',
+          count: Math.max(1, count),
+          message: 'Kept local live-capture placeholders and pixel maps because the remote MVR used payload v9 or earlier.',
+        };
+      }
+    } else if (peerVer < 10 && stage?.av && !hasV31StageContent(stage) && hasV31StageContent(local.stage)) {
+      const localPlaceholders = new Map(
+        (local.stage?.av?.videoMappings ?? [])
+          .filter(m => m.livePlaceholder !== undefined)
+          .map(m => [m.id, m.livePlaceholder!]),
+      );
+      let restoredCount = 0;
+      const nextMappings = stage.av.videoMappings?.map((m) => {
+        const ph = localPlaceholders.get(m.id);
+        if (!ph || m.livePlaceholder !== undefined) return m;
+        restoredCount += 1;
+        return { ...m, livePlaceholder: ph };
+      });
+      const localPixelMaps = local.stage?.av?.pixelMaps;
+      if (localPixelMaps?.length) restoredCount += localPixelMaps.length;
+      if (restoredCount > 0) {
+        stage = {
+          ...stage,
+          av: {
+            ...stage.av,
+            ...(nextMappings ? { videoMappings: nextMappings } : {}),
+            ...(localPixelMaps?.length ? { pixelMaps: localPixelMaps } : {}),
+          },
+        };
+        avPreservedFinding = {
+          severity: 'warn',
+          code: 'av-preserved',
+          count: restoredCount,
+          message: 'Kept local live-capture placeholders and pixel maps because the remote MVR used payload v9 or earlier.',
+        };
+      }
     }
     if (stage && !hasV30WallFields(stage.walls) && hasV30WallFields(local.stage?.walls)) {
       const localById = new Map((local.stage?.walls ?? []).map((w) => [w.id, w]));
@@ -250,13 +295,19 @@ function candidateScene(result: MvrImport, local: SceneDesk): SceneDesk & { orga
         }),
       };
     }
+    const interchange = normalizeInterchange({ mvr: { ...result.interchange?.mvr, uuids } });
+    const { organization, organizationFinding } = reconcileOrganization(local, { rig, stage, interchange });
+    if (organization) {
+      stage = { ...stage ?? { format: 'stageforge-native-stage', version: 1, walls: [], screenEvents: [] }, organization };
+    }
+    return { rig, stage, interchange, organizationFinding, avPreservedFinding };
   }
   const interchange = normalizeInterchange({ mvr: { ...result.interchange?.mvr, uuids } });
   const { organization, organizationFinding } = reconcileOrganization(local, { rig, stage, interchange });
   if (organization) {
     stage = { ...stage ?? { format: 'stageforge-native-stage', version: 1, walls: [], screenEvents: [] }, organization };
   }
-  return { rig, stage, interchange, organizationFinding };
+  return { rig, stage, interchange, organizationFinding, avPreservedFinding: undefined };
 }
 
 function sceneItems({ rig, stage, interchange }: SceneDesk) {
@@ -516,7 +567,7 @@ export async function createMvrXchangeProposal(
   if (source.digestSha256 !== undefined && source.digestSha256.toLowerCase() !== digestSha256) {
     throw new Error('MVR-xchange transfer SHA-256 does not match.');
   }
-  const { organizationFinding, ...scene } = candidateScene(result, local);
+  const { organizationFinding, avPreservedFinding, ...scene } = candidateScene(result, local);
   const before = sceneItems(local);
   const after = sceneItems(scene);
   const localNames = new Set(local.resourceNames?.map(name => name.toLowerCase()));
@@ -559,6 +610,7 @@ export async function createMvrXchangeProposal(
   });
   const findings: MvrFinding[] = result.report.findings.map(finding => blockingCodes.has(finding.code) ? { ...finding, severity: 'block' } : finding);
   if (organizationFinding) findings.push(organizationFinding);
+  if (avPreservedFinding) findings.push(avPreservedFinding);
   const skipped = (result.resources?.size ?? 0) - resources.size;
   if (skipped || skippedSpecs) findings.push({
     severity: 'warn', code: 'resource-dropped', count: skipped + skippedSpecs,
@@ -642,7 +694,7 @@ export function resolveMvrXchangeProposal(
     ? { rig: resolved.rig, stage: resolved.stage, ...(resolved.stage.venue && proposal.local.crowd ? { crowd: proposal.local.crowd } : {}) }
     : { rig: resolved.rig };
   parseDesignContent(designPayload, {
-    schemaVersion: hasV30StageContent(resolved.stage) ? 30 : hasVenueV5Content(resolved.stage?.venue) ? 29 : resolved.stage?.venue ? 28 : 21,
+    schemaVersion: hasV31StageContent(resolved.stage) ? 31 : hasV30StageContent(resolved.stage) ? 30 : hasVenueV5Content(resolved.stage?.venue) ? 29 : resolved.stage?.venue ? 28 : 21,
     unitOverrideLevel: 2,
   });
   if (resolved.interchange) parseInterchange(resolved.interchange);

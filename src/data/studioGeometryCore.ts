@@ -168,9 +168,12 @@ export function stockWingPose(rig: RigConfig, side: -1 | 1): StockWingPose | nul
   };
 }
 
-/** Fast runtime check for whether `stage.av` holds any projectors or video mappings. */
+/** Fast runtime check for whether `stage.av` holds any projectors, video mappings, or pixel maps. */
 export function hasStageAvContent(av?: StageAvConfig): boolean {
-  return Boolean(av && ((av.projectors?.length ?? 0) > 0 || (av.videoMappings?.length ?? 0) > 0));
+  return Boolean(
+    av &&
+    ((av.projectors?.length ?? 0) > 0 || (av.videoMappings?.length ?? 0) > 0 || (av.pixelMaps?.length ?? 0) > 0),
+  );
 }
 
 /** True when any wall carries v30 orientation (`pitch`/`roll`) or `support` metadata. */
@@ -185,6 +188,14 @@ export function hasV30WallFields(walls?: readonly StageWall[]): boolean {
 /** True when `stage` holds any Show v30 AV / pitched-wall features. */
 export function hasV30StageContent(stage?: NativeStage): boolean {
   return Boolean(stage && (hasV30WallFields(stage.walls) || hasStageAvContent(stage.av)));
+}
+
+/** True when `stage` holds any Show v31 AV live-capture placeholders or pixel maps. */
+export function hasV31StageContent(stage?: NativeStage): boolean {
+  const av = stage?.av;
+  if (!av) return false;
+  if ((av.pixelMaps?.length ?? 0) > 0) return true;
+  return Boolean(av.videoMappings?.some((m) => m.livePlaceholder !== undefined));
 }
 
 export function claimLayoutTrussPodId(ids: Set<string>, identity: string | number) {
