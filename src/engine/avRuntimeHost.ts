@@ -8,6 +8,7 @@
 
 import * as THREE from 'three';
 import type { RigConfig } from '../types/show';
+import type { ShowCameraShot } from '../data/cameraShotTypes';
 import type { NativeStage } from '../data/showFile';
 import type { SecondaryScreenState } from './StageScreens';
 import {
@@ -19,15 +20,27 @@ import {
   AvProjectorOverlay3D,
   type AvProjectorOverlaySnapshot,
 } from './avProjectorOverlay3D';
+import {
+  AvCameraFrustumOverlay3D,
+  type AvCameraFrustumSnapshot,
+} from './avCameraFrustums';
+import {
+  AvCameraPipRenderer,
+  type AvCameraPipDiagnostics,
+} from './avCameraPip';
 
 export const AV_RUNTIME_HOST_SENTINEL = 'stageforge.av.runtime.v1';
 
 export class AvRuntimeHost {
   private readonly mappings: AvVideoMappingController;
   private readonly projectorOverlay: AvProjectorOverlay3D;
+  private readonly cameraFrustums: AvCameraFrustumOverlay3D;
+  private readonly cameraPip: AvCameraPipRenderer;
   private readonly transportStates = new Map<string, { playing: boolean; offsetSeconds: number }>();
   private overlayVisible = true;
   private lastStage?: NativeStage;
+  private pipShot: ShowCameraShot | null = null;
+  private pipAllowed = false;
 
   constructor(
     private readonly scene: THREE.Scene,
@@ -35,7 +48,10 @@ export class AvRuntimeHost {
   ) {
     this.mappings = new AvVideoMappingController(mappingHost);
     this.projectorOverlay = new AvProjectorOverlay3D();
+    this.cameraFrustums = new AvCameraFrustumOverlay3D();
+    this.cameraPip = new AvCameraPipRenderer();
     this.scene.add(this.projectorOverlay.group);
+    this.scene.add(this.cameraFrustums.group);
   }
 
   sync(rig: RigConfig | undefined, stage: NativeStage | undefined, allowOverlay: boolean): void {
@@ -68,20 +84,88 @@ export class AvRuntimeHost {
 
   hideOverlay(): void {
     this.projectorOverlay.group.visible = false;
+    this.cameraFrustums.group.visible = false;
   }
 
   getOverlayGroup(): THREE.Group {
     return this.projectorOverlay.group;
   }
 
-  beginOfflineSuspend(): boolean {
-    const wasVisible = this.projectorOverlay.group.visible;
-    this.projectorOverlay.group.visible = false;
-    return wasVisible;
+  getPlanningOverlayGroups(): readonly THREE.Group[] {
+    return [this.projectorOverlay.group, this.cameraFrustums.group];
   }
 
-  endOfflineSuspend(wasVisible: boolean): void {
-    this.projectorOverlay.group.visible = wasVisible && this.projectorOverlay.getSnapshot().projectorCount > 0;
+  syncCameraTools(
+    shots: readonly ShowCameraShot[],
+    frustumsEnabled: boolean,
+    pipShotId: string | null,
+    allowed: boolean,
+  ): void {
+    this.cameraFrustums.update(shots, frustumsEnabled, allowed && this.overlayVisible, pipShotId);
+    const nextPip = allowed && pipShotId ? shots.find((s) => s.id === pipShotId) ?? null : null;
+    this.pipShot = nextPip;
+    this.pipAllowed = allowed && nextPip !== null;
+    if (!this.pipAllowed) {
+      this.cameraPip.dispose();
+    }
+  }
+
+  renderPipIfActive(
+    renderer: THREE.WebGLRenderer,
+    scene: THREE.Scene,
+    blackout: boolean,
+    nowMs: number,
+    extraHideObjects?: readonly (THREE.Object3D | null | undefined)[],
+  ): void {
+    if (!this.pipAllowed || !this.pipShot) return;
+    const hideObjects: Array<THREE.Object3D | null | undefined> = [
+      this.projectorOverlay.group,
+      this.cameraFrustums.group,
+      ...(extraHideObjects ?? []),
+    ];
+    this.cameraPip.render({
+      renderer,
+      scene,
+      shot: this.pipShot,
+      blackout,
+      nowMs,
+      hideObjects,
+    });
+  }
+
+  disposePip(): void {
+    this.pipAllowed = false;
+    this.cameraPip.dispose();
+  }
+
+  onContextLost(): void {
+    this.cameraPip.onContextLost();
+  }
+
+  frustumSnapshot(): AvCameraFrustumSnapshot {
+    return this.cameraFrustums.getSnapshot();
+  }
+
+  pipDiagnostics(): AvCameraPipDiagnostics {
+    return this.cameraPip.diagnostics();
+  }
+
+  beginOfflineSuspend(): { proj: boolean; frustum: boolean } {
+    const state = {
+      proj: this.projectorOverlay.group.visible,
+      frustum: this.cameraFrustums.group.visible,
+    };
+    this.projectorOverlay.group.visible = false;
+    this.cameraFrustums.group.visible = false;
+    this.cameraPip.dispose();
+    return state;
+  }
+
+  endOfflineSuspend(wasVisible: boolean | { proj: boolean; frustum: boolean }): void {
+    const projVis = typeof wasVisible === 'boolean' ? wasVisible : wasVisible.proj;
+    const frustumVis = typeof wasVisible === 'boolean' ? false : wasVisible.frustum;
+    this.projectorOverlay.group.visible = projVis && this.projectorOverlay.getSnapshot().projectorCount > 0;
+    this.cameraFrustums.group.visible = frustumVis && this.cameraFrustums.getSnapshot().frustumCount > 0;
     this.mappings.resumeVideosAfterExport();
   }
 
@@ -133,7 +217,12 @@ export class AvRuntimeHost {
   dispose(): void {
     this.mappings.dispose();
     this.transportStates.clear();
+    this.cameraPip.dispose();
+    this.pipShot = null;
+    this.pipAllowed = false;
     this.scene.remove(this.projectorOverlay.group);
     this.projectorOverlay.dispose();
+    this.scene.remove(this.cameraFrustums.group);
+    this.cameraFrustums.dispose();
   }
 }

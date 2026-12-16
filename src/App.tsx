@@ -1747,6 +1747,8 @@ export const App: React.FC = () => {
     projectorId?: string;
     mappingId?: string;
   } | null>(null);
+  const [cameraFrustumsVisible, setCameraFrustumsVisible] = useState(false);
+  const [cameraPipShotId, setCameraPipShotId] = useState<string | null>(null);
   const [narrowPane, setNarrowPane] = useState<LinkedPane>('stage');
   const { width: linkedViewportWidth, height: linkedViewportHeight } = useViewportResolution();
   const [linkedTarget, setLinkedTarget] = useState<LinkedSelectionTarget | null>(null);
@@ -2629,6 +2631,12 @@ export const App: React.FC = () => {
   };
   useEffect(() => { engineRef.current?.setAvMediaResolver(resolveAvMedia); }, [linkedVersion]);
   useEffect(() => { engineRef.current?.setAvProjectorOverlayAllowed(!viewerMode); }, [viewerMode]);
+  useEffect(() => {
+    const activePip = !viewerMode && !captureRecordingActive && cameraPipShotId && cameraShots.some((s) => s.id === cameraPipShotId)
+      ? cameraPipShotId
+      : null;
+    engineRef.current?.setAvCameraTools(cameraShots, !viewerMode && cameraFrustumsVisible, activePip);
+  }, [cameraShots, cameraFrustumsVisible, cameraPipShotId, viewerMode, captureRecordingActive]);
   useEffect(() => () => {
     flushRetiredMediaUrls();
     mediaUrls.current.forEach(url => URL.revokeObjectURL(url));
@@ -3871,6 +3879,8 @@ export const App: React.FC = () => {
       avMappings: () => engine.getAvHost()?.diagnostics() ?? [],
       avProjectors: () => engine.getAvHost()?.projectorSnapshot() ?? null,
       avProjectorOverlayVisible: () => engine.getAvHost()?.getOverlayGroup().visible ?? false,
+      avCameraFrustums: () => engine.getAvHost()?.frustumSnapshot() ?? null,
+      avCameraPip: () => engine.getAvHost()?.pipDiagnostics() ?? null,
       bundleAssetsDiagnostics: () => ({
         ...bundleAssetStore.diagnostics(),
         activeAssets: activeBundleAssets.current?.entries ?? [],
@@ -5760,6 +5770,13 @@ export const App: React.FC = () => {
     previewRig();
     const ok = cameraDirectorRef.current?.jumpToShot(bindings, shot) ?? false;
     showToast(ok ? `Jumped to "${shot.name}"` : 'Camera jump is unavailable while VR is active.');
+  };
+  const handleUpdateShowCameraShot = (updated: ShowCameraShot) => {
+    if (!capabilitiesRef.current.edit) return;
+    if (!cameraShotsRef.current.some((s) => s.id === updated.id)) return;
+    applyDocumentEdit('Updated camera shot lens', () => {
+      installCameraShots(cameraShotsRef.current.map((s) => (s.id === updated.id ? updated : s)));
+    });
   };
   const handleDeleteShowCameraShot = (shotId: string) => {
     if (!capabilitiesRef.current.edit) return;
@@ -10692,6 +10709,16 @@ export const App: React.FC = () => {
                 Mapped Output Preview
               </button>
             ) : null}
+            {!viewerMode && !captureRecordingActive && cameraPipShotId && (() => {
+              const pipShot = cameraShots.find((s) => s.id === cameraPipShotId);
+              if (!pipShot) return null;
+              return (
+                <div className="av-pip-hud" data-testid="camera-pip-hud">
+                  <span>PiP · {pipShot.name} ({pipShot.focalLengthMm ? `${pipShot.focalLengthMm}mm · ` : ''}{pipShot.fov.toFixed(1)}°)</span>
+                  <button type="button" aria-label="Close PiP preview" onClick={() => setCameraPipShotId(null)}>×</button>
+                </div>
+              );
+            })()}
           </div>
           {workspaceLayout !== 'stage' && <div className="linked-workspace-plan">
             <ErrorBoundary label="Linked plan pane" onReset={() => setLinkedEnabled(false)} {...recoveryExports}>
@@ -10703,6 +10730,9 @@ export const App: React.FC = () => {
                 filter={selectionFilter}
                 onFilterChange={setSelectionFilter}
                 onSelect={setLinkedTarget}
+                cameraShots={cameraShots}
+                showCameraFrustums={!viewerMode && cameraFrustumsVisible}
+                activeCameraShotId={cameraPipShotId ?? directorStatus.activeShotId}
               />
             </ErrorBoundary>
           </div>}
@@ -11984,10 +12014,15 @@ export const App: React.FC = () => {
             onResumeDirector: handleResumeDirectorView,
             onCaptureShot: handleCaptureShowCameraShot,
             onJumpShot: handleJumpShowCameraShot,
+            onUpdateShot: handleUpdateShowCameraShot,
             onDeleteShot: handleDeleteShowCameraShot,
             onBindCueShot: handleBindCueCameraShot,
             onSetTimelineShot: handleSetTimelineCameraShot,
             onSeekTake: seekTake,
+            frustumsVisible: cameraFrustumsVisible,
+            pipShotId: cameraPipShotId,
+            onToggleFrustums: setCameraFrustumsVisible,
+            onSelectPipShot: setCameraPipShotId,
           } satisfies CameraTrackPanelProps) : undefined}
           spectacle={capabilities.edit ? {
             fx: fxRef.current, cues, engine: engineRef, take: timelineRef, gizmo: spectacleGizmoRef, apply: applyDocumentEdit, setFx: installFx, setCues: installCues, addAssets: mergeBundleAssets, readBundleAssets: () => activeBundleAssets.current, openShowFile: (input) => openFile(input).then(() => {}), seekTake,

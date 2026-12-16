@@ -75,7 +75,7 @@ export interface OfflineSessionHost {
   blinderTungsten: TungstenFilamentState;
   crowdDanceTransport?: CrowdDanceTransport;
   detailedHumans?: { beginOfflineSuspend(): void; endOfflineSuspend(): void } | null;
-  avHost?: { beginOfflineSuspend(): boolean; endOfflineSuspend(wasVisible: boolean): void } | null;
+  avHost?: { beginOfflineSuspend(): unknown; endOfflineSuspend(wasVisible: unknown): void } | null;
   modelCache?: { gear?: { beginOfflineSuspend(): void; endOfflineSuspend(): void } };
   atmosphereLook?: AtmosphereLookController | null;
   fog?: { color: { setRGB(r: number, g: number, b: number): unknown } } | null;
@@ -295,7 +295,7 @@ export function beginOfflineRenderSession(
   let interlockEngaged = false;
   let detailedSuspended = false;
   let avSuspended = false;
-  let avOverlayWasVisible = false;
+  let avOverlayWasVisible: unknown = false;
   const gear = host.modelCache?.gear;
   let gearSuspended = false;
   let ended = false;

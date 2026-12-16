@@ -1,4 +1,6 @@
-import { useId, useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useId, useMemo, useState, type CSSProperties } from 'react';
+import type { ShowCameraShot } from '../data/cameraShotTypes';
+import type { ResolvedCameraFrustum } from '../engine/avCameraFrustums';
 import { Maximize, Minus, Plus } from 'lucide-react';
 import { formatDmxLabel } from '../data/dmxPatch';
 import { specToSvgPath, symbolForHardware } from '../data/equipmentSymbols';
@@ -22,6 +24,9 @@ interface LinkedPlanPaneProps {
   onSelect: (target: LinkedSelectionTarget | null) => void;
   organization?: StageOrganization;
   overlayMode?: StageOverlayMode;
+  cameraShots?: readonly ShowCameraShot[];
+  showCameraFrustums?: boolean;
+  activeCameraShotId?: string | null;
 }
 
 function planBounds(objects: readonly LinkedSelectionObject[]) {
@@ -79,7 +84,22 @@ function PlanShape({ object, hitRadius }: { object: LinkedSelectionObject; hitRa
   return <polygon points={points} vectorEffect="non-scaling-stroke" />;
 }
 
-export function LinkedPlanPane({ objects, selected, filter = 'all', onFilterChange, onSelect, organization, overlayMode = 'off' }: LinkedPlanPaneProps) {
+export function LinkedPlanPane({
+  objects, selected, filter = 'all', onFilterChange, onSelect, organization, overlayMode = 'off',
+  cameraShots, showCameraFrustums = false, activeCameraShotId = null,
+}: LinkedPlanPaneProps) {
+  const [planFrustums, setPlanFrustums] = useState<readonly ResolvedCameraFrustum[]>([]);
+  useEffect(() => {
+    if (!showCameraFrustums || !cameraShots?.length) {
+      setPlanFrustums([]);
+      return;
+    }
+    let cancelled = false;
+    void import('../engine/avCameraFrustums').then(({ computeCameraShotFrustum }) => {
+      if (!cancelled) setPlanFrustums(cameraShots.map(computeCameraShotFrustum));
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [showCameraFrustums, cameraShots]);
   const grid = useId();
   const extent = useMemo(() => planBounds(objects), [objects]);
   const overlayColors = useMemo(() => {
@@ -163,6 +183,31 @@ export function LinkedPlanPane({ objects, selected, filter = 'all', onFilterChan
         {selectedObject && (
           <g className="linked-plan-object linked-plan-selection" data-kind={selectedObject.target.kind} data-selected="true" aria-hidden="true">
             <PlanShape object={selectedObject} hitRadius={hitRadius} />
+          </g>
+        )}
+        {planFrustums.length > 0 && (
+          <g data-testid="plan-camera-frustums" aria-label="Camera frustums" pointerEvents="none">
+            {planFrustums.map((f) => {
+              const isAct = f.shotId === activeCameraShotId;
+              const [o, fl, fr] = f.planWedge;
+              return (
+                <g key={f.shotId}>
+                  <polygon
+                    points={`${o.x},${o.z} ${fl.x},${fl.z} ${fr.x},${fr.z}`}
+                    fill={isAct ? 'rgba(245, 158, 11, 0.16)' : 'rgba(34, 211, 238, 0.12)'}
+                    stroke={isAct ? '#f59e0b' : '#22d3ee'}
+                    strokeWidth={1.4}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                  <circle
+                    cx={o.x}
+                    cy={o.z}
+                    r={hitRadius * 0.45}
+                    fill={isAct ? '#f59e0b' : '#22d3ee'}
+                  />
+                </g>
+              );
+            })}
           </g>
         )}
       </svg>

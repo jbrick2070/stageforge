@@ -17,6 +17,7 @@ import {
 } from './linkedViewState';
 import type { CinematicEngineBindings, EnginePostPipelineLike, StageEngineRuntime, ViewControlsLike } from './engineRuntime';
 import type { AvRuntimeHost } from './avRuntimeHost';
+import type { ShowCameraShot } from '../data/cameraShotTypes';
 
 import {
   AudioMetrics,
@@ -940,6 +941,10 @@ export class StageEngine {
   private mainBorrowedIsVideo = false;
   private avHost: AvRuntimeHost | null = null;
   private avOverlayAllowed = true;
+  private stillCaptureActive = false;
+  private avCameraShots: readonly ShowCameraShot[] = [];
+  private avCameraFrustumsEnabled = false;
+  private avPipShotId: string | null = null;
   private avMediaResolver?: (mediaName: string) => { kind: 'video' | 'image'; url: string } | null;
   private avSyncGen = 0;
   private screenWantsPlay = true;
@@ -1391,6 +1396,7 @@ export class StageEngine {
         this.rafId = null;
       }
       this.stopControlFallbackTimer();
+      this.avHost?.onContextLost();
       this.gpuTimer?.onContextLost();
       this.lastGpuSampleMs = null;
       this.lastGpuWasDisjoint = false;
@@ -2361,6 +2367,7 @@ export class StageEngine {
     this.opticsDirector.onWebXrEnter();
     this.setLuxOverlayEnabled(false);
     this.avHost?.hideOverlay();
+    this.avHost?.disposePip();
     try {
       session.addEventListener('end', lease.endListener);
       session.addEventListener('visibilitychange', lease.visibilityListener);
@@ -2767,8 +2774,12 @@ export class StageEngine {
         ),
         getLinkedHighlight: () => this.linkedHighlight ?? null,
         getAvOverlayGroup: () => this.avHost?.getOverlayGroup() ?? null,
+        getAvOverlayGroups: () => this.avHost?.getPlanningOverlayGroups() ?? [],
         setViewportHeight: (h: number) => this.neonFrame.setViewportHeight(h),
-        renderCurrentFrame: redraw,
+        renderCurrentFrame: () => {
+          this.stillCaptureActive = true;
+          try { redraw(); } finally { this.stillCaptureActive = false; }
+        },
         restoreViewport: () => this.handleResize(),
       },
       perspectiveCamera: this.camera,
@@ -2903,40 +2914,54 @@ export class StageEngine {
         this.lastWorkLightEnvIntensity = 0;
         if (this.post) this.post.render(deltaTime);
         else this.renderer.render(this.scene, this.viewportCamera);
-        return;
-      }
-      const previousPlanes = this.renderer.clippingPlanes;
-      const venue = ortho && this.venueRoot;
-      const previousFog = this.scene.fog;
-      const ambientIntensity = this.houseAmbient.intensity;
-      const scenicIntensity = this.scenicKey.intensity;
-      const envIntensity = this.scene.environmentIntensity;
-      const venueWasVisible = venue?.visible;
-      if (venue) venue.visible = false;
-      if (ortho) this.scene.fog = null;
-      if (workLight) {
-        this.houseAmbient.intensity = Math.max(ambientIntensity, 1.4);
-        this.scenicKey.intensity = Math.max(scenicIntensity, 320);
-        this.scene.environmentIntensity = Math.max(envIntensity, 0.55);
-        this.lastWorkLightEnvIntensity = this.scene.environmentIntensity;
       } else {
-        this.lastWorkLightEnvIntensity = 0;
-      }
-      if (this.sectionPlane) this.renderer.clippingPlanes = this.viewportClippingPlanes;
-      try {
-        if (this.post) this.post.render(deltaTime);
-        else this.renderer.render(this.scene, this.viewportCamera);
-      } finally {
-        this.renderer.clippingPlanes = previousPlanes;
-        this.scene.fog = previousFog;
-        this.houseAmbient.intensity = ambientIntensity;
-        this.scenicKey.intensity = scenicIntensity;
-        this.scene.environmentIntensity = envIntensity;
-        if (venue) venue.visible = venueWasVisible!;
+        const previousPlanes = this.renderer.clippingPlanes;
+        const venue = ortho && this.venueRoot;
+        const previousFog = this.scene.fog;
+        const ambientIntensity = this.houseAmbient.intensity;
+        const scenicIntensity = this.scenicKey.intensity;
+        const envIntensity = this.scene.environmentIntensity;
+        const venueWasVisible = venue?.visible;
+        if (venue) venue.visible = false;
+        if (ortho) this.scene.fog = null;
+        if (workLight) {
+          this.houseAmbient.intensity = Math.max(ambientIntensity, 1.4);
+          this.scenicKey.intensity = Math.max(scenicIntensity, 320);
+          this.scene.environmentIntensity = Math.max(envIntensity, 0.55);
+          this.lastWorkLightEnvIntensity = this.scene.environmentIntensity;
+        } else {
+          this.lastWorkLightEnvIntensity = 0;
+        }
+        if (this.sectionPlane) this.renderer.clippingPlanes = this.viewportClippingPlanes;
+        try {
+          if (this.post) this.post.render(deltaTime);
+          else this.renderer.render(this.scene, this.viewportCamera);
+        } finally {
+          this.renderer.clippingPlanes = previousPlanes;
+          this.scene.fog = previousFog;
+          this.houseAmbient.intensity = ambientIntensity;
+          this.scenicKey.intensity = scenicIntensity;
+          this.scene.environmentIntensity = envIntensity;
+          if (venue) venue.visible = venueWasVisible!;
+        }
       }
     } finally {
       if (markers) markers.visible = false;
       if (hl && hlv !== undefined) hl.visible = hlv;
+    }
+    if (
+      this.avHost &&
+      this.avPipShotId &&
+      !this.offlineSession &&
+      !this.webXrLease &&
+      !this.xrShowLighting &&
+      !this.captureFrameObserver &&
+      !this.stillCaptureActive &&
+      this.avOverlayAllowed &&
+      this.sbsMode === 'off'
+    ) {
+      const pipBlackout = this.operatorBlackout || Boolean(this.currentState.blackout) || this.lastCrowdFrameInputs.master <= 0.001;
+      this.avHost.renderPipIfActive(this.renderer, this.scene, pipBlackout, performance.now(), [this.linkedHighlight]);
     }
   }
 
@@ -4260,11 +4285,11 @@ export class StageEngine {
       const viewportCamera = this.post?.camera ?? this.viewportCamera;
       const highlight = this.linkedHighlight;
       const highlightVisible = highlight?.visible;
-      const avOverlay = this.avHost?.getOverlayGroup() ?? null;
-      const avOverlayVisible = avOverlay?.visible;
+      const avOverlays = this.avHost?.getPlanningOverlayGroups() ?? [];
+      const avOverlayVis = avOverlays.map((o) => o.visible);
       if (this.post) this.post.camera = this.camera;
       if (highlight) highlight.visible = false;
-      if (avOverlay) avOverlay.visible = false;
+      for (const o of avOverlays) o.visible = false;
       try {
         this.renderer.info.reset();
         if (this.post) this.post.render(0);
@@ -4273,7 +4298,7 @@ export class StageEngine {
       } finally {
         if (this.post) this.post.camera = viewportCamera;
         if (highlight) highlight.visible = highlightVisible!;
-        if (avOverlay && avOverlayVisible !== undefined) avOverlay.visible = avOverlayVisible;
+        for (let i = 0; i < avOverlays.length; i++) avOverlays[i].visible = avOverlayVis[i];
         if (excludeLive) {
           this.bindScreenTexture();
           primary.uniforms.uMode.value = mode;
@@ -6073,7 +6098,16 @@ export class StageEngine {
 
   public setAvProjectorOverlayAllowed(allowed: boolean): void {
     this.avOverlayAllowed = allowed;
-    if (this.avHost || (allowed && this.lastRebuildStage?.av?.projectors?.length)) this.syncStageAv();
+    if (this.avHost || (allowed && (this.lastRebuildStage?.av?.projectors?.length || this.avCameraFrustumsEnabled || this.avPipShotId))) {
+      this.syncStageAv();
+    }
+  }
+
+  public setAvCameraTools(shots: readonly ShowCameraShot[], frustumsEnabled: boolean, pipShotId: string | null): void {
+    this.avCameraShots = shots;
+    this.avCameraFrustumsEnabled = frustumsEnabled;
+    this.avPipShotId = pipShotId;
+    if (this.avHost || frustumsEnabled || pipShotId) this.syncStageAv();
   }
 
   public getAvHost(): AvRuntimeHost | null {
@@ -6086,9 +6120,10 @@ export class StageEngine {
     const allow = !this.xrShowLighting && !this.webXrLease && !this.offlineSession && this.avOverlayAllowed;
     if (this.avHost) {
       this.avHost.sync(this.currentRig, this.lastRebuildStage, allow);
+      this.avHost.syncCameraTools(this.avCameraShots, this.avCameraFrustumsEnabled, this.avPipShotId, allow);
       return;
     }
-    if (!av?.videoMappings?.length && !av?.projectors?.length) return;
+    if (!av?.videoMappings?.length && !av?.projectors?.length && !this.avCameraFrustumsEnabled && !this.avPipShotId) return;
     void import('./avRuntimeHost').then(({ AvRuntimeHost }) => {
       if (this.disposed || gen !== this.avSyncGen) return;
       if (!this.avHost) {
@@ -6108,11 +6143,9 @@ export class StageEngine {
           onError: (msg) => this.onMediaError?.(msg),
         });
       }
-      this.avHost.sync(
-        this.currentRig,
-        this.lastRebuildStage,
-        !this.xrShowLighting && !this.webXrLease && !this.offlineSession && this.avOverlayAllowed,
-      );
+      const nextAllow = !this.xrShowLighting && !this.webXrLease && !this.offlineSession && this.avOverlayAllowed;
+      this.avHost.sync(this.currentRig, this.lastRebuildStage, nextAllow);
+      this.avHost.syncCameraTools(this.avCameraShots, this.avCameraFrustumsEnabled, this.avPipShotId, nextAllow);
     }).catch(() => {});
   }
 
@@ -8141,6 +8174,7 @@ export class StageEngine {
         this.rafId = null;
       }
       this.stopControlFallbackTimer();
+      this.avHost?.onContextLost();
       this.gpuTimer?.onContextLost();
       this.lastGpuSampleMs = null;
       this.lastGpuWasDisjoint = false;

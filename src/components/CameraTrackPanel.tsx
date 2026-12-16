@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
-import { Camera, Clapperboard, Link2, Play, Plus, RotateCcw, Trash2, Unlink } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Camera, Clapperboard, Eye, Link2, PictureInPicture2, Play, Plus, RotateCcw, SlidersHorizontal, Trash2, Unlink } from 'lucide-react';
+import type { CameraSensorPreset, CameraShotOpticsPatch } from '../engine/avCameraFrustums';
 import {
   CAMERA_SHOT_EASES,
   MAX_CAMERA_SHOT_MOVE_MS,
@@ -28,9 +29,14 @@ export interface CameraTrackPanelProps {
   readonly onCaptureShot: (name: string) => void;
   readonly onJumpShot: (shot: ShowCameraShot) => void;
   readonly onDeleteShot: (shotId: string) => void;
+  readonly onUpdateShot?: (shot: ShowCameraShot) => void;
   readonly onBindCueShot: (cueId: string, binding: CameraShotBinding | null) => void;
   readonly onSetTimelineShot: (atMs: number, binding: CameraShotBinding | null) => void;
   readonly onSeekTake?: (atMs: number) => void;
+  readonly frustumsVisible?: boolean;
+  readonly pipShotId?: string | null;
+  readonly onToggleFrustums?: (visible: boolean) => void;
+  readonly onSelectPipShot?: (shotId: string | null) => void;
 }
 
 function formatMs(ms: number): string {
@@ -55,13 +61,57 @@ export const CameraTrackPanel: React.FC<CameraTrackPanelProps> = ({
   onCaptureShot,
   onJumpShot,
   onDeleteShot,
+  onUpdateShot,
   onBindCueShot,
   onSetTimelineShot,
   onSeekTake,
+  frustumsVisible = false,
+  pipShotId = null,
+  onToggleFrustums,
+  onSelectPipShot,
 }) => {
   const [newShotName, setNewShotName] = useState('');
   const [moveMs, setMoveMs] = useState(1200);
   const [ease, setEase] = useState<CameraShotEase>('smooth');
+  const [editingShotId, setEditingShotId] = useState<string | null>(null);
+  const [opticsError, setOpticsError] = useState<string | null>(null);
+  const [opticsHelper, setOpticsHelper] = useState<{
+    presets: readonly CameraSensorPreset[];
+    focals: readonly number[];
+    build: typeof import('../engine/avCameraFrustums').buildUpdatedCameraShot;
+    hFov: typeof import('../engine/avCameraFrustums').computeHorizontalFovDeg;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!editingShotId || opticsHelper) return;
+    let cancelled = false;
+    void import('../engine/avCameraFrustums').then((mod) => {
+      if (cancelled) return;
+      setOpticsHelper({
+        presets: mod.CAMERA_SENSOR_PRESETS,
+        focals: mod.CAMERA_FOCAL_PRESETS_MM,
+        build: mod.buildUpdatedCameraShot,
+        hFov: mod.computeHorizontalFovDeg,
+      });
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [editingShotId, opticsHelper]);
+
+  const editingShot = useMemo(
+    () => (editingShotId ? shots.find((s) => s.id === editingShotId) ?? null : null),
+    [editingShotId, shots],
+  );
+
+  const applyOpticsPatch = (shot: ShowCameraShot, patch: CameraShotOpticsPatch) => {
+    if (!onUpdateShot || !opticsHelper) return;
+    const res = opticsHelper.build(shot, patch);
+    if (!res.ok) {
+      setOpticsError(res.error);
+      return;
+    }
+    setOpticsError(null);
+    onUpdateShot(res.shot);
+  };
 
   const shotById = useMemo(() => {
     const map = new Map<string, ShowCameraShot>();
@@ -120,6 +170,22 @@ export const CameraTrackPanel: React.FC<CameraTrackPanelProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5">
+            {onToggleFrustums && (
+              <button
+                type="button"
+                data-testid="camera-frustums-toggle"
+                aria-pressed={frustumsVisible}
+                onClick={() => onToggleFrustums(!frustumsVisible)}
+                className={`inline-flex items-center gap-1 rounded border px-2 py-1 font-mono-tech text-[10px] font-semibold transition cursor-pointer ${
+                  frustumsVisible
+                    ? 'border-amber-400/80 bg-amber-500/20 text-amber-100'
+                    : 'border-white/15 bg-white/5 hover:bg-white/15 text-zinc-200'
+                }`}
+              >
+                <Eye className="w-3 h-3" aria-hidden="true" />
+                {frustumsVisible ? 'Frustums ON' : 'Frustums'}
+              </button>
+            )}
             {director.pausedByOrbit && (
               <button
                 type="button"
@@ -198,10 +264,50 @@ export const CameraTrackPanel: React.FC<CameraTrackPanelProps> = ({
                   <div className="min-w-0 flex-1">
                     <div className="font-medium text-zinc-100 truncate text-[11px]">{shot.name}</div>
                     <div className="font-mono-tech text-[10px] text-zinc-400 truncate">
-                      FOV {shot.fov.toFixed(0)}° · ({shot.position[0].toFixed(1)}, {shot.position[1].toFixed(1)}, {shot.position[2].toFixed(1)})
+                      {shot.focalLengthMm && shot.sensorWidthMm && shot.sensorHeightMm
+                        ? `${shot.focalLengthMm}mm · ${shot.fov.toFixed(2)}° · ${shot.sensorWidthMm}×${shot.sensorHeightMm}mm`
+                        : `FOV ${shot.fov.toFixed(1)}°`}
+                      {' '}· ({shot.position[0].toFixed(1)}, {shot.position[1].toFixed(1)}, {shot.position[2].toFixed(1)})
                     </div>
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
+                    {onSelectPipShot && (
+                      <button
+                        type="button"
+                        data-testid={`camera-pip-btn-${shot.id}`}
+                        aria-pressed={pipShotId === shot.id}
+                        title={pipShotId === shot.id ? 'Close PiP preview' : `Preview ${shot.name} in bounded PiP`}
+                        onClick={() => onSelectPipShot(pipShotId === shot.id ? null : shot.id)}
+                        className={`inline-flex items-center gap-0.5 rounded border px-1.5 py-0.5 font-mono-tech text-[10px] cursor-pointer ${
+                          pipShotId === shot.id
+                            ? 'border-amber-400/80 bg-amber-500/25 text-amber-100'
+                            : 'border-white/15 bg-white/10 hover:bg-white/20 text-zinc-100'
+                        }`}
+                      >
+                        <PictureInPicture2 className="w-3 h-3" aria-hidden="true" />
+                        PiP
+                      </button>
+                    )}
+                    {onUpdateShot && (
+                      <button
+                        type="button"
+                        data-testid={`camera-lens-btn-${shot.id}`}
+                        aria-pressed={editingShotId === shot.id}
+                        title={`Edit sensor & lens optics for ${shot.name}`}
+                        onClick={() => {
+                          setOpticsError(null);
+                          setEditingShotId((prev) => (prev === shot.id ? null : shot.id));
+                        }}
+                        className={`inline-flex items-center gap-0.5 rounded border px-1.5 py-0.5 font-mono-tech text-[10px] cursor-pointer ${
+                          editingShotId === shot.id
+                            ? 'border-cyan-400/80 bg-cyan-500/25 text-cyan-100'
+                            : 'border-white/15 bg-white/10 hover:bg-white/20 text-zinc-100'
+                        }`}
+                      >
+                        <SlidersHorizontal className="w-3 h-3" aria-hidden="true" />
+                        Lens
+                      </button>
+                    )}
                     <button
                       type="button"
                       data-testid={`camera-track-jump-${shot.id}`}
@@ -247,6 +353,193 @@ export const CameraTrackPanel: React.FC<CameraTrackPanelProps> = ({
               );
             })}
           </ul>
+        )}
+
+        {editingShot && opticsHelper && onUpdateShot && (
+          <div
+            data-testid="camera-lens-editor"
+            className="rounded-lg border border-cyan-400/40 bg-black/55 p-2 space-y-1.5 text-[11px]"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <strong className="font-mono-tech text-[10px] uppercase tracking-wider text-cyan-200">
+                Lens &amp; Frustum · {editingShot.name}
+              </strong>
+              <button
+                type="button"
+                onClick={() => setEditingShotId(null)}
+                className="rounded border border-white/15 px-1.5 py-0.5 text-[10px] text-zinc-300 hover:bg-white/10 cursor-pointer"
+              >
+                Done
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {opticsHelper.presets.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  data-testid={`camera-sensor-preset-${preset.id}`}
+                  onClick={() => applyOpticsPatch(editingShot, {
+                    sensorWidthMm: preset.sensorWidthMm,
+                    sensorHeightMm: preset.sensorHeightMm,
+                    focalLengthMm: editingShot.focalLengthMm ?? 50,
+                  })}
+                  className="rounded border border-white/15 bg-white/10 hover:bg-cyan-500/25 px-1.5 py-0.5 font-mono-tech text-[10px] text-zinc-100 cursor-pointer"
+                >
+                  {preset.label}
+                </button>
+              ))}
+              <button
+                type="button"
+                data-testid="camera-sensor-preset-legacy"
+                onClick={() => applyOpticsPatch(editingShot, {
+                  sensorWidthMm: null,
+                  sensorHeightMm: null,
+                  focalLengthMm: null,
+                  nearM: null,
+                  farM: null,
+                  fov: Math.max(15, editingShot.fov),
+                })}
+                className="rounded border border-white/15 bg-white/5 hover:bg-white/15 px-1.5 py-0.5 font-mono-tech text-[10px] text-zinc-300 cursor-pointer"
+              >
+                Clear lens (v23)
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="font-mono-tech text-[10px] text-zinc-400">Focal:</span>
+              {opticsHelper.focals.map((mm) => (
+                <button
+                  key={mm}
+                  type="button"
+                  data-testid={`camera-focal-preset-${mm}`}
+                  onClick={() => applyOpticsPatch(editingShot, {
+                    sensorWidthMm: editingShot.sensorWidthMm ?? 36,
+                    sensorHeightMm: editingShot.sensorHeightMm ?? 24,
+                    focalLengthMm: mm,
+                  })}
+                  className="rounded border border-white/15 bg-white/10 hover:bg-cyan-500/25 px-1.5 py-0.5 font-mono-tech text-[10px] text-zinc-100 cursor-pointer"
+                >
+                  {mm}mm
+                </button>
+              ))}
+            </div>
+            <div className="grid grid-cols-5 gap-1.5 font-mono-tech text-[10px]">
+              <label className="flex flex-col gap-0.5 text-zinc-300">
+                <span>Sensor W</span>
+                <input
+                  type="number"
+                  step="any"
+                  min={4}
+                  max={70}
+                  aria-label="Camera sensor width mm"
+                  data-testid="camera-sensor-width-input"
+                  value={editingShot.sensorWidthMm ?? 36}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (Number.isFinite(v) && v > 0) {
+                      applyOpticsPatch(editingShot, {
+                        sensorWidthMm: v,
+                        sensorHeightMm: editingShot.sensorHeightMm ?? 24,
+                        focalLengthMm: editingShot.focalLengthMm ?? 50,
+                      });
+                    }
+                  }}
+                  className="rounded border border-white/15 bg-black/70 px-1 py-0.5 text-[11px] text-zinc-100"
+                />
+              </label>
+              <label className="flex flex-col gap-0.5 text-zinc-300">
+                <span>Sensor H</span>
+                <input
+                  type="number"
+                  step="any"
+                  min={3}
+                  max={55}
+                  aria-label="Camera sensor height mm"
+                  data-testid="camera-sensor-height-input"
+                  value={editingShot.sensorHeightMm ?? 24}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (Number.isFinite(v) && v > 0) {
+                      applyOpticsPatch(editingShot, {
+                        sensorWidthMm: editingShot.sensorWidthMm ?? 36,
+                        sensorHeightMm: v,
+                        focalLengthMm: editingShot.focalLengthMm ?? 50,
+                      });
+                    }
+                  }}
+                  className="rounded border border-white/15 bg-black/70 px-1 py-0.5 text-[11px] text-zinc-100"
+                />
+              </label>
+              <label className="flex flex-col gap-0.5 text-zinc-300">
+                <span>Focal mm</span>
+                <input
+                  type="number"
+                  step="any"
+                  min={8}
+                  max={600}
+                  aria-label="Camera focal length mm"
+                  data-testid="camera-focal-length-input"
+                  value={editingShot.focalLengthMm ?? 50}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (Number.isFinite(v) && v > 0) {
+                      applyOpticsPatch(editingShot, {
+                        sensorWidthMm: editingShot.sensorWidthMm ?? 36,
+                        sensorHeightMm: editingShot.sensorHeightMm ?? 24,
+                        focalLengthMm: v,
+                      });
+                    }
+                  }}
+                  className="rounded border border-white/15 bg-black/70 px-1 py-0.5 text-[11px] text-zinc-100"
+                />
+              </label>
+              <label className="flex flex-col gap-0.5 text-zinc-300">
+                <span>Near m</span>
+                <input
+                  type="number"
+                  step="any"
+                  min={0.1}
+                  max={50}
+                  aria-label="Camera frustum near m"
+                  data-testid="camera-near-input"
+                  value={editingShot.nearM ?? 0.5}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (Number.isFinite(v) && v > 0) applyOpticsPatch(editingShot, { nearM: v });
+                  }}
+                  className="rounded border border-white/15 bg-black/70 px-1 py-0.5 text-[11px] text-zinc-100"
+                />
+              </label>
+              <label className="flex flex-col gap-0.5 text-zinc-300">
+                <span>Far m</span>
+                <input
+                  type="number"
+                  step="any"
+                  min={1}
+                  max={500}
+                  aria-label="Camera frustum far m"
+                  data-testid="camera-far-input"
+                  value={editingShot.farM ?? 35}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (Number.isFinite(v) && v > 0) applyOpticsPatch(editingShot, { farM: v });
+                  }}
+                  className="rounded border border-white/15 bg-black/70 px-1 py-0.5 text-[11px] text-zinc-100"
+                />
+              </label>
+            </div>
+            <div data-testid="camera-lens-derived-fov" className="font-mono-tech text-[10px] text-cyan-200">
+              Derived FOV: {editingShot.fov.toFixed(2)}° V ×{' '}
+              {opticsHelper.hFov(
+                editingShot.fov,
+                editingShot.sensorWidthMm && editingShot.sensorHeightMm
+                  ? editingShot.sensorWidthMm / editingShot.sensorHeightMm
+                  : 16 / 9,
+              ).toFixed(2)}° H · Near/Far are overlay-only
+            </div>
+            {opticsError && (
+              <div role="alert" className="text-[10px] text-rose-300">{opticsError}</div>
+            )}
+          </div>
         )}
       </div>
 

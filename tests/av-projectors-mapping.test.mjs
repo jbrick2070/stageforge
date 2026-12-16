@@ -587,7 +587,7 @@ test('Sprint 62 QA regressions: offline overlay suspend/resume, wall-normal lift
   assert.ok(Math.abs(ovMesh.geometry.getAttribute('position').getZ(0) - (mainWall.z + 0.024)) < 1e-5);
 
   const wasVis = host.beginOfflineSuspend();
-  assert.equal(wasVis, true);
+  assert.deepEqual(wasVis, { proj: true, frustum: false });
   assert.equal(host.getOverlayGroup().visible, false);
   host.endOfflineSuspend(wasVis);
   assert.equal(host.getOverlayGroup().visible, true);
