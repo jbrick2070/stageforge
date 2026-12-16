@@ -1134,7 +1134,7 @@ test('Sprint 82 (Card A3): desktop/capture-permissions.cjs enforces editor-only 
   assert.equal(isViewerUrl('stageforge://app/?foo=1&view=1'), true);
   assert.equal(isViewerUrl('stageforge://app/'), false);
 
-  function makeHarness({ platform = 'win32', cameraStatus = 'granted', screenStatus = 'granted', pageSize = 7 } = {}) {
+  function makeHarness({ platform = 'win32', cameraStatus = 'granted', screenStatus = 'granted', pageSize = 7, getSourcesTimeoutMs = 10000 } = {}) {
     let nowMs = 1000;
     let getSourcesCalls = 0;
     let showMessageBoxCalls = 0;
@@ -1208,6 +1208,7 @@ test('Sprint 82 (Card A3): desktop/capture-permissions.cjs enforces editor-only 
       now: () => nowMs,
       selectionTtlMs: 5000,
       pageSize,
+      getSourcesTimeoutMs,
     });
 
     const request = (wc, permission, details) =>
@@ -1525,5 +1526,38 @@ test('Sprint 82 (Card A3): desktop/capture-permissions.cjs enforces editor-only 
     assert.equal(h.counts().lastSignal.aborted, true);
     releaseBox2({ response: 0 });
     assert.equal(await p2, false);
+  }
+
+  // 6. Opus L1 (mismatched window:<handle>:0 vs :1 self-window exclusion) & Sonnet L2 (hung getSources timeout releases lock)
+  {
+    const h = makeHarness({ getSourcesTimeoutMs: 30 });
+    // win1.getMediaSourceId() returns 'window:self:0'; desktopCapturer returns 'window:self:1' -> MUST still exclude!
+    h.setSources([
+      { id: 'window:self:1', name: 'StageForge 3D' },
+      { id: 'window:99:1', name: 'External VJ Deck' },
+    ]);
+    h.setShowMessageBoxImpl(async (_win, opts) => {
+      assert.deepEqual(opts.buttons, ['Window: External VJ Deck', 'Cancel']);
+      return { response: 0 };
+    });
+    assert.equal(await h.request(h.wc1, 'display-capture', { mediaTypes: ['video'] }), true);
+    assert.deepEqual(
+      h.displayReq({
+        frame: h.mainFrame1,
+        securityOrigin: 'stageforge://app',
+        userGesture: true,
+        videoRequested: true,
+        audioRequested: false,
+      }),
+      { video: { id: 'window:99:1', name: 'Window' } },
+    );
+
+    // Hung getSources never resolves -> times out cleanly at 30 ms, settles false, releases chooserInFlight!
+    h.setGetSourcesImpl(() => new Promise(() => {}));
+    assert.equal(await h.request(h.wc1, 'display-capture', { mediaTypes: ['video'] }), false);
+    // Subsequent valid request MUST succeed (lock released!)
+    h.setGetSourcesImpl(async () => [{ id: 'screen:1:0', name: 'Recovered Display' }]);
+    h.setShowMessageBoxImpl(async () => ({ response: 0 }));
+    assert.equal(await h.request(h.wc1, 'display-capture', { mediaTypes: ['video'] }), true);
   }
 });

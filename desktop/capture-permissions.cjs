@@ -10,7 +10,9 @@
  *   with ZERO `desktopCapturer.getSources`, dialog, or macOS prompt calls.
  * - `display-capture` runs the explicit user chooser inside `setPermissionRequestHandler`
  *   and stores a one-shot, per-window-epoch, 5 s selection consumed exclusively by
- *   `setDisplayMediaRequestHandler` (closing silent legacy `chromeMediaSource: 'desktop'` capture).
+ *   `setDisplayMediaRequestHandler` (blocking silent capture; note that legacy
+ *   `chromeMediaSource: 'desktop'` still prompts through the chooser, though once approved
+ *   Chromium does not bind it to the chosen source ID).
  * - Never passes raw `DesktopCapturerSource` (returns `{ video: { id, name: 'Screen' | 'Window' } }`
  *   only; never grants `audio` in display capture; never denies with `{}` — always `callback(null)`).
  * - Preserves audio-only `media`, `midi`, `midiSysex`, and `serial` decisions untouched.
@@ -18,6 +20,18 @@
 
 const DEFAULT_SELECTION_TTL_MS = 5000;
 const DEFAULT_PAGE_SIZE = 7;
+const DEFAULT_GET_SOURCES_TIMEOUT_MS = 10000;
+
+/**
+ * Normalize a `window:<handle>:<subId>` media source ID to `window:<handle>` so StageForge
+ * excludes its own windows even if `BrowserWindow.getMediaSourceId()` (`:0`) and
+ * `desktopCapturer.getSources()` (`:1`) report different trailing process suffixes.
+ */
+function normalizeWindowSourceKey(id) {
+  if (typeof id !== 'string' || !id.startsWith('window:')) return id;
+  const parts = id.split(':');
+  return parts.length >= 2 ? `window:${parts[1]}` : id;
+}
 
 // Strip ASCII C0, DEL, C1 controls, bidi overrides/isolates/marks, and zero-width chars.
 const UNSAFE_TITLE_CHARS_RE = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
@@ -67,6 +81,7 @@ function createCapturePermissionController(deps) {
     now = () => Date.now(),
     selectionTtlMs = DEFAULT_SELECTION_TTL_MS,
     pageSize = DEFAULT_PAGE_SIZE,
+    getSourcesTimeoutMs = DEFAULT_GET_SOURCES_TIMEOUT_MS,
   } = deps;
 
   const epochs = new Map();
@@ -203,11 +218,15 @@ function createCapturePermissionController(deps) {
       ? BrowserWindow.getAllWindows()
       : [];
     const ownIds = new Set();
+    const ownWindowKeys = new Set();
     for (const win of allWindows) {
       if (!win || (typeof win.isDestroyed === 'function' && win.isDestroyed())) continue;
       try {
         const mediaId = typeof win.getMediaSourceId === 'function' ? win.getMediaSourceId() : null;
-        if (typeof mediaId === 'string' && mediaId) ownIds.add(mediaId);
+        if (typeof mediaId === 'string' && mediaId) {
+          ownIds.add(mediaId);
+          if (mediaId.startsWith('window:')) ownWindowKeys.add(normalizeWindowSourceKey(mediaId));
+        }
       } catch {
         // Ignore unavailable window handle.
       }
@@ -218,6 +237,7 @@ function createCapturePermissionController(deps) {
     for (const src of Array.isArray(rawSources) ? rawSources : []) {
       if (!src || typeof src.id !== 'string' || !src.id) continue;
       if (ownIds.has(src.id)) continue;
+      if (src.id.startsWith('window:') && ownWindowKeys.has(normalizeWindowSourceKey(src.id))) continue;
       if (src.id.startsWith('screen:')) {
         screens.push({
           id: src.id,
@@ -245,11 +265,23 @@ function createCapturePermissionController(deps) {
     registerController(wcId, controller);
 
     try {
-      const rawSources = await desktopCapturer.getSources({
-        types: ['screen', 'window'],
-        thumbnailSize: { width: 0, height: 0 },
-        fetchWindowIcons: false,
-      });
+      let getSourcesTimer = null;
+      let rawSources;
+      try {
+        const sourcesPromise = Promise.resolve(
+          desktopCapturer.getSources({
+            types: ['screen', 'window'],
+            thumbnailSize: { width: 0, height: 0 },
+            fetchWindowIcons: false,
+          }),
+        );
+        const timeoutPromise = new Promise((_resolve, reject) => {
+          getSourcesTimer = setTimeout(() => reject(new Error('desktopCapturer.getSources timed out')), getSourcesTimeoutMs);
+        });
+        rawSources = await Promise.race([sourcesPromise, timeoutPromise]);
+      } finally {
+        if (getSourcesTimer) clearTimeout(getSourcesTimer);
+      }
 
       if (
         controller.signal.aborted ||
@@ -538,8 +570,10 @@ function createCapturePermissionController(deps) {
 }
 
 module.exports = {
+  DEFAULT_GET_SOURCES_TIMEOUT_MS,
   DEFAULT_PAGE_SIZE,
   DEFAULT_SELECTION_TTL_MS,
+  normalizeWindowSourceKey,
   sanitizeSourceTitle,
   isViewerUrl,
   createCapturePermissionController,

@@ -135,7 +135,7 @@ live-wall.spec.mjs > an uploaded video freezes under a live feed and resumes whe
 live-wall.spec.mjs > camera discovery ignores stale and unnamed device lists @safety
 live-wall.spec.mjs > capture stops when either the stock or the last custom main wall goes away @safety
 live-wall.spec.mjs > cues and takes save the authored wall while live, and cue media or a new show stops capture @safety
-live-wall.spec.mjs > desktop window sharing explains that it is unavailable and never opens capture @safety
+live-wall.spec.mjs > desktop window sharing opens capture when allowed and leaves the wall unchanged when denied @safety
 live-wall.spec.mjs > live video releases the texture when a feed is told to end as playback commits @safety
 live-wall.spec.mjs > live video releases the texture when a feed is told to stop as playback commits @safety
 live-wall.spec.mjs > opening a rig file stops the live feed @safety

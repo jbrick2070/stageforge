@@ -53,13 +53,17 @@ test('Sprint 82 (Card A3): Electron editor-only camera & paginated display choos
     await app.evaluate(({ BrowserWindow, desktopCapturer, dialog, systemPreferences }) => {
       const win = BrowserWindow.getAllWindows()[0];
       const selfSourceId = win?.getMediaSourceId?.() || 'window:stageforge-self:0';
+      // Opus L1: simulate Electron 45 `:0` (getMediaSourceId) vs `:1` (desktopCapturer) suffix mismatch!
+      const selfCapturerId = selfSourceId.startsWith('window:')
+        ? selfSourceId.replace(/:[^:]+$/, ':1')
+        : selfSourceId;
       const state = (globalThis.__sfCaptureStub = {
         cameraStatus: 'granted',
         screenStatus: 'granted',
         askCameraResult: true,
         selfSourceId,
         sources: [
-          { id: selfSourceId, name: 'StageForge 3D' },
+          { id: selfCapturerId, name: 'StageForge 3D' },
           { id: 'window:701:0', name: 'Secret\u202e Resolume Arena Window 701' },
           { id: 'window:702:0', name: 'Cue Player 2' },
           { id: 'window:703:0', name: 'Media Server 3' },

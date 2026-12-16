@@ -840,11 +840,26 @@ test('a camera switch cannot replace a newer devicechange list @safety', async (
   await expect(picker.getByRole('option', { name: 'USB camera' })).toHaveCount(1);
 });
 
-test('desktop window sharing explains that it is unavailable and never opens capture @safety', async ({ page }) => {
+test('desktop window sharing opens capture when allowed and leaves the wall unchanged when denied @safety', async ({ page }) => {
   await openWallControls(page, () => { window.stageforgeDesktop = { onRigCommand: () => () => {} }; });
+  // 1. Denied / cancelled desktop share leaves wall unchanged and requests display media once.
+  await page.evaluate(() => { window.liveTest.refuse = true; });
   await button(page, 'Live window').click();
-  await expect(page.getByText('Live window sharing is not yet available in the desktop app.')).toBeVisible();
-  expect(await page.evaluate(() => window.liveTest.asked)).toEqual([]);
+  await expect(page.getByText('Nothing was shared, so the wall is unchanged.')).toBeVisible();
+  expect(await page.evaluate(() => window.liveTest.asked)).toEqual([['window', { video: true, audio: false }]]);
+  expect((await screen(page)).playing).toBe(false);
+
+  // 2. Allowed desktop share drives the live wall and stops cleanly.
+  await page.evaluate(() => { window.liveTest.refuse = false; });
+  await button(page, 'Live window').click();
+  await expect.poll(async () => (await screen(page)).playing).toBe(true);
+  expect(await page.evaluate(() => window.liveTest.asked)).toEqual([
+    ['window', { video: true, audio: false }],
+    ['window', { video: true, audio: false }],
+  ]);
+  await button(page, 'Stop live video').click();
+  await expect(button(page, 'Stop live video')).toHaveCount(0);
+  expect(await lastTrack(page)).toBe('ended');
 });
 
 test('AI desk snapshots omit the live feed and restore an old marker as no media @safety', async ({ page }) => {
