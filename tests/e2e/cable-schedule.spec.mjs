@@ -130,7 +130,31 @@ test('G3 cable schedule shares one sorted model across Paperwork and Show Files 
   expect(pwCsvBytes).toContain("\"'=Distro, \"\"Main\"\"\"");
   expect(pwCsvBytes).toContain(longDeviceName);
 
-  // 4) Verify combined Production Book prints 8 logical sheets (`Sheet 1 of 8`..`Sheet 8 of 8`) in BOTH A4 and Letter!
+  // 4) Switch to Cable diagrams sub-sheet -> verify Power & Network diagrams, text/table toggle, and SVG export!
+  await pwPanel.getByRole('radio', { name: /Cable diagrams/ }).click({ force: true });
+  await expect(pwPanel.getByTestId('cable-diagrams-sheet')).toBeVisible();
+  await expect(pwPanel.getByTestId('cable-diagrams-sheet')).toHaveAttribute(
+    'data-cable-diagrams-sentinel',
+    'stageforge.cableDiagrams.v1',
+  );
+  await expect(pwPanel.locator('svg[data-cable-diagram-domain="power"]')).toBeVisible();
+  await expect(pwPanel.locator('svg[data-cable-diagram-domain="network"]')).toBeVisible();
+
+  const pwSvgPromise = page.waitForEvent('download');
+  await pwPanel.getByRole('button', { name: 'Export SVG' }).click();
+  const pwSvgDl = await pwSvgPromise;
+  expect(pwSvgDl.suggestedFilename()).toMatch(/\.cable-diagrams\.svg$/);
+  const pwSvgBody = await readFile(await pwSvgDl.path(), 'utf8');
+  expect(pwSvgBody).toContain('stageforge.cableDiagrams.v1');
+  expect(pwSvgBody).toContain('data-cable-diagram-domain="power"');
+  expect(pwSvgBody).toContain('data-cable-diagram-domain="network"');
+
+  // Toggle text/table fallback view cleanly in UI.
+  await pwPanel.getByLabel('Text/table fallback view').check();
+  await expect(pwPanel.locator('[data-dense-fallback="true"]')).toHaveCount(2);
+  await pwPanel.getByLabel('Text/table fallback view').uncheck();
+
+  // 5) Verify combined Production Book prints 9 logical sheets (`Sheet 1 of 9`..`Sheet 9 of 9`) in BOTH A4 and Letter!
   for (const paper of ['a4', 'letter']) {
     const plotDetails = pwPanel.getByTestId('plot-settings');
     if (!(await plotDetails.evaluate((el) => el.open))) {
@@ -143,6 +167,7 @@ test('G3 cable schedule shares one sorted model across Paperwork and Show Files 
     const bookInfo = await page.evaluate(() => {
       const sections = Array.from(document.querySelectorAll('.print-sheet .print-section'));
       const cablesSec = document.querySelector('.print-sheet [data-paperwork-section="cables"]');
+      const diagSec = document.querySelector('.print-sheet [data-paperwork-section="cableDiagrams"]');
       const commSec = document.querySelector('.print-sheet [data-paperwork-section="commissioning"]');
       const plotSheet = document.querySelector('[data-testid="plot-title-sheet"]')?.textContent?.trim();
       return {
@@ -151,28 +176,34 @@ test('G3 cable schedule shares one sorted model across Paperwork and Show Files 
         plotSheet,
         cablesPaper: cablesSec?.getAttribute('data-paper'),
         cablesHeader: cablesSec?.querySelector('.print-meta')?.textContent ?? '',
+        diagHeader: diagSec?.querySelector('.print-meta')?.textContent ?? '',
+        diagDomains: Array.from(diagSec?.querySelectorAll('[data-cable-diagram-domain]') ?? []).map((el) =>
+          el.getAttribute('data-cable-diagram-domain'),
+        ),
         commHeader: commSec?.querySelector('.print-meta')?.textContent ?? '',
         wrapCells: cablesSec?.querySelectorAll('td.print-wrap').length ?? 0,
       };
     });
 
     expect(bookInfo.sectionIds).toEqual([
-      'plot', 'patch', 'instrument', 'hookup', 'power', 'cues', 'cables', 'commissioning',
+      'plot', 'patch', 'instrument', 'hookup', 'power', 'cues', 'cables', 'cableDiagrams', 'commissioning',
     ]);
     expect(bookInfo.logicalSheets).toEqual([
-      'Sheet 1 of 8', 'Sheet 2 of 8', 'Sheet 3 of 8', 'Sheet 4 of 8',
-      'Sheet 5 of 8', 'Sheet 6 of 8', 'Sheet 7 of 8', 'Sheet 8 of 8',
+      'Sheet 1 of 9', 'Sheet 2 of 9', 'Sheet 3 of 9', 'Sheet 4 of 9',
+      'Sheet 5 of 9', 'Sheet 6 of 9', 'Sheet 7 of 9', 'Sheet 8 of 9', 'Sheet 9 of 9',
     ]);
-    expect(bookInfo.plotSheet).toBe('Sheet 1 of 8');
+    expect(bookInfo.plotSheet).toBe('Sheet 1 of 9');
     expect(bookInfo.cablesPaper).toBe(paper);
-    expect(bookInfo.cablesHeader).toContain('Sheet 7 of 8');
+    expect(bookInfo.cablesHeader).toContain('Sheet 7 of 9');
     expect(bookInfo.cablesHeader).toContain(`Paper: ${paper.toUpperCase()}`);
-    expect(bookInfo.commHeader).toContain('Sheet 8 of 8');
+    expect(bookInfo.diagHeader).toContain('Sheet 8 of 9');
+    expect(bookInfo.diagDomains).toEqual(['power', 'network']);
+    expect(bookInfo.commHeader).toContain('Sheet 9 of 9');
     expect(bookInfo.wrapCells).toBeGreaterThan(0);
     await page.emulateMedia({ media: 'screen' });
   }
 
-  // 5) Export CSV from Show files -> Exchange formats -> Cable schedule and assert BYTE-FOR-BYTE parity!
+  // 6) Export CSV & SVG from Show files -> Exchange formats and assert BYTE-FOR-BYTE CSV parity!
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
   await page.getByRole('button', { name: 'Show files', exact: true }).click();
@@ -183,7 +214,15 @@ test('G3 cable schedule shares one sorted model across Paperwork and Show Files 
   const sfDl = await sfDlPromise;
   expect(sfDl.suggestedFilename()).toMatch(/\.cable-schedule\.csv$/);
   const sfCsvBytes = await readFile(await sfDl.path(), 'utf8');
-
   expect(sfCsvBytes).toBe(pwCsvBytes);
+
+  const sfSvgPromise = page.waitForEvent('download');
+  await filesDialog.getByRole('button', { name: /Cable diagrams/ }).click();
+  const sfSvgDl = await sfSvgPromise;
+  expect(sfSvgDl.suggestedFilename()).toMatch(/\.cable-diagrams\.svg$/);
+  const sfSvgBody = await readFile(await sfSvgDl.path(), 'utf8');
+  expect(sfSvgBody).toContain('stageforge.cableDiagrams.v1');
+  expect(sfSvgBody).toContain('data-cable-diagram-domain="power"');
+
   expect(errors).toEqual([]);
 });

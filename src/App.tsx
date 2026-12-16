@@ -8544,12 +8544,17 @@ export const App: React.FC = () => {
       const { buildShowPaperwork, cueSheetCsv } = await loadShowPaperwork();
       const pw = buildShowPaperwork(rig, studioStage, cues, timeline.snapshot());
       downloadStageFile(rig.name, 'cue-sheet.csv', new Blob([cueSheetCsv(pw)], { type: 'text/csv;charset=utf-8' }));
-    } else if (action === 'cableScheduleCsv') {
+    } else if (action === 'cableScheduleCsv' || action === 'cableDiagramsSvg') {
       const currentCableBook = cableBookRef.current;
-      const { buildCableSchedule, cableScheduleCsv } = await import('./data/cableSchedule');
+      const { buildCableSchedule, cableScheduleCsv, buildCableDiagrams, cableDiagramsSvg } = await import('./data/cableDiagrams');
       if (rigRef.current !== rig || cableBookRef.current !== currentCableBook || !capabilitiesRef.current.save) return;
-      const schedule = buildCableSchedule(rig, studioStage, currentCableBook);
-      downloadStageFile(rig.name, 'cable-schedule.csv', new Blob([cableScheduleCsv(schedule)], { type: 'text/csv;charset=utf-8' }));
+      if (action === 'cableScheduleCsv') {
+        const schedule = buildCableSchedule(rig, studioStage, currentCableBook);
+        downloadStageFile(rig.name, 'cable-schedule.csv', new Blob([cableScheduleCsv(schedule)], { type: 'text/csv;charset=utf-8' }));
+      } else {
+        const diagrams = buildCableDiagrams(rig, studioStage, currentCableBook, { monochrome: true });
+        downloadStageFile(rig.name, 'cable-diagrams.svg', new Blob([cableDiagramsSvg(diagrams, { monochrome: true })], { type: 'image/svg+xml;charset=utf-8' }));
+      }
     } else {
       const { patchCsv } = await import('./data/patchCsv');
       downloadStageFile(rig.name, 'patch.csv', new Blob([patchCsv(rig)], { type: 'text/csv;charset=utf-8' }));

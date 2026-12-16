@@ -81,6 +81,7 @@ const exportsBySuffix = [
   ['.channel-hookup.csv', 'Export channel hookup', [{ name: 'CSV table', extensions: ['csv'] }]],
   ['.cue-sheet.csv', 'Export cue sheet', [{ name: 'CSV table', extensions: ['csv'] }]],
   ['.cable-schedule.csv', 'Export cable schedule', [{ name: 'CSV table', extensions: ['csv'] }]],
+  ['.cable-diagrams.svg', 'Export cable diagrams', [{ name: 'SVG drawing', extensions: ['svg'] }]],
   ['.commissioning-record.csv', 'Export commissioning record', [{ name: 'CSV table', extensions: ['csv'] }]],
   ['.patch.csv', 'Export channel patch', [{ name: 'CSV table', extensions: ['csv'] }]],
   ['.equipment.csv', 'Export equipment list', [{ name: 'CSV table', extensions: ['csv'] }]],

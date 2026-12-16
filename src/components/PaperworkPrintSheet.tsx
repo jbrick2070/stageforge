@@ -4,8 +4,10 @@ import type { CableBookDocument } from '../types/cableBookTypes';
 import type { RigConfig } from '../types/show';
 import type { NativeStage } from '../data/showFile';
 import type { FixtureLabelToken } from '../data/fixtureLabel';
+import { buildCableDiagrams } from '../data/cableDiagrams';
 import { buildCableSchedule } from '../data/cableSchedule';
 import {
+  hasPaperworkCableDiagramsSection,
   hasPaperworkCableSection,
   PAPERWORK_SIMULATED_MAP_NOTICE,
   resolvePaperworkBookSections,
@@ -26,6 +28,7 @@ import {
   type PreflightAcknowledgementState,
   type PreflightReport,
 } from '../data/preflight';
+import { CableDiagramView } from './CableDiagramView';
 import { PlotPlanPage } from './PlotPlanPage';
 import { RigCenterOfGravitySummary } from './RigCenterOfGravitySummary';
 import { RiggingPowerPrintContent } from './RiggingPowerPrintSheet';
@@ -88,9 +91,10 @@ export const PaperworkPrintSheet: React.FC<PaperworkPrintSheetProps> = ({
   const generatedDate = formatLocalDate();
   const isBook = mode === 'book';
   const hasCables = hasPaperworkCableSection(cableBook);
+  const hasCableDiagrams = hasPaperworkCableDiagramsSection(cableBook);
   const bookSections = useMemo(
-    () => resolvePaperworkBookSections({ hasCables, hasCommissioning: Boolean(preflight) }),
-    [hasCables, preflight],
+    () => resolvePaperworkBookSections({ hasCables, hasCableDiagrams, hasCommissioning: Boolean(preflight) }),
+    [hasCables, hasCableDiagrams, preflight],
   );
   const sectionById = useMemo(
     () => new Map(bookSections.map((s) => [s.id, s])),
@@ -102,9 +106,17 @@ export const PaperworkPrintSheet: React.FC<PaperworkPrintSheetProps> = ({
   const show = (id: PaperworkViewId) => isBook || mode === id;
   const needPlot = show('plot');
   const needCables = mode === 'cables' || (isBook && hasCables);
+  const needCableDiagrams = mode === 'cableDiagrams' || (isBook && hasCableDiagrams);
   const cableSchedule = useMemo(
-    () => (needCables ? buildCableSchedule(rig, stage, cableBook) : null),
-    [needCables, rig, stage, cableBook],
+    () => (needCables || needCableDiagrams ? buildCableSchedule(rig, stage, cableBook) : null),
+    [needCables, needCableDiagrams, rig, stage, cableBook],
+  );
+  const cableDiagrams = useMemo(
+    () =>
+      needCableDiagrams && cableSchedule
+        ? buildCableDiagrams(rig, stage, cableBook, { monochrome: true }, cableSchedule)
+        : null,
+    [needCableDiagrams, rig, stage, cableBook, cableSchedule],
   );
   const plotPlan = useMemo(
     () =>
@@ -607,6 +619,45 @@ export const PaperworkPrintSheet: React.FC<PaperworkPrintSheetProps> = ({
 
           <footer className="print-footnote">
             Advisory cable schedule — verify cable lengths, breaker ratings, and voltage drop on site before load-in.
+          </footer>
+        </div>
+      )}
+
+      {needCableDiagrams && cableDiagrams && (
+        <div
+          className="print-section print-wide"
+          data-paperwork-section="cableDiagrams"
+          data-paper={titleBlock.paper}
+          data-logical-sheet={logicalSheetLabel('cableDiagrams')}
+        >
+          <header className="print-header">
+            <div>
+              <h1>{paperwork.rigName} — Cable Diagrams</h1>
+              <p className="print-meta">
+                Venue: {titleBlock.venue || paperwork.venue.toUpperCase()}
+                {titleBlock.designer ? ` · Designer: ${titleBlock.designer}` : ''}
+                {titleBlock.revision ? ` · Rev: ${titleBlock.revision}` : ''} · {cableDiagrams.schedule.runCount} runs ·{' '}
+                {cableDiagrams.domains.length} domain(s) · Paper: {titleBlock.paper.toUpperCase()} · Date:{' '}
+                {titleBlock.date || generatedDate} · {logicalSheetLabel('cableDiagrams')}
+              </p>
+            </div>
+            <p className="print-disclaimer">
+              Branching and cyclic Power, DMX, Network, and AV topology diagrams matching Cable Schedule CSV endpoints exactly. Dense domains print as structured adjacency tables.
+            </p>
+          </header>
+
+          {cableDiagrams.domains.length === 0 ? (
+            <p>No cable runs authored in this show.</p>
+          ) : (
+            cableDiagrams.domains.map((diagram) => (
+              <div key={diagram.domain} style={{ marginBottom: '14pt' }}>
+                <CableDiagramView diagram={diagram} monochrome />
+              </div>
+            ))
+          )}
+
+          <footer className="print-footnote">
+            Logical sheet numbering reflects present book sections separately from physical printed page counts.
           </footer>
         </div>
       )}

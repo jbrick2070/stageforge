@@ -4,6 +4,13 @@ import type { CableBookDocument } from '../types/cableBookTypes';
 import type { RigConfig } from '../types/show';
 import type { NativeStage } from '../data/showFile';
 import {
+  buildCableDiagrams,
+  CABLE_DIAGRAMS_SENTINEL,
+  CABLE_DIAGRAMS_SVG_SUFFIX,
+  cableDiagramsSvg,
+  type CableDiagramDomainId,
+} from '../data/cableDiagrams';
+import {
   buildCableSchedule,
   CABLE_SCHEDULE_CSV_SUFFIX,
   CABLE_SCHEDULE_SENTINEL,
@@ -26,6 +33,7 @@ import {
 import {
   channelHookupCsv,
   cueSheetCsv,
+  hasPaperworkCableDiagramsSection,
   hasPaperworkCableSection,
   instrumentScheduleCsv,
   PAPERWORK_SIMULATED_MAP_NOTICE,
@@ -44,6 +52,7 @@ import {
   type PreflightReport,
 } from '../data/preflight';
 import type { PaperworkPrintMode, PaperworkViewId } from './PaperworkPrintSheet';
+import { CableDiagramView } from './CableDiagramView';
 import { PlotPlanPage } from './PlotPlanPage';
 import { RigCenterOfGravitySummary } from './RigCenterOfGravitySummary';
 
@@ -123,6 +132,13 @@ const SHEET_OPTIONS: ReadonlyArray<{
     csvNotice: 'Exported cable schedule CSV.',
   },
   {
+    id: 'cableDiagrams',
+    label: 'Cable diagrams',
+    shortLabel: 'Diagrams',
+    csvSuffix: CABLE_DIAGRAMS_SVG_SUFFIX,
+    csvNotice: 'Exported cable diagrams SVG.',
+  },
+  {
     id: 'commissioning',
     label: 'Commissioning record',
     shortLabel: 'Commission',
@@ -171,19 +187,30 @@ export const PaperworkPanel: React.FC<PaperworkPanelProps> = ({
   onNotify,
 }) => {
   const [exportNotice, setExportNotice] = useState('');
+  const [diagramDomainFilter, setDiagramDomainFilter] = useState<'all' | CableDiagramDomainId>('all');
+  const [diagramForceTable, setDiagramForceTable] = useState(false);
   const today = useMemo(() => formatTodayLocal(), []);
 
   const currentMeta = SHEET_OPTIONS.find((s) => s.id === activeSheet) ?? SHEET_OPTIONS[1];
   const isPlot = activeSheet === 'plot';
+  const isDiagrams = activeSheet === 'cableDiagrams';
   const hasCables = hasPaperworkCableSection(cableBook);
+  const hasCableDiagrams = hasPaperworkCableDiagramsSection(cableBook);
   const bookSections = useMemo(
-    () => resolvePaperworkBookSections({ hasCables, hasCommissioning: Boolean(preflight) }),
-    [hasCables, preflight],
+    () => resolvePaperworkBookSections({ hasCables, hasCableDiagrams, hasCommissioning: Boolean(preflight) }),
+    [hasCables, hasCableDiagrams, preflight],
   );
   const totalBookSheets = bookSections.length;
   const cableSchedule = useMemo(
-    () => (activeSheet === 'cables' ? buildCableSchedule(rig, stage, cableBook) : null),
+    () => (activeSheet === 'cables' || activeSheet === 'cableDiagrams' ? buildCableSchedule(rig, stage, cableBook) : null),
     [activeSheet, rig, stage, cableBook],
+  );
+  const cableDiagrams = useMemo(
+    () =>
+      activeSheet === 'cableDiagrams' && cableSchedule
+        ? buildCableDiagrams(rig, stage, cableBook, { monochrome: false }, cableSchedule)
+        : null,
+    [activeSheet, rig, stage, cableBook, cableSchedule],
   );
   const fieldKeys = useMemo(() => fixtureLabelFieldKeys(stage?.organization), [stage?.organization]);
   const selectedField = fixtureLabelToken.startsWith('field:') ? fixtureLabelToken.slice(6) : undefined;
@@ -209,6 +236,19 @@ export const PaperworkPanel: React.FC<PaperworkPanelProps> = ({
     else if (activeSheet === 'cues') csv = cueSheetCsv(paperwork);
     else if (activeSheet === 'cables') {
       csv = cableScheduleCsv(cableSchedule ?? buildCableSchedule(rig, stage, cableBook));
+    } else if (activeSheet === 'cableDiagrams') {
+      const bundle = cableDiagrams ?? buildCableDiagrams(rig, stage, cableBook);
+      const svg = cableDiagramsSvg(bundle, {
+        paper: titleBlock.paper,
+        titleBlock,
+        generatedDate: today,
+        sheetLabel: bookSections.find((s) => s.id === 'cableDiagrams')?.sheetLabel,
+        monochrome: true,
+      });
+      downloadStageFile(rig.name, CABLE_DIAGRAMS_SVG_SUFFIX, new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }));
+      setExportNotice(currentMeta.csvNotice);
+      onNotify?.(currentMeta.csvNotice);
+      return;
     } else if (activeSheet === 'commissioning') {
       if (!preflight) return;
       csv = commissioningRecordCsv(preflight, preflightAcks, {
@@ -293,7 +333,7 @@ export const PaperworkPanel: React.FC<PaperworkPanelProps> = ({
               }`}
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Export CSV</span>
+              <span>{isDiagrams ? 'Export SVG' : 'Export CSV'}</span>
             </button>
           </div>
         </div>
@@ -1140,6 +1180,72 @@ export const PaperworkPanel: React.FC<PaperworkPanelProps> = ({
                 </tbody>
               </table>
             </div>
+          </div>
+        )}
+
+        {activeSheet === 'cableDiagrams' && cableDiagrams && (
+          <div
+            data-testid="cable-diagrams-sheet"
+            data-cable-diagrams-sentinel={CABLE_DIAGRAMS_SENTINEL}
+            className="space-y-3"
+          >
+            <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setDiagramDomainFilter('all')}
+                  className={`gear-touch-control px-2.5 py-1 rounded-lg border text-xs font-semibold cursor-pointer ${
+                    diagramDomainFilter === 'all'
+                      ? 'bg-cyan-500/20 border-cyan-400/70 text-cyan-100'
+                      : 'bg-white/5 border-white/10 text-zinc-300 hover:bg-white/10'
+                  }`}
+                >
+                  All domains ({cableDiagrams.domains.length})
+                </button>
+                {cableDiagrams.domains.map((dom) => (
+                  <button
+                    key={dom.domain}
+                    type="button"
+                    onClick={() => setDiagramDomainFilter(dom.domain)}
+                    className={`gear-touch-control px-2.5 py-1 rounded-lg border text-xs font-semibold cursor-pointer ${
+                      diagramDomainFilter === dom.domain
+                        ? 'bg-cyan-500/20 border-cyan-400/70 text-cyan-100'
+                        : 'bg-white/5 border-white/10 text-zinc-300 hover:bg-white/10'
+                    }`}
+                  >
+                    {dom.domain.toUpperCase()} ({dom.edgeCount})
+                  </button>
+                ))}
+              </div>
+              <label className="inline-flex items-center gap-1.5 text-[11px] text-zinc-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={diagramForceTable}
+                  onChange={(e) => setDiagramForceTable(e.target.checked)}
+                />
+                <span>Text/table fallback view</span>
+              </label>
+            </div>
+
+            <p className="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-[11px] text-zinc-300">
+              Deterministic branching and cyclic diagrams derived directly from the sorted Cable Schedule so every diagram endpoint matches the CSV byte-for-byte. Dense domains switch automatically to structured text/table fallback for A4/Letter legibility.
+            </p>
+
+            {cableDiagrams.domains.length === 0 ? (
+              <p className="py-4 text-center text-xs text-zinc-400">
+                No cable runs authored yet. Author cable runs in the Cable book tab to generate Power, DMX, Network, and AV diagrams.
+              </p>
+            ) : (
+              <div className="space-y-4">
+                {cableDiagrams.domains
+                  .filter((d) => diagramDomainFilter === 'all' || d.domain === diagramDomainFilter)
+                  .map((diagram) => (
+                    <div key={diagram.domain} className="space-y-1.5">
+                      <CableDiagramView diagram={diagram} forceTable={diagramForceTable} />
+                    </div>
+                  ))}
+              </div>
+            )}
           </div>
         )}
 

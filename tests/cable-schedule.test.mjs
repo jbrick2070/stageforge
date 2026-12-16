@@ -104,26 +104,35 @@ test('G3 logical Production Book sheet numbering covers empty, commissioning-onl
   assert.equal(commOnly[6].id, 'commissioning');
   assert.equal(commOnly[6].sheetLabel, 'Sheet 7 of 7');
 
-  // 3) Cable-only book: 7 logical sheets (cables = Sheet 7 of 7).
+  // 3) Cable-only book: devices only = 7 sheets; with runs = 8 sheets (cables = 7, cableDiagrams = 8).
   const cableOnly = resolvePaperworkBookSections({ hasCables: true, hasCommissioning: false });
   assert.equal(cableOnly.length, 7);
   assert.equal(cableOnly[6].id, 'cables');
   assert.equal(cableOnly[6].sheetLabel, 'Sheet 7 of 7');
 
-  // 4) Combined book (cables + commissioning): 8 logical sheets (cables = Sheet 7 of 8, commissioning = Sheet 8 of 8).
-  const combined = resolvePaperworkBookSections({ hasCables: true, hasCommissioning: true });
-  assert.equal(combined.length, 8);
+  const cableWithDiagrams = resolvePaperworkBookSections({ hasCables: true, hasCableDiagrams: true, hasCommissioning: false });
+  assert.equal(cableWithDiagrams.length, 8);
+  assert.equal(cableWithDiagrams[6].id, 'cables');
+  assert.equal(cableWithDiagrams[6].sheetLabel, 'Sheet 7 of 8');
+  assert.equal(cableWithDiagrams[7].id, 'cableDiagrams');
+  assert.equal(cableWithDiagrams[7].sheetLabel, 'Sheet 8 of 8');
+
+  // 4) Combined book (cables + diagrams + commissioning): 9 logical sheets (`cables` = 7, `cableDiagrams` = 8, `commissioning` = 9).
+  const combined = resolvePaperworkBookSections({ hasCables: true, hasCableDiagrams: true, hasCommissioning: true });
+  assert.equal(combined.length, 9);
   assert.equal(combined[6].id, 'cables');
-  assert.equal(combined[6].sheetLabel, 'Sheet 7 of 8');
-  assert.equal(combined[7].id, 'commissioning');
-  assert.equal(combined[7].sheetLabel, 'Sheet 8 of 8');
+  assert.equal(combined[6].sheetLabel, 'Sheet 7 of 9');
+  assert.equal(combined[7].id, 'cableDiagrams');
+  assert.equal(combined[7].sheetLabel, 'Sheet 8 of 9');
+  assert.equal(combined[8].id, 'commissioning');
+  assert.equal(combined[8].sheetLabel, 'Sheet 9 of 9');
 
   const combinedPlotLetter = buildPlotPlan(paperwork, rig, undefined, {
     paper: 'letter',
     sheetNumber: combined[0].sheetNumber,
     totalSheets: combined.length,
   });
-  assert.equal(combinedPlotLetter.titleBlock.sheetLabel, 'Sheet 1 of 8');
+  assert.equal(combinedPlotLetter.titleBlock.sheetLabel, 'Sheet 1 of 9');
   assert.equal(combinedPlotLetter.paper, 'letter');
 
   // Empty vs populated cableBook predicates stay aligned across showPaperwork & cableSchedule.

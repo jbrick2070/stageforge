@@ -27,7 +27,7 @@ import type { NativeStage, ShowTimeline, SmpteFrameRate } from './showFile';
 import { resolveStudioGeometry } from './studioGeometry';
 
 export type PaperworkSheetId = 'patch' | 'instrument' | 'hookup' | 'power' | 'cues';
-export type PaperworkViewId = 'plot' | PaperworkSheetId | 'cables' | 'commissioning';
+export type PaperworkViewId = 'plot' | PaperworkSheetId | 'cables' | 'cableDiagrams' | 'commissioning';
 export type PaperworkPrintMode = PaperworkViewId | 'book';
 export type PaperworkUnitStatus = 'ok' | 'conflict' | 'overflow';
 
@@ -50,6 +50,7 @@ const BOOK_SECTION_TITLES: Readonly<Record<PaperworkViewId, string>> = {
   power: 'Power & Load',
   cues: 'Cue Sheet',
   cables: 'Cable Schedule',
+  cableDiagrams: 'Cable Diagrams',
   commissioning: 'Commissioning Record',
 };
 
@@ -58,16 +59,23 @@ export function hasPaperworkCableSection(cableBook?: CableBookDocument): boolean
   return Boolean(cableBook && (cableBook.runs.length > 0 || cableBook.devices.length > 0));
 }
 
+/** True when a cable book contains authored runs warranting a Cable Diagrams Production Book section. */
+export function hasPaperworkCableDiagramsSection(cableBook?: CableBookDocument): boolean {
+  return Boolean(cableBook && cableBook.runs.length > 0);
+}
+
 /**
  * Derive logical Production Book section ordering and 1-based sheet numbering strictly from present sections,
  * independent of physical CSS printed page counts.
  */
 export function resolvePaperworkBookSections(options: {
   hasCables?: boolean;
+  hasCableDiagrams?: boolean;
   hasCommissioning?: boolean;
 } = {}): PaperworkBookSection[] {
   const ids: PaperworkViewId[] = ['plot', 'patch', 'instrument', 'hookup', 'power', 'cues'];
   if (options.hasCables) ids.push('cables');
+  if (options.hasCableDiagrams) ids.push('cableDiagrams');
   if (options.hasCommissioning) ids.push('commissioning');
   const totalSheets = ids.length;
   return ids.map((id, idx) => ({

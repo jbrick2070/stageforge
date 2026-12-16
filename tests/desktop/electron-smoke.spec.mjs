@@ -1348,6 +1348,27 @@ test('Gear & production Inventory loads under stageforge:// CSP, prints via wind
   const pwCableBody = await readFile(path.join(tmp, 'paperwork.cable-schedule.csv'), 'utf8');
   const sfCableBody = await readFile(sfCableTarget, 'utf8');
   expect(sfCableBody).toBe(pwCableBody);
+
+  // G3 diagrams SVG suffix registration in desktop/main.cjs:exportsBySuffix.
+  const sfDiagTarget = path.join(tmp, 'showfiles.cable-diagrams.svg');
+  await app.evaluate(({ session }, dest) => {
+    const record = globalThis.__stageforgeTest.download = { state: 'waiting' };
+    const listener = (_event, item) => {
+      session.defaultSession.off('will-download', listener);
+      record.filename = item.getFilename();
+      record.options = item.getSaveDialogOptions();
+      item.setSavePath(dest);
+      item.once('done', (_e, state) => { record.state = state; });
+    };
+    session.defaultSession.on('will-download', listener);
+  }, sfDiagTarget);
+  await filesDialog.getByRole('button', { name: /Cable diagrams/ }).click();
+  await expect.poll(() => app.evaluate(() => globalThis.__stageforgeTest.download.state), { timeout: 15_000 }).toBe('completed');
+  const sfDiagDl = await app.evaluate(() => globalThis.__stageforgeTest.download);
+  expect(sfDiagDl.filename.endsWith('.cable-diagrams.svg')).toBe(true);
+  expect(sfDiagDl.options.title).toBe('Export cable diagrams');
+  const sfDiagBody = await readFile(sfDiagTarget, 'utf8');
+  expect(sfDiagBody).toContain('stageforge.cableDiagrams.v1');
   await page.keyboard.press('Escape');
   await expect(filesDialog).toBeHidden();
 
