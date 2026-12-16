@@ -82,6 +82,7 @@ import { makeDesignRecoveryShow, makeDesignRecoveryShowAsync, peekSavedDesignSch
 import { cloneConcertOptics, isDefaultConcertOptics, type ConcertOptics } from './data/concertOptics';
 import { useConcertOptics } from './input/useConcertOptics';
 import { LayerViewportMenu } from './components/LayerViewportMenu';
+import type { StageOverlayMode } from './data/stageOverlay';
 import {
   changeLayerView, LAYER_VIEW_KEY, protectedOrganizationObjectChanged, pruneOrganization, readLayerView,
   type LayerViewAction,
@@ -278,6 +279,7 @@ const DmxMonitorDrawer = deferredComponent(() => import('./components/DmxMonitor
 const ShowControlDrawer = deferredComponent(() => import('./components/ShowControlDrawer').then((m) => m.ShowControlDrawer));
 const MeasureOverlayHud = deferredComponent(() => import('./components/MeasureOverlayHud').then((m) => m.MeasureOverlayHud));
 const LuxOverlayLegend = deferredComponent(() => import('./components/LuxOverlayLegend').then((m) => m.LuxOverlayLegend));
+const ViewportStageOverlay = deferredComponent(() => import('./components/ViewportStageOverlay').then((m) => m.ViewportStageOverlay));
 const loadLinkedPlanPane = () => import('./components/LinkedPlanPane');
 const LinkedPlanPane = deferredComponent(() => loadLinkedPlanPane().then((m) => m.LinkedPlanPane));
 const LinkedSelectionInspector = deferredComponent(() => loadLinkedPlanPane().then((m) => m.LinkedSelectionInspector));
@@ -1025,6 +1027,9 @@ export const App: React.FC = () => {
   const historyActionRef = useRef<(direction: 'undo' | 'redo') => boolean>(() => false);
   const [deskLayerView, setDeskLayerView] = useState(readLayerView);
   const [viewerLayerView, setViewerLayerView] = useState<typeof deskLayerView>();
+  const [deskOverlayMode, setDeskOverlayMode] = useState<StageOverlayMode>('off');
+  const [viewerOverlayMode, setViewerOverlayMode] = useState<StageOverlayMode>('off');
+  const overlayMode = viewerMode ? viewerOverlayMode : deskOverlayMode;
   const layerView = viewerMode ? viewerLayerView ?? deskLayerView : deskLayerView;
   const currentLayerView = useRef(layerView);
   currentLayerView.current = layerView;
@@ -5433,7 +5438,8 @@ export const App: React.FC = () => {
     void syncSpectacle();
   };
   /** New/opened/restored document: camera shots + Wave F spectacle fields, then a fresh camera director. */
-  const installDocLayers = (doc?: { cameraShots?: readonly ShowCameraShot[] } & SpectacleShowFields) => {
+  const installDocLayers = (doc?: { cameraShots?: readonly ShowCameraShot[] } & SpectacleShowFields, restoringDesk = false) => {
+    if (!restoringDesk) (viewerModeRef.current ? setViewerOverlayMode : setDeskOverlayMode)('off');
     installCameraShots(doc?.cameraShots ?? []);
     installFx(doc);
     cameraDirectorRef.current?.resetForNewDocument();
@@ -6360,7 +6366,7 @@ export const App: React.FC = () => {
     rigRef.current = snap.rig;
     setRig(snap.rig);
     installCues(snap.cues);
-    installDocLayers(snap);
+    installDocLayers(snap, true);
     activeCueIdRef.current = snap.activeCueId;
     setActiveCueId(snap.activeCueId);
     setCueModified(snap.cueModified);
@@ -6774,6 +6780,7 @@ export const App: React.FC = () => {
       const resetShowcaseLook = isSignalTower(current) && !isSignalTower(next);
       if (!fromDesktopPipeline) detachDesktopDocument();
       applyDocumentEdit('Imported a rig', () => {
+        setDeskOverlayMode('off');
         resetMvrDocument();
         cancelDemoLoads();
         stopLiveWallRef.current();
@@ -7330,6 +7337,7 @@ export const App: React.FC = () => {
     pending.desktopOpenToken = undefined;
     try {
       applyDocumentEdit('Imported an MVR scene', () => {
+        setDeskOverlayMode('off');
         resetMvrDocument();
         cancelDemoLoads();
         setPendingMvr(null);
@@ -10374,6 +10382,15 @@ export const App: React.FC = () => {
     const engine = engineRef.current;
     if (engine && !engine.frameSelection()) engine.frameStage();
   };
+  const layerViewportMenu = studioStage?.organization && (
+    <LayerViewportMenu organization={studioStage.organization} view={layerView} onView={setLocalLayerView} readOnly={viewerMode}>
+      <ErrorBoundary label="Colour overlay" onReset={() => (viewerMode ? setViewerOverlayMode : setDeskOverlayMode)('off')}>
+        <ViewportStageOverlay rig={rig} stage={studioStage} view={layerView} engineRef={engineRef}
+          showMarkers={workspaceLayout !== 'plan'}
+          mode={overlayMode} onMode={viewerMode ? setViewerOverlayMode : setDeskOverlayMode} />
+      </ErrorBoundary>
+    </LayerViewportMenu>
+  );
   return (
     <CapabilitiesProvider value={capabilities}>
     <main data-phone={phone} data-apc-desk={apcDeskOpen} data-cinema={cinemaMode} data-viewer={viewerMode} data-demo-blackout={demoOpeningBlack} data-file-dirty={fileDirty} data-session-recovery={sessionStatus} className="stage-workstation relative w-screen h-screen bg-black overflow-hidden">
@@ -10507,6 +10524,8 @@ export const App: React.FC = () => {
             <ErrorBoundary label="Linked plan pane" onReset={() => setLinkedEnabled(false)} {...recoveryExports}>
               <LinkedPlanPane
                 objects={linkedObjects}
+                organization={studioStage?.organization}
+                overlayMode={deskOverlayMode}
                 selected={linkedSelection?.target ?? null}
                 filter={selectionFilter}
                 onFilterChange={setSelectionFilter}
@@ -10603,7 +10622,7 @@ export const App: React.FC = () => {
           activeCueId={activeCueId}
           follow={follow}
           stage={studioStage}
-          layerMenu={<LayerViewportMenu organization={studioStage?.organization} view={layerView} onView={setLocalLayerView} readOnly />}
+          layerMenu={layerViewportMenu}
           mainScreen={media.screen}
           missingMedia={missing}
           take={{
@@ -10732,7 +10751,7 @@ export const App: React.FC = () => {
         onStartDemo={startDemo}
         onStartDemoTrack={() => void startDemoTrack(false)}
         onJumpDemoSection={handleJumpDemoSection}
-        layerMenu={<LayerViewportMenu organization={studioStage?.organization} view={layerView} onView={setLocalLayerView} />}
+        layerMenu={layerViewportMenu}
         linkedViews={linkedDesk && <LinkedViewsBar mode={viewMode} section={section} sectionRange={sectionRange} linked={linkedEnabled} luxEnabled={luxEnabled}
           onMode={mode => {
         if (mode !== 'perspective') cameraDirectorRef.current?.onManualOrbit();
@@ -11263,6 +11282,7 @@ export const App: React.FC = () => {
       {designerRig && (
         <ErrorBoundary label="Stage Designer" onReset={closeDesigner} {...recoveryExports}>
           <StageDesigner layerView={layerView} onLayerView={setLocalLayerView} rig={designerRig} stage={designerSavedDraft ? designerSavedDraft.stage : stageWithExportedIds(studioStage)}
+            overlayMode={deskOverlayMode} onOverlayMode={setDeskOverlayMode}
             initialLinkedTarget={designerLinkedTarget} linkedSourceStage={studioStage}
             legacyFixtureUuids={designerSavedDraft ? undefined : interchangeRef.current?.mvr?.uuids}
             availableAssetDigests={activeBundleAssets.current?.availableDigests}

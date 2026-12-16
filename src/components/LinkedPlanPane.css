@@ -64,6 +64,8 @@
 .linked-plan-object {
   --plan-line: #91a9c1;
   --plan-fill: #233749;
+  --plan-stroke: var(--overlay-color, var(--plan-line));
+  --overlay-fill: color-mix(in srgb, var(--overlay-color) 45%, #101821);
   cursor: pointer;
 }
 
@@ -140,17 +142,23 @@
 
 .linked-plan-object[data-selected='true'],
 .linked-plan-object:focus-visible,
-.linked-plan-object:not([data-locked]):hover {
+.linked-plan-object:hover:where(:not([data-locked])) {
   --plan-line: #67e8f9;
   --plan-fill: #164e63;
+  --plan-stroke: var(--plan-line);
+  --plan-stroke-emphasis: 1px;
   outline: none;
+}
+
+.linked-plan-object:focus-visible {
+  --plan-stroke-emphasis: 2px;
 }
 
 .linked-plan-object polygon,
 .linked-plan-object path {
-  fill: var(--plan-fill);
-  stroke: var(--plan-line);
-  stroke-width: 1.4;
+  fill: var(--overlay-fill, var(--plan-fill));
+  stroke: var(--plan-stroke);
+  stroke-width: calc(1.4px + var(--plan-stroke-emphasis, 0px));
 }
 
 .linked-plan-object path[data-fill='none'] {
@@ -158,18 +166,18 @@
 }
 
 .linked-plan-object path[data-fill='lens'] {
-  fill: var(--plan-line);
+  fill: var(--overlay-color, var(--plan-line));
 }
 
 .linked-plan-object .linked-plan-line {
   fill: none;
-  stroke: var(--plan-line);
-  stroke-width: 3;
+  stroke: var(--plan-stroke);
+  stroke-width: calc(3px + var(--plan-stroke-emphasis, 0px));
   stroke-linecap: round;
 }
 
 .linked-plan-object[data-kind='wall'] .linked-plan-line {
-  stroke-width: 4;
+  stroke-width: calc(4px + var(--plan-stroke-emphasis, 0px));
 }
 
 .linked-plan-object .linked-plan-hit {

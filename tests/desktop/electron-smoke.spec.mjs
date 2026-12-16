@@ -1933,11 +1933,17 @@ test('File menu opens and saves Show v20 organization without local view setting
   await openThroughMenu(sourcePath);
   await expect(page.getByText('Opened Desktop layers rehearsal', { exact: false }).first()).toBeVisible();
   await page.locator('summary').filter({ hasText: /^Layers$/ }).click();
+  const overlay = page.getByLabel('Colour overlay', { exact: true });
+  await overlay.selectOption('field:purpose');
+  const legend = page.getByRole('list', { name: 'Colour overlay legend' });
+  await expect(legend.getByRole('listitem')).toHaveText(['"Video"', 'Unknown / unassigned']);
   await page.getByRole('checkbox', { name: 'Hide layer 1: Screens' }).check();
+  await expect(legend.getByRole('listitem')).toHaveText(['Unknown / unassigned']);
   await saveCopyThroughMenu('Save show as', savedPath);
   const saved = JSON.parse(await readFile(savedPath, 'utf8'));
   expect(saved.version).toBe(20);
   expect(saved.stage.organization).toEqual(organization);
+  expect(JSON.stringify(saved)).not.toContain('field:purpose');
   await page.getByRole('button', { name: 'Show files', exact: true }).click();
   const files = page.getByRole('dialog', { name: 'Show files' });
   for (const [suffix, label, title, expected] of [

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { after, test } from 'node:test';
+import { Points, Scene } from 'three';
 import { createServer } from 'vite';
 
 const compiler = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' });
@@ -382,6 +383,75 @@ test('D4 3D view hides only assigned preview roots and removes locked fixtures f
   assert.equal(fixture.visible, true);
   assert.equal(wall.visible, true);
   assert.equal(engine.previewSpotlightFixtures().length, 1);
+});
+
+test('D4 marker batches draw only in the interactive viewport and release on replacement', async () => {
+  const { StageEngine } = await load('engine/StageEngine');
+  const scene = new Scene();
+  const engine = Object.assign(Object.create(StageEngine.prototype), {
+    scene,
+    renderer: { xr: { isPresenting: false }, info: { reset() {} } },
+    currentState: { blackout: false },
+    stageDetail: null,
+    elapsed: 0, fpsAccum: 0, frameCounter: 0, deferredSceneTime: 0, controlLoopSeq: 0, telemetryAccum: 0,
+    audioGetter: () => ({ beat: false }),
+    updateScene: () => false,
+    refreshLinkedHighlight() {},
+    isLinkedViewportDrawing: () => false,
+  });
+  const track = () => {
+    const points = new Points();
+    const disposed = [];
+    points.geometry.addEventListener('dispose', () => disposed.push('geometry'));
+    points.material.addEventListener('dispose', () => disposed.push('material'));
+    return { points, disposed };
+  };
+  const first = track();
+  const unmountFirst = engine.mountStageOverlay(first.points);
+  const second = track();
+  const unmountSecond = engine.mountStageOverlay(second.points);
+  unmountFirst();
+  assert.deepEqual(first.disposed, ['geometry', 'material']);
+  assert.deepEqual(scene.children, [second.points]);
+
+  const draw = visible => {
+    engine.renderer.render = () => assert.equal(second.points.visible, visible);
+    engine.renderViewport();
+    assert.equal(second.points.visible, false);
+  };
+  draw(true);
+  for (const key of ['operatorBlackout', 'offlineAudio', 'captureFrameObserver', 'webXrLease']) {
+    engine[key] = true;
+    draw(false);
+    engine[key] = undefined;
+  }
+  engine.currentState.blackout = true;
+  draw(false);
+
+  const frames = [];
+  engine.renderer.render = () => frames.push(second.points.visible ? 'markers' : 'scene');
+  engine.clearStage = () => frames.push('clear');
+  engine.runControlTick(16, 'draw');
+  engine.currentState.blackout = false;
+  engine.runControlTick(32, 'draw');
+  assert.deepEqual(frames, ['clear', 'markers']);
+  assert.equal(second.points.visible, false);
+
+  engine.renderer.xr.isPresenting = true;
+  draw(false);
+  unmountSecond();
+  unmountSecond();
+  assert.deepEqual(second.disposed, ['geometry', 'material']);
+  assert.deepEqual(scene.children, []);
+
+  for (const key of ['disposed', 'xrShowLighting']) {
+    const rejected = track();
+    engine[key] = true;
+    engine.mountStageOverlay(rejected.points)();
+    assert.deepEqual(scene.children, []);
+    assert.deepEqual(rejected.disposed, ['geometry', 'material']);
+    engine[key] = undefined;
+  }
 });
 
 test('D4 stage-only rebuilds preserve the filtered neon layout', async () => {

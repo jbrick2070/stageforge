@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import type { LayerView, LayerViewAction, StageOrganization } from '../data/stageOrganization';
 
 export function LayerViewControls({ organization, view, onView, readOnly = false, flat = false }: {
@@ -32,13 +33,13 @@ export function LayerViewControls({ organization, view, onView, readOnly = false
   );
 }
 
-export function LayerViewportMenu(props: Parameters<typeof LayerViewControls>[0]) {
-  const { organization } = props;
-  if (!organization || (!organization.layers.length && !organization.classes.length)) return null;
+export function LayerViewportMenu({ children, ...props }: Parameters<typeof LayerViewControls>[0] & { children?: ReactNode }) {
+  if (!props.organization) return null;
   return (
-    <details className="relative">
+    <details className="relative max-[700px]:static">
       <summary className="transport-btn cursor-pointer list-none">Layers</summary>
-      <div className="audio-popover right-0 left-auto max-h-[60vh] w-64 overflow-auto p-2">
+      <div className="audio-popover right-0 left-auto max-h-[60vh] w-64 overflow-auto p-2 max-[700px]:right-2">
+        {children}
         <LayerViewControls {...props} flat />
       </div>
     </details>

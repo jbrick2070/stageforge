@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from 'react';
+import { useId, useMemo, useState, type CSSProperties } from 'react';
 import { Maximize, Minus, Plus } from 'lucide-react';
 import { formatDmxLabel } from '../data/dmxPatch';
 import { specToSvgPath, symbolForHardware } from '../data/equipmentSymbols';
@@ -9,6 +9,8 @@ import {
   type SelectionFilterCategory,
 } from '../data/selectionFilter';
 import { isGizmoTargetKey, type GizmoCapabilities, type GizmoMode } from '../data/viewportTransform';
+import { buildStageOverlay, type StageOverlayMode } from '../data/stageOverlay';
+import type { StageOrganization } from '../data/stageOrganization';
 import type { PlanPoint } from '../types/show';
 import './LinkedPlanPane.css';
 
@@ -18,6 +20,8 @@ interface LinkedPlanPaneProps {
   filter?: SelectionFilterCategory;
   onFilterChange?: (next: SelectionFilterCategory) => void;
   onSelect: (target: LinkedSelectionTarget | null) => void;
+  organization?: StageOrganization;
+  overlayMode?: StageOverlayMode;
 }
 
 function planBounds(objects: readonly LinkedSelectionObject[]) {
@@ -75,9 +79,13 @@ function PlanShape({ object, hitRadius }: { object: LinkedSelectionObject; hitRa
   return <polygon points={points} vectorEffect="non-scaling-stroke" />;
 }
 
-export function LinkedPlanPane({ objects, selected, filter = 'all', onFilterChange, onSelect }: LinkedPlanPaneProps) {
+export function LinkedPlanPane({ objects, selected, filter = 'all', onFilterChange, onSelect, organization, overlayMode = 'off' }: LinkedPlanPaneProps) {
   const grid = useId();
   const extent = useMemo(() => planBounds(objects), [objects]);
+  const overlayColors = useMemo(() => {
+    const overlay = buildStageOverlay(objects, organization, overlayMode);
+    return overlay && new Map(overlay.markers.map(marker => [marker.organizationKey, marker.color]));
+  }, [objects, organization, overlayMode]);
   const [view, setView] = useState<{ zoom: number; center?: PlanPoint }>({ zoom: 1 });
   const { zoom } = view;
   const selectedKey = selected && linkedSelectionKey(selected);
@@ -131,10 +139,12 @@ export function LinkedPlanPane({ objects, selected, filter = 'all', onFilterChan
           const { target, locked, label, organizationKey } = object;
           const active = object === selectedObject;
           const filteredOut = !matchesSelectionFilter(filter, organizationKey);
+          const overlayColor = overlayColors?.get(organizationKey);
           return (
             <g key={organizationKey} className="linked-plan-object" role="button" tabIndex={locked ? undefined : 0}
               aria-label={label} aria-pressed={active} aria-disabled={locked || undefined} data-locked={locked || undefined}
               data-filtered-out={filteredOut || undefined}
+              style={overlayColor ? { '--overlay-color': overlayColor } as CSSProperties : undefined}
               data-kind={target.kind} data-id={target.id} data-object-id={target.id} data-organization-key={organizationKey} data-selected={active}
               onClick={event => {
                 event.stopPropagation();

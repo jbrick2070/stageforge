@@ -1,0 +1,444 @@
+{
+  "sprint": 48,
+  "baseRevision": "f9f52fc18e0d9dcb9b8ff1c46c63e92f3e18813f",
+  "candidateTree": "4470171fad2c4a7e48614db3f0a8587c583db97f",
+  "source": "production build",
+  "arena": "Signal Tower Broadcast Rig",
+  "cue": "04 Arena Rock",
+  "quality": "balanced",
+  "drawingBufferSize": {
+    "width": 1920,
+    "height": 1080
+  },
+  "seed": 600886014,
+  "timeMs": 24000,
+  "warmupFrames": 60,
+  "measuredFrames": 240,
+  "modeComparison": "Off, layer, layer, off",
+  "views": {
+    "bright-foh": {
+      "off": {
+        "imageSha256": "b75b2ecafb09f54423bc8d5055ebe0077b6f71ef6e402bf33c5b0cabdcf2401a",
+        "calls": 199,
+        "triangles": 1105818,
+        "geometries": 224,
+        "textures": 156,
+        "programs": 37,
+        "objects": 1537
+      },
+      "on": {
+        "imageSha256": "a36cc4fb3d15373b6c2e4f5c7ac21dc3ff3b3dffa38a1b8b0be314ce4b38cd48",
+        "calls": 200,
+        "triangles": 1105818,
+        "geometries": 225,
+        "textures": 156,
+        "programs": 38,
+        "objects": 1538
+      },
+      "disposed": {
+        "imageSha256": "b75b2ecafb09f54423bc8d5055ebe0077b6f71ef6e402bf33c5b0cabdcf2401a",
+        "calls": 199,
+        "triangles": 1105818,
+        "geometries": 224,
+        "textures": 156,
+        "programs": 37,
+        "objects": 1537
+      }
+    },
+    "bright-front-row": {
+      "off": {
+        "imageSha256": "42b5d16cce1e35b5caf1b9c1e0dfe6d46759365f4b8c33225b151a0f08de2ae9",
+        "calls": 178,
+        "triangles": 1657629,
+        "geometries": 224,
+        "textures": 156,
+        "programs": 37,
+        "objects": 1537
+      },
+      "on": {
+        "imageSha256": "f5756f53618342672e02a2344df8206ad1fad7c79c7dfb99dbd7157b2be8fddd",
+        "calls": 179,
+        "triangles": 1657629,
+        "geometries": 225,
+        "textures": 156,
+        "programs": 38,
+        "objects": 1538
+      },
+      "disposed": {
+        "imageSha256": "42b5d16cce1e35b5caf1b9c1e0dfe6d46759365f4b8c33225b151a0f08de2ae9",
+        "calls": 178,
+        "triangles": 1657629,
+        "geometries": 224,
+        "textures": 156,
+        "programs": 37,
+        "objects": 1537
+      }
+    },
+    "bright-side": {
+      "off": {
+        "imageSha256": "5316a06f31ff922e04b2d54dcc1b4298341dc0edb76220594c4b0aad4c0616f3",
+        "calls": 203,
+        "triangles": 1566489,
+        "geometries": 224,
+        "textures": 156,
+        "programs": 37,
+        "objects": 1537
+      },
+      "on": {
+        "imageSha256": "8b0c757684ce69ef0daa67a54ea840ab5ba6fb02b4eee40267d38ff9541ddb3f",
+        "calls": 204,
+        "triangles": 1566489,
+        "geometries": 225,
+        "textures": 156,
+        "programs": 38,
+        "objects": 1538
+      },
+      "disposed": {
+        "imageSha256": "5316a06f31ff922e04b2d54dcc1b4298341dc0edb76220594c4b0aad4c0616f3",
+        "calls": 203,
+        "triangles": 1566489,
+        "geometries": 224,
+        "textures": 156,
+        "programs": 37,
+        "objects": 1537
+      }
+    },
+    "bright-overhead": {
+      "off": {
+        "imageSha256": "318cf442c169fe69bc334c5ce7b7e6bf8a1c78ce5085c5f8b30d0aca45804394",
+        "calls": 201,
+        "triangles": 1459345,
+        "geometries": 224,
+        "textures": 156,
+        "programs": 37,
+        "objects": 1537
+      },
+      "on": {
+        "imageSha256": "8c671ac1ef4e83e1581cba1bb84146c8ce3bd691d7774ab3e221802fdd0c92f2",
+        "calls": 202,
+        "triangles": 1459345,
+        "geometries": 225,
+        "textures": 156,
+        "programs": 38,
+        "objects": 1538
+      },
+      "disposed": {
+        "imageSha256": "318cf442c169fe69bc334c5ce7b7e6bf8a1c78ce5085c5f8b30d0aca45804394",
+        "calls": 201,
+        "triangles": 1459345,
+        "geometries": 224,
+        "textures": 156,
+        "programs": 37,
+        "objects": 1537
+      }
+    },
+    "z-crowd": {
+      "off": {
+        "imageSha256": "7dd629a763ac0580be7ef8f0ff6083c7e07e44c8794ce8d9f13133946c61490f",
+        "calls": 207,
+        "triangles": 1709739,
+        "geometries": 224,
+        "textures": 156,
+        "programs": 37,
+        "objects": 1537
+      },
+      "on": {
+        "imageSha256": "673a2b26ea5aea79f3299899ca490b7ed66d6807630dfeb7c88839c26d365404",
+        "calls": 208,
+        "triangles": 1709739,
+        "geometries": 225,
+        "textures": 156,
+        "programs": 38,
+        "objects": 1538
+      },
+      "disposed": {
+        "imageSha256": "7dd629a763ac0580be7ef8f0ff6083c7e07e44c8794ce8d9f13133946c61490f",
+        "calls": 207,
+        "triangles": 1709739,
+        "geometries": 224,
+        "textures": 156,
+        "programs": 37,
+        "objects": 1537
+      }
+    },
+    "z-truss": {
+      "off": {
+        "imageSha256": "e15cc28a1d5abd956d14d259c28d2ccc041e1a4856d21294fde70bc87267aa2c",
+        "calls": 155,
+        "triangles": 1005175,
+        "geometries": 224,
+        "textures": 156,
+        "programs": 37,
+        "objects": 1537
+      },
+      "on": {
+        "imageSha256": "6208b9f4f547f67c2e4857aa855eead3f6f58c2797769fc264227b64f30fdab3",
+        "calls": 156,
+        "triangles": 1005175,
+        "geometries": 225,
+        "textures": 156,
+        "programs": 38,
+        "objects": 1538
+      },
+      "disposed": {
+        "imageSha256": "e15cc28a1d5abd956d14d259c28d2ccc041e1a4856d21294fde70bc87267aa2c",
+        "calls": 155,
+        "triangles": 1005175,
+        "geometries": 224,
+        "textures": 156,
+        "programs": 37,
+        "objects": 1537
+      }
+    },
+    "z-deck": {
+      "off": {
+        "imageSha256": "6b9f7fa1357008d73ead39b44f448c158390cb831e4e863ff09483ac13cc6606",
+        "calls": 160,
+        "triangles": 1440239,
+        "geometries": 224,
+        "textures": 156,
+        "programs": 37,
+        "objects": 1537
+      },
+      "on": {
+        "imageSha256": "ed2f4f20cb596303e53fa45d80330d195ae1e288f64f2a211c3d0af22a4c82e5",
+        "calls": 161,
+        "triangles": 1440239,
+        "geometries": 225,
+        "textures": 156,
+        "programs": 38,
+        "objects": 1538
+      },
+      "disposed": {
+        "imageSha256": "6b9f7fa1357008d73ead39b44f448c158390cb831e4e863ff09483ac13cc6606",
+        "calls": 160,
+        "triangles": 1440239,
+        "geometries": 224,
+        "textures": 156,
+        "programs": 37,
+        "objects": 1537
+      }
+    },
+    "dim-foh": {
+      "off": {
+        "imageSha256": "37e9672f4b689fcde662b87788a191a96b1a6ff5290fd5054d1555e2a5f4ff80",
+        "calls": 199,
+        "triangles": 1119724,
+        "geometries": 224,
+        "textures": 156,
+        "programs": 37,
+        "objects": 1537
+      },
+      "on": {
+        "imageSha256": "f2a3f2bdb030e1c9d8ab56a9a7afa203d27f5466e5a6bfd5d76c0fadfd1c5089",
+        "calls": 200,
+        "triangles": 1119724,
+        "geometries": 225,
+        "textures": 156,
+        "programs": 38,
+        "objects": 1538
+      },
+      "disposed": {
+        "imageSha256": "37e9672f4b689fcde662b87788a191a96b1a6ff5290fd5054d1555e2a5f4ff80",
+        "calls": 199,
+        "triangles": 1119724,
+        "geometries": 224,
+        "textures": 156,
+        "programs": 37,
+        "objects": 1537
+      }
+    }
+  },
+  "frameMeasurements": [
+    {
+      "mode": "off",
+      "cpuMs": {
+        "samples": 240,
+        "p50": 1.2000000029802322,
+        "p95": 1.8000000044703484,
+        "p99": 10.600000001490116
+      },
+      "gpuMs": {
+        "samples": 238,
+        "p50": 1.529376,
+        "p95": 2.050368,
+        "p99": 4.914368
+      },
+      "gpuTimerStatus": "ok",
+      "frameIntervalMs": {
+        "samples": 240,
+        "p50": 4.299999997019768,
+        "p95": 5.5,
+        "p99": 13.100000001490116
+      },
+      "medianFps": 232.55813969606447,
+      "meanCalls": 199,
+      "meanTriangles": 1119742.3583333334
+    },
+    {
+      "mode": "layer",
+      "cpuMs": {
+        "samples": 240,
+        "p50": 1.2000000029802322,
+        "p95": 1.8999999985098839,
+        "p99": 10.600000001490116
+      },
+      "gpuMs": {
+        "samples": 238,
+        "p50": 1.537664,
+        "p95": 1.947712,
+        "p99": 4.078688
+      },
+      "gpuTimerStatus": "ok",
+      "frameIntervalMs": {
+        "samples": 240,
+        "p50": 4.299999997019768,
+        "p95": 5.200000002980232,
+        "p99": 14.200000002980232
+      },
+      "medianFps": 232.55813969606447,
+      "meanCalls": 200,
+      "meanTriangles": 1119742.5666666667
+    },
+    {
+      "mode": "layer",
+      "cpuMs": {
+        "samples": 240,
+        "p50": 1.6000000014901161,
+        "p95": 2.399999998509884,
+        "p99": 11.299999997019768
+      },
+      "gpuMs": {
+        "samples": 238,
+        "p50": 1.590752,
+        "p95": 2.531264,
+        "p99": 3.49088
+      },
+      "gpuTimerStatus": "ok",
+      "frameIntervalMs": {
+        "samples": 240,
+        "p50": 4.200000002980232,
+        "p95": 5.399999998509884,
+        "p99": 14.899999998509884
+      },
+      "medianFps": 238.09523792629068,
+      "meanCalls": 200,
+      "meanTriangles": 1119745.625
+    },
+    {
+      "mode": "off",
+      "cpuMs": {
+        "samples": 240,
+        "p50": 1.1999999955296516,
+        "p95": 1.9000000059604645,
+        "p99": 11
+      },
+      "gpuMs": {
+        "samples": 238,
+        "p50": 1.601184,
+        "p95": 1.984288,
+        "p99": 4.16224
+      },
+      "gpuTimerStatus": "ok",
+      "frameIntervalMs": {
+        "samples": 240,
+        "p50": 4.299999997019768,
+        "p95": 5.200000002980232,
+        "p99": 14.100000001490116
+      },
+      "medianFps": 232.55813969606447,
+      "meanCalls": 199,
+      "meanTriangles": 1119750.1
+    }
+  ],
+  "phone": {
+    "width": 390,
+    "height": 844,
+    "legendBox": {
+      "x": 137,
+      "y": 147,
+      "width": 230,
+      "height": 84
+    }
+  },
+  "featureOffDetroit": {
+    "id": "detroit",
+    "label": "Detroit Act 1 · Grand Fox Theatre",
+    "camera": {
+      "position": [
+        0,
+        4.700000000000001,
+        16.52642398975628
+      ],
+      "target": [
+        0,
+        3.5,
+        0
+      ],
+      "fov": 42.10089973015202
+    },
+    "counts": {
+      "calls": 65,
+      "triangles": 193233,
+      "textures": 35
+    },
+    "tier": "high",
+    "quality": "balanced",
+    "renderer": "ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)), NVIDIA)",
+    "deckDetailActive": false,
+    "detailedHumans": {
+      "manifest": "unrequested",
+      "occupants": 252,
+      "promoted": 0,
+      "near": 0,
+      "triangles": 0,
+      "draws": 0,
+      "textureBytes": 0,
+      "fallback": {
+        "seated": 252
+      }
+    },
+    "neon": {
+      "requested": false,
+      "allocated": false,
+      "active": false,
+      "suppressedReason": "disabled",
+      "instanceCount": 0,
+      "capacity": 512,
+      "deckInstances": 9,
+      "wingInstances": 4,
+      "screenInstances": 0,
+      "addedDraws": 0,
+      "geometryBufferBytes": 0,
+      "instanceBufferBytes": 0,
+      "extraBufferBytes": 0
+    },
+    "mainWall": {},
+    "particleFreeSha256": "4cfbffb0a94b5fb93d795ee614de418a08975a2d6b098e5a59fd74be72721452",
+    "referenceParticleFreeSha256": "4cfbffb0a94b5fb93d795ee614de418a08975a2d6b098e5a59fd74be72721452",
+    "changedPixelsWithoutParticles": 0,
+    "maxChannelDeltaWithoutParticles": 0,
+    "cpuMs": {
+      "p50": 0.7999999970197678,
+      "p95": 1.1000000014901161,
+      "p99": 1.5999999940395355,
+      "samples": 240
+    },
+    "gpuMs": {
+      "p50": 1.371072,
+      "p95": 4.021024,
+      "p99": 5.098688,
+      "samples": 238
+    },
+    "gpuTimerStatus": "ok",
+    "frameIntervalMs": {
+      "p50": 4.200000002980232,
+      "p95": 5.5999999940395355,
+      "p99": 5.800000004470348,
+      "samples": 240
+    },
+    "medianFps": 238.09523792629068,
+    "meanCalls": 68,
+    "meanTriangles": 202867
+  }
+}

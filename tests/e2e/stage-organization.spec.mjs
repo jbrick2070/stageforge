@@ -43,6 +43,153 @@ const viewMenu = page => page.locator('summary').filter({ hasText: /^Layers$/ })
 const undo = page => page.getByRole('button', { name: 'Undo document edit', exact: true });
 const redo = page => page.getByRole('button', { name: 'Redo document edit', exact: true });
 
+test('colour overlays share visible objects across the viewports and reset on open', async ({ page }) => {
+  const id = n => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
+  const show = structuredClone(source);
+  show.version = 20;
+  show.$schema = show.$schema.replace('v3', 'v20');
+  show.look.autoDirector = false;
+  show.rig.trussPods[0].fixtures[0].unitOverrides = [{ index: 0, unitId: id(1) }];
+  const fixtureKey = 'fixture:' + id(1);
+  show.stage.organization = {
+    layers: [{ id: id(2), name: 'Tour' }, { id: id(3), name: 'Tour', parentId: id(2) }],
+    classes: [{ id: id(4), name: 'Front' }, { id: id(5), name: 'Front' }],
+    members: [
+      { object: 'wall:side-led', layerId: id(2), classIds: [id(4)], fields: { purpose: 'Video' } },
+      { object: fixtureKey, layerId: id(3), classIds: [id(5), id(4)], fields: { purpose: false } },
+    ],
+  };
+  await page.goto('/?probe');
+  await expect(await openJson(page, show)).toBeHidden();
+  await expect.poll(async () => (await view(page))[fixtureKey]).toBe(true);
+  const before = await state(page);
+  const output = () => page.evaluate(() => ({
+    wire: window.stageforgeProbe.physicalDmxSnapshot(),
+    simulated: window.stageforgeProbe.dmxSnapshot(),
+    live: window.stageforgeProbe.dmxLive(),
+  }));
+  const loadedTick = await page.evaluate(() => window.stageforgeProbe.controlLoopHealth().seq);
+  await expect.poll(() => page.evaluate(tick => {
+    const probe = window.stageforgeProbe;
+    return probe.controlLoopHealth().seq > tick && probe.dmxSnapshot().u1[2] > 0;
+  }, loadedTick)).toBe(true);
+  const beforeOutput = await output();
+  expect(beforeOutput.live).toBe(false);
+  expect(Object.values(beforeOutput.wire).flat().some(Boolean)).toBe(false);
+  const views = page.getByRole('button', { name: 'Views', exact: true });
+  await views.click();
+  await page.getByRole('button', { name: 'Linked 2D Plan', exact: true }).click();
+  await views.click();
+  const plan = page.getByTestId('linked-plan-pane');
+  const fixture = plan.locator(`[data-organization-key="${fixtureKey}"]`);
+  const wall = plan.locator('[data-organization-key="wall:side-led"]');
+  const mode = page.getByLabel('Colour overlay', { exact: true });
+  const legend = page.getByRole('list', { name: 'Colour overlay legend' });
+  await viewMenu(page).click();
+  const resources = () => page.evaluate(() => {
+    const probe = window.stageforgeProbe;
+    probe.redrawAndCapture();
+    const { geometries, objects, textures, triangles } = probe.renderStats();
+    return { geometries, objects, textures, triangles };
+  });
+  await page.evaluate(() => window.stageforgeProbe.setPreviewFramesPaused(true));
+  const off = await resources();
+  await mode.selectOption('layer');
+  await expect(legend.getByRole('listitem')).toHaveText(['Tour (1)', 'Tour (2)', 'Unknown / unassigned']);
+  expect(await resources()).toEqual({ ...off, geometries: off.geometries + 1, objects: off.objects + 1 });
+  const fixtureColor = await fixture.evaluate(node => node.style.getPropertyValue('--overlay-color'));
+  expect(fixtureColor).toMatch(/^#[a-f0-9]{6}$/);
+  expect(await wall.evaluate(node => node.style.getPropertyValue('--overlay-color'))).not.toBe(fixtureColor);
+  await mode.selectOption('class');
+  await expect(legend.getByRole('listitem')).toHaveText(['Front (1)', 'Front (2)', 'Unknown / unassigned']);
+  expect(await resources()).toEqual({ ...off, geometries: off.geometries + 1, objects: off.objects + 1 });
+  await mode.selectOption('off');
+  expect(await resources()).toEqual(off);
+  await page.evaluate(() => window.stageforgeProbe.setPreviewFramesPaused(false));
+  await mode.selectOption('field:purpose');
+  await expect(legend.getByRole('listitem')).toHaveText(['"Video"', 'false', 'Unknown / unassigned']);
+  await viewMenu(page).click();
+  const activeStroke = 'rgb(103, 232, 249)';
+  const fixtureOutline = fixture.locator('path').first();
+  const wallLine = wall.locator('.linked-plan-line');
+  const fitPlan = plan.getByRole('button', { name: 'Fit linked plan' });
+  await expect(fixtureOutline).not.toHaveCSS('stroke', activeStroke);
+  await fixture.hover();
+  await expect(fixtureOutline).toHaveCSS('stroke', activeStroke);
+  await fitPlan.hover();
+  await expect(fixtureOutline).not.toHaveCSS('stroke', activeStroke);
+  await wall.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  await expect(wall).toBeFocused();
+  await expect(wallLine).toHaveCSS('stroke', activeStroke);
+  await expect(wallLine).toHaveCSS('stroke-width', '6px');
+  await expect(wall.locator('.linked-plan-hit')).toHaveCSS('stroke', 'none');
+  await page.keyboard.press('Enter');
+  await fitPlan.focus();
+  await expect(wall).toHaveAttribute('aria-pressed', 'true');
+  await expect(wallLine).toHaveCSS('stroke', activeStroke);
+  await expect(wallLine).toHaveCSS('stroke-width', '5px');
+  await viewMenu(page).click();
+  await page.getByRole('checkbox', { name: 'Hide layer 1: Tour' }).check();
+  await expect(fixture).toHaveCount(0);
+  await expect(wall).toHaveCount(0);
+  await expect(legend.getByRole('listitem')).toHaveText(['Unknown / unassigned']);
+  await page.getByRole('checkbox', { name: 'Hide layer 1: Tour' }).uncheck();
+  await expect(fixture).toBeVisible();
+  await viewMenu(page).click();
+
+  const designer = await openDesigner(page);
+  await expect(designer.getByLabel('Colour overlay', { exact: true })).toHaveValue('field:purpose');
+  const marker = designer.getByTestId('designer-colour-overlay').locator(`[data-organization-key="${fixtureKey}"]`);
+  await expect(marker).toHaveAttribute('fill', fixtureColor);
+  await designer.getByRole('checkbox', { name: 'Show fixtures on plan', exact: true }).uncheck();
+  await expect(marker).toHaveCount(0);
+  await designer.getByRole('button', { name: 'Close designer' }).click();
+  expect(await state(page)).toEqual(before);
+  await expect.poll(output).toEqual(beforeOutput);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const planTab = page.getByRole('button', { name: '2D Plan', exact: true });
+  const stageTab = page.getByRole('button', { name: '3D Stage', exact: true });
+  const objectCount = () => page.evaluate(() => window.stageforgeProbe.renderStats().objects);
+  await expect(stageTab).toHaveAttribute('aria-pressed', 'true');
+  const withMarkerBatch = await objectCount();
+  await planTab.click();
+  await expect(fixture).toBeVisible();
+  await expect.poll(objectCount).toBe(withMarkerBatch - 1);
+  await viewMenu(page).click();
+  await expect(legend).toBeVisible();
+  const legendBox = await legend.boundingBox();
+  expect(legendBox.x).toBeGreaterThanOrEqual(0);
+  expect(legendBox.x + legendBox.width).toBeLessThanOrEqual(390);
+  await viewMenu(page).click();
+  await stageTab.click();
+  await expect.poll(objectCount).toBe(withMarkerBatch);
+  await page.setViewportSize({ width: 1280, height: 900 });
+
+  const files = await filesDialog(page);
+  const saved = JSON.parse(await downloadText(page, files, 'Save show JSON'));
+  expect(saved.version).toBe(20);
+  expect(saved.stage.organization).toEqual(show.stage.organization);
+  expect(JSON.stringify(saved)).not.toContain('field:purpose');
+  await files.getByRole('button', { name: 'Close Show files' }).click();
+
+  await openJson(page, saved, true);
+  await expect(page.getByRole('button', { name: 'Exit viewer' })).toBeVisible();
+  await viewMenu(page).click();
+  await expect(mode).toHaveValue('off');
+  await mode.selectOption('class');
+  await expect(legend.getByRole('listitem')).toHaveText(['Front (1)', 'Front (2)', 'Unknown / unassigned']);
+  await page.getByRole('button', { name: 'Exit viewer' }).click();
+  await viewMenu(page).click();
+  await expect(mode).toHaveValue('field:purpose');
+  await viewMenu(page).click();
+  await expect(await openJson(page, saved)).toBeHidden();
+  await viewMenu(page).click();
+  await expect(mode).toHaveValue('off');
+  await expect(legend).toHaveCount(0);
+});
+
 test('authors typed fields and acyclic parents, then exports full and visible-only drawings', async ({ page }) => {
   await page.goto('/?probe');
   await expect(await openJson(page, source)).toBeHidden();

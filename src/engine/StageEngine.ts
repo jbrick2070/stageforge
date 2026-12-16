@@ -821,6 +821,7 @@ export class StageEngine {
   private rigGroup = new THREE.Group();
   private layerView: LayerView = EMPTY_LAYER_VIEW;
   private layerAccess = organizationView();
+  private stageOverlay?: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
   private organizationRoots = new Map<THREE.Object3D, string>();
   private platformDeck?: THREE.Group;
   private deckAssembly?: THREE.Group;
@@ -2857,6 +2858,8 @@ export class StageEngine {
 
   private renderViewport(deltaTime?: number) {
     this.refreshLinkedHighlight();
+    const markers = this.stageOverlay;
+    if (markers) markers.visible = this.canDrawStageOverlay();
     const hl = this.captureFrameObserver ? this.linkedHighlight : undefined;
     const hlv = hl?.visible;
     if (hl) hl.visible = false;
@@ -2902,6 +2905,7 @@ export class StageEngine {
         if (venue) venue.visible = venueWasVisible!;
       }
     } finally {
+      if (markers) markers.visible = false;
       if (hl && hlv !== undefined) hl.visible = hlv;
     }
   }
@@ -6321,6 +6325,34 @@ export class StageEngine {
     return resolved;
   }
 
+  public mountStageOverlay(points: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>) {
+    this.clearStageOverlay();
+    this.stageOverlay = points;
+    if (this.disposed || this.xrShowLighting) {
+      this.clearStageOverlay();
+    } else {
+      points.visible = false;
+      this.scene.add(points);
+    }
+    return () => {
+      if (this.stageOverlay === points) this.clearStageOverlay();
+    };
+  }
+
+  private clearStageOverlay() {
+    const points = this.stageOverlay;
+    if (!points) return;
+    this.stageOverlay = undefined;
+    points.removeFromParent();
+    points.geometry.dispose();
+    points.material.dispose();
+  }
+
+  private canDrawStageOverlay() {
+    return !this.offlineAudio && !this.captureFrameObserver && !this.webXrLease &&
+      !this.renderer.xr.isPresenting && !this.operatorBlackout && !this.currentState.blackout;
+  }
+
   public setLayerView(view: LayerView) {
     this.layerView = view;
     this.applyOrganizationView();
@@ -8205,6 +8237,7 @@ export class StageEngine {
     }
 
     if (allowRender) {
+      shouldRenderScene ||= Boolean(this.stageOverlay && this.canDrawStageOverlay());
       const renderStart = prof ? performance.now() : 0;
       const gpuStarted = recordGpu && shouldRenderScene ? (this.gpuTimer?.beginFrame() ?? false) : false;
       this.lastFrameRenderedScene = shouldRenderScene;
@@ -10212,6 +10245,7 @@ export class StageEngine {
   public dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.clearStageOverlay();
     this.spectacle?.dispose();
     this.setLuxOverlayEnabled(false);
     this.luxListener = undefined;

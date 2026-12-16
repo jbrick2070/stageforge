@@ -139,7 +139,9 @@ import {
   type LayerView, type LayerViewAction,
 } from '../data/stageOrganization';
 import './StageDesigner.css';
-import { linkedLayoutIds, type LinkedSelectionTarget } from '../data/linkedSelection';
+import { linkedLayoutIds, linkedSelectionObjects, type LinkedSelectionTarget } from '../data/linkedSelection';
+import { buildStageOverlay, type StageOverlayMode } from '../data/stageOverlay';
+import { StageOverlayControls } from './StageOverlayControls';
 
 type Tool = 'select' | 'platform' | 'path' | 'wall' | 'hang' | 'span' | 'prop' | 'pan' | 'crowd';
 type Kind = 'platform' | 'truss' | PlanItemKind | 'fixture' | 'model';
@@ -169,6 +171,8 @@ type EditorProps = {
   ildaClip?: IldaClip | null;
   layerView: LayerView;
   onLayerView: LayerViewAction;
+  overlayMode: StageOverlayMode;
+  onOverlayMode: (mode: StageOverlayMode) => void;
   initialLinkedTarget?: LinkedSelectionTarget | null;
   /** Live layout before the designer uses any IDs previously assigned by export. */
   linkedSourceStage?: NativeStage;
@@ -518,7 +522,7 @@ function SavedCrowdControls({ settings, venue, placed, onChange }: {
 }
 
 export function StageDesigner({
-  rig, stage, crowd, legacyFixtureUuids, laserState, ildaClip, layerView, onLayerView,
+  rig, stage, crowd, legacyFixtureUuids, laserState, ildaClip, layerView, onLayerView, overlayMode, onOverlayMode,
   initialLinkedTarget, linkedSourceStage, availableAssetDigests, retainedAssetBytes = 0, resolveAssetBytes, modelLoadErrors, onChange, onClose,
 }: EditorProps) {
   const [history, setHistory] = useState(() => ({
@@ -803,6 +807,15 @@ export function StageDesigner({
     }
   }, [shownRig, shownCrowd]);
   const access = useMemo(() => organizationView(stageDraft?.organization, layerView), [stageDraft?.organization, layerView]);
+  const displayOverlay = useMemo(() => {
+    if (overlayMode === 'off' || !shownStage?.organization) return undefined;
+    const shapes = linkedSelectionObjects(shownRig, shownStage, layerView).filter(object => !object.fixture);
+    const fixtures = planFixtures.flatMap(unit => {
+      const organizationKey = 'fixture:' + unit.unitId;
+      return access.hidden.has(organizationKey) ? [] : [{ organizationKey, position: unit.position }];
+    });
+    return buildStageOverlay([...shapes, ...fixtures], shownStage.organization, overlayMode);
+  }, [overlayMode, shownRig, shownStage, layerView, planFixtures, access]);
   const keyForSelection = ({ kind, id }: Selection) => {
     if (kind === 'platform') return 'deck:' + id;
     if (kind === 'hang') return 'hang:' + hangInfo.hangs[Number(id)]?.id;
@@ -2186,6 +2199,14 @@ export function StageDesigner({
                     </g>
                   );
                 })}
+              {displayOverlay && (
+                <g pointerEvents="none" aria-hidden="true" data-testid="designer-colour-overlay">
+                  {displayOverlay.markers.map(({ organizationKey, position, color }) => (
+                    <circle key={organizationKey} data-organization-key={organizationKey} cx={position.x} cy={position.z}
+                      r={4.5 * units} fill={color} stroke="#172437" strokeWidth={units} />
+                  ))}
+                </g>
+              )}
               {tool === 'platform' && drag && !drag.pan && (
                 <rect
                   className="sd-draft"
@@ -2313,6 +2334,8 @@ export function StageDesigner({
               </>
             ) : (
               <>
+                <StageOverlayControls organization={shownStage?.organization} mode={overlayMode}
+                  onMode={onOverlayMode} legend={displayOverlay?.legend} />
                 <StageLayers rig={draft} stage={stageDraft} view={layerView} onView={onLayerView}
                   onCommit={(rig, stage) => commitDraft({ ...history.now, rig, stage })}
                   legacyFixtureUuids={newDesignDrafts.current.has(draft) ? undefined : legacyFixtureUuids} onError={setMessage} />
