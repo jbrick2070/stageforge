@@ -231,7 +231,7 @@ export class AvVideoMappingController {
       const live = this.liveStreams.get(mapping.id);
       const needsRebuild =
         !existing ||
-        (live ? existing.sourceKind !== 'live' : (
+        (live ? (existing.sourceKind !== 'live' || existing.videoEl !== live.video) : (
           existing.sourceKind !== desired.kind ||
           existing.sourceUrl !== (desired.url ?? null)
         ));
@@ -315,27 +315,22 @@ export class AvVideoMappingController {
     if (desired.kind === 'image' && desired.url && typeof Image !== 'undefined') {
       const img = new Image();
       img.crossOrigin = 'anonymous';
-      const canvasFallback = typeof document !== 'undefined'
-        ? createMappingTestCardCanvas(mapping.label)
-        : null;
-      const texture = canvasFallback
-        ? new THREE.CanvasTexture(canvasFallback)
-        : new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
+      const texture = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
       texture.colorSpace = THREE.SRGBColorSpace;
-      const gen = ++this.generation;
+      texture.needsUpdate = true;
       const entry: AvMappingRuntimeEntry = {
         mapping,
         sourceKind: 'image',
         sourceUrl: desired.url,
         videoEl: null,
-        imageEl: canvasFallback,
+        imageEl: null,
         texture,
         receiverWallIds: [],
         playing: false,
         offsetSeconds: 0,
       };
       img.onload = () => {
-        if (this.entries.get(mapping.id) !== entry || this.generation < gen) return;
+        if (this.entries.get(mapping.id) !== entry) return;
         const imgTex = new THREE.Texture(img);
         imgTex.colorSpace = THREE.SRGBColorSpace;
         imgTex.needsUpdate = true;
@@ -345,6 +340,21 @@ export class AvVideoMappingController {
         this.attachReceivers(updated);
       };
       img.onerror = () => {
+        if (this.entries.get(mapping.id) !== entry) return;
+        const failTex = typeof document !== 'undefined'
+          ? createMissingMediaSlate(desired.name)
+          : new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
+        failTex.colorSpace = THREE.SRGBColorSpace;
+        failTex.needsUpdate = true;
+        entry.texture.dispose();
+        const updated: AvMappingRuntimeEntry = {
+          ...entry,
+          sourceKind: 'missing',
+          imageEl: typeof document !== 'undefined' ? (failTex.image as HTMLCanvasElement) : null,
+          texture: failTex,
+        };
+        this.entries.set(mapping.id, updated);
+        this.attachReceivers(updated);
         this.host.onError?.(`Could not open mapped image "${desired.name}".`);
       };
       img.src = desired.url;
@@ -481,6 +491,15 @@ export class AvVideoMappingController {
       }
     }
     return list;
+  }
+
+  /** Resume playing mapping videos cleanly after an offline export finishes seeking. */
+  resumeVideosAfterExport(): void {
+    for (const entry of this.entries.values()) {
+      if (entry.sourceKind === 'video' && entry.videoEl) {
+        this.applyVideoTransport(entry);
+      }
+    }
   }
 
   /** Return active HTML video/image/canvas source element for mapped output preview compositing. */

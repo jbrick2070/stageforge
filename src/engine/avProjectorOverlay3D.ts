@@ -15,6 +15,7 @@ import {
   type ProjectorBlendOverlap,
   type ResolvedProjectorFootprint,
 } from '../data/avProjectors';
+import { resolveWallBasis } from '../data/studioGeometryCore';
 
 export const AV_PROJECTOR_OVERLAY_GROUP_NAME = 'AV Projector Overlay';
 
@@ -97,26 +98,43 @@ export class AvProjectorOverlay3D {
       pushSeg(o, c0); pushSeg(o, c1); pushSeg(o, c2); pushSeg(o, c3);
       pushSeg(c0, c1); pushSeg(c1, c2); pushSeg(c2, c3); pushSeg(c3, c0);
 
-      // Translucent footprint quad on hit plane (offset +0.012 m along wall normal to avoid z-fighting)
+      // Translucent footprint quad on hit plane (offset +0.012 m along hit wall front normal toward projector)
       if (fp.valid) {
-        const n = fp.hitWallFrame ? fp.optics.basis.normal : fp.optics.basis.normal;
-        const eps = -0.012;
+        let n = fp.hitWallFrame
+          ? resolveWallBasis(fp.hitWallFrame.yaw, fp.hitWallFrame.pitch ?? 0, fp.hitWallFrame.roll ?? 0).normal
+          : { x: -fp.optics.basis.normal.x, y: -fp.optics.basis.normal.y, z: -fp.optics.basis.normal.z };
+        const center = {
+          x: (c0.x + c2.x) * 0.5,
+          y: (c0.y + c2.y) * 0.5,
+          z: (c0.z + c2.z) * 0.5,
+        };
+        const toProjDot = (o.x - center.x) * n.x + (o.y - center.y) * n.y + (o.z - center.z) * n.z;
+        if (toProjDot < 0) n = { x: -n.x, y: -n.y, z: -n.z };
+        const eps = 0.012;
         const off = (pt: { x: number; y: number; z: number }) => [pt.x + n.x * eps, pt.y + n.y * eps, pt.z + n.z * eps];
         const p0 = off(c0), p1 = off(c1), p2 = off(c2), p3 = off(c3);
         footprintVerts.push(...p0, ...p1, ...p2, ...p0, ...p2, ...p3);
       }
     }
 
-    // Two-projector blend overlap polygons (triangulated convex fans, offset +0.02 m in front of footprint)
+    // Two-projector blend overlap polygons (triangulated convex fans, offset +0.024 m along hit wall front normal)
     for (const ov of overlaps) {
       const poly = ov.overlapWorldPoly;
       if (poly.length < 3) continue;
+      const fpA = footprints.find((f) => f.projectorId === ov.projectorAId);
+      const projA = projectors.find((p) => p.id === ov.projectorAId);
+      let n = fpA?.hitWallFrame
+        ? resolveWallBasis(fpA.hitWallFrame.yaw, fpA.hitWallFrame.pitch ?? 0, fpA.hitWallFrame.roll ?? 0).normal
+        : { x: 0, y: 0, z: 1 };
+      if (projA) {
+        const toProjDot = (projA.position.x - poly[0].x) * n.x + (projA.position.y - poly[0].y) * n.y + (projA.position.z - poly[0].z) * n.z;
+        if (toProjDot < 0) n = { x: -n.x, y: -n.y, z: -n.z };
+      }
+      const eps = 0.024;
+      const lift = (pt: { x: number; y: number; z: number }) => [pt.x + n.x * eps, pt.y + n.y * eps, pt.z + n.z * eps];
+      const v0 = lift(poly[0]);
       for (let k = 1; k < poly.length - 1; k++) {
-        overlapVerts.push(
-          poly[0].x, poly[0].y, poly[0].z,
-          poly[k].x, poly[k].y, poly[k].z,
-          poly[k + 1].x, poly[k + 1].y, poly[k + 1].z,
-        );
+        overlapVerts.push(...v0, ...lift(poly[k]), ...lift(poly[k + 1]));
       }
     }
 

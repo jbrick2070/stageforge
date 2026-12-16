@@ -115,6 +115,7 @@ export interface StillCaptureHost {
   readonly isContextLost: () => boolean;
   readonly getCaptureBlockedReason?: () => string | null;
   readonly getLinkedHighlight: () => THREE.Object3D | null;
+  readonly getAvOverlayGroup?: () => THREE.Object3D | null;
   readonly setViewportHeight: (height: number) => void;
   readonly renderCurrentFrame: () => void;
   readonly restoreViewport: () => void;
@@ -239,6 +240,8 @@ export async function captureStillPng(
   const origPostCamera = post?.camera;
   const highlight = host.getLinkedHighlight();
   const origHighlightVisible = highlight?.visible;
+  const avOverlay = host.getAvOverlayGroup?.() ?? null;
+  const origAvOverlayVisible = avOverlay?.visible;
 
   const outCanvas = document.createElement('canvas');
   outCanvas.width = cap.width;
@@ -250,6 +253,7 @@ export async function captureStillPng(
 
   try {
     if (highlight) highlight.visible = false;
+    if (avOverlay) avOverlay.visible = false;
     if (post) post.camera = camera;
 
     const needsResize = preset !== 'current';
@@ -292,6 +296,7 @@ export async function captureStillPng(
     // Guaranteed unconditional restoration of renderer, composer, camera, and highlight state.
     if (post && origPostCamera) post.camera = origPostCamera;
     if (highlight && origHighlightVisible !== undefined) highlight.visible = origHighlightVisible;
+    if (avOverlay && origAvOverlayVisible !== undefined) avOverlay.visible = origAvOverlayVisible;
     if (preset !== 'current') {
       if (isOrtho) {
         const ortho = camera as THREE.OrthographicCamera;

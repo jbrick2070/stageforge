@@ -2628,6 +2628,7 @@ export const App: React.FC = () => {
     return i?.url ? { kind: 'image', url: i.url } : null;
   };
   useEffect(() => { engineRef.current?.setAvMediaResolver(resolveAvMedia); }, [linkedVersion]);
+  useEffect(() => { engineRef.current?.setAvProjectorOverlayAllowed(!viewerMode); }, [viewerMode]);
   useEffect(() => () => {
     flushRetiredMediaUrls();
     mediaUrls.current.forEach(url => URL.revokeObjectURL(url));
@@ -3781,6 +3782,7 @@ export const App: React.FC = () => {
     viewportNavRef.current = viewportNav;
     engine.setUserModelBytesResolver(digest => activeBundleAssets.current?.readByDigest('venue-prop-glb', digest));
     engine.setAvMediaResolver(resolveAvMedia);
+    engine.setAvProjectorOverlayAllowed(!viewerModeRef.current);
     engine.setGdtfPersonalities(gdtfBindings, fixtureSpecs);
     if (typeof window.stageforgeDesktop?.artNetInput === 'function') engine.setArtNetPreview(artNetInput.preview);
     engine.setPsnPreview(psnInput.preview);
@@ -3868,6 +3870,7 @@ export const App: React.FC = () => {
       screens: () => engine.screenDiagnostics(),
       avMappings: () => engine.getAvHost()?.diagnostics() ?? [],
       avProjectors: () => engine.getAvHost()?.projectorSnapshot() ?? null,
+      avProjectorOverlayVisible: () => engine.getAvHost()?.getOverlayGroup().visible ?? false,
       bundleAssetsDiagnostics: () => ({
         ...bundleAssetStore.diagnostics(),
         activeAssets: activeBundleAssets.current?.entries ?? [],

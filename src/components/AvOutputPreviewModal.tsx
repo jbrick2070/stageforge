@@ -112,13 +112,18 @@ export function AvOutputPreviewModal({
           }
           source = fallbackCardRef.current.canvas;
         }
-        renderMappedProjectorOutput(ctx, canvas.width, canvas.height, {
-          source,
-          projector: activeProjector ?? undefined,
-          mapping: activeMapping ?? undefined,
-          masterLevel: isBlack ? 0 : getMasterLevel(),
-          showGrid,
-        });
+        try {
+          renderMappedProjectorOutput(ctx, canvas.width, canvas.height, {
+            source,
+            projector: activeProjector ?? undefined,
+            mapping: activeMapping ?? undefined,
+            masterLevel: isBlack ? 0 : getMasterLevel(),
+            showGrid,
+          });
+        } catch {
+          ctx.fillStyle = '#000000';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+        }
       }
       rafId = requestAnimationFrame(render);
     };

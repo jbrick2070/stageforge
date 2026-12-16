@@ -939,6 +939,7 @@ export class StageEngine {
   private mainBorrowedTex: THREE.Texture | null = null;
   private mainBorrowedIsVideo = false;
   private avHost: AvRuntimeHost | null = null;
+  private avOverlayAllowed = true;
   private avMediaResolver?: (mediaName: string) => { kind: 'video' | 'image'; url: string } | null;
   private avSyncGen = 0;
   private screenWantsPlay = true;
@@ -2765,6 +2766,7 @@ export class StageEngine {
               : null
         ),
         getLinkedHighlight: () => this.linkedHighlight ?? null,
+        getAvOverlayGroup: () => this.avHost?.getOverlayGroup() ?? null,
         setViewportHeight: (h: number) => this.neonFrame.setViewportHeight(h),
         renderCurrentFrame: redraw,
         restoreViewport: () => this.handleResize(),
@@ -4258,8 +4260,11 @@ export class StageEngine {
       const viewportCamera = this.post?.camera ?? this.viewportCamera;
       const highlight = this.linkedHighlight;
       const highlightVisible = highlight?.visible;
+      const avOverlay = this.avHost?.getOverlayGroup() ?? null;
+      const avOverlayVisible = avOverlay?.visible;
       if (this.post) this.post.camera = this.camera;
       if (highlight) highlight.visible = false;
+      if (avOverlay) avOverlay.visible = false;
       try {
         this.renderer.info.reset();
         if (this.post) this.post.render(0);
@@ -4268,6 +4273,7 @@ export class StageEngine {
       } finally {
         if (this.post) this.post.camera = viewportCamera;
         if (highlight) highlight.visible = highlightVisible!;
+        if (avOverlay && avOverlayVisible !== undefined) avOverlay.visible = avOverlayVisible;
         if (excludeLive) {
           this.bindScreenTexture();
           primary.uniforms.uMode.value = mode;
@@ -6065,6 +6071,11 @@ export class StageEngine {
     if (this.lastRebuildStage?.av?.videoMappings?.length) this.syncStageAv();
   }
 
+  public setAvProjectorOverlayAllowed(allowed: boolean): void {
+    this.avOverlayAllowed = allowed;
+    if (this.avHost || (allowed && this.lastRebuildStage?.av?.projectors?.length)) this.syncStageAv();
+  }
+
   public getAvHost(): AvRuntimeHost | null {
     return this.avHost;
   }
@@ -6072,7 +6083,7 @@ export class StageEngine {
   private syncStageAv(): void {
     const gen = ++this.avSyncGen;
     const av = this.lastRebuildStage?.av;
-    const allow = !this.xrShowLighting && !this.webXrLease;
+    const allow = !this.xrShowLighting && !this.webXrLease && !this.offlineSession && this.avOverlayAllowed;
     if (this.avHost) {
       this.avHost.sync(this.currentRig, this.lastRebuildStage, allow);
       return;
@@ -6097,7 +6108,11 @@ export class StageEngine {
           onError: (msg) => this.onMediaError?.(msg),
         });
       }
-      this.avHost.sync(this.currentRig, this.lastRebuildStage, !this.xrShowLighting && !this.webXrLease);
+      this.avHost.sync(
+        this.currentRig,
+        this.lastRebuildStage,
+        !this.xrShowLighting && !this.webXrLease && !this.offlineSession && this.avOverlayAllowed,
+      );
     }).catch(() => {});
   }
 

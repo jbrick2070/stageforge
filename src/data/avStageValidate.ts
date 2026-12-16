@@ -197,3 +197,38 @@ export function collectAvDanglingRefWarnings(
   }
   return warnings;
 }
+
+/**
+ * Remove a video mapping cleanly from a stage: deletes the mapping, clears any
+ * `projector.mappingId` pointing to it, and strips `screenEvents` targeting the mapping
+ * so saved show files always remain valid under `show-v30.schema.json`.
+ */
+export function removeAvVideoMappingFromStage<T extends {
+  av?: StageAvConfig;
+  screenEvents: Array<{ target: string }>;
+}>(stage: T, mappingId: string): { nextStage: T; removedCueCount: number } {
+  const prevMappings = stage.av?.videoMappings ?? [];
+  const nextMappings = prevMappings.filter((m) => m.id !== mappingId);
+  const nextProjectors = (stage.av?.projectors ?? []).map((p) => {
+    if (p.mappingId !== mappingId) return p;
+    const copy = { ...p };
+    delete copy.mappingId;
+    return copy;
+  });
+  const nextEvents = stage.screenEvents.filter((e) => e.target !== mappingId);
+  const removedCueCount = stage.screenEvents.length - nextEvents.length;
+  const nextAv: StageAvConfig | undefined =
+    nextProjectors.length || nextMappings.length
+      ? {
+          ...(nextProjectors.length ? { projectors: nextProjectors } : {}),
+          ...(nextMappings.length ? { videoMappings: nextMappings } : {}),
+        }
+      : undefined;
+  const nextStage: T = {
+    ...stage,
+    screenEvents: nextEvents,
+    ...(nextAv ? { av: nextAv } : {}),
+  };
+  if (!nextAv) delete nextStage.av;
+  return { nextStage, removedCueCount };
+}

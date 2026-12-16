@@ -70,6 +70,25 @@ export class AvRuntimeHost {
     this.projectorOverlay.group.visible = false;
   }
 
+  getOverlayGroup(): THREE.Group {
+    return this.projectorOverlay.group;
+  }
+
+  beginOfflineSuspend(): boolean {
+    const wasVisible = this.projectorOverlay.group.visible;
+    this.projectorOverlay.group.visible = false;
+    return wasVisible;
+  }
+
+  endOfflineSuspend(wasVisible: boolean): void {
+    this.projectorOverlay.group.visible = wasVisible && this.projectorOverlay.getSnapshot().projectorCount > 0;
+    this.mappings.resumeVideosAfterExport();
+  }
+
+  resumeVideosAfterExport(): void {
+    this.mappings.resumeVideosAfterExport();
+  }
+
   syncSecondaryStates(states: Readonly<Record<string, SecondaryScreenState>>): void {
     const mappings = this.lastStage?.av?.videoMappings;
     if (!mappings?.length) return;

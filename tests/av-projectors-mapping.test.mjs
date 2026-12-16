@@ -39,6 +39,7 @@ const {
 } = await compiler.ssrLoadModule('/src/data/avProjectors.ts');
 const {
   collectAvDanglingRefWarnings,
+  removeAvVideoMappingFromStage,
   validateConvexUvQuad,
 } = await compiler.ssrLoadModule('/src/data/avStageValidate.ts');
 const {
@@ -53,7 +54,7 @@ const {
   AV_PROJECTOR_OVERLAY_GROUP_NAME,
   AvProjectorOverlay3D,
 } = await compiler.ssrLoadModule('/src/engine/avProjectorOverlay3D.ts');
-const { AV_RUNTIME_HOST_SENTINEL } = await compiler.ssrLoadModule('/src/engine/avRuntimeHost.ts');
+const { AV_RUNTIME_HOST_SENTINEL, AvRuntimeHost } = await compiler.ssrLoadModule('/src/engine/avRuntimeHost.ts');
 const { makeShowFileAsync, parseShowFileAsync } = await compiler.ssrLoadModule('/src/data/showFile.ts');
 
 function makeLedShaderMaterial() {
@@ -515,4 +516,163 @@ test('dangling-wall warnings and show-v30 projector + multi-surface mapping roun
   assert.deepEqual(parsed.stage?.av?.projectors?.[0].outputCorners, [[0.04, 0.02], [0.96, 0.02], [1, 1], [0, 1]]);
   assert.equal(parsed.stage?.av?.videoMappings?.[0].receivers.length, 2);
   assert.deepEqual(parsed.stage?.av?.videoMappings?.[0].receivers[1].corners, [[1, 0], [0, 0], [0, 1], [1, 1]]);
+
+  // M1 regression: deleting a cue-targeted mapping strips its screenEvents and clears projector.mappingId
+  const stageWithCue = {
+    ...stage,
+    screenEvents: [
+      { id: 'cue-1', atMs: 1000, target: 'A2000000-0000-4000-8000-000000000310', kind: 'none', name: '', playing: false },
+      { id: 'cue-2', atMs: 2000, target: 'wing-l', kind: 'none', name: '', playing: false },
+    ],
+  };
+  const { nextStage, removedCueCount } = removeAvVideoMappingFromStage(stageWithCue, 'A2000000-0000-4000-8000-000000000310');
+  assert.equal(removedCueCount, 1);
+  assert.equal(nextStage.screenEvents.length, 1);
+  assert.equal(nextStage.screenEvents[0].target, 'wing-l');
+  assert.equal(nextStage.av?.projectors?.[0].mappingId, undefined);
+  assert.equal(nextStage.av?.videoMappings, undefined);
+  const cleanedShow = await makeShowFileAsync(
+    rig, [], INITIAL_SHOW_STATE, null, undefined, { durationMs: 10000, events: [] }, undefined, nextStage,
+  );
+  const cleanedParsed = await parseShowFileAsync(JSON.stringify(cleanedShow));
+  assert.equal(cleanedParsed.stage?.screenEvents.length, 1);
+});
+
+test('Sprint 62 QA regressions: offline overlay suspend/resume, wall-normal lift, image failure fallback, and live stream rebind', () => {
+  // 1. Offline suspend hides projector overlay and restores cleanly (M2 + Low 6)
+  const rig = structuredClone(BASE_RIG);
+  const mainWall = planWalls(rig).find((w) => w.wall.id === 'main-led').frame;
+  const scene = new THREE.Scene();
+  const mainMat = makeLedShaderMaterial();
+  const host = new AvRuntimeHost(scene, {
+    getLedMaterialForWall: (id) => (id === 'main-led' ? mainMat : undefined),
+    setWallBorrowedTexture: () => {},
+  });
+  const stage = {
+    ...ensureNativeStage(rig),
+    av: {
+      projectors: [
+        {
+          id: 'A2000000-0000-4000-8000-000000000401',
+          label: 'P1',
+          position: { x: mainWall.x - 1.5, y: mainWall.y, z: mainWall.z + 9 },
+          yaw: 180,
+          pitch: 0,
+          throwRatio: 1.5,
+          aspectRatio: 16 / 9,
+          targetWallId: 'main-led',
+        },
+        {
+          id: 'A2000000-0000-4000-8000-000000000402',
+          label: 'P2',
+          position: { x: mainWall.x + 1.5, y: mainWall.y, z: mainWall.z + 9 },
+          yaw: 180,
+          pitch: 0,
+          throwRatio: 1.5,
+          aspectRatio: 16 / 9,
+          targetWallId: 'main-led',
+        },
+      ],
+    },
+  };
+  host.sync(rig, stage, true);
+  assert.equal(host.getOverlayGroup().visible, true);
+
+  // Verify wall-normal lift (Low 4): footprint sits at mainWall.z + 0.012, overlap at mainWall.z + 0.024
+  const fpMesh = host.getOverlayGroup().children.find((c) => c.name === 'Projector footprints');
+  const ovMesh = host.getOverlayGroup().children.find((c) => c.name === 'Projector blend overlaps');
+  assert.ok(fpMesh && ovMesh);
+  assert.ok(Math.abs(fpMesh.geometry.getAttribute('position').getZ(0) - (mainWall.z + 0.012)) < 1e-5);
+  assert.ok(Math.abs(ovMesh.geometry.getAttribute('position').getZ(0) - (mainWall.z + 0.024)) < 1e-5);
+
+  const wasVis = host.beginOfflineSuspend();
+  assert.equal(wasVis, true);
+  assert.equal(host.getOverlayGroup().visible, false);
+  host.endOfflineSuspend(wasVis);
+  assert.equal(host.getOverlayGroup().visible, true);
+
+  // Pitch Viewer / XR gate keeps overlay hidden
+  host.sync(rig, stage, false);
+  assert.equal(host.getOverlayGroup().visible, false);
+  host.dispose();
+
+  // 2. Image load failure replaces texture with dark/missing fallback and reports error (Low 2)
+  const origImage = globalThis.Image;
+  const createdImages = [];
+  class FakeImage {
+    constructor() {
+      this.crossOrigin = '';
+      this.onload = null;
+      this.onerror = null;
+      createdImages.push(this);
+    }
+    set src(val) {
+      this._src = val;
+    }
+  }
+  globalThis.Image = FakeImage;
+  try {
+    const imgErrors = [];
+    const wallMat = makeLedShaderMaterial();
+    let lastTex = null;
+    const ctrl = new AvVideoMappingController({
+      getLedMaterialForWall: (id) => (id === 'main-led' ? wallMat : undefined),
+      setWallBorrowedTexture: (_id, tex) => { lastTex = tex; },
+      resolveMediaByName: () => ({ kind: 'image', url: 'blob:broken-image' }),
+      onError: (msg) => imgErrors.push(msg),
+    });
+    ctrl.sync([{
+      id: 'A2000000-0000-4000-8000-000000000410',
+      label: 'Broken Image Mapping',
+      source: { mediaName: 'broken.png' },
+      receivers: [{ id: 'A2000000-0000-4000-8000-000000000411', wallId: 'main-led' }],
+    }]);
+    const initialTex = lastTex;
+    assert.equal(createdImages.length, 1);
+    createdImages[0].onerror();
+    assert.equal(imgErrors.length, 1);
+    assert.notEqual(lastTex, initialTex, 'failed image must swap out initial placeholder texture');
+    assert.equal(ctrl.diagnostics()[0].sourceKind, 'missing');
+    ctrl.dispose();
+  } finally {
+    globalThis.Image = origImage;
+  }
+
+  // 3. Rebinding live stream B onto an already-live mapping swaps texture cleanly (Low 1)
+  const origDoc = globalThis.document;
+  const fakeVideos = [];
+  globalThis.document = {
+    createElement: (tag) => {
+      if (tag === 'video') {
+        const v = { muted: false, playsInline: false, paused: true, currentTime: 0, readyState: 2, srcObject: null, play: () => { v.paused = false; return Promise.resolve(); }, pause: () => { v.paused = true; } };
+        fakeVideos.push(v);
+        return v;
+      }
+      return { width: 64, height: 64, getContext: () => ({ fillRect() {}, strokeRect() {}, fillText() {}, beginPath() {}, closePath() {}, arc() {}, fill() {}, save() {}, restore() {}, moveTo() {}, lineTo() {}, stroke() {}, createLinearGradient: () => ({ addColorStop() {} }), measureText: () => ({ width: 10 }) }) };
+    },
+  };
+  try {
+    const wallMat = makeLedShaderMaterial();
+    let currentTex = null;
+    const ctrl = new AvVideoMappingController({
+      getLedMaterialForWall: (id) => (id === 'main-led' ? wallMat : undefined),
+      setWallBorrowedTexture: (_id, tex) => { currentTex = tex; },
+    });
+    const mId = 'A2000000-0000-4000-8000-000000000420';
+    ctrl.sync([{
+      id: mId,
+      label: 'Live Slot',
+      receivers: [{ id: 'A2000000-0000-4000-8000-000000000421', wallId: 'main-led' }],
+    }]);
+    ctrl.bindLiveStream(mId, { id: 'stream-a' });
+    const texA = currentTex;
+    assert.equal(ctrl.diagnostics()[0].sourceKind, 'live');
+    ctrl.bindLiveStream(mId, { id: 'stream-b' });
+    const texB = currentTex;
+    assert.notEqual(texB.uuid, texA.uuid, 'rebinding live stream B must install fresh VideoTexture');
+    assert.equal(ctrl.diagnostics()[0].sharedTextureUuid, texB.uuid);
+    ctrl.dispose();
+  } finally {
+    globalThis.document = origDoc;
+  }
 });

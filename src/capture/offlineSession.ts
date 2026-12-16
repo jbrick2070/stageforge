@@ -75,6 +75,7 @@ export interface OfflineSessionHost {
   blinderTungsten: TungstenFilamentState;
   crowdDanceTransport?: CrowdDanceTransport;
   detailedHumans?: { beginOfflineSuspend(): void; endOfflineSuspend(): void } | null;
+  avHost?: { beginOfflineSuspend(): boolean; endOfflineSuspend(wasVisible: boolean): void } | null;
   modelCache?: { gear?: { beginOfflineSuspend(): void; endOfflineSuspend(): void } };
   atmosphereLook?: AtmosphereLookController | null;
   fog?: { color: { setRGB(r: number, g: number, b: number): unknown } } | null;
@@ -293,6 +294,8 @@ export function beginOfflineRenderSession(
   let rafWasRunning = false;
   let interlockEngaged = false;
   let detailedSuspended = false;
+  let avSuspended = false;
+  let avOverlayWasVisible = false;
   const gear = host.modelCache?.gear;
   let gearSuspended = false;
   let ended = false;
@@ -566,6 +569,10 @@ export function beginOfflineRenderSession(
       host.detailedHumans.beginOfflineSuspend();
       detailedSuspended = true;
     }
+    if (host.avHost) {
+      avOverlayWasVisible = host.avHost.beginOfflineSuspend();
+      avSuspended = true;
+    }
     if (host.atmosphereLook) {
       host.atmosphereLook.reset();
       host.fog?.color.setRGB(
@@ -610,6 +617,10 @@ export function beginOfflineRenderSession(
     if (detailedSuspended) {
       try { host.detailedHumans?.endOfflineSuspend(); } catch { /* ignore */ }
       detailedSuspended = false;
+    }
+    if (avSuspended) {
+      try { host.avHost?.endOfflineSuspend(avOverlayWasVisible); } catch { /* ignore */ }
+      avSuspended = false;
     }
     host.offlineSession = false;
     if (interlockEngaged) {

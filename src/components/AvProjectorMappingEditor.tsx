@@ -22,6 +22,7 @@ import {
 } from '../data/avProjectors';
 import {
   collectAvDanglingRefWarnings,
+  removeAvVideoMappingFromStage,
   validateConvexUvQuad,
   validateStageAvSchema,
 } from '../data/avStageValidate';
@@ -368,25 +369,27 @@ export function AvProjectorMappingEditor({
   };
 
   const deleteMapping = (id: string) => {
-    const nextMappings = mappings.filter((m) => m.id !== id);
-    // Clear any projector referencing the deleted mapping so saved state stays valid.
-    const nextProjectors = projectors.map((p) => {
-      if (p.mappingId !== id) return p;
-      const copy = { ...p };
-      delete copy.mappingId;
-      return copy;
-    });
-    const ok = commitAv(
-      rig,
-      stage,
-      { projectors: nextProjectors, videoMappings: nextMappings },
-      onCommitStage,
-      onStatus,
-    );
-    if (ok) {
-      onStatus?.('Removed video mapping.');
-      setSelectedMappingId(nextMappings[0]?.id ?? null);
+    const base = ensureNativeStage(rig, stage);
+    const { nextStage, removedCueCount } = removeAvVideoMappingFromStage(base, id);
+    if (nextStage.av) {
+      try {
+        validateStageAvSchema(
+          { walls: nextStage.walls, av: nextStage.av },
+          (path, reason) => { throw new Error(`${path}: ${reason}`); },
+        );
+      } catch (e) {
+        onStatus?.(e instanceof Error ? e.message : String(e));
+        return;
+      }
     }
+    onCommitStage(pruneNativeStage(nextStage));
+    const nextMappings = nextStage.av?.videoMappings ?? [];
+    onStatus?.(
+      removedCueCount > 0
+        ? `Removed video mapping and ${removedCueCount} linked screen cue${removedCueCount === 1 ? '' : 's'}.`
+        : 'Removed video mapping.',
+    );
+    setSelectedMappingId(nextMappings[0]?.id ?? null);
   };
 
   const updateReceiver = (mappingId: string, index: number, patch: Partial<AvVideoReceiver>) => {
@@ -633,7 +636,10 @@ export function AvProjectorMappingEditor({
                     max={8}
                     aria-label="Throw ratio"
                     value={selectedProjector.throwRatio}
-                    onChange={(e) => patchProjector(selectedProjector.id, { throwRatio: clamp(Number(e.target.value) || 1.5, 0.2, 8) })}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      if (Number.isFinite(v) && v > 0) patchProjector(selectedProjector.id, { throwRatio: clamp(v, 0.2, 8) });
+                    }}
                   />
                 </label>
                 <label>
@@ -641,7 +647,10 @@ export function AvProjectorMappingEditor({
                   <select
                     aria-label="Projector aspect ratio"
                     value={String(round3(selectedProjector.aspectRatio))}
-                    onChange={(e) => patchProjector(selectedProjector.id, { aspectRatio: Number(e.target.value) || (16 / 9) })}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      if (Number.isFinite(v) && v > 0) patchProjector(selectedProjector.id, { aspectRatio: clamp(v, 0.5, 4) });
+                    }}
                   >
                     {ASPECT_PRESETS.map((a) => (
                       <option key={a.label} value={String(round3(a.value))}>{a.label}</option>

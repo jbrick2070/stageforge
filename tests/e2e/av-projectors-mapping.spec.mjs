@@ -76,6 +76,7 @@ test('Sprint 62 A2 Slice 1: two-projector blend, 3-surface shared-clock VideoTex
       receiverCount: maps[0]?.receiverWallIds?.length ?? 0,
       hasSharedUuid: Boolean(maps[0]?.sharedTextureUuid),
       blackedOut: maps[0]?.blackedOut ?? null,
+      overlayVisible: window.stageforgeProbe?.avProjectorOverlayVisible?.() ?? false,
     };
   }), { timeout: 10_000 }).toEqual({
     projectorCount: 2,
@@ -84,6 +85,7 @@ test('Sprint 62 A2 Slice 1: two-projector blend, 3-surface shared-clock VideoTex
     receiverCount: 3,
     hasSharedUuid: true,
     blackedOut: false,
+    overlayVisible: true,
   });
 
   // 4. Open full-screen Mapped Output Preview from Studio and verify non-black output, then blackout -> solid #000000.
@@ -157,11 +159,13 @@ test('Sprint 62 A2 Slice 1: two-projector blend, 3-surface shared-clock VideoTex
       mappingCount: maps.length,
       receiverCount: maps[0]?.receiverWallIds?.length ?? 0,
       hasSharedUuid: Boolean(maps[0]?.sharedTextureUuid),
+      overlayVisible: window.stageforgeProbe?.avProjectorOverlayVisible?.() ?? false,
     };
   }), { timeout: 10_000 }).toEqual({
     mappingCount: 1,
     receiverCount: 3,
     hasSharedUuid: true,
+    overlayVisible: false,
   });
   await expect(viewerPage.getByTestId('studio-av-output-preview-btn')).toHaveCount(0);
   await viewerPage.close();
