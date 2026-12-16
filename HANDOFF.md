@@ -1046,16 +1046,17 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - Studio/XR startup deltas were -6,230/-404 B by default and -6,131/-283 B on Pages. The final `/stageforge/` check passed and restored the default build.
 - Wave H integrated review follows Sprint 48 from `b5df438`. No stray StageForge test processes.
 
-### 2026-12-15 Sprint 48 — Read-only colour overlays (Wave H, validation blocked)
+### 2026-12-15 Sprint 48 — Read-only colour overlays (Wave H, local checks passed)
 
-- `f9f52fc..703c535` adds layer, first assigned class and typed custom-field overlays to the viewport, linked plan and Stage Designer. The palette has 12 colours, Other values and Unknown / unassigned. No schema change.
-- Desk and Pitch Viewer use separate temporary settings. No change to cue colours, saved shows or output. The five fixture-property modes remain unqueued.
-- Codex restarted during testing at 14:37. Runner 26424 and writer 564 exited without cleanup. Both temporary Git push guards stayed in place.
-- The initial candidate passed the browser cohort in `gate-wave-20261215-141353.log`. After a PWA activation timeout and noisy phone samples, focused cases and `150820` passed serial, Desktop and Pages. Those results predate the corrections.
-- Sonnet 5.5 reviewed the full staged diff in `sprint-48-candidate-qa-f9f52fc.md`. Sol fixed M1 hover, focus and selection contrast and L1 cue blackout with regressions. Markers stay visible during idle editing because skipped frames clear the viewport.
-- The first review’s hidden-plan rendering concern is covered on mobile. Markers follow committed fixture positions, field values sort by typed JSON and a removed field is labelled unavailable.
-- `look-sprint-48.json` records the final production code. After warming camera assets, all eight views add one draw and one geometry, add no triangles and restore identical pixels and resources. Detroit had zero particle-free pixel differences against 8801.
-- `gate-wave-20261215-152107.log` passed typecheck, 1,318 units, build and default bundle. Studio/XR deltas were −4,574/+307 B. The browser test sampled zeroes before the first control tick. The test now waits for a nonzero simulated dimmer and checks that physical output stays off.
-- Four simultaneous overlay cases passed at `153408`. The overlay passed in all three browser resumes. `153428`, `155154` and `161321` failed 13, 17 and 14 other cases. All three groups passed focused with four workers. A four-second host sampler recorded a 38.64 s gap.
-- BLOCKED on the complete browser cohort. Preserve the saved failure reports. Resume `scripts/check-sprint.ps1 -Gate wave -From browser` on a stable 5080. Serial, Desktop, Pages and default restore still apply.
-- After guard recovery, run integrated Neon review from `b5df438` before publishing. Sprint 47 remains live. Physical Quest validation is separate.
+- `f9f52fc..3490baf` colours visible objects by layer, first assigned class or typed custom field in Studio, the linked plan and Stage Designer. Twelve colours plus Other values and Unknown / unassigned bound the legend. The five fixture-property modes remain unqueued.
+- Desk and Pitch Viewer keep independent temporary settings. Opening a show clears the overlay. Cue colours, DMX bytes and the show format stay unchanged. No schema bump.
+- Sonnet 5.5 identified plan interaction contrast and blackout issues. `703c535` fixes hover, focus, selection and cue blackout, releases hidden plan-only batches and tests output after the first control tick. Four concurrent overlay cases passed.
+- The PWA activation timeout and inconclusive phone measurements were resolved in focused checks followed by a full gate. Host stalls affected several browser runs. The failed groups passed focused with four workers. No timeouts, baselines or budgets changed.
+- `6e1d5f4` fixes a test race in `164324`. The next GLB upload could arrive during the previous placement. Each placement now verifies its name and readiness. Four parallel focused tests and the complete `165742` wave passed.
+- Full Sonnet 5.5 review `sprint-48-qa-6e1d5f4.md` found three Lows. The standalone XR option is immutable. Tests cover idle rendering, XR, disposal, palette overflow, typed values and viewer independence.
+- `3490baf` fixes the confirmed Low. Markers stay hidden through the last black demo step and resume on the next step. The focused regression failed before the fix and passed afterward.
+- `look-sprint-48.json` measured eight warmed views with AutoDirector off. Each adds one draw and one geometry, no triangles, and restores identical pixels and resources. Detroit matched reference 8801. The final guard affects only directed demo openings.
+- `gate-wave-20261215-171934.log` passed typecheck, 1,318 units, build, bundle, 535 browser cases with 11 skips, all 32 serial cases and 49 built Desktop cases with one skip. Signal Tower and Detroit XR checks passed. Physical Quest verification is separate.
+- Studio/XR startup deltas were −4,488/+393 B by default and −4,389/+514 B on Pages. PowerShell verified `/stageforge/`, restored the default build and the default bundle check passed.
+- Earlier temporary logs disappeared during cleanup. Final QA, gate, Pages, restore and focused evidence are in `%LOCALAPPDATA%\stageforge-overnight\verification\sprint-48`.
+- The 14:37 Codex restart left the stopped runner’s two push guards in place. Recovery approval is pending. Next are integrated Neon review from `b5df438`, release checks and deployment. Sprint 47 remains live.
