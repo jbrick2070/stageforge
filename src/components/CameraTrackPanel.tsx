@@ -102,15 +102,104 @@ export const CameraTrackPanel: React.FC<CameraTrackPanelProps> = ({
     [editingShotId, shots],
   );
 
-  const applyOpticsPatch = (shot: ShowCameraShot, patch: CameraShotOpticsPatch) => {
-    if (!onUpdateShot || !opticsHelper) return;
+  const [opticsDrafts, setOpticsDrafts] = useState<{
+    sw: string;
+    sh: string;
+    fl: string;
+    near: string;
+    far: string;
+  }>({ sw: '36', sh: '24', fl: '50', near: '0.5', far: '35' });
+
+  const effectiveFarFor = (shot: ShowCameraShot) =>
+    shot.farM ?? Math.max(35, Math.round(((shot.nearM ?? 0.5) + 0.5) * 10) / 10);
+
+  const syncDraftsFromShot = (shot: ShowCameraShot | null) => {
+    if (!shot) return;
+    setOpticsDrafts({
+      sw: String(shot.sensorWidthMm ?? 36),
+      sh: String(shot.sensorHeightMm ?? 24),
+      fl: String(shot.focalLengthMm ?? 50),
+      near: String(shot.nearM ?? 0.5),
+      far: String(effectiveFarFor(shot)),
+    });
+  };
+
+  useEffect(() => {
+    syncDraftsFromShot(editingShot);
+  }, [
+    editingShot?.id,
+    editingShot?.sensorWidthMm,
+    editingShot?.sensorHeightMm,
+    editingShot?.focalLengthMm,
+    editingShot?.nearM,
+    editingShot?.farM,
+  ]);
+
+  const applyOpticsPatch = (shot: ShowCameraShot, patch: CameraShotOpticsPatch): boolean => {
+    if (!onUpdateShot || !opticsHelper) return false;
     const res = opticsHelper.build(shot, patch);
     if (!res.ok) {
       setOpticsError(res.error);
-      return;
+      return false;
     }
     setOpticsError(null);
     onUpdateShot(res.shot);
+    return true;
+  };
+
+  const commitOpticsDraft = (field: 'sw' | 'sh' | 'fl' | 'near' | 'far') => {
+    if (!editingShot) return;
+    const raw = opticsDrafts[field].trim();
+    const v = Number(raw);
+    if (!raw || !Number.isFinite(v) || v <= 0) {
+      syncDraftsFromShot(editingShot);
+      return;
+    }
+    let ok = false;
+    if (field === 'sw') {
+      if (editingShot.sensorWidthMm === v) return;
+      ok = applyOpticsPatch(editingShot, {
+        sensorWidthMm: v,
+        sensorHeightMm: editingShot.sensorHeightMm ?? 24,
+        focalLengthMm: editingShot.focalLengthMm ?? 50,
+      });
+    } else if (field === 'sh') {
+      if (editingShot.sensorHeightMm === v) return;
+      ok = applyOpticsPatch(editingShot, {
+        sensorWidthMm: editingShot.sensorWidthMm ?? 36,
+        sensorHeightMm: v,
+        focalLengthMm: editingShot.focalLengthMm ?? 50,
+      });
+    } else if (field === 'fl') {
+      if (editingShot.focalLengthMm === v) return;
+      ok = applyOpticsPatch(editingShot, {
+        sensorWidthMm: editingShot.sensorWidthMm ?? 36,
+        sensorHeightMm: editingShot.sensorHeightMm ?? 24,
+        focalLengthMm: v,
+      });
+    } else if (field === 'near') {
+      if (editingShot.nearM === v) return;
+      const patch: CameraShotOpticsPatch =
+        editingShot.farM === undefined && v >= 35
+          ? { nearM: v, farM: Math.min(500, Math.round((v + 5) * 10) / 10) }
+          : { nearM: v };
+      ok = applyOpticsPatch(editingShot, patch);
+    } else if (field === 'far') {
+      if (editingShot.farM === v) return;
+      ok = applyOpticsPatch(editingShot, { farM: v });
+    }
+    if (!ok) syncDraftsFromShot(editingShot);
+  };
+
+  const handleDraftKeyDown = (field: 'sw' | 'sh' | 'fl' | 'near' | 'far', e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      commitOpticsDraft(field);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      setOpticsError(null);
+      syncDraftsFromShot(editingShot);
+    }
   };
 
   const shotById = useMemo(() => {
@@ -432,17 +521,10 @@ export const CameraTrackPanel: React.FC<CameraTrackPanelProps> = ({
                   max={70}
                   aria-label="Camera sensor width mm"
                   data-testid="camera-sensor-width-input"
-                  value={editingShot.sensorWidthMm ?? 36}
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    if (Number.isFinite(v) && v > 0) {
-                      applyOpticsPatch(editingShot, {
-                        sensorWidthMm: v,
-                        sensorHeightMm: editingShot.sensorHeightMm ?? 24,
-                        focalLengthMm: editingShot.focalLengthMm ?? 50,
-                      });
-                    }
-                  }}
+                  value={opticsDrafts.sw}
+                  onChange={(e) => setOpticsDrafts((prev) => ({ ...prev, sw: e.target.value }))}
+                  onBlur={() => commitOpticsDraft('sw')}
+                  onKeyDown={(e) => handleDraftKeyDown('sw', e)}
                   className="rounded border border-white/15 bg-black/70 px-1 py-0.5 text-[11px] text-zinc-100"
                 />
               </label>
@@ -455,17 +537,10 @@ export const CameraTrackPanel: React.FC<CameraTrackPanelProps> = ({
                   max={55}
                   aria-label="Camera sensor height mm"
                   data-testid="camera-sensor-height-input"
-                  value={editingShot.sensorHeightMm ?? 24}
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    if (Number.isFinite(v) && v > 0) {
-                      applyOpticsPatch(editingShot, {
-                        sensorWidthMm: editingShot.sensorWidthMm ?? 36,
-                        sensorHeightMm: v,
-                        focalLengthMm: editingShot.focalLengthMm ?? 50,
-                      });
-                    }
-                  }}
+                  value={opticsDrafts.sh}
+                  onChange={(e) => setOpticsDrafts((prev) => ({ ...prev, sh: e.target.value }))}
+                  onBlur={() => commitOpticsDraft('sh')}
+                  onKeyDown={(e) => handleDraftKeyDown('sh', e)}
                   className="rounded border border-white/15 bg-black/70 px-1 py-0.5 text-[11px] text-zinc-100"
                 />
               </label>
@@ -478,17 +553,10 @@ export const CameraTrackPanel: React.FC<CameraTrackPanelProps> = ({
                   max={600}
                   aria-label="Camera focal length mm"
                   data-testid="camera-focal-length-input"
-                  value={editingShot.focalLengthMm ?? 50}
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    if (Number.isFinite(v) && v > 0) {
-                      applyOpticsPatch(editingShot, {
-                        sensorWidthMm: editingShot.sensorWidthMm ?? 36,
-                        sensorHeightMm: editingShot.sensorHeightMm ?? 24,
-                        focalLengthMm: v,
-                      });
-                    }
-                  }}
+                  value={opticsDrafts.fl}
+                  onChange={(e) => setOpticsDrafts((prev) => ({ ...prev, fl: e.target.value }))}
+                  onBlur={() => commitOpticsDraft('fl')}
+                  onKeyDown={(e) => handleDraftKeyDown('fl', e)}
                   className="rounded border border-white/15 bg-black/70 px-1 py-0.5 text-[11px] text-zinc-100"
                 />
               </label>
@@ -501,11 +569,10 @@ export const CameraTrackPanel: React.FC<CameraTrackPanelProps> = ({
                   max={50}
                   aria-label="Camera frustum near m"
                   data-testid="camera-near-input"
-                  value={editingShot.nearM ?? 0.5}
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    if (Number.isFinite(v) && v > 0) applyOpticsPatch(editingShot, { nearM: v });
-                  }}
+                  value={opticsDrafts.near}
+                  onChange={(e) => setOpticsDrafts((prev) => ({ ...prev, near: e.target.value }))}
+                  onBlur={() => commitOpticsDraft('near')}
+                  onKeyDown={(e) => handleDraftKeyDown('near', e)}
                   className="rounded border border-white/15 bg-black/70 px-1 py-0.5 text-[11px] text-zinc-100"
                 />
               </label>
@@ -518,11 +585,10 @@ export const CameraTrackPanel: React.FC<CameraTrackPanelProps> = ({
                   max={500}
                   aria-label="Camera frustum far m"
                   data-testid="camera-far-input"
-                  value={editingShot.farM ?? 35}
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    if (Number.isFinite(v) && v > 0) applyOpticsPatch(editingShot, { farM: v });
-                  }}
+                  value={opticsDrafts.far}
+                  onChange={(e) => setOpticsDrafts((prev) => ({ ...prev, far: e.target.value }))}
+                  onBlur={() => commitOpticsDraft('far')}
+                  onKeyDown={(e) => handleDraftKeyDown('far', e)}
                   className="rounded border border-white/15 bg-black/70 px-1 py-0.5 text-[11px] text-zinc-100"
                 />
               </label>

@@ -2635,7 +2635,7 @@ export const App: React.FC = () => {
     const activePip = !viewerMode && !captureRecordingActive && cameraPipShotId && cameraShots.some((s) => s.id === cameraPipShotId)
       ? cameraPipShotId
       : null;
-    engineRef.current?.setAvCameraTools(cameraShots, !viewerMode && cameraFrustumsVisible, activePip);
+    engineRef.current?.setAvCameraTools(cameraShots, !viewerMode && !captureRecordingActive && cameraFrustumsVisible, activePip);
   }, [cameraShots, cameraFrustumsVisible, cameraPipShotId, viewerMode, captureRecordingActive]);
   useEffect(() => () => {
     flushRetiredMediaUrls();
@@ -5773,6 +5773,10 @@ export const App: React.FC = () => {
   };
   const handleUpdateShowCameraShot = (updated: ShowCameraShot) => {
     if (!capabilitiesRef.current.edit) return;
+    if (timelineRef.current.mode !== 'idle') {
+      showToast('Stop take recording or playback before editing camera shot lenses.');
+      return;
+    }
     if (!cameraShotsRef.current.some((s) => s.id === updated.id)) return;
     applyDocumentEdit('Updated camera shot lens', () => {
       installCameraShots(cameraShotsRef.current.map((s) => (s.id === updated.id ? updated : s)));

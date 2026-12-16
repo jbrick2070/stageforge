@@ -102,7 +102,9 @@ export function buildUpdatedCameraShot(
       };
     }
     nextFov = derived;
-  } else {
+  } else if (patch.fov !== undefined && Number.isFinite(patch.fov)) {
+    nextFov = Math.round(clamp(nextFov, 15, 110) * 10) / 10;
+  } else if (shot.focalLengthMm !== undefined) {
     nextFov = Math.round(clamp(nextFov, 15, 110) * 10) / 10;
   }
 
@@ -297,8 +299,8 @@ export class AvCameraFrustumOverlay3D {
     const bodyGeo = new THREE.BoxGeometry(0.28, 0.22, 0.34);
     const lensGeo = new THREE.CylinderGeometry(0.065, 0.08, 0.14, 12);
     lensGeo.rotateX(Math.PI / 2);
-    const normalBodyMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.4, roughness: 0.55 });
-    const activeBodyMat = new THREE.MeshStandardMaterial({ color: 0x451a03, metalness: 0.35, roughness: 0.5 });
+    const normalBodyMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
+    const activeBodyMat = new THREE.MeshBasicMaterial({ color: 0x78350f });
     const normalLensMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
     const activeLensMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
 

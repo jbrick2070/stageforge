@@ -29,7 +29,10 @@ interface LinkedPlanPaneProps {
   activeCameraShotId?: string | null;
 }
 
-function planBounds(objects: readonly LinkedSelectionObject[]) {
+function planBounds(
+  objects: readonly LinkedSelectionObject[],
+  frustums: readonly ResolvedCameraFrustum[] = [],
+) {
   let left = -2, right = 2, up = -2, down = 2;
   for (const { outline } of objects) {
     for (const point of outline) {
@@ -37,6 +40,14 @@ function planBounds(objects: readonly LinkedSelectionObject[]) {
       right = Math.max(right, point.x);
       up = Math.min(up, point.z);
       down = Math.max(down, point.z);
+    }
+  }
+  for (const f of frustums) {
+    for (const pt of f.planWedge) {
+      left = Math.min(left, pt.x);
+      right = Math.max(right, pt.x);
+      up = Math.min(up, pt.z);
+      down = Math.max(down, pt.z);
     }
   }
   const margin = Math.max(1, Math.max(right - left, down - up) * 0.08);
@@ -101,7 +112,7 @@ export function LinkedPlanPane({
     return () => { cancelled = true; };
   }, [showCameraFrustums, cameraShots]);
   const grid = useId();
-  const extent = useMemo(() => planBounds(objects), [objects]);
+  const extent = useMemo(() => planBounds(objects, planFrustums), [objects, planFrustums]);
   const overlayColors = useMemo(() => {
     const overlay = buildStageOverlay(objects, organization, overlayMode);
     return overlay && new Map(overlay.markers.map(marker => [marker.organizationKey, marker.color]));

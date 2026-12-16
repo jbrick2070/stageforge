@@ -7,6 +7,8 @@
 
 import * as THREE from 'three';
 import type { AvBlendEdge, AvProjector, AvUvQuad, AvVideoMapping } from '../types/avTypes';
+import type { NativeStage } from '../data/showFile';
+import { secondaryScreensAt } from '../data/showClock';
 import {
   applyHomography,
   composeReceiverWarp,
@@ -173,18 +175,23 @@ export interface AvMappingHost {
 export interface AvMappingTransportState {
   readonly playing: boolean;
   readonly offsetSeconds: number;
+  /** Monotonic wall-clock timestamp (`performance.now()`) when `offsetSeconds` was observed. */
+  readonly anchoredAtMs?: number;
 }
 
 export interface AvMappingRuntimeEntry {
-  readonly mapping: AvVideoMapping;
-  readonly sourceKind: 'video' | 'image' | 'test-card' | 'missing' | 'live';
+  mapping: AvVideoMapping;
+  sourceKind: 'video' | 'image' | 'test-card' | 'missing' | 'live';
   readonly sourceUrl: string | null;
   readonly videoEl: HTMLVideoElement | null;
-  readonly imageEl: HTMLImageElement | HTMLCanvasElement | null;
-  readonly texture: THREE.Texture;
+  imageEl: HTMLImageElement | HTMLCanvasElement | null;
+  texture: THREE.Texture;
   readonly receiverWallIds: string[];
+  readonly generation: number;
   playing: boolean;
   offsetSeconds: number;
+  anchoredAtMs: number;
+  hasTransport: boolean;
 }
 
 export interface AvMappingDiagnostic {
@@ -242,8 +249,10 @@ export class AvVideoMappingController {
         entry = this.createEntry(mapping, desired, live);
         this.entries.set(mapping.id, entry);
       } else {
-        entry = { ...existing, mapping, receiverWallIds: [] };
-        this.entries.set(mapping.id, entry);
+        // Mutate retained entry in-place so in-flight onload/onloadedmetadata callbacks remain valid.
+        existing.mapping = mapping;
+        existing.receiverWallIds.length = 0;
+        entry = existing;
       }
 
       this.attachReceivers(entry);
@@ -267,6 +276,8 @@ export class AvVideoMappingController {
     desired: AvMappingMediaResolution,
     live?: { stream: MediaStream; video: HTMLVideoElement; texture: THREE.VideoTexture },
   ): AvMappingRuntimeEntry {
+    const gen = ++this.generation;
+    const nowMs = performance.now();
     if (live) {
       return {
         mapping,
@@ -276,8 +287,11 @@ export class AvVideoMappingController {
         imageEl: null,
         texture: live.texture,
         receiverWallIds: [],
+        generation: gen,
         playing: true,
         offsetSeconds: 0,
+        anchoredAtMs: nowMs,
+        hasTransport: false,
       };
     }
 
@@ -298,15 +312,18 @@ export class AvVideoMappingController {
         imageEl: null,
         texture,
         receiverWallIds: [],
+        generation: gen,
         playing: true,
         offsetSeconds: 0,
+        anchoredAtMs: nowMs,
+        hasTransport: false,
       };
       video.onloadedmetadata = () => {
-        if (this.entries.get(mapping.id) !== entry) return;
+        if (this.entries.get(mapping.id) !== entry || entry.generation !== gen) return;
         this.applyVideoTransport(entry);
       };
       video.onerror = () => {
-        if (this.entries.get(mapping.id) !== entry) return;
+        if (this.entries.get(mapping.id) !== entry || entry.generation !== gen) return;
         this.host.onError?.(`Could not open mapped video "${desired.name}".`);
       };
       return entry;
@@ -326,35 +343,34 @@ export class AvVideoMappingController {
         imageEl: null,
         texture,
         receiverWallIds: [],
+        generation: gen,
         playing: false,
         offsetSeconds: 0,
+        anchoredAtMs: nowMs,
+        hasTransport: false,
       };
       img.onload = () => {
-        if (this.entries.get(mapping.id) !== entry) return;
+        if (this.entries.get(mapping.id) !== entry || entry.generation !== gen) return;
         const imgTex = new THREE.Texture(img);
         imgTex.colorSpace = THREE.SRGBColorSpace;
         imgTex.needsUpdate = true;
         entry.texture.dispose();
-        const updated: AvMappingRuntimeEntry = { ...entry, imageEl: img, texture: imgTex };
-        this.entries.set(mapping.id, updated);
-        this.attachReceivers(updated);
+        entry.imageEl = img;
+        entry.texture = imgTex;
+        this.attachReceivers(entry);
       };
       img.onerror = () => {
-        if (this.entries.get(mapping.id) !== entry) return;
+        if (this.entries.get(mapping.id) !== entry || entry.generation !== gen) return;
         const failTex = typeof document !== 'undefined'
           ? createMissingMediaSlate(desired.name)
           : new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
         failTex.colorSpace = THREE.SRGBColorSpace;
         failTex.needsUpdate = true;
         entry.texture.dispose();
-        const updated: AvMappingRuntimeEntry = {
-          ...entry,
-          sourceKind: 'missing',
-          imageEl: typeof document !== 'undefined' ? (failTex.image as HTMLCanvasElement) : null,
-          texture: failTex,
-        };
-        this.entries.set(mapping.id, updated);
-        this.attachReceivers(updated);
+        entry.sourceKind = 'missing';
+        entry.imageEl = typeof document !== 'undefined' ? (failTex.image as HTMLCanvasElement) : null;
+        entry.texture = failTex;
+        this.attachReceivers(entry);
         this.host.onError?.(`Could not open mapped image "${desired.name}".`);
       };
       img.src = desired.url;
@@ -371,8 +387,11 @@ export class AvVideoMappingController {
         imageEl: slateTex.image as HTMLCanvasElement,
         texture: slateTex,
         receiverWallIds: [],
+        generation: gen,
         playing: false,
         offsetSeconds: 0,
+        anchoredAtMs: nowMs,
+        hasTransport: false,
       };
     }
 
@@ -389,8 +408,11 @@ export class AvVideoMappingController {
         imageEl: canvas,
         texture: tex,
         receiverWallIds: [],
+        generation: gen,
         playing: false,
         offsetSeconds: 0,
+        anchoredAtMs: nowMs,
+        hasTransport: false,
       };
     }
     const fallbackTex = new THREE.DataTexture(new Uint8Array([32, 160, 220, 255]), 1, 1);
@@ -404,8 +426,11 @@ export class AvVideoMappingController {
       imageEl: null,
       texture: fallbackTex,
       receiverWallIds: [],
+      generation: gen,
       playing: false,
       offsetSeconds: 0,
+      anchoredAtMs: nowMs,
+      hasTransport: false,
     };
   }
 
@@ -441,20 +466,28 @@ export class AvVideoMappingController {
   }
 
   /** Apply shared-clock play/pause/seek transport for a mapping (driven by `screenEvents` or UI). */
-  applyTransport(mappingId: string, transport: AvMappingTransportState): void {
+  applyTransport(mappingId: string, transport: AvMappingTransportState, nowMs: number = performance.now()): void {
     const entry = this.entries.get(mappingId);
     if (!entry) return;
     entry.playing = transport.playing;
     entry.offsetSeconds = Math.max(0, transport.offsetSeconds);
-    this.applyVideoTransport(entry);
+    entry.anchoredAtMs = transport.anchoredAtMs ?? nowMs;
+    entry.hasTransport = true;
+    this.applyVideoTransport(entry, nowMs);
   }
 
-  private applyVideoTransport(entry: AvMappingRuntimeEntry): void {
+  private effectiveOffsetSeconds(entry: AvMappingRuntimeEntry, nowMs: number): number {
+    if (!entry.playing) return entry.offsetSeconds;
+    return entry.offsetSeconds + Math.max(0, (nowMs - entry.anchoredAtMs) / 1000);
+  }
+
+  private applyVideoTransport(entry: AvMappingRuntimeEntry, nowMs: number = performance.now()): void {
     const video = entry.videoEl;
     if (!video || entry.sourceKind !== 'video' || video.readyState < 1) return;
+    const rawTarget = this.effectiveOffsetSeconds(entry, nowMs);
     const target = Number.isFinite(video.duration) && video.duration > 0
-      ? entry.offsetSeconds % video.duration
-      : entry.offsetSeconds;
+      ? rawTarget % video.duration
+      : rawTarget;
     if (Math.abs(video.currentTime - target) > 0.05) {
       video.currentTime = target;
       entry.texture.needsUpdate = true;
@@ -481,13 +514,29 @@ export class AvVideoMappingController {
     return this.masterLevel;
   }
 
-  /** Seek all active recorded mapping videos once per offline export frame and mark textures dirty. */
-  getOfflineExportVideos(showSeconds: number): Array<{ video: HTMLVideoElement; targetSeconds: number; texture: THREE.Texture }> {
+  /** Seek all active recorded mapping videos once per offline export frame using authored `screenEvents`. */
+  getOfflineExportVideos(
+    showSeconds: number,
+    stage?: NativeStage,
+  ): Array<{ video: HTMLVideoElement; targetSeconds: number; texture: THREE.Texture }> {
+    const clampedSec = Math.max(0, showSeconds);
+    const events = stage?.screenEvents;
+    const cued = stage && events?.length ? secondaryScreensAt(stage, clampedSec * 1000, true, () => undefined) : null;
+    const cuedTargets = events?.length ? new Set(events.map((e) => e.target)) : null;
     const list: Array<{ video: HTMLVideoElement; targetSeconds: number; texture: THREE.Texture }> = [];
     for (const entry of this.entries.values()) {
       if (entry.sourceKind === 'video' && entry.videoEl && entry.receiverWallIds.length > 0) {
-        const t = entry.playing ? entry.offsetSeconds + Math.max(0, showSeconds) : entry.offsetSeconds;
-        list.push({ video: entry.videoEl, targetSeconds: t, texture: entry.texture });
+        let targetSeconds: number;
+        if (cued && Object.hasOwn(cued, entry.mapping.id)) {
+          targetSeconds = Math.max(0, cued[entry.mapping.id].offsetSeconds ?? 0);
+        } else if (cuedTargets?.has(entry.mapping.id)) {
+          targetSeconds = 0;
+        } else if (!stage && entry.hasTransport) {
+          targetSeconds = entry.playing ? entry.offsetSeconds + clampedSec : entry.offsetSeconds;
+        } else {
+          targetSeconds = clampedSec;
+        }
+        list.push({ video: entry.videoEl, targetSeconds, texture: entry.texture });
       }
     }
     return list;

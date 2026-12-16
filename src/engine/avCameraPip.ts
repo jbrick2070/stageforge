@@ -216,6 +216,7 @@ export class AvCameraPipRenderer {
     renderer.getClearColor(this.savedClearColor);
     const prevClearAlpha = renderer.getClearAlpha();
     const prevInfoAutoReset = renderer.info.autoReset;
+    const savedFrame = renderer.info.render.frame;
     const savedCalls = renderer.info.render.calls;
     const savedTriangles = renderer.info.render.triangles;
     const savedPoints = renderer.info.render.points;
@@ -311,6 +312,7 @@ export class AvCameraPipRenderer {
       renderer.toneMapping = prevToneMapping;
       renderer.outputColorSpace = prevOutputColorSpace;
       renderer.setClearColor(this.savedClearColor, prevClearAlpha);
+      renderer.info.render.frame = savedFrame;
       renderer.info.render.calls = savedCalls;
       renderer.info.render.triangles = savedTriangles;
       renderer.info.render.points = savedPoints;

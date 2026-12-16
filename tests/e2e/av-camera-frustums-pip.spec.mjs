@@ -41,8 +41,20 @@ test('Sprint 63 A2 Slice 2: telephoto 200mm sensor/lens FOV (6.87°), 2D/3D frus
 
   const nearInput = page.getByTestId('camera-near-input');
   await nearInput.fill('1');
+  await nearInput.press('Enter');
   const farInput = page.getByTestId('camera-far-input');
   await farInput.fill('40');
+  await farInput.press('Enter');
+
+  // Typing a multi-digit focal length (135mm) commits cleanly on Enter in ONE undo step (Sonnet M1 / Opus L2).
+  const focalInput = page.getByTestId('camera-focal-length-input');
+  await focalInput.click();
+  await focalInput.selectText();
+  await focalInput.pressSequentially('135');
+  await focalInput.press('Enter');
+  await expect(page.getByTestId('camera-lens-derived-fov')).toContainText('10.16° V');
+  await page.getByRole('button', { name: 'Undo document edit', exact: true }).click();
+  await expect(page.getByTestId('camera-lens-derived-fov')).toContainText('6.87° V');
 
   // 3. Jump to shot -> verify live perspective camera uses 6.87° (NOT clamped to 15°!).
   await page.getByTestId(`camera-track-jump-${shotId}`).click();

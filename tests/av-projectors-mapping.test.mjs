@@ -699,3 +699,120 @@ test('Sprint 62 QA regressions: offline overlay suspend/resume, wall-normal lift
   assert.throws(() => validateStageAvSchema({ walls: [], av: { projectors: [{ ...validProj, lumens: 100 }] } }, fail), /lumens/);
   assert.throws(() => validateStageAvSchema({ walls: [], av: { projectors: [{ ...validProj, blendEdge: { left: 0.2, gamma: 3.5 } }] } }, fail), /gamma/);
 });
+
+test('Wave N review regressions: offline export cue schedule (H1), anchored transport no-rewind (H2), and mid-load sync retention (M1)', () => {
+  const origDoc = globalThis.document;
+  const origImage = globalThis.Image;
+  const fakeVideos = [];
+  const createdImages = [];
+
+  globalThis.document = {
+    createElement: (tag) => {
+      if (tag === 'video') {
+        const v = {
+          muted: false, loop: false, playsInline: false, preload: '', src: '',
+          paused: true, currentTime: 0, duration: 120, readyState: 0,
+          onloadedmetadata: null, onerror: null,
+          play: () => { v.paused = false; return Promise.resolve(); },
+          pause: () => { v.paused = true; },
+          removeAttribute: () => { v.src = ''; },
+          load: () => {},
+        };
+        fakeVideos.push(v);
+        return v;
+      }
+      return { width: 64, height: 64, getContext: () => ({ fillRect() {}, strokeRect() {}, fillText() {}, beginPath() {}, closePath() {}, arc() {}, fill() {}, save() {}, restore() {}, moveTo() {}, lineTo() {}, stroke() {}, createLinearGradient: () => ({ addColorStop() {} }), measureText: () => ({ width: 10 }) }) };
+    },
+  };
+  globalThis.Image = class FakeImage {
+    constructor() { this.crossOrigin = ''; this.src = ''; this.onload = null; this.onerror = null; createdImages.push(this); }
+  };
+
+  try {
+    const mainMat = makeLedShaderMaterial();
+    const wingMat = makeLedShaderMaterial();
+    const borrowed = new Map();
+    const scene = new THREE.Scene();
+    const mA = 'A2000000-0000-4000-8000-000000000501';
+    const mB = 'A2000000-0000-4000-8000-000000000502';
+    const stage = {
+      walls: [],
+      screenEvents: [
+        { atMs: 0, target: mA, kind: 'video', name: 'clip-a.mp4', playing: true, offsetSeconds: 0 },
+        { atMs: 8000, target: mA, kind: 'video', name: 'clip-a.mp4', playing: false, offsetSeconds: 8 },
+        { atMs: 12000, target: mA, kind: 'video', name: 'clip-a.mp4', playing: true, offsetSeconds: 8 },
+        { atMs: 10000, target: mB, kind: 'video', name: 'clip-b.mp4', playing: true, offsetSeconds: 0 },
+      ],
+      av: {
+        videoMappings: [
+          { id: mA, label: 'Map A', source: { mediaName: 'clip-a.mp4' }, receivers: [{ id: 'A2000000-0000-4000-8000-000000000511', wallId: 'main-led' }] },
+          { id: mB, label: 'Map B', source: { mediaName: 'clip-b.mp4' }, receivers: [{ id: 'A2000000-0000-4000-8000-000000000512', wallId: 'wing-l' }] },
+        ],
+      },
+    };
+
+    const host = new AvRuntimeHost(scene, {
+      getLedMaterialForWall: (id) => (id === 'main-led' ? mainMat : id === 'wing-l' ? wingMat : undefined),
+      setWallBorrowedTexture: (id, tex) => { borrowed.set(id, tex); },
+      resolveMediaByName: (name) => ({ kind: 'video', url: `blob:${name}` }),
+    });
+    host.sync(BASE_RIG, stage, true);
+
+    // Opus H1: Even when the desk is stopped (playing: false), offline export evaluates stage.screenEvents at showMs!
+    host.syncSecondaryStates({ [mA]: { kind: 'video', name: 'clip-a.mp4', playing: false, offsetSeconds: 0 } });
+    const at5 = host.getOfflineExportVideos(5);
+    assert.equal(at5.length, 2);
+    assert.equal(at5[0].targetSeconds, 5, 'mA playing at 5 s from cue at 0 s');
+    assert.equal(at5[1].targetSeconds, 0, 'mB held at 0 s before its first cue at 10 s');
+
+    const at10 = host.getOfflineExportVideos(10);
+    assert.equal(at10[0].targetSeconds, 8, 'mA frozen at 8 s during pause cue (8..12 s)');
+    assert.equal(at10[1].targetSeconds, 0, 'mB starts at 0 s at its 10 s cue');
+
+    const at15 = host.getOfflineExportVideos(15);
+    assert.equal(at15[0].targetSeconds, 11, 'mA resumed at 12 s from 8 s -> 11 s at 15 s');
+    assert.equal(at15[1].targetSeconds, 5, 'mB playing from 10 s -> 5 s at 15 s');
+
+    // Opus H2: Anchored transport advances with elapsed wall clock and never rewinds on sync/camera-tool toggle!
+    const vidA = fakeVideos[0];
+    vidA.readyState = 2;
+    const anchorMs = performance.now() - 60_000;
+    host.syncSecondaryStates({ [mA]: { kind: 'video', name: 'clip-a.mp4', playing: true, offsetSeconds: 0 } }, anchorMs);
+    assert.ok(vidA.currentTime >= 59.5 && vidA.currentTime <= 61.5, `expected ~60 s anchored playback, got ${vidA.currentTime}`);
+    const beforeSyncTime = vidA.currentTime;
+    host.sync(BASE_RIG, stage, true);
+    host.syncCameraTools([], true, null, true);
+    assert.ok(vidA.currentTime >= beforeSyncTime - 0.1, `sync/camera tools must never rewind playing video (${vidA.currentTime} < ${beforeSyncTime})`);
+
+    // Opus M1: A second sync while an image is still loading must NOT drop its onload callback!
+    const imgCtrl = new AvVideoMappingController({
+      getLedMaterialForWall: (id) => (id === 'main-led' ? mainMat : undefined),
+      setWallBorrowedTexture: (id, tex) => { borrowed.set(id, tex); },
+      resolveMediaByName: () => ({ kind: 'image', url: 'blob:slow-still.png' }),
+    });
+    const mImg = {
+      id: 'A2000000-0000-4000-8000-000000000599',
+      label: 'Slow Image',
+      source: { mediaName: 'slow-still.png' },
+      receivers: [{ id: 'A2000000-0000-4000-8000-000000000598', wallId: 'main-led', crop: { u0: 0, v0: 0, u1: 1, v1: 1 } }],
+    };
+    imgCtrl.sync([mImg]);
+    const placeholderTex = borrowed.get('main-led');
+    // Edit crop & re-sync BEFORE onload fires
+    imgCtrl.sync([{
+      ...mImg,
+      receivers: [{ id: 'A2000000-0000-4000-8000-000000000598', wallId: 'main-led', crop: { u0: 0, v0: 0, u1: 0.5, v1: 1 } }],
+    }]);
+    assert.equal(createdImages.length, 1);
+    createdImages[0].onload();
+    const loadedTex = borrowed.get('main-led');
+    assert.notEqual(loadedTex, placeholderTex, 'in-flight image onload must still attach loaded texture after concurrent sync');
+    assert.equal(imgCtrl.getPreviewSource(mImg.id), createdImages[0]);
+
+    imgCtrl.dispose();
+    host.dispose();
+  } finally {
+    globalThis.document = origDoc;
+    globalThis.Image = origImage;
+  }
+});

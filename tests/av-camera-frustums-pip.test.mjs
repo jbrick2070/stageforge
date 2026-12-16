@@ -62,7 +62,7 @@ function createMockWebGlRenderer({ throwOnRender = false } = {}) {
     shadowMap: { autoUpdate: true },
     info: {
       autoReset: true,
-      render: { calls: 42, triangles: 12345, points: 7, lines: 9 },
+      render: { frame: 100, calls: 42, triangles: 12345, points: 7, lines: 9 },
     },
     getRenderTarget: () => renderTarget,
     setRenderTarget: (rt) => { renderTarget = rt; },
@@ -86,6 +86,7 @@ function createMockWebGlRenderer({ throwOnRender = false } = {}) {
       renderCalls++;
       renderedCameras.push(cam);
       // Simulate Three.js incrementing renderer.info during PiP draws
+      renderer.info.render.frame += 1;
       renderer.info.render.calls += 25;
       renderer.info.render.triangles += 5000;
       if (throwOnRender) throw new Error('Simulated WebGL draw failure');
@@ -261,13 +262,16 @@ test('camera frustum geometry matches exact trig dimensions and 3D overlay obeys
 
   let lights = 0;
   let lines = 0;
+  let standardMats = 0;
   overlay.group.traverse((obj) => {
     assert.equal(obj.userData.exportRole, undefined);
     if (obj.isLight) lights++;
     if (obj.isLineSegments) lines++;
+    if (obj.isMesh && obj.material?.isMeshStandardMaterial) standardMats++;
   });
   assert.equal(lights, 0);
   assert.equal(lines, 1);
+  assert.equal(standardMats, 0, 'camera bodies must use MeshBasicMaterial so enabling frustums never compiles a PBR shader');
 
   overlay.dispose();
   assert.equal(overlay.group.children.length, 0);
@@ -316,6 +320,7 @@ test('bounded PiP fits sensor aspect inside 320x180, isolates renderer state & i
   assert.equal(renderer.toneMapping, THREE.ACESFilmicToneMapping);
   assert.equal(renderer.outputColorSpace, THREE.SRGBColorSpace);
   assert.equal(renderer.info.autoReset, true);
+  assert.equal(renderer.info.render.frame, 100);
   assert.equal(renderer.info.render.calls, 42);
   assert.equal(renderer.info.render.triangles, 12345);
   assert.equal(renderer.stats.readPixelsCalls, 0);
@@ -349,6 +354,7 @@ test('bounded PiP fits sensor aspect inside 320x180, isolates renderer state & i
   assert.throws(() => pip.render({ renderer: throwingRenderer, scene, shot, blackout: false, nowMs: 3000, hideObjects: [planningOverlay] }));
   assert.equal(planningOverlay.visible, true);
   assert.equal(throwingRenderer.shadowMap.autoUpdate, true);
+  assert.equal(throwingRenderer.info.render.frame, 100);
   assert.equal(throwingRenderer.info.render.calls, 42);
 
   // Disposal frees RT cleanly
@@ -383,4 +389,23 @@ test('bounded PiP fits sensor aspect inside 320x180, isolates renderer state & i
   assert.equal(avHost.pipDiagnostics().hasRenderTarget, false);
 
   avHost.dispose();
+});
+
+test('Wave N review regressions: legacy near/far edit preserves exact fov (Sonnet L2) and StageEngine XR/recording/idle-PiP guards (Opus M2/M3/L1, Sonnet M2)', () => {
+  // Sonnet L2: Editing only nearM/farM on a legacy shot preserves its exact fov verbatim
+  const legacy = { id: 'shot-legacy', name: 'Legacy', position: [0, 2, 12], target: [0, 2, 0], fov: 52.37 };
+  const nearOnly = buildUpdatedCameraShot(legacy, { nearM: 1.5, farM: 45 });
+  assert.equal(nearOnly.ok, true);
+  assert.equal(nearOnly.shot.fov, 52.37);
+  assert.equal(nearOnly.shot.nearM, 1.5);
+  assert.equal(nearOnly.shot.farM, 45);
+  assert.equal(nearOnly.shot.focalLengthMm, undefined);
+
+  // StageEngine source guards: XR bypasses avRuntimeHost completely, captureFrameObserver hides planning overlays,
+  // pendingAvMappingStates replays on host creation, and pipBlackout never treats idle master<=0.001 as blackout.
+  const engineSrc = readFileSync('src/engine/StageEngine.ts', 'utf8');
+  assert.match(engineSrc, /const avOverlays = this\.captureFrameObserver \? this\.avHost\?\.getPlanningOverlayGroups\(\) : undefined;/);
+  assert.match(engineSrc, /const pipBlackout = this\.operatorBlackout \|\| Boolean\(this\.currentState\.blackout\);/);
+  assert.match(engineSrc, /private syncStageAv\(\): void \{\s*const gen = \+\+this\.avSyncGen;\s*if \(this\.xrShowLighting\)/);
+  assert.match(engineSrc, /if \(this\.pendingAvMappingStates\)\s*\{\s*this\.avHost\.syncSecondaryStates/);
 });

@@ -36,7 +36,7 @@ export class AvRuntimeHost {
   private readonly projectorOverlay: AvProjectorOverlay3D;
   private readonly cameraFrustums: AvCameraFrustumOverlay3D;
   private readonly cameraPip: AvCameraPipRenderer;
-  private readonly transportStates = new Map<string, { playing: boolean; offsetSeconds: number }>();
+  private readonly transportStates = new Map<string, { playing: boolean; offsetSeconds: number; anchoredAtMs: number }>();
   private overlayVisible = true;
   private lastStage?: NativeStage;
   private pipShot: ShowCameraShot | null = null;
@@ -173,13 +173,13 @@ export class AvRuntimeHost {
     this.mappings.resumeVideosAfterExport();
   }
 
-  syncSecondaryStates(states: Readonly<Record<string, SecondaryScreenState>>): void {
+  syncSecondaryStates(states: Readonly<Record<string, SecondaryScreenState>>, anchoredAtMs: number = performance.now()): void {
     const mappings = this.lastStage?.av?.videoMappings;
     if (!mappings?.length) return;
     for (const m of mappings) {
       if (Object.hasOwn(states, m.id)) {
         const st = states[m.id];
-        const transport = { playing: st.playing, offsetSeconds: st.offsetSeconds ?? 0 };
+        const transport = { playing: st.playing, offsetSeconds: st.offsetSeconds ?? 0, anchoredAtMs };
         this.transportStates.set(m.id, transport);
         this.mappings.applyTransport(m.id, transport);
       }
@@ -207,7 +207,7 @@ export class AvRuntimeHost {
   }
 
   getOfflineExportVideos(showSeconds: number): Array<{ video: HTMLVideoElement; targetSeconds: number; texture: THREE.Texture }> {
-    return this.mappings.getOfflineExportVideos(showSeconds);
+    return this.mappings.getOfflineExportVideos(showSeconds, this.lastStage);
   }
 
   bindLiveStream(mappingId: string, stream: MediaStream | null): void {
