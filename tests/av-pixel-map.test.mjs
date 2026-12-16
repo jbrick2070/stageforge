@@ -550,7 +550,7 @@ test('Missing texture, unlinked/dangling mapping, slates, incomplete images, tai
     assert.equal(fallbackResolved, true);
 
     // Sonnet L4: getLiveSampleSource returns null while setLiveCaptureMasked(true) is active
-    const fakeLiveVideo = { readyState: 2, videoWidth: 64, videoHeight: 36, addEventListener() {}, removeEventListener() {} };
+    const fakeLiveVideo = { readyState: 2, videoWidth: 64, videoHeight: 36, pause() {}, removeAttribute() {}, load() {}, addEventListener() {}, removeEventListener() {} };
     ctrl.commitLiveStream('M-IMG-WAIT', {}, fakeLiveVideo, { dispose() {}, colorSpace: '' });
     assert.equal(ctrl.getLiveSampleSource('M-IMG-WAIT')?.kind, 'live');
     ctrl.setLiveCaptureMasked(true);
