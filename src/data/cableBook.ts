@@ -21,14 +21,46 @@ import type {
   CableSignal,
 } from '../types/cableBookTypes';
 import type { FixtureType, FloorFxType, RigConfig } from '../types/show';
-import type { NativeStage, ShowInterchange } from './showFile';
+import type { NativeStage } from './showFile';
 import { editFixtureUnit, placeFixtures, type FixturePlacement } from './fixturePlacement';
+import { MAX_CABLE_BOOK_BYTES } from './cableBookValidate';
 import { groupUnitWattsAndPf } from './powerReport';
 import { getPlatforms, stageSurfaceHeight } from './stageDesign';
-import { organizationObjects, trussOrganizationKey } from './stageOrganization';
+import { trussOrganizationKey } from './stageOrganization';
 import { identifyStageLayout, planWalls, resolveStudioGeometry } from './studioGeometry';
 
 export const CABLE_BOOK_SENTINEL = 'stageforge.cableBook.v1';
+export const MAX_CABLE_DEVICES = 512;
+export const MAX_CABLE_RUNS = 2048;
+export const MAX_CABLE_PORTS_PER_DEVICE = 64;
+const MAX_LABEL_SNAPSHOT_CODEPOINTS = 120;
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f-\u009f\ufffe\uffff]/g;
+
+export function sanitizeLabelSnapshot(raw: string): string {
+  const cleaned = raw.replace(CONTROL_CHAR_RE, '').trim();
+  const chars = [...cleaned];
+  return chars.length <= MAX_LABEL_SNAPSHOT_CODEPOINTS
+    ? cleaned
+    : chars.slice(0, MAX_LABEL_SNAPSHOT_CODEPOINTS).join('').trim();
+}
+
+/** Check schema count limits and the 512 KiB UTF-8 JSON cap before committing UI edits. */
+export function cableBookSizeError(book: CableBookDocument | undefined): string | null {
+  if (!book) return null;
+  if (book.devices.length > MAX_CABLE_DEVICES) {
+    return `Cable book supports at most ${MAX_CABLE_DEVICES} devices.`;
+  }
+  if (book.runs.length > MAX_CABLE_RUNS) {
+    return `Cable book supports at most ${MAX_CABLE_RUNS} cable runs.`;
+  }
+  if (book.devices.some((d) => d.ports.length > MAX_CABLE_PORTS_PER_DEVICE)) {
+    return `Each cable device supports at most ${MAX_CABLE_PORTS_PER_DEVICE} ports.`;
+  }
+  if (new TextEncoder().encode(JSON.stringify(book)).byteLength > MAX_CABLE_BOOK_BYTES) {
+    return 'Cable book exceeds the 512 KiB size limit. Remove unused runs or shorten notes before adding more.';
+  }
+  return null;
+}
 
 const UPPER_UUID_RE = /^[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}$/;
 
@@ -893,15 +925,18 @@ export function ensureCableEndpointTarget(
     } else {
       targetKey = `fixture:${liveUnit.unitId}`;
     }
-  } else if (nextStage?.layout) {
+  } else if (
+    nextStage?.layout &&
+    (selection.source === 'truss' || selection.source === 'hang' || selection.source === 'prop' || selection.source === 'model')
+  ) {
     const identified = identifyStageLayout(nextStage, nextRig);
     if (identified !== nextStage) {
       nextStage = identified;
-      if (selection.source === 'truss' && targetKey.startsWith('truss:layout-truss-')) {
-        const ordinal = Number(targetKey.slice('truss:layout-truss-'.length));
-        const span = Number.isInteger(ordinal) && ordinal >= 1 ? nextStage?.layout?.trusses?.[ordinal - 1] : undefined;
-        if (span?.id) targetKey = `span:${span.id.toUpperCase()}`;
-      }
+    }
+    if (selection.source === 'truss' && targetKey.startsWith('truss:layout-truss-')) {
+      const ordinal = Number(targetKey.slice('truss:layout-truss-'.length));
+      const span = Number.isInteger(ordinal) && ordinal >= 1 ? nextStage?.layout?.trusses?.[ordinal - 1] : undefined;
+      if (span?.id) targetKey = `span:${span.id.toUpperCase()}`;
     }
   }
 
@@ -909,7 +944,7 @@ export function ensureCableEndpointTarget(
     rig: nextRig,
     stage: nextStage,
     target: targetKey,
-    labelSnapshot: selection.label,
+    labelSnapshot: sanitizeLabelSnapshot(selection.label) || targetKey.slice(0, MAX_LABEL_SNAPSHOT_CODEPOINTS),
   };
 }
 
@@ -926,56 +961,6 @@ export function cableBookReferencedWallIds(book?: CableBookDocument): Set<string
   }
   for (const entry of book.unitPorts ?? []) record(entry.target);
   return ids;
-}
-
-/**
- * Keep `cableBook` across an MVR-xchange revision accept, remapping `truss:`/`wall:` keys
- * via MVR UUIDs when unambiguous and leaving unmatched endpoints visibly dangling.
- */
-export function reconcileCableBookForMvrXchange(
-  book: CableBookDocument | undefined,
-  localRig: RigConfig,
-  localStage: NativeStage | undefined,
-  localInterchange: ShowInterchange | undefined,
-  remoteRig: RigConfig,
-  remoteStage: NativeStage | undefined,
-  remoteInterchange: ShowInterchange | undefined,
-): CableBookDocument | undefined {
-  if (!book || isCableBookEmpty(book)) return book;
-  const identityFor = (key: string, interchange?: ShowInterchange) => {
-    const uuid = interchange?.mvr?.uuids?.[key];
-    return uuid ? `mvr:${uuid.toUpperCase()}` : key;
-  };
-  const remoteByIdentity = new Map<string, string | null>();
-  for (const { key } of organizationObjects(remoteRig, remoteStage)) {
-    const id = identityFor(key, remoteInterchange);
-    remoteByIdentity.set(id, remoteByIdentity.has(id) ? null : key);
-  }
-  const remapTarget = (target: string): string => {
-    if (target.startsWith('device:')) return target;
-    const mapped = remoteByIdentity.get(identityFor(target, localInterchange));
-    return mapped ?? target;
-  };
-  let changed = false;
-  const remapEndpoint = (ep?: CableEndpoint): CableEndpoint | undefined => {
-    if (!ep) return undefined;
-    const nextTarget = remapTarget(ep.target);
-    if (nextTarget === ep.target) return ep;
-    changed = true;
-    return { ...ep, target: nextTarget };
-  };
-  const runs = book.runs.map((run) => {
-    const from = remapEndpoint(run.from);
-    const to = remapEndpoint(run.to);
-    return from === run.from && to === run.to ? run : { ...run, ...(from ? { from } : {}), ...(to ? { to } : {}) };
-  });
-  const unitPorts = book.unitPorts?.map((entry) => {
-    const nextTarget = remapTarget(entry.target);
-    if (nextTarget === entry.target) return entry;
-    changed = true;
-    return { ...entry, target: nextTarget };
-  });
-  return changed ? { ...book, runs, ...(unitPorts ? { unitPorts } : {}) } : book;
 }
 
 // ── Pure immutable mutation helpers ──────────────────────────────────────────
@@ -998,6 +983,7 @@ export function updateCableDevice(
     return updated;
   });
   if (!nextName) return { ...book, devices };
+  const snapshot = sanitizeLabelSnapshot(nextName);
   const targetKey = cableDeviceTargetKey(deviceId);
   const runs = book.runs.map((run) => {
     const fromMatch = run.from?.target === targetKey;
@@ -1005,8 +991,8 @@ export function updateCableDevice(
     if (!fromMatch && !toMatch) return run;
     return {
       ...run,
-      ...(fromMatch ? { from: { ...run.from!, labelSnapshot: nextName } } : {}),
-      ...(toMatch ? { to: { ...run.to!, labelSnapshot: nextName } } : {}),
+      ...(fromMatch ? { from: { ...run.from!, labelSnapshot: snapshot || run.from!.labelSnapshot } } : {}),
+      ...(toMatch ? { to: { ...run.to!, labelSnapshot: snapshot || run.to!.labelSnapshot } } : {}),
     };
   });
   return { ...book, devices, runs };
@@ -1018,16 +1004,17 @@ export function updateCableDevice(
  */
 export function removeCableDevice(book: CableBookDocument, deviceId: string): CableBookDocument | undefined {
   const removed = book.devices.find((d) => d.id === deviceId);
+  const snapshot = removed ? sanitizeLabelSnapshot(removed.name) : '';
   const targetKey = cableDeviceTargetKey(deviceId);
-  const runs = removed
+  const runs = removed && snapshot
     ? book.runs.map((run) => {
         const fromMatch = run.from?.target === targetKey;
         const toMatch = run.to?.target === targetKey;
         if (!fromMatch && !toMatch) return run;
         return {
           ...run,
-          ...(fromMatch ? { from: { ...run.from!, labelSnapshot: removed.name } } : {}),
-          ...(toMatch ? { to: { ...run.to!, labelSnapshot: removed.name } } : {}),
+          ...(fromMatch ? { from: { ...run.from!, labelSnapshot: snapshot } } : {}),
+          ...(toMatch ? { to: { ...run.to!, labelSnapshot: snapshot } } : {}),
         };
       })
     : book.runs;

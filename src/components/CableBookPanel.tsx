@@ -26,6 +26,7 @@ import {
   CABLE_ROLE_LABELS,
   CABLE_SIGNAL_LABELS,
   CABLE_SIGNAL_OPTIONS,
+  cableBookSizeError,
   ensureCableEndpointTarget,
   mintCableUuid,
   removeCableDevice,
@@ -304,9 +305,15 @@ export const CableBookPanel: React.FC<CableBookPanelProps> = ({
   const selectedFromTarget = fromTargetKey ? resolved.targetByKey.get(fromTargetKey) : undefined;
   const selectedToTarget = toTargetKey ? resolved.targetByKey.get(toTargetKey) : undefined;
 
-  const commitBook = (next: CableBookDocument | undefined, nextRig?: RigConfig, nextStage?: NativeStage) => {
-    if (readOnly || !onCommit) return;
+  const commitBook = (next: CableBookDocument | undefined, nextRig?: RigConfig, nextStage?: NativeStage): boolean => {
+    if (readOnly || !onCommit) return false;
+    const sizeErr = cableBookSizeError(next);
+    if (sizeErr) {
+      onNotify?.(sizeErr);
+      return false;
+    }
     onCommit({ cableBook: next, rig: nextRig, stage: nextStage });
+    return true;
   };
 
   const handleAddDevice = () => {
@@ -316,7 +323,7 @@ export const CableBookPanel: React.FC<CableBookPanelProps> = ({
     const customName = newDeviceName.trim();
     if (customName) device.name = customName.slice(0, 80);
     const nextBook = addCableDevice(cableBook, device);
-    commitBook(nextBook);
+    if (!commitBook(nextBook)) return;
     setNewDeviceName('');
     setSubView('devices');
     onNotify?.(`Added cable device "${device.name}".`);
@@ -354,7 +361,7 @@ export const CableBookPanel: React.FC<CableBookPanelProps> = ({
       ...d,
       ports: [...d.ports, port],
     }));
-    commitBook(nextBook);
+    if (!commitBook(nextBook)) return;
     setAddingPortForDevice(null);
     setNewPortLabel('');
     setNewPortPhase('');
@@ -434,7 +441,9 @@ export const CableBookPanel: React.FC<CableBookPanelProps> = ({
       ...(fromEndpoint ? { from: fromEndpoint } : {}),
       ...(toEndpoint ? { to: toEndpoint } : {}),
     });
-    commitBook(nextBook, nextRig !== rig ? nextRig : undefined, nextStage !== stage ? nextStage : undefined);
+    if (!commitBook(nextBook, nextRig !== rig ? nextRig : undefined, nextStage !== stage ? nextStage : undefined)) {
+      return;
+    }
     setNewRunLabel('');
     setFromTargetKey('');
     setFromPortId('');

@@ -21,6 +21,7 @@ const {
   addCableRun,
   CABLE_DEVICE_PRESETS,
   cableBookReferencedWallIds,
+  cableBookSizeError,
   ensureCableEndpointTarget,
   mintCableUuid,
   removeCableDevice,
@@ -496,4 +497,108 @@ test('G1 MVR-xchange revision accept keeps cableBook and leaves removed targets 
   assert.equal(check.runs[0].to.status, 'connected');
   assert.equal(check.runs[1].to.status, 'dangling-target');
   assert.equal(check.runs[1].to.endpoint.target, 'wall:side-led');
+});
+
+test('G1 QA regressions (M1/M2/M3/L1/L3 + XR strip): long labelSnapshot, 512 KiB UI guard, truss-to-truss unidentified layout, device-only stage preservation, and XR < v27', async () => {
+  // M1: 256-char fixture label clamps labelSnapshot to <= 120 chars and saves valid v27.
+  const longLabel = 'A'.repeat(256);
+  let rig = structuredClone(RIG_TEMPLATES.club_stage);
+  const firstPlaced = placeFixtures(rig)[0];
+  rig = editFixtureUnit(rig, firstPlaced, { label: longLabel });
+  const stageWithUnidentifiedTrusses = {
+    format: 'stageforge-native-stage',
+    version: 1,
+    walls: [{ id: 'main-led' }],
+    screenEvents: [],
+    layout: {
+      trusses: [
+        { x: -4, z: -2, endX: -1, endZ: -2, height: 6 },
+        { x: 1, z: -2, endX: 4, endZ: -2, height: 6 },
+      ],
+    },
+  };
+  const resolvedLong = resolveCableBook(rig, stageWithUnidentifiedTrusses);
+  const longFix = resolvedLong.targets.find((t) => t.source === 'fixture' && t.label === longLabel);
+  assert.ok(longFix);
+  const ensuredLong = ensureCableEndpointTarget(rig, stageWithUnidentifiedTrusses, longFix);
+  assert.equal([...ensuredLong.labelSnapshot].length, 120);
+  // L1: Fixture or device attachment must NOT mutate an unidentified stage layout!
+  assert.equal(ensuredLong.stage, stageWithUnidentifiedTrusses);
+
+  const distro = CABLE_DEVICE_PRESETS[0].create('12345678-1234-4123-8123-1234567890AB');
+  const devBook = addCableDevice(undefined, distro);
+  const devTarget = resolveCableBook(rig, stageWithUnidentifiedTrusses, devBook).targetByKey.get(`device:${distro.id}`);
+  assert.ok(devTarget);
+  const ensuredDev = ensureCableEndpointTarget(rig, stageWithUnidentifiedTrusses, devTarget);
+  assert.equal(ensuredDev.stage, stageWithUnidentifiedTrusses, 'L1: device endpoint must not rewrite unidentified stage');
+
+  const longBook = addCableRun(devBook, {
+    id: mintCableUuid(),
+    signal: 'power_ac_1p',
+    from: { target: ensuredDev.target, portId: 'out-1', labelSnapshot: ensuredDev.labelSnapshot },
+    to: { target: ensuredLong.target, portId: 'power-in', labelSnapshot: ensuredLong.labelSnapshot },
+  });
+  const longShow = await makeShowFileAsync(
+    ensuredLong.rig, SHOW_CUES, INITIAL_SHOW_STATE, SHOW_CUES[0].id,
+    undefined, undefined, undefined, stageWithUnidentifiedTrusses,
+    undefined, undefined, undefined, undefined, longBook,
+  );
+  assert.equal(longShow.version, 27);
+  assert.equal((await parseShowFileAsync(JSON.stringify(longShow))).cableBook.runs[0].to.labelSnapshot.length, 120);
+
+  // XR strip check: omitting cableBook keeps the handoff show strictly below v27 even when cableBook exists on desk.
+  const xrShow = await makeShowFileAsync(
+    ensuredLong.rig, SHOW_CUES, INITIAL_SHOW_STATE, SHOW_CUES[0].id,
+    undefined, undefined, undefined, stageWithUnidentifiedTrusses,
+    undefined, undefined, undefined, undefined, undefined,
+  );
+  assert.ok(xrShow.version < 27, `XR handoff without cableBook must stay < v27, got v${xrShow.version}`);
+  assert.equal(xrShow.cableBook, undefined);
+
+  // M3: Truss -> truss run on an unidentified layout converts BOTH endpoints to span:<UUID> and resolves connected!
+  const trussTargets = resolvedLong.targets.filter((t) => t.source === 'truss' && t.target.startsWith('truss:layout-truss-'));
+  assert.equal(trussTargets.length, 2);
+  const t1 = ensureCableEndpointTarget(rig, stageWithUnidentifiedTrusses, trussTargets[0]);
+  const t2 = ensureCableEndpointTarget(t1.rig, t1.stage, trussTargets[1]);
+  assert.match(t1.target, /^span:[0-9A-F-]{36}$/);
+  assert.match(t2.target, /^span:[0-9A-F-]{36}$/);
+  assert.notEqual(t1.target, t2.target);
+  const trussBook = {
+    devices: [],
+    unitPorts: [
+      { target: t1.target, ports: [{ id: 'pwr-out', label: 'Truss Out', connector: 'socapex_19', signal: 'power_ac_1p', direction: 'out' }] },
+      { target: t2.target, ports: [{ id: 'pwr-in', label: 'Truss In', connector: 'socapex_19', signal: 'power_ac_1p', direction: 'in' }] },
+    ],
+    runs: [{
+      id: mintCableUuid(),
+      signal: 'power_ac_1p',
+      from: { target: t1.target, portId: 'pwr-out', labelSnapshot: t1.labelSnapshot },
+      to: { target: t2.target, portId: 'pwr-in', labelSnapshot: t2.labelSnapshot },
+    }],
+  };
+  const resolvedTruss = resolveCableBook(t2.rig, t2.stage, trussBook);
+  assert.equal(resolvedTruss.summary.danglingEndpointCount, 0);
+  assert.equal(resolvedTruss.runs[0].from.status, 'connected');
+  assert.equal(resolvedTruss.runs[0].to.status, 'connected');
+
+  // M2: UI size guard refuses cableBook exceeding 512 KiB before committing.
+  const hugeBook = {
+    devices: Array.from({ length: 300 }, (_, i) => ({
+      ...structuredClone(distro),
+      id: `10000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`,
+      notes: 'n'.repeat(480),
+      ports: Array.from({ length: 4 }, (_, j) => ({
+        id: `p-${j}`,
+        label: `Port ${j}`,
+        connector: 'xlr5_f',
+        signal: 'dmx512',
+        direction: 'out',
+        notes: 'p'.repeat(480),
+      })),
+    })),
+    runs: [],
+  };
+  const errMsg = cableBookSizeError(hugeBook);
+  assert.ok(errMsg && /512 KiB/i.test(errMsg));
+  assert.equal(cableBookSizeError(longBook), null);
 });

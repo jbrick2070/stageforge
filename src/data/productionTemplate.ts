@@ -461,8 +461,12 @@ export function remapProductionTemplateShow(
     if (!target) return;
     for (const prefix of REMAP_CABLE_TARGET_PREFIXES) {
       if (target.startsWith(prefix)) {
+        const body = target.slice(prefix.length).toUpperCase();
+        if (!UUID_PATTERN.test(body)) {
+          throw new Error(`Production template has a non-UUID cable target "${target}".`);
+        }
         // Register even dangling UUID targets so they receive fresh UUIDs and remain visibly dangling without throwing.
-        registerOldId(target.slice(prefix.length));
+        registerOldId(body);
         break;
       }
     }
