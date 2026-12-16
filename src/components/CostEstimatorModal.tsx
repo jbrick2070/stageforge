@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { Anchor, ClipboardList, DollarSign, FileSpreadsheet, Package, X } from 'lucide-react';
+import { Anchor, Cable, ClipboardList, DollarSign, FileSpreadsheet, Package, X } from 'lucide-react';
 import type { RigConfig, ShowCue } from '../types/show';
+import type { CableBookDocument } from '../types/cableBookTypes';
 import type { NativeStage, ShowTimeline } from '../data/showFile';
 import { calculateProductionEstimate } from '../data/productionEstimator';
 import { computeInventory } from '../data/equipmentInventory';
@@ -30,16 +31,21 @@ import {
 } from './PaperworkPrintSheet';
 import { RiggingPowerPanel } from './RiggingPowerPanel';
 import { RiggingPowerPrintSheet } from './RiggingPowerPrintSheet';
+import type { CableBookCommit } from './CableBookPanel';
 
-export type GearTab = 'inventory' | 'rigging' | 'paperwork' | 'cost';
-const TAB_ORDER: readonly GearTab[] = ['inventory', 'rigging', 'paperwork', 'cost'];
+const CableBookPanel = lazy(() => import('./CableBookPanel'));
+
+export type GearTab = 'inventory' | 'rigging' | 'cables' | 'paperwork' | 'cost';
+const TAB_ORDER: readonly GearTab[] = ['inventory', 'rigging', 'cables', 'paperwork', 'cost'];
 
 const GEAR_TAB_STORAGE_KEY = 'stageforge.gearTab.v1';
 
 function readInitialTab(): GearTab {
   try {
     const saved = window.localStorage.getItem(GEAR_TAB_STORAGE_KEY);
-    return saved === 'cost' || saved === 'rigging' || saved === 'paperwork' ? saved : 'inventory';
+    return saved === 'cost' || saved === 'rigging' || saved === 'cables' || saved === 'paperwork'
+      ? saved
+      : 'inventory';
   } catch {
     return 'inventory';
   }
@@ -65,14 +71,17 @@ function getVisibleFocusables(root: HTMLElement): HTMLElement[] {
 export interface CostEstimatorModalProps {
   rig: RigConfig;
   stage?: NativeStage;
+  cableBook?: CableBookDocument;
   cues?: ShowCue[];
   timeline?: ShowTimeline;
   preflight?: PreflightReport;
   preflightAcks?: PreflightAcknowledgementState;
   shopStock?: ShopStockState;
   initialTab?: GearTab;
+  readOnly?: boolean;
   onChangeShopStock?: (next: ShopStockState) => void;
   onChangeRig?: (next: RigConfig) => void;
+  onCommitCableBook?: (commit: CableBookCommit) => void;
   onClose: () => void;
   onDeployRig?: () => void;
   onNotify?: (message: string) => void;
@@ -84,14 +93,17 @@ const NO_CUES: ShowCue[] = [];
 export const CostEstimatorModal: React.FC<CostEstimatorModalProps> = ({
   rig,
   stage,
+  cableBook,
   cues = NO_CUES,
   timeline,
   preflight: passedPreflight,
   preflightAcks = EMPTY_PREFLIGHT_ACKS,
   shopStock = DEFAULT_SHOP_STATE,
   initialTab,
+  readOnly = false,
   onChangeShopStock,
   onChangeRig,
+  onCommitCableBook,
   onClose,
   onDeployRig,
   onNotify,
@@ -108,6 +120,7 @@ export const CostEstimatorModal: React.FC<CostEstimatorModalProps> = ({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const inventoryTabRef = useRef<HTMLButtonElement>(null);
   const riggingTabRef = useRef<HTMLButtonElement>(null);
+  const cablesTabRef = useRef<HTMLButtonElement>(null);
   const paperworkTabRef = useRef<HTMLButtonElement>(null);
   const costTabRef = useRef<HTMLButtonElement>(null);
 
@@ -162,9 +175,11 @@ export const CostEstimatorModal: React.FC<CostEstimatorModalProps> = ({
       ? inventoryTabRef
       : tab === 'rigging'
         ? riggingTabRef
-        : tab === 'paperwork'
-          ? paperworkTabRef
-          : costTabRef;
+        : tab === 'cables'
+          ? cablesTabRef
+          : tab === 'paperwork'
+            ? paperworkTabRef
+            : costTabRef;
 
   const handlePaperworkSheetChange = (next: PaperworkViewId) => {
     setPaperworkSheet(next);
@@ -339,6 +354,30 @@ export const CostEstimatorModal: React.FC<CostEstimatorModalProps> = ({
                 )}
               </button>
               <button
+                ref={cablesTabRef}
+                id="gear-tab-cables"
+                role="tab"
+                type="button"
+                aria-selected={activeTab === 'cables'}
+                aria-controls="gear-panel-cables"
+                tabIndex={activeTab === 'cables' ? 0 : -1}
+                onClick={() => selectTab('cables')}
+                onKeyDown={handleTabKeyDown}
+                className={`gear-touch-control shrink-0 inline-flex items-center justify-center gap-1 px-2.5 sm:px-3.5 py-2 text-[11px] sm:text-xs font-semibold border-b-2 transition cursor-pointer ${
+                  activeTab === 'cables'
+                    ? 'border-cyan-400 text-cyan-200 bg-cyan-500/10'
+                    : 'border-transparent text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <Cable className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Cable book</span>
+                {(cableBook?.runs.length ?? 0) > 0 && (
+                  <span className="rounded-full bg-cyan-500/10 border border-cyan-400/50 px-1.5 py-0.5 font-mono-tech text-[9px] text-cyan-200">
+                    {cableBook!.runs.length}
+                  </span>
+                )}
+              </button>
+              <button
                 ref={paperworkTabRef}
                 id="gear-tab-paperwork"
                 role="tab"
@@ -414,6 +453,28 @@ export const CostEstimatorModal: React.FC<CostEstimatorModalProps> = ({
                 onExportPointLoads={handleExportPointLoads}
                 onNotify={onNotify}
               />
+            </div>
+          ) : activeTab === 'cables' ? (
+            <div
+              id="gear-panel-cables"
+              role="tabpanel"
+              aria-labelledby="gear-tab-cables"
+              className="flex-1 min-h-0 flex flex-col overflow-hidden"
+            >
+              <Suspense
+                fallback={
+                  <div className="p-6 text-xs text-zinc-400">Loading cable book…</div>
+                }
+              >
+                <CableBookPanel
+                  rig={rig}
+                  stage={stage}
+                  cableBook={cableBook}
+                  readOnly={readOnly}
+                  onCommit={onCommitCableBook}
+                  onNotify={onNotify}
+                />
+              </Suspense>
             </div>
           ) : activeTab === 'paperwork' ? (
             <div

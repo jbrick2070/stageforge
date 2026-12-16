@@ -112,6 +112,7 @@ import { getCachedAsset } from './data/assetCache';
 import { commitDraggedFixturePose, findFixtureBySelectionKey, fixtureSelectionKey, type FixtureWorldPose } from './data/fixtureDrag';
 import { commitGizmoPose, gizmoCapabilities, resolveGizmoTarget, type GizmoMode } from './data/viewportTransform';
 import type { GizmoCommitPayload } from './engine/ViewportTransformController';
+import type { CableBookDocument } from './types/cableBookTypes';
 import type { SpectacleGizmoCommit, SpectacleShowFields } from './types/spectacleTypes';
 import { matchesSelectionFilter, type SelectionFilterCategory } from './data/selectionFilter';
 import { createModelGlbBundleAsset } from './data/stageModels';
@@ -580,6 +581,7 @@ type AuthoredDocument = {
   cues: ShowCue[];
   cameraShots?: ShowCameraShot[];
   fx?: SpectacleShowFields;
+  cableBook?: CableBookDocument;
   takeSnapshot?: TakeSnapshot;
   look?: ShowState;
   screen?: ScreenRef;
@@ -602,6 +604,8 @@ interface DeskSessionSnapshot {
   /** Show v24 spectacle fields (spread, like the AI desk snapshot). */
   spectacle?: SpectacleShowFields['spectacle'];
   audioLtc?: SpectacleShowFields['audioLtc'];
+  /** Show v27 cable book (devices, ports, runs). */
+  cableBook?: CableBookDocument;
   activeCueId: string | null;
   cueModified: boolean;
   showState: ShowState;
@@ -1321,6 +1325,21 @@ export const App: React.FC = () => {
   // Show v24 preview-only spectacle layer, authored in the lazy Spectacle console tab.
   // Ref only: every path that replaces it (panel edits via applyDocumentEdit, undo/redo, open/restore) re-renders App.
   const fxRef = useRef<SpectacleShowFields>({});
+  const [cableBook, setCableBook] = useState<CableBookDocument | undefined>(undefined);
+  const cableBookRef = useRef<CableBookDocument | undefined>(cableBook);
+  cableBookRef.current = cableBook;
+  const cableBookWallIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (!cableBook) return ids;
+    for (const run of cableBook.runs) {
+      if (run.from?.target.startsWith('wall:')) ids.add(run.from.target.slice(5));
+      if (run.to?.target.startsWith('wall:')) ids.add(run.to.target.slice(5));
+    }
+    for (const entry of cableBook.unitPorts ?? []) {
+      if (entry.target.startsWith('wall:')) ids.add(entry.target.slice(5));
+    }
+    return ids;
+  }, [cableBook]);
   const spectacleGizmoRef = useRef<((commit: SpectacleGizmoCommit) => boolean) | null>(null);
   cameraShotsRef.current = cameraShots;
   const [directorStatus, setDirectorStatus] = useState<DirectorViewStatus>({
@@ -2633,9 +2652,11 @@ export const App: React.FC = () => {
     rig: ShowFileArgs[0], cues: ShowFileArgs[1], look: ShowFileArgs[2], activeCueId: ShowFileArgs[3],
     take: ShowFileArgs[5], media: ShowFileArgs[6] = { music: readMusic(), screen: readScreen() },
     stage = nativeStage.current, controls: ShowFileArgs[4] = { camera: activeCamera, volume: volumeRef.current },
+    omitCableBook = false,
   ): ShowFileArgs => [
     rig, cues, look, cues.some((c) => c.id === activeCueId) ? activeCueId : null, controls, take, media,
     stageWithExportedIds(stage), interchangeRef.current, crowdRef.current, cameraShotsRef.current, fxRef.current,
+    omitCableBook ? undefined : cableBookRef.current,
   ];
   const deskShowFile = (
     rig: ShowFileArgs[0], cues: ShowFileArgs[1], look: ShowFileArgs[2], activeCueId: ShowFileArgs[3],
@@ -2648,7 +2669,8 @@ export const App: React.FC = () => {
   const deskShowFileAsync = (
     rig: ShowFileArgs[0], cues: ShowFileArgs[1], look: ShowFileArgs[2], activeCueId: ShowFileArgs[3],
     take: ShowFileArgs[5], media?: ShowFileArgs[6], stage?: NativeStage, controls?: ShowFileArgs[4],
-  ) => makeShowFileAsync(...deskShowFileArgs(rig, cues, look, activeCueId, take, media, stage, controls));
+    omitCableBook = false,
+  ) => makeShowFileAsync(...deskShowFileArgs(rig, cues, look, activeCueId, take, media, stage, controls, omitCableBook));
   // The queued save loops outlive the render that started them.
   const deskShowFileAsyncRef = useRef(deskShowFileAsync);
   deskShowFileAsyncRef.current = deskShowFileAsync;
@@ -3990,7 +4012,7 @@ export const App: React.FC = () => {
       dmxArmed: () => liveDmxRef.current.armed,
       authoredDocument: () => structuredClone({
         stage: nativeStage.current, cues: cuesRef.current, timeline: timelineRef.current.read(),
-        interchange: interchangeRef.current, cameraShots: cameraShotsRef.current,
+        interchange: interchangeRef.current, cameraShots: cameraShotsRef.current, cableBook: cableBookRef.current,
       }),
       cameraTrackState: () => {
         const version = estimateShowFileVersion(...deskShowFileArgs(
@@ -5437,11 +5459,20 @@ export const App: React.FC = () => {
     fxRef.current = { spectacle: next?.spectacle, audioLtc: next?.audioLtc };
     void syncSpectacle();
   };
-  /** New/opened/restored document: camera shots + Wave F spectacle fields, then a fresh camera director. */
-  const installDocLayers = (doc?: { cameraShots?: readonly ShowCameraShot[] } & SpectacleShowFields, restoringDesk = false) => {
+  const installCableBook = (next?: CableBookDocument) => {
+    const copy = next ? structuredClone(next) : undefined;
+    cableBookRef.current = copy;
+    setCableBook(copy);
+  };
+  /** New/opened/restored document: camera shots, Wave F spectacle fields, and v27 cable book, then a fresh camera director. */
+  const installDocLayers = (
+    doc?: { cameraShots?: readonly ShowCameraShot[]; cableBook?: CableBookDocument } & SpectacleShowFields,
+    restoringDesk = false,
+  ) => {
     if (!restoringDesk) (viewerModeRef.current ? setViewerOverlayMode : setDeskOverlayMode)('off');
     installCameraShots(doc?.cameraShots ?? []);
     installFx(doc);
+    installCableBook(doc?.cableBook);
     cameraDirectorRef.current?.resetForNewDocument();
   };
   const installCameraShots = (next: readonly ShowCameraShot[]) => {
@@ -5773,6 +5804,7 @@ export const App: React.FC = () => {
     cues: cuesRef.current,
     cameraShots: cameraShotsRef.current,
     fx: fxRef.current,
+    cableBook: cableBookRef.current,
     takeSnapshot: timelineRef.current.readTakeSnapshot(),
     ...(resetShowcaseLook ? { showcaseLookDefaults: {
       tilt: showStateRef.current.laser.tilt,
@@ -5911,6 +5943,7 @@ export const App: React.FC = () => {
           installCameraShots(change.cameraShots);
         }
         if ('fx' in change) installFx(change.fx);
+        if ('cableBook' in change) installCableBook(change.cableBook);
         if ('takeSnapshot' in change) {
           const nextSnap = change.takeSnapshot ?? {};
           timelineRef.current.replaceTakeSnapshot(nextSnap);
@@ -6312,7 +6345,7 @@ export const App: React.FC = () => {
     return {
       ...structuredClone({
         rig: rigRef.current, stage: nativeStage.current, crowd: crowdRef.current, interchange: interchangeRef.current,
-        cues: cuesRef.current, cameraShots: cameraShotsRef.current, ...fxRef.current,
+        cues: cuesRef.current, cameraShots: cameraShotsRef.current, ...fxRef.current, cableBook: cableBookRef.current,
         showState: showStateRef.current, screen: readScreenRef.current(), take: timelineRef.current.readTakeSnapshot(),
         expectedMusic: expectedMusic.current,
       }),
@@ -6789,6 +6822,7 @@ export const App: React.FC = () => {
         aiBridgeRef.current?.notifyDocumentChanged();
         installStage();
         installCrowd();
+        installCableBook(undefined);
         clearRigInterchange();
         wallClock.set(0, false);
         timeline.stop();
@@ -7249,7 +7283,9 @@ export const App: React.FC = () => {
     const { proposal, resolve, assets: remoteAssets } = pending;
     const currentLook = showStateRef.current;
     const currentScreen = screenRef.current;
-    const next = resolve(proposal, mvrShowIdRef.current, mvrRevision.current, { ...remaps }, { look: currentLook, screen: currentScreen });
+    const next = resolve(proposal, mvrShowIdRef.current, mvrRevision.current, { ...remaps }, {
+      look: currentLook, screen: currentScreen, cableBook: cableBookRef.current,
+    });
     if (protectedOrganizationObjectChanged(rigRef.current, nativeStage.current, next.rig, next.stage, currentLayerView.current)) {
       throw new Error('Show and unlock the affected objects before accepting this revision.');
     }
@@ -7272,7 +7308,7 @@ export const App: React.FC = () => {
       const beforeSnap = before.takeSnapshot;
       const nextTakeSnapshot: TakeSnapshot = { timeline: next.timeline, base: beforeSnap?.base };
       const after = { ...before, rig: next.rig, stage: next.stage, interchange: next.interchange, mvrReport: report,
-        cues: next.cues, takeSnapshot: nextTakeSnapshot,
+        cues: next.cues, takeSnapshot: nextTakeSnapshot, cableBook: next.cableBook,
         ...(combined && { bundleAssets: { entries: combined.entries, availableDigests: combined.availableDigests, corruptDigests: combined.corruptDigests } }),
         ...(lookChanged && next.look && { look: { ...next.look, led: { ...stripLegacyLiveWall(next.look).led, customMediaUrl: null } } }),
         ...(screenChanged && { screen: next.screen }),
@@ -7287,6 +7323,7 @@ export const App: React.FC = () => {
         apcResetRig.current(false, false);
         setStageDirect(next.stage);
         interchangeRef.current = next.interchange;
+        if (next.cableBook !== cableBookRef.current) installCableBook(next.cableBook);
         if (combined) installBundleAssets(combined);
         if (next.cues !== before.cues) installCues(next.cues);
         if (JSON.stringify(next.timeline) !== JSON.stringify(beforeSnap?.timeline)) {
@@ -7363,6 +7400,7 @@ export const App: React.FC = () => {
         aiBridgeRef.current?.notifyDocumentChanged();
         installStage(stage);
         installCrowd();
+        installCableBook(undefined);
         installInterchange(interchange, reference);
         if (pending.gdtf) {
           const { reads, budget, parseCount } = pending.gdtf;
@@ -8183,7 +8221,11 @@ export const App: React.FC = () => {
         );
         return;
       }
-      const file = await deskShowFileAsync(rigRef.current, cuesRef.current, showStateRef.current, activeCueIdRef.current, timelineRef.current.snapshot());
+      // Strip cableBook from XR handoff so VR never bumps to v27 or spends the 4 MiB handoff budget.
+      const file = await deskShowFileAsync(
+        rigRef.current, cuesRef.current, showStateRef.current, activeCueIdRef.current,
+        timelineRef.current.snapshot(), undefined, undefined, undefined, true,
+      );
       if (walkStale()) return;
       const { saveCustomStageForXrWalk } = await import('./xr/xrHandoff');
       const saved = await saveCustomStageForXrWalk({
@@ -8363,6 +8405,7 @@ export const App: React.FC = () => {
         crowd: crowdRef.current,
         cameraShots: cameraShotsRef.current,
         spectacle: fxRef.current.spectacle,
+        cableBook: cableBookRef.current,
       };
       const reference = activeBundleAssets.current?.retain();
       try {
@@ -9762,6 +9805,7 @@ export const App: React.FC = () => {
       cues: cur.cues,
       cameraShots: cameraShotsRef.current,
       ...fxRef.current,
+      cableBook: cableBookRef.current,
       look: cur.showState,
       operatorBlackout: capabilitiesRef.current.edit && operatorBlackoutRef.current,
       activeCueId: cur.activeCueId,
@@ -11283,6 +11327,7 @@ export const App: React.FC = () => {
                     clearShowcaseLookDefaults();
                   }
                   installCrowd();
+                  installCableBook(undefined);
                   clearRigInterchange();
                 }
                 applyRig(next, replacing && !isPristinePreset(next), replacing ? (isPristinePreset(next) ? 'preset' : 'replace') : 'edit');
@@ -11363,6 +11408,7 @@ export const App: React.FC = () => {
             retainedAssetBytes={bundleAssetStore.diagnostics().retainedBytes}
             resolveAssetBytes={digest => activeBundleAssets.current?.readByDigest('venue-prop-glb', digest)}
             modelLoadErrors={modelLoadErrors}
+            reservedWallIds={cableBookWallIds}
             crowd={designerSavedDraft ? designerSavedDraft.crowd : studioCrowd} laserState={showState.laser} ildaClip={ildaClip} onClose={closeDesigner} onChange={(next, stage, crowd, replacing, stagedAssets) => {
             if (!capabilitiesRef.current.edit || !designerOpenRef.current) return false;
             const mountedAt = designerMountEpochRef.current;
@@ -11406,7 +11452,10 @@ export const App: React.FC = () => {
             }
             try {
               applyDocumentEdit('Stage layout changed', () => {
-                if (replacingDesign) interchangeRef.current = undefined;
+                if (replacingDesign) {
+                  interchangeRef.current = undefined;
+                  installCableBook(undefined);
+                }
                 if (updateBundleAssets) installBundleAssets(nextAssets);
                 // The designer edits walls, hangs and layout alongside the rig; its stage keeps existing wall cues.
                 const hadEvents = (nativeStage.current?.screenEvents.length ?? 0) > 0;
@@ -11436,18 +11485,35 @@ export const App: React.FC = () => {
             <CostEstimatorModal
               rig={rig}
               stage={studioStage}
+              cableBook={cableBook}
               cues={cues}
               timeline={timeline.timeline}
               preflight={readPreflightReport()}
               preflightAcks={preflightAcks}
               shopStock={shopStock}
               initialTab={costInitialTab}
+              readOnly={!capabilities.edit}
               onChangeShopStock={updateShopStock}
               onChangeRig={(next) => {
                 if (!capabilitiesRef.current.edit || !checkLayerEdit(next, nativeStage.current)) return;
                 applyDocumentEdit('Rig or patch changed', () => {
                   previewRig();
                   applyRig(next);
+                });
+              }}
+              onCommitCableBook={({ cableBook: nextBook, rig: nextRig, stage: nextStage }) => {
+                const targetRig = nextRig ?? rigRef.current;
+                const targetStage = nextStage ?? nativeStage.current;
+                if (!capabilitiesRef.current.edit || !checkLayerEdit(targetRig, targetStage)) return;
+                applyDocumentEdit('Cable book changed', () => {
+                  if (nextStage !== undefined && nextStage !== nativeStage.current) {
+                    installStage(nextStage, targetRig);
+                  }
+                  if (nextRig !== undefined && nextRig !== rigRef.current) {
+                    previewRig();
+                    applyRig(nextRig);
+                  }
+                  installCableBook(nextBook);
                 });
               }}
               onClose={() => { setCostInitialTab(undefined); setCostModalOpen(false); }}

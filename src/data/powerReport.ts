@@ -191,7 +191,7 @@ export interface PowerReport {
 
 type HardwareKind = FixtureType | FloorFxType;
 
-function groupUnitWattsAndPf(group: MountedFixtureGroup | FloorFxUnit): { watts: number; pf: number } {
+export function groupUnitWattsAndPf(group: MountedFixtureGroup | FloorFxUnit): { watts: number; pf: number } {
   const allowance = HARDWARE_ALLOWANCE[group.type as HardwareKind];
   const entry = group.catalogId ? getCatalogEntry(group.catalogId) : undefined;
   const hasPower = Boolean(entry && entry.powerW !== undefined && !isFieldUnverified(entry, 'powerW'));

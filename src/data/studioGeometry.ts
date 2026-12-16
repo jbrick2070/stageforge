@@ -230,8 +230,15 @@ export function setAuthoredHangs(
   return pruneNativeStage(next);
 }
 
-export function createSecondaryWall(rig: RigConfig, stage?: NativeStage): StageWall {
+export function createSecondaryWall(
+  rig: RigConfig,
+  stage?: NativeStage,
+  reservedWallIds?: ReadonlySet<string>,
+): StageWall {
   const existing = new Set((stage?.walls ?? []).map(w => w.id));
+  if (reservedWallIds) {
+    for (const id of reservedWallIds) existing.add(id);
+  }
   let id = 'side-led';
   let n = 2;
   while (existing.has(id)) id = `wall-${n++}`;

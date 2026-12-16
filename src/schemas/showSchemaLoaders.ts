@@ -1,4 +1,15 @@
 import type { ShowSchemaVersion } from './registry';
+import { validateCableBookSchema, type SchemaInvalidFn } from '../data/cableBookValidate';
+
+export const SHOW_SCHEMA_CHECK_SYMBOL = Symbol.for('stageforge.showSchemaCheck');
+
+type SchemaCheckFn = (show: Record<string, unknown>, invalid: SchemaInvalidFn) => void;
+
+function attachSchemaCheck<T extends Record<string, unknown>>(schema: T, check: SchemaCheckFn): T {
+  const copy = { ...schema };
+  Object.defineProperty(copy, SHOW_SCHEMA_CHECK_SYMBOL, { value: check });
+  return copy;
+}
 
 /**
  * Lazy per-version JSON Schema loaders.
@@ -33,4 +44,5 @@ export const SHOW_SCHEMA_LOADERS: Readonly<Record<ShowSchemaVersion, () => Promi
   24: () => import('./show-v24.schema.json').then((m) => m.default),
   25: () => import('./show-v25.schema.json').then((m) => m.default),
   26: () => import('./show-v26.schema.json').then((m) => m.default),
+  27: () => import('./show-v27.schema.json').then((m) => attachSchemaCheck(m.default, validateCableBookSchema)),
 };

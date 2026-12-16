@@ -62,7 +62,7 @@ const exampleV1 = JSON.parse(
   readFileSync(new URL('../public/examples/amber-walk-on.stageforge.show.json', import.meta.url), 'utf8'),
 );
 
-/** Build one canonical valid show document for every released schema version v1..v26. */
+/** Build one canonical valid show document for every released schema version v1..v27. */
 async function buildAllVersionFixtures() {
   __resetShowSchemaStoreForTests(null);
   await preloadAllShowSchemas();
@@ -81,6 +81,7 @@ async function buildAllVersionFixtures() {
     draft.crowd,
     draft.cameraShots,
     draft.spectacle ? { spectacle: draft.spectacle, audioLtc: draft.audioLtc } : undefined,
+    draft.cableBook,
   ];
   const recordVersion = (draft, expectedVersion) => {
     const args = writeArgsFor(draft);
@@ -247,6 +248,132 @@ async function buildAllVersionFixtures() {
   });
   recordVersion(draft, 26);
 
+  // v27 adds the Wave J/K cable book covering every v27 field (devices, adapters/fanouts, Socapex circuits,
+  // phases, unitPorts, runs with waypoints/drops/slack/lengthOverride/redundancy, stockTables, profiles, settings).
+  draft.cableBook = {
+    devices: [
+      {
+        id: '11111111-1111-4111-8111-111111111111',
+        name: 'Stage Left Power Distro',
+        role: 'infrastructure',
+        category: 'power_distro',
+        department: 'power',
+        position: { x: -6, y: 0.6, z: -2.5 },
+        locationLabel: 'SL Wing',
+        profileId: 'prof-power',
+        electrical: { voltageV: 208, maxAmps: 60, phases: 3, continuousFactor: 0.8, loadWatts: 50, powerFactor: 0.95 },
+        ports: [
+          {
+            id: 'soca-a',
+            label: 'Socapex A',
+            connector: 'socapex_19',
+            signal: 'power_ac_1p',
+            direction: 'out',
+            circuits: 6,
+            electrical: { voltageV: 120, maxAmps: 20, phases: 1, continuousFactor: 0.8 },
+            notes: 'Overhead front truss feed',
+          },
+          {
+            id: 'custom-aux',
+            label: 'Custom Aux',
+            connector: 'other',
+            connectorLabel: 'Anderson SB50',
+            signal: 'power_dc',
+            direction: 'out',
+          },
+        ],
+        notes: 'Primary dimmer beach distro',
+      },
+      {
+        id: '22222222-2222-4222-8222-222222222222',
+        name: 'Socapex 6-Way Breakout',
+        role: 'fanout',
+        category: 'breakout',
+        department: 'power',
+        ports: [
+          { id: 'soca-in', label: 'Socapex In', connector: 'socapex_19', signal: 'power_ac_1p', direction: 'in', circuits: 6 },
+          { id: 'ckt-1', label: 'Ckt 1', connector: 'powercon_true1_out', signal: 'power_ac_1p', direction: 'out', phase: 'L1', electrical: { voltageV: 120, maxAmps: 20, phases: 1 } },
+        ],
+        internals: [
+          { fromPortId: 'soca-in', toPortId: 'ckt-1', fromCircuit: 1, phase: 'L1', signal: 'power_ac_1p', notes: 'Circuit 1 breakout' },
+        ],
+      },
+    ],
+    unitPorts: [
+      {
+        target: 'wall:main-led',
+        ports: [
+          { id: 'power-in', label: 'LED Power In', connector: 'powercon_true1_in', signal: 'power_ac_1p', direction: 'in' },
+          { id: 'data-in', label: 'LED Data In', connector: 'ethercon_rj45', signal: 'ethernet_control', direction: 'in' },
+        ],
+      },
+    ],
+    runs: [
+      {
+        id: '33333333-3333-4333-8333-333333333333',
+        cableNumber: 'PWR-101',
+        label: 'Distro to Breakout A',
+        signal: 'power_ac_1p',
+        from: { target: 'device:11111111-1111-4111-8111-111111111111', portId: 'soca-a', labelSnapshot: 'Stage Left Power Distro' },
+        to: { target: 'device:22222222-2222-4222-8222-222222222222', portId: 'soca-in', labelSnapshot: 'Socapex 6-Way Breakout' },
+        media: '12/14 AWG Socapex Multicore',
+        gaugeAwg: 12,
+        crossSectionMm2: 3.31,
+        conductorCount: 18,
+        maxAmps: 20,
+        maxLengthM: 50,
+        voltageDropPerAmpM: 0.011,
+        lengthOverrideM: 18.5,
+        waypoints: [{ x: -6, y: 5.5, z: -2.5 }, { x: -2, y: 5.5, z: -1 }],
+        dropFromM: 1.5,
+        dropToM: 0.5,
+        slackM: 2,
+        stockTableId: 'std-power',
+        profileId: 'prof-power',
+        installation: 'truss_loom',
+        redundancy: { id: 'ring-a', kind: 'backup' },
+        diagramGroup: 'Overhead Power',
+        notes: 'Loomed along upstage leg',
+      },
+      {
+        id: '44444444-4444-4444-8444-444444444444',
+        label: 'Breakout to Lead Spot',
+        signal: 'power_ac_1p',
+        from: { target: 'device:22222222-2222-4222-8222-222222222222', portId: 'ckt-1' },
+        to: { target: 'fixture:AAAAAAAA-0000-4000-8000-000000000007', portId: 'power-in', labelSnapshot: 'Lead Spot' },
+      },
+    ],
+    stockTables: [
+      { id: 'std-power', name: 'Standard Power Stock', signal: 'power_ac_1p', lengthsM: [3, 5, 10, 15, 25, 30] },
+      { id: 'empty-stock', name: 'Empty Stock Table', lengthsM: [] },
+    ],
+    profiles: [
+      {
+        id: 'prof-power',
+        name: 'Touring 120V Branch',
+        signal: 'power_ac_1p',
+        maxRunLengthM: 60,
+        maxVoltageDropWarnPct: 3,
+        maxVoltageDropFailPct: 5,
+        maxLoadUtilization: 0.8,
+        maxDmxFixturesPerRun: 32,
+        maxBranchCurrentA: 20,
+        allowNetworkRing: true,
+        installationDerating: { free_air: 1, bundled: 0.8, conduit: 0.7, truss_loom: 0.85, floor_ramp: 0.75 },
+        notes: 'NEC 210.20 advisory profile',
+      },
+    ],
+    settings: {
+      defaultSlackM: 1.5,
+      autoVerticalDrop: true,
+      defaultStockTableId: 'std-power',
+      defaultInstallation: 'free_air',
+      defaultProfileId: 'prof-power',
+      diagramDenseThreshold: 24,
+    },
+  };
+  recordVersion(draft, 27);
+
   assert.deepEqual([...byVersion.keys()].sort((a, b) => a - b), [...SHOW_SCHEMA_VERSIONS]);
   return byVersion;
 }
@@ -298,7 +425,7 @@ test('hostile, malformed, oversized, and out-of-range inputs fail before fetchin
   assert.deepEqual(requested, [], 'no schema loader may be invoked for hostile or rig-only payloads');
 });
 
-test('every show version v1..v26 loads only its single schema chunk on demand from a cold store', async (t) => {
+test('every show version v1..v27 loads only its single schema chunk on demand from a cold store', async (t) => {
   t.after(async () => {
     __resetShowSchemaStoreForTests(null);
     await preloadAllShowSchemas();
@@ -880,4 +1007,29 @@ test('performer roles select v26 and survive cold local-design recovery', async 
   await assert.rejects(() => parseShowFileAsync(JSON.stringify(withOldVersion)), /customPerson/);
   audienceShow.crowd.placements[0].customPerson.farAssetSha256 = 'invalid';
   await assert.rejects(() => parseShowFileAsync(JSON.stringify(audienceShow)), /farAssetSha256/);
+});
+
+test('cableBook selects v27 with write-lowest omission and lazy semantic checks on cold load', async (t) => {
+  t.after(() => __resetShowSchemaStoreForTests(null));
+  const v27 = fixturesByVersion.get(27);
+  const v26 = fixturesByVersion.get(26);
+
+  // Write-lowest: empty cableBook omits field and stays v26.
+  __resetShowSchemaStoreForTests(null);
+  const emptyArgs = structuredClone(v27.args);
+  emptyArgs[12] = { devices: [], runs: [] };
+  const stripped = await makeShowFileAsync(...emptyArgs);
+  assert.equal(stripped.version, 26);
+  assert.equal(stripped.cableBook, undefined);
+
+  // Cold parse of v27 rejects v26 downgrade containing cableBook.
+  __resetShowSchemaStoreForTests(null);
+  const downgraded = { ...v27.show, version: v26.show.version, $schema: v26.show.$schema };
+  await assert.rejects(() => parseShowFileAsync(JSON.stringify(downgraded)), /cableBook/);
+
+  // Cold parse of v27 executes lazy semantic validator attached in showSchemaLoaders.
+  __resetShowSchemaStoreForTests(null);
+  const dupDevice = structuredClone(v27.show);
+  dupDevice.cableBook.devices.push(structuredClone(dupDevice.cableBook.devices[0]));
+  await assert.rejects(() => parseShowFileAsync(JSON.stringify(dupDevice)), /duplicates another cable device ID/);
 });

@@ -23,6 +23,7 @@ import {
 } from '../data/showFile';
 import type { ShowCameraShot } from '../data/cameraShotTypes';
 import type { AudioLtcConfig, SpectacleDocument } from '../types/spectacleTypes';
+import type { CableBookDocument } from '../types/cableBookTypes';
 import {
   catalogLedPanels,
   EQUIPMENT_CATALOG,
@@ -92,6 +93,8 @@ export interface AiDeskSnapshot {
   /** Show v24 preview-only spectacle layer (fixtures, programs). Preserved verbatim across proposals. */
   spectacle?: SpectacleDocument;
   audioLtc?: AudioLtcConfig;
+  /** Show v27 cable book (devices, ports, runs). Preserved across proposals. */
+  cableBook?: CableBookDocument;
   look: ShowState;
   /** Runtime status for get_state. Authored looks and revert snapshots exclude the hold. */
   operatorBlackout?: boolean;
@@ -124,6 +127,7 @@ export interface AiRevertSnapshot {
   cameraShots?: ShowCameraShot[];
   spectacle?: SpectacleDocument;
   audioLtc?: AudioLtcConfig;
+  cableBook?: CableBookDocument;
   look: ShowState;
   activeCueId: string | null;
   timeline?: ShowTimeline;
@@ -149,6 +153,7 @@ export function createAiRevertSnapshot(desk: AiDeskSnapshot, capturedAt = Date.n
     // Spectacle documents are replaced immutably by every edit, so the revert snapshot can share them.
     spectacle: desk.spectacle,
     audioLtc: desk.audioLtc,
+    cableBook: desk.cableBook ? structuredClone(desk.cableBook) : undefined,
     look: structuredClone(desk.look),
     activeCueId: desk.activeCueId,
     timeline: desk.timeline ? structuredClone(desk.timeline) : undefined,
@@ -328,7 +333,7 @@ function stableStringify(value: unknown): string {
  */
 export function computeAuthoredRevision(desk: Pick<
   AiDeskSnapshot,
-  'rig' | 'stage' | 'crowd' | 'interchange' | 'cues' | 'timeline' | 'cameraShots' | 'spectacle'
+  'rig' | 'stage' | 'crowd' | 'interchange' | 'cues' | 'timeline' | 'cameraShots' | 'spectacle' | 'cableBook'
 >): string {
   const payload = stableStringify({
     rig: desk.rig,
@@ -337,9 +342,9 @@ export function computeAuthoredRevision(desk: Pick<
     interchange: desk.interchange ?? null,
     cues: desk.cues,
     cameraShots: desk.cameraShots ?? null,
-    // Show v24: stableStringify skips undefined, so documents without a spectacle keep their revision. (`audioLtc`
-    // only changes by opening a file, which already changes the revision.)
+    // Show v24/v27: stableStringify skips undefined, so documents without spectacle/cableBook keep their revision.
     spectacle: desk.spectacle,
+    cableBook: desk.cableBook,
     timeline: desk.timeline ?? null,
   });
   return `doc-${fnv1aHex(payload)}-${payload.length}`;
@@ -351,7 +356,7 @@ export function computeAuthoredRevision(desk: Pick<
  */
 export function computeDeskRevision(desk: Pick<
   AiDeskSnapshot,
-  'rig' | 'stage' | 'crowd' | 'interchange' | 'cues' | 'look' | 'activeCueId' | 'timeline' | 'cameraShots' | 'spectacle'
+  'rig' | 'stage' | 'crowd' | 'interchange' | 'cues' | 'look' | 'activeCueId' | 'timeline' | 'cameraShots' | 'spectacle' | 'cableBook'
 >): string {
   const payload = stableStringify({
     rig: desk.rig,
@@ -360,9 +365,9 @@ export function computeDeskRevision(desk: Pick<
     interchange: desk.interchange ?? null,
     cues: desk.cues,
     cameraShots: desk.cameraShots ?? null,
-    // Show v24: stableStringify skips undefined, so documents without a spectacle keep their revision. (`audioLtc`
-    // only changes by opening a file, which already changes the revision.)
+    // Show v24/v27: stableStringify skips undefined, so documents without spectacle/cableBook keep their revision.
     spectacle: desk.spectacle,
+    cableBook: desk.cableBook,
     look: desk.look,
     activeCueId: desk.activeCueId,
     timeline: desk.timeline ?? null,

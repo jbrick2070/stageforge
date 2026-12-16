@@ -10,6 +10,7 @@ import { resolveStudioGeometry } from '../../data/studioGeometry';
 import { allowsNegativeAmount, HAZE_MIN_ATTACK_MS, HAZE_MIN_RELEASE_MS, isValidAudioTargetParam } from '../../engine/audioModulation';
 import { focusMarks } from '../../engine/focusAim';
 import type { AudioTargetGroup, AudioTargetParam, RigConfig, ScreenRef, ShowCue, ShowState } from '../../types/show';
+import type { CableBookDocument } from '../../types/cableBookTypes';
 import { fixtureKey, resolveUuid, UUID_CANONICAL } from './exportMvr';
 import { importMvr, type MvrFinding, type MvrImport, type MvrImportReport } from './importMvr';
 import { MAX_MVR_BYTES } from './mvrXchangeProtocol';
@@ -34,6 +35,7 @@ export interface MvrXchangeDesk {
   timeline?: ShowTimeline;
   look?: ShowState;
   screen?: ScreenRef;
+  cableBook?: CableBookDocument;
   resourceNames?: readonly string[];
 }
 
@@ -481,10 +483,46 @@ export async function createMvrXchangeProposal(
   };
 }
 
+function reconcileCableBookTargets(
+  book: CableBookDocument | undefined,
+  local: SceneDesk,
+  remote: SceneDesk,
+): CableBookDocument | undefined {
+  if (!book) return undefined;
+  const remoteByIdentity = new Map<string, string | null>();
+  for (const { key } of organizationObjects(remote.rig, remote.stage)) {
+    const id = organizationIdentity(key, remote.interchange);
+    remoteByIdentity.set(id, remoteByIdentity.has(id) ? null : key);
+  }
+  const remap = (target: string): string => {
+    if (target.startsWith('device:')) return target;
+    return remoteByIdentity.get(organizationIdentity(target, local.interchange)) ?? target;
+  };
+  let changed = false;
+  const runs = book.runs.map((run) => {
+    const fromTarget = run.from ? remap(run.from.target) : undefined;
+    const toTarget = run.to ? remap(run.to.target) : undefined;
+    if (fromTarget === run.from?.target && toTarget === run.to?.target) return run;
+    changed = true;
+    return {
+      ...run,
+      ...(run.from && fromTarget ? { from: { ...run.from, target: fromTarget } } : {}),
+      ...(run.to && toTarget ? { to: { ...run.to, target: toTarget } } : {}),
+    };
+  });
+  const unitPorts = book.unitPorts?.map((entry) => {
+    const nextTarget = remap(entry.target);
+    if (nextTarget === entry.target) return entry;
+    changed = true;
+    return { ...entry, target: nextTarget };
+  });
+  return changed ? { ...book, runs, ...(unitPorts ? { unitPorts } : {}) } : book;
+}
+
 /** Resolve only reviewed references and keep every other cue, recorded action and media field. */
 export function resolveMvrXchangeProposal(
   proposal: MvrXchangeProposal, currentShowId: string, currentDocRevision: number, remaps: Remaps,
-  current?: Pick<MvrXchangeDesk, 'look' | 'screen'>,
+  current?: Pick<MvrXchangeDesk, 'look' | 'screen' | 'cableBook'>,
 ): MvrXchangeDesk {
   if (isProposalStale(proposal, currentShowId, currentDocRevision)) throw new Error('This MVR-xchange proposal is stale.');
   if (proposal.report.findings.some(({ severity }) => severity === 'block')) throw new Error('Resolve the blocking MVR preflight issues before accepting.');
@@ -515,7 +553,8 @@ export function resolveMvrXchangeProposal(
     schemaVersion: 21, unitOverrideLevel: 2,
   });
   if (resolved.interchange) parseInterchange(resolved.interchange);
-  return resolved;
+  const cableBook = reconcileCableBookTargets(current?.cableBook, proposal.local, resolved);
+  return cableBook !== undefined ? { ...resolved, cableBook } : resolved;
 }
 
 export function mvrXchangeProposalBlock(proposal: MvrXchangeProposal, remaps: Remaps): string | undefined {

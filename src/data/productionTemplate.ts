@@ -27,6 +27,7 @@ import {
 } from './showFile';
 import { createShowBundle, openShowBundle, trajectoryAttachment, type OpenShowBundleOptions } from './showBundle';
 import type { RigConfig, ShowCue, ShowState } from '../types/show';
+import type { CableBookDocument } from '../types/cableBookTypes';
 import type { SpectacleDocument } from '../types/spectacleTypes';
 
 export const PRODUCTION_TEMPLATE_SENTINEL = 'stageforge.productionTemplate.v1';
@@ -34,6 +35,7 @@ export const PRODUCTION_TEMPLATE_SUFFIX = 'stageforge.template.zip';
 
 const UUID_PATTERN = /^[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}$/;
 const REMAP_MEMBER_PREFIXES = ['fixture:', 'span:', 'hang:', 'prop:', 'model:'] as const;
+const REMAP_CABLE_TARGET_PREFIXES = ['device:', 'fixture:', 'span:', 'hang:', 'prop:', 'model:'] as const;
 
 export interface CreateProductionTemplateParams {
   rig: RigConfig;
@@ -46,6 +48,7 @@ export interface CreateProductionTemplateParams {
   crowd?: CrowdLayout;
   cameraShots?: readonly ShowCameraShot[];
   spectacle?: SpectacleDocument;
+  cableBook?: CableBookDocument;
   bundleAssets?: AssetBundleReference | readonly BundleAssetInput[];
   resolveCachedAsset?: (digest: string) => Promise<CachedAssetRecord | null>;
 }
@@ -257,6 +260,7 @@ export async function createProductionTemplate(
     params.crowd,
     params.cameraShots,
     params.spectacle ? { spectacle: params.spectacle } : undefined, // strip audioLtc
+    params.cableBook,
   );
 
   const resolveCached = params.resolveCachedAsset ?? ((digest: string) => getCachedAsset(digest));
@@ -286,6 +290,9 @@ interface RefCounts {
   laserTotalKeys: number;
   audioUnitKeys: number;
   audioTotalKeys: number;
+  cableDeviceIds: number;
+  cableRunIds: number;
+  cableUuidTargets: number;
 }
 
 function countDurableRefs(show: StageForgeShowFile): RefCounts {
@@ -336,7 +343,24 @@ function countDurableRefs(show: StageForgeShowFile): RefCounts {
   countLook(show.look);
   for (const cue of show.cues) countLook(cue.state);
 
-  return { unitIds, layoutIds, layerIds, classIds, members, laserUnitKeys, laserTotalKeys, audioUnitKeys, audioTotalKeys };
+  const cableBook = show.cableBook;
+  const cableDeviceIds = cableBook?.devices.length ?? 0;
+  const cableRunIds = cableBook?.runs.length ?? 0;
+  let cableUuidTargets = 0;
+  const countCableTarget = (target?: string) => {
+    if (!target) return;
+    if (REMAP_CABLE_TARGET_PREFIXES.some((prefix) => target.startsWith(prefix))) cableUuidTargets += 1;
+  };
+  for (const run of cableBook?.runs ?? []) {
+    countCableTarget(run.from?.target);
+    countCableTarget(run.to?.target);
+  }
+  for (const entry of cableBook?.unitPorts ?? []) countCableTarget(entry.target);
+
+  return {
+    unitIds, layoutIds, layerIds, classIds, members, laserUnitKeys, laserTotalKeys, audioUnitKeys, audioTotalKeys,
+    cableDeviceIds, cableRunIds, cableUuidTargets,
+  };
 }
 
 function remapLookLaserIds<T extends Partial<ShowState>>(
@@ -433,6 +457,27 @@ export function remapProductionTemplateShow(
   for (const model of show.stage?.layout?.models ?? []) registerOldId(model.id);
   for (const layer of show.stage?.organization?.layers ?? []) registerOldId(layer.id);
   for (const cls of show.stage?.organization?.classes ?? []) registerOldId(cls.id);
+  const registerCableTargetUuid = (target?: string) => {
+    if (!target) return;
+    for (const prefix of REMAP_CABLE_TARGET_PREFIXES) {
+      if (target.startsWith(prefix)) {
+        // Register even dangling UUID targets so they receive fresh UUIDs and remain visibly dangling without throwing.
+        registerOldId(target.slice(prefix.length));
+        break;
+      }
+    }
+  };
+  if (show.cableBook) {
+    for (const device of show.cableBook.devices) registerOldId(device.id);
+    for (const run of show.cableBook.runs) {
+      registerOldId(run.id);
+      registerCableTargetUuid(run.from?.target);
+      registerCableTargetUuid(run.to?.target);
+    }
+    for (const entry of show.cableBook.unitPorts ?? []) {
+      registerCableTargetUuid(entry.target);
+    }
+  }
 
   // Pass 2: Mint fresh unique uppercase UUIDs.
   const idMap = new Map<string, string>();
@@ -513,6 +558,28 @@ export function remapProductionTemplateShow(
           break;
         }
       }
+    }
+  }
+
+  if (show.cableBook) {
+    const remapCableTarget = (target: string): string => {
+      for (const prefix of REMAP_CABLE_TARGET_PREFIXES) {
+        if (target.startsWith(prefix)) {
+          return prefix + requireMapped(target.slice(prefix.length), `cable target (${prefix})`);
+        }
+      }
+      return target;
+    };
+    for (const device of show.cableBook.devices) {
+      device.id = requireMapped(device.id, 'cable device');
+    }
+    for (const run of show.cableBook.runs) {
+      run.id = requireMapped(run.id, 'cable run');
+      if (run.from) run.from.target = remapCableTarget(run.from.target);
+      if (run.to) run.to.target = remapCableTarget(run.to.target);
+    }
+    for (const entry of show.cableBook.unitPorts ?? []) {
+      entry.target = remapCableTarget(entry.target);
     }
   }
 

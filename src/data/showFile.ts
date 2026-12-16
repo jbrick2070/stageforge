@@ -1,6 +1,7 @@
 import { fixtureInterchangeKey, fixtureScope, FLOOR_FIXTURE_SCOPE } from './dmxPatch';
 import { LIVE_WALL_URL } from './liveWall';
 import { LATEST_SHOW_SCHEMA_VERSION, SHOW_SCHEMA_VERSIONS, showSchemaUrl, type ShowSchemaVersion } from '../schemas/registry';
+import type { CableBookDocument } from '../types/cableBookTypes';
 import type { AudioLtcConfig, SpectacleBinding, SpectacleDocument, SpectacleShowFields } from '../types/spectacleTypes';
 import {
   cloneAudioLtc,
@@ -185,6 +186,8 @@ export interface StageForgeShowFile {
   spectacle?: SpectacleDocument;
   /** Optional audio LTC chase settings (Show v24, Studio/Desktop only). */
   audioLtc?: AudioLtcConfig;
+  /** Optional cable book: infrastructure devices, ports, runs, routes and rules (Show v27). */
+  cableBook?: CableBookDocument;
 }
 
 // The public schema also supplies the reader's field allowlist and value bounds.
@@ -213,7 +216,11 @@ interface Rule {
   then?: { required?: string[]; properties?: Record<string, Rule> };
 }
 
-type ShowSchema = Rule & { $defs: Record<string, Rule> };
+const SHOW_SCHEMA_CHECK = Symbol.for('stageforge.showSchemaCheck');
+type ShowSchema = Rule & {
+  $defs: Record<string, Rule>;
+  [SHOW_SCHEMA_CHECK]?: (show: StageForgeShowFile, invalid: (path: string, reason: string) => never) => void;
+};
 const compiledPatterns = new Map<string, RegExp>();
 
 class ShowFormatError extends Error {}
@@ -1012,6 +1019,7 @@ function decode(value: unknown, writing: boolean): StageForgeShowFile {
       'show',
     );
   }
+  schema[SHOW_SCHEMA_CHECK]?.(show, invalid);
   return show;
 }
 
@@ -1044,6 +1052,7 @@ function requiredShowVersions(features: {
   concertOptics: boolean;
   cameraTrack: boolean;
   spectacle?: boolean;
+  cableBook?: boolean;
 }): ShowSchemaVersion[] {
   const required: ShowSchemaVersion[] = [2];
   if (features.stage) required.push(3);
@@ -1065,6 +1074,7 @@ function requiredShowVersions(features: {
   if (features.spectacle) required.push(24);
   if (hasAdditionalCrowdCharacters(features.crowd?.settings)) required.push(25);
   if (features.performers) required.push(26);
+  if (features.cableBook) required.push(27);
   return required;
 }
 
@@ -1079,6 +1089,18 @@ interface PlannedShowFile {
   candidate: Record<string, unknown>;
 }
 
+function hasCableBookContent(book?: CableBookDocument): boolean {
+  if (!book) return false;
+  return Boolean(
+    book.devices.length ||
+    book.runs.length ||
+    book.unitPorts?.length ||
+    book.stockTables?.length ||
+    book.profiles?.length ||
+    (book.settings && Object.values(book.settings).some((v) => v !== undefined)),
+  );
+}
+
 function planShowFile(
   rig: RigConfig, cues: ShowCue[], look: ShowState, activeCueId: string | null,
   controls?: ShowControls, timeline?: ShowTimeline, media?: ShowMedia, stage?: NativeStage,
@@ -1086,6 +1108,7 @@ function planShowFile(
   crowd?: CrowdLayout,
   cameraShots?: readonly ShowCameraShot[],
   spectacleFields?: SpectacleShowFields,
+  cableBook?: CableBookDocument,
 ): PlannedShowFile {
   // Write-lowest (FL10): empty spectacle containers and dangling program bindings never force v24.
   const cleanSpectacle = normalizeSpectacle(spectacleFields?.spectacle);
@@ -1171,6 +1194,9 @@ function planShowFile(
   const hasV24 = cleanSpectacle !== undefined || cleanAudioLtc !== undefined ||
     cleanCues.some((c) => hasMeaningfulSpectacleBinding(c.spectacle)) ||
     (cleanTimeline?.events.some((e) => hasMeaningfulSpectacleBinding(e.spectacle)) ?? false);
+  // Deliberate exception to `checkOrganization`: never prune dangling cable endpoints on save so deleting
+  // a fixture or device surfaces a visible dangling warning and D2 Undo reconnects to the original ID.
+  const hasV27 = hasCableBookContent(cableBook);
   const version = Math.max(...requiredShowVersions({
     stage: !!stage, interchange: !!cleanInterchange, timecode: hasV5Timeline,
     catalogue: hasV6, power: hasV7, audioMap: hasV8, cueFade: hasV9,
@@ -1181,6 +1207,7 @@ function planShowFile(
     concertOptics: hasV22,
     cameraTrack: hasV23,
     spectacle: hasV24,
+    cableBook: hasV27,
   })) as ShowSchemaVersion;
   const $schema = showSchemaUrl(version);
   return {
@@ -1190,6 +1217,7 @@ function planShowFile(
       ...(cleanCameraShots ? { cameraShots: cleanCameraShots } : {}),
       ...(cleanSpectacle ? { spectacle: cleanSpectacle } : {}),
       ...(cleanAudioLtc ? { audioLtc: cleanAudioLtc } : {}),
+      ...(hasV27 ? { cableBook } : {}),
       cues: cleanCues,
       look: cleanLook, activeCueId, controls,
       timeline: cleanTimeline,
@@ -1224,9 +1252,10 @@ export function makeShowFile(
   crowd?: CrowdLayout,
   cameraShots?: readonly ShowCameraShot[],
   spectacleFields?: SpectacleShowFields,
+  cableBook?: CableBookDocument,
 ): StageForgeShowFile {
   return commitPlannedShowFile(planShowFile(
-    rig, cues, look, activeCueId, controls, timeline, media, stage, interchange, crowd, cameraShots, spectacleFields,
+    rig, cues, look, activeCueId, controls, timeline, media, stage, interchange, crowd, cameraShots, spectacleFields, cableBook,
   ));
 }
 

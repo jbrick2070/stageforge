@@ -180,6 +180,8 @@ type EditorProps = {
   retainedAssetBytes?: number;
   resolveAssetBytes?: (digest: string) => Uint8Array | undefined;
   modelLoadErrors?: Readonly<Record<string, string>>;
+  /** Wall IDs referenced by cableBook so newly added walls never silently reuse a deleted wall's ID. */
+  reservedWallIds?: ReadonlySet<string>;
   /** Return false to keep the designer open (for example when the user declines a discard prompt). */
   onChange: (
     rig: RigConfig,
@@ -523,7 +525,7 @@ function SavedCrowdControls({ settings, venue, placed, onChange }: {
 
 export function StageDesigner({
   rig, stage, crowd, legacyFixtureUuids, laserState, ildaClip, layerView, onLayerView, overlayMode, onOverlayMode,
-  initialLinkedTarget, linkedSourceStage, availableAssetDigests, retainedAssetBytes = 0, resolveAssetBytes, modelLoadErrors, onChange, onClose,
+  initialLinkedTarget, linkedSourceStage, availableAssetDigests, retainedAssetBytes = 0, resolveAssetBytes, modelLoadErrors, reservedWallIds, onChange, onClose,
 }: EditorProps) {
   const [history, setHistory] = useState(() => ({
     past: [] as Draft[],
@@ -1111,7 +1113,7 @@ export function StageDesigner({
       setMessage(`A stage can carry up to ${MAX_STAGE_WALLS} screens, including the main LED wall.`);
       return;
     }
-    const base = createSecondaryWall(draft, stageDraft);
+    const base = createSecondaryWall(draft, stageDraft, reservedWallIds);
     const placed = at ? { ...base, x: rounded(at.x), z: rounded(at.z) } : base;
     commitStage(upsertStageWall(draft, stageDraft, placed));
     choose('select');
