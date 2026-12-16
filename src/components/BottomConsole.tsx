@@ -367,8 +367,8 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
   const marks = useMemo(() => focusMarks(rig), [rig]);
   const resolvedRig = useMemo(() => resolveStudioGeometry(rig, stage?.layout).rig, [rig, stage?.layout]);
   const laserSafety = useMemo(
-    () => evaluateLaserSafety(resolvedRig, state.laser, { ildaClip: ilda.clip, bumpLaser: bump.laser }),
-    [resolvedRig, state.laser, ilda.clip, bump.laser],
+    () => evaluateLaserSafety(resolvedRig, state.laser, { ildaClip: ilda.clip, bumpLaser: bump.laser, stage }),
+    [resolvedRig, state.laser, ilda.clip, bump.laser, stage],
   );
   const { allLasersBeamOnly, ildaFlickerWarning } = useMemo(() => {
     const units = laserProjectors(resolvedRig);

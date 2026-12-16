@@ -172,9 +172,11 @@ function candidateScene(result: MvrImport, local: SceneDesk): SceneDesk & { orga
       return false;
     });
     const hangs = local.stage?.layout?.hangs;
-    if (walls.length || hangs !== undefined || props?.length) {
+    const venue = local.stage?.venue;
+    if (walls.length || hangs !== undefined || props?.length || venue !== undefined) {
       stage = { format: 'stageforge-native-stage', version: 1, walls, screenEvents: [],
         ...((hangs !== undefined || props?.length) && { layout: { hangs, props: props?.length ? props : undefined } }),
+        ...(venue !== undefined ? { venue } : {}),
       };
     } else stage = undefined;
     for (const [key, uuid] of Object.entries(local.interchange?.mvr?.uuids ?? {})) {

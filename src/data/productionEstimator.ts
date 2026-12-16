@@ -1,6 +1,6 @@
 import type { FixtureType, FloorFxType, RigConfig, StagePropKind } from '../types/show';
 import { catalogDisplayName, getCatalogEntry, isFieldUnverified, type CatalogBodyFamily } from './equipmentCatalog';
-import { bodyFamilyFor } from './equipmentSymbols';
+import { bodyFamilyFor } from './equipmentCatalog';
 import { hoistPoints } from './hoistPoints';
 import { getHoistProfile, getTrussProfile, hoistDisplayName, trussDisplayName } from './rigCatalog';
 import { PROP_CATALOG } from './stageProps';

@@ -1,4 +1,5 @@
 import type { NativeStage } from './showFile';
+import type { VenueArchitecture, VenueSeating, VenueShell } from '../types/venueTypes';
 import type { PlanPoint, RigConfig, TrussPodConfig } from '../types/show';
 import { GRID_HEIGHT, ledPlacement, type LedSurface } from './stageEquipment';
 
@@ -196,15 +197,38 @@ export function hasLayoutContent(layout?: StageLayout): boolean {
   );
 }
 
+export function hasVenueShellContent(shell?: VenueShell): boolean {
+  return !!shell && (shell.replaceProcedural === true || (shell.walls?.length ?? 0) > 0 || shell.ceiling !== undefined);
+}
+
+export function hasVenueSeatingContent(seating?: VenueSeating): boolean {
+  return !!seating && (seating.replaceProcedural === true || (seating.blocks?.length ?? 0) > 0);
+}
+
+export function hasVenueContent(venue?: VenueArchitecture): boolean {
+  return hasVenueShellContent(venue?.shell) || hasVenueSeatingContent(venue?.seating);
+}
+
+export function pruneVenueArchitecture(venue?: VenueArchitecture): VenueArchitecture | undefined {
+  if (!venue) return undefined;
+  const shell = hasVenueShellContent(venue.shell) ? venue.shell : undefined;
+  const seating = hasVenueSeatingContent(venue.seating) ? venue.seating : undefined;
+  return shell || seating ? { ...(shell ? { shell } : {}), ...(seating ? { seating } : {}) } : undefined;
+}
+
 /** Drop an empty stage wrapper so plain v1/v2 rigs stay minimal on export. */
 export function pruneNativeStage(stage?: NativeStage): NativeStage | undefined {
   if (!stage) return undefined;
-  const hasSecondaryWalls = stage.walls.some(wall => wall.id !== 'main-led');
-  const mainWall = stage.walls.find(wall => wall.id === 'main-led');
+  const venue = pruneVenueArchitecture(stage.venue);
+  const next = venue !== stage.venue
+    ? (venue ? { ...stage, venue } : (({ venue: _drop, ...rest }) => rest)(stage))
+    : stage;
+  const hasSecondaryWalls = next.walls.some(wall => wall.id !== 'main-led');
+  const mainWall = next.walls.find(wall => wall.id === 'main-led');
   const hasCustomMain = isCustomMainWall(mainWall) || mainWall?.label !== undefined;
-  const hasLayout = hasLayoutContent(stage.layout);
-  if (!hasSecondaryWalls && !hasCustomMain && !stage.screenEvents.length && !hasLayout && !stage.organization) return undefined;
-  return stage;
+  const hasLayout = hasLayoutContent(next.layout);
+  if (!hasSecondaryWalls && !hasCustomMain && !next.screenEvents.length && !hasLayout && !next.organization && !venue) return undefined;
+  return next;
 }
 
 export function setAuthoredHangs(

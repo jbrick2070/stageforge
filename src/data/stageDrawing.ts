@@ -5,6 +5,7 @@ import { linkedSelectionObjects } from './linkedSelection';
 import { stageExportScopeLabel, type StageExportScope } from './stageExportScope';
 import type { NativeStage } from './showFile';
 import type { RigConfig } from '../types/show';
+import { wallPlanSegments } from './venueArchitecture';
 
 const XML_ENTITIES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' };
 function xml(value: string) {
@@ -72,6 +73,24 @@ export function exportStageSvg(
     }
     const layerAttrs = member?.layerId ? ` data-layer-id="${xml(member.layerId)}" data-layer="${xml(layer ?? '')}"` : '';
     groups.push(`<g data-object="${xml(key)}"${layerAttrs}><title>${xml(title)}</title>${shape}</g>`);
+  }
+  const venueWalls = stage?.venue?.shell?.walls ?? [];
+  if (venueWalls.length) {
+    const segs: string[] = [];
+    for (const [idx, wall] of venueWalls.entries()) {
+      include(wall.x1, wall.z1, 0.3);
+      include(wall.x2, wall.z2, 0.3);
+      const { solid, openings } = wallPlanSegments(wall);
+      const label = wall.label?.trim() || `Venue wall ${idx + 1}`;
+      const solidMarkup = solid
+        .map(s => `<line x1="${s.x1}" y1="${s.z1}" x2="${s.x2}" y2="${s.z2}" stroke-width="${Math.max(0.08, wall.thickness ?? 0.3)}"/>`)
+        .join('');
+      const openMarkup = openings
+        .map(o => `<line x1="${o.x1}" y1="${o.z1}" x2="${o.x2}" y2="${o.z2}" stroke="#4b7b9f" stroke-width="0.06" stroke-dasharray="0.18 0.14"/>`)
+        .join('');
+      segs.push(`<g data-object="venue-wall:${xml(wall.id)}"><title>${xml(label)}</title>${solidMarkup}${openMarkup}</g>`);
+    }
+    groups.push(`<g data-object="venue:shell">${segs.join('')}</g>`);
   }
   const width = right - left + 2;
   const heading = `${rig.name} · Plan in metres`;

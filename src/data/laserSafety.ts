@@ -10,7 +10,10 @@ import {
   laserPitchEnvelope,
 } from './laserAim';
 import { laserProjectorKeys, projectorValue } from './laserProjectors';
-import { computeVenueBounds, intersectRayAudienceZone, venueAudienceEndZ } from './venueBounds';
+import { computeVenueBounds, venueAudienceEndZ } from './venueBounds';
+import { intersectRayAudienceZones, resolveVenueRayData, type ResolvedVenueRayData } from './sceneRays';
+import type { NativeStage } from './showFile';
+import type { VenueArchitecture } from '../types/venueTypes';
 
 export { venueAudienceEndZ };
 
@@ -119,6 +122,7 @@ function lowestAudienceHeightForRay(
   localAzimuthRad: number,
   localElevationRad: number,
   zone: ReturnType<typeof computeVenueBounds>['audienceZone'],
+  venueData: ResolvedVenueRayData | undefined,
   maxRayLengthM: number,
 ): number | null {
   const { dx, dy, dz } = laserRayWorldDirection(yaw, pitchRad, localAzimuthRad, localElevationRad);
@@ -133,10 +137,12 @@ function lowestAudienceHeightForRay(
   const apZ = originZ + LASER_APERTURE_Z_M * cp * cy;
 
   if (!Number.isFinite(dx) || !Number.isFinite(dy) || !Number.isFinite(dz)) return null;
-  const crossing = intersectRayAudienceZone(
+  // Lasers are never occluded by authored walls (conservative safety invariant); raised seating tiers add keep-out volumes.
+  const crossing = intersectRayAudienceZones(
     { x: apX, y: apY, z: apZ },
     { x: dx, y: dy, z: dz },
     zone,
+    venueData,
     maxRayLengthM,
   );
   return crossing.minClearanceM;
@@ -156,6 +162,10 @@ export interface EvaluateLaserSafetyOptions {
   bumpLaser?: boolean;
   /** Maximum ray distance in metres; defaults to Infinity (clipped strictly to venue audience bounds). */
   maxRayLengthM?: number;
+  /** Optional stage providing authored V4 raised seating tiers (never lets authored walls occlude laser rays). */
+  stage?: NativeStage;
+  /** Optional direct V4 venue architecture override (used when no full stage wrapper is passed). */
+  venue?: VenueArchitecture;
 }
 
 /**
@@ -173,6 +183,7 @@ export function evaluateLaserSafety(
   );
 
   const bounds = computeVenueBounds(rig);
+  const venueData = resolveVenueRayData(options.venue ?? options.stage?.venue);
   const maxRayLengthM =
     options.maxRayLengthM !== undefined && Number.isFinite(options.maxRayLengthM) && options.maxRayLengthM > 0
       ? options.maxRayLengthM
@@ -326,6 +337,7 @@ export function evaluateLaserSafety(
             az,
             elev,
             bounds.audienceZone,
+            venueData,
             maxRayLengthM,
           );
           if (clearance !== null) {

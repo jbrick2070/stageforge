@@ -98,9 +98,16 @@ function buildStageSnapshot(rig: RigConfig, roots: THREE.Object3D[], mats: Share
     }
     let sourceForChildren = source;
     if (source.userData.kind === 'venue' && rig.venue === 'theatre') {
-      // The live theatre fits cushions to seated figures. Export the empty house.
-      sourceForChildren = buildVenueArchitecture(rig.venue, 0, mats, rig.stageWidth,
-        rig.stageDepth, rig.stageHeight).group;
+      // The live theatre fits cushions to seated figures. Export the empty house while keeping authored shell & screen state.
+      const rebuilt = buildVenueArchitecture(rig.venue, 0, mats, rig.stageWidth,
+        rig.stageDepth, rig.stageHeight, undefined, 'high', 'library', null, undefined, false, undefined, {
+          mainScreenOn: source.userData.mainScreenOn === true,
+          hideProceduralShell: source.userData.hideProceduralShell === true,
+        }).group;
+      for (const child of source.children) {
+        if (child.userData.kind === 'authoredVenueShell') rebuilt.add(child.clone(true));
+      }
+      sourceForChildren = rebuilt;
     }
     if (source.userData.scenicProp && source.userData.scenicTier === 'low') {
       // Always export canonical high-detail scenery regardless of preview tier.

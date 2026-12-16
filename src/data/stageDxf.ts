@@ -12,6 +12,7 @@ import { placeFixtures, type FixturePlacement } from './fixturePlacement';
 import { dxfBlockName, symbolForHardware } from './equipmentSymbols';
 import type { NativeStage } from './showFile';
 import { authoredWallFrames, resolveStudioGeometry } from './studioGeometry';
+import { wallPlanSegments } from './venueArchitecture';
 
 type Equipment = FixtureType | FloorFxType;
 type ShapeWriter = Pick<DxfWriter, 'addLWPolyline' | 'addLine' | 'addCircle'>;
@@ -87,7 +88,7 @@ export function exportStageDxf(sourceRig: RigConfig, stage?: NativeStage, scope?
   drawing.setVariable('$ACADVER', { 1: 'AC1024' });
   drawing.setUnits(Units.Meters);
   drawing.setVariable('$MEASUREMENT', { 70: 1 });
-  for (const [name, color] of [['DECKS',4],['TRUSSES',2],['FIXTURES',1],['PROPS',3],['LABELS',7],['PATCH_TAGS',-7]] as const) {
+  for (const [name, color] of [['DECKS',4],['TRUSSES',2],['FIXTURES',1],['PROPS',3],['LABELS',7],['PATCH_TAGS',-7],['VENUE_WALLS',8]] as const) {
     drawing.addLayer(name, color, 'Continuous');
   }
   const organization = stageExportOrganization(stage?.organization, scope);
@@ -242,6 +243,17 @@ export function exportStageDxf(sourceRig: RigConfig, stage?: NativeStage, scope?
     addClasses(outline(drawing, points, elevation, layerFor(key, 'PROPS'), true), key);
     points.forEach(include);
     label(model.name, model, elevation);
+  }
+  for (const [idx, wall] of (stage?.venue?.shell?.walls ?? []).entries()) {
+    const elev = wall.baseY ?? 0;
+    const { solid } = wallPlanSegments(wall);
+    for (const seg of solid) {
+      const pts: PlanPoint[] = [{ x: seg.x1, z: seg.z1 }, { x: seg.x2, z: seg.z2 }];
+      outline(drawing, pts, elev, 'VENUE_WALLS', false);
+      pts.forEach(include);
+    }
+    const mid = { x: (wall.x1 + wall.x2) / 2, z: (wall.z1 + wall.z2) / 2 };
+    label(wall.label?.trim() || `Venue wall ${idx + 1}`, mid, elev);
   }
   label(stageExportScopeLabel(scope), { x: minX, z: downstage + 1.65 }, 0, 0.22);
   if (organization?.layers.some(layer => layer.parentId)) {

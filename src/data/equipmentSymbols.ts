@@ -1,10 +1,12 @@
 import {
+  bodyFamilyFor,
   DEFAULT_LED_PANEL_ID,
   getCatalogEntry,
-  LEGACY_DEFAULTS,
   type CatalogBodyFamily,
   type HardwareType,
 } from './equipmentCatalog';
+
+export { bodyFamilyFor };
 
 /**
  * Pure 2D vector primitive in fixture-local metres (plan: X right, Z downstage; elevation: X right, Y up).
@@ -280,31 +282,6 @@ const FAMILY_SYMBOLS: Readonly<Record<CatalogBodyFamily, EquipmentSymbol>> = {
     ],
   },
 };
-
-export function bodyFamilyFor(type: HardwareType, catalogId?: string): CatalogBodyFamily {
-  const entry = getCatalogEntry(catalogId) ?? getCatalogEntry(LEGACY_DEFAULTS[type]);
-  if (entry) return entry.body;
-  switch (type) {
-    case 'beam':
-    case 'floor_beam':
-      return 'moving-beam';
-    case 'wash':
-      return 'moving-wash';
-    case 'strobe':
-      return 'strobe-panel';
-    case 'blinder':
-      return 'blinder-4lite';
-    case 'laser':
-    case 'floor_laser':
-      return 'laser-head';
-    case 'hazer':
-      return 'hazer-box';
-    case 'smoke':
-      return 'fogger-box';
-    case 'co2':
-      return 'co2-jet';
-  }
-}
 
 export function symbolFor(family: CatalogBodyFamily, catalogId?: string): EquipmentSymbol {
   const base = Object.hasOwn(FAMILY_SYMBOLS, family) ? FAMILY_SYMBOLS[family] : FAMILY_SYMBOLS['moving-beam'];

@@ -2,6 +2,7 @@ import { fixtureInterchangeKey, fixtureScope, FLOOR_FIXTURE_SCOPE } from './dmxP
 import { LIVE_WALL_URL } from './liveWall';
 import { LATEST_SHOW_SCHEMA_VERSION, SHOW_SCHEMA_VERSIONS, showSchemaUrl, type ShowSchemaVersion } from '../schemas/registry';
 import type { CableBookDocument } from '../types/cableBookTypes';
+import type { VenueArchitecture } from '../types/venueTypes';
 import type { AudioLtcConfig, SpectacleBinding, SpectacleDocument, SpectacleShowFields } from '../types/spectacleTypes';
 import {
   cloneAudioLtc,
@@ -29,7 +30,7 @@ import { parseRigJson } from './rigImport';
 import { hasExtendedDmx, MAX_LOGICAL_DMX_UNIVERSE } from './dmxUniverses';
 import { focusMarks } from '../engine/focusAim';
 import { laserProjectors, remapLaserReferences } from './laserProjectors';
-import { defaultSpeakerHangs, layoutObjects, resolveStudioGeometry } from './studioGeometry';
+import { defaultSpeakerHangs, hasVenueContent, layoutObjects, pruneVenueArchitecture, resolveStudioGeometry } from './studioGeometry';
 import {
   allowsNegativeAmount,
   HAZE_MIN_ATTACK_MS,
@@ -114,6 +115,8 @@ export interface NativeStage {
   walls: Array<{ id: string; label?: string; x?: number; y?: number; z?: number; yaw?: number; width?: number; height?: number }>;
   screenEvents: Array<Omit<ScreenRef, 'target'> & { target: string; atMs: number }>;
   organization?: StageOrganization;
+  /** Optional Venue V4 authored shell (walls/doors/ceiling) and seating (Show v28). */
+  venue?: VenueArchitecture;
   layout?: {
     replace?: boolean;
     trusses?: Array<{ id?: string; x: number; z: number; endX: number; endZ: number; height: number }>;
@@ -251,13 +254,13 @@ export function isShowSchemaVersion(value: unknown): value is ShowSchemaVersion 
   return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= LATEST_SHOW_SCHEMA_VERSION;
 }
 
-export const STAGE_DESIGNER_SCHEMA_VERSIONS: readonly ShowSchemaVersion[] = [3, 6, 7, 15, 17, 18, 19, 20, 21];
+export const STAGE_DESIGNER_SCHEMA_VERSIONS: readonly ShowSchemaVersion[] = [3, 6, 7, 15, 17, 18, 19, 20, 21, 28];
 export const MVR_IMPORT_SCHEMA_VERSIONS: readonly ShowSchemaVersion[] = [3, 4, 6, 7, 15, 17, 18, 19, 20, 21];
 export const MVR_XCHANGE_SCHEMA_VERSIONS: readonly ShowSchemaVersion[] = MVR_IMPORT_SCHEMA_VERSIONS;
-export const SAVED_DESIGN_SCHEMA_VERSIONS: readonly ShowSchemaVersion[] = [18, 19, 20, 21, 22, 25, 26];
+export const SAVED_DESIGN_SCHEMA_VERSIONS: readonly ShowSchemaVersion[] = [18, 19, 20, 21, 22, 25, 26, 28];
 
-export function savedDesignFormatSchemaVersion(formatVersion: number): 18 | 19 | 20 | 21 | 22 | 25 | 26 {
-  return formatVersion >= 9 ? 26 : formatVersion >= 8 ? 25 : formatVersion >= 7 ? 22 : formatVersion >= 6 ? 21 : formatVersion >= 5 ? 20 : formatVersion >= 4 ? 19 : 18;
+export function savedDesignFormatSchemaVersion(formatVersion: number): 18 | 19 | 20 | 21 | 22 | 25 | 26 | 28 {
+  return formatVersion >= 10 ? 28 : formatVersion >= 9 ? 26 : formatVersion >= 8 ? 25 : formatVersion >= 7 ? 22 : formatVersion >= 6 ? 21 : formatVersion >= 5 ? 20 : formatVersion >= 4 ? 19 : 18;
 }
 
 export function canonicalSavedDesignContent(design: DesignContent): DesignContent {
@@ -278,8 +281,9 @@ export function canonicalSavedDesignContent(design: DesignContent): DesignConten
 }
 
 export function versionForSavedDesign(design: DesignContent): number {
-  return design.stage?.layout?.models?.some(model => model.role === 'performer') ||
-    design.crowd?.placements.some(placement => placement.customPerson) ? 9
+  return hasVenueContent(design.stage?.venue) ? 10
+    : design.stage?.layout?.models?.some(model => model.role === 'performer') ||
+      design.crowd?.placements.some(placement => placement.customPerson) ? 9
     : hasAdditionalCrowdCharacters(design.crowd?.settings) ? 8
     : design.look?.concertOptics !== undefined && !isDefaultConcertOptics(design.look.concertOptics) ? 7
     : design.stage?.layout?.models?.length ? 6
@@ -290,7 +294,7 @@ export function versionForSavedDesign(design: DesignContent): number {
 
 export const SAVED_DESIGN_KEY = 'stageforge.design.v1';
 const SAVED_DESIGN_FORMAT = 'stageforge-local-design';
-const SAVED_DESIGN_VERSION = 9;
+const SAVED_DESIGN_VERSION = 10;
 const MAX_SAVED_DESIGN_LENGTH = 64 * 1024 * 1024;
 
 export interface SavedDesignRecord {
@@ -306,7 +310,7 @@ export function peekSavedDesignJsonSchemaVersions(raw: string | null, maxLen = M
   if (raw === null || raw.length > maxLen) return [];
   try {
     const value = JSON.parse(raw);
-    if (value?.format !== SAVED_DESIGN_FORMAT || ![1, 2, 3, 4, 5, 6, 7, 8, SAVED_DESIGN_VERSION].includes(value.version)) return [];
+    if (value?.format !== SAVED_DESIGN_FORMAT || ![1, 2, 3, 4, 5, 6, 7, 8, 9, SAVED_DESIGN_VERSION].includes(value.version)) return [];
     return [savedDesignFormatSchemaVersion(value.version)];
   } catch {
     return [];
@@ -342,7 +346,7 @@ export function readSavedDesign(storage?: Pick<Storage, 'getItem'>): SavedDesign
       return { status: 'ready', record: { current: { rig: parseRigJson(raw) } } };
     }
     if (Number.isSafeInteger(value.version) && value.version > SAVED_DESIGN_VERSION) return { status: 'newer' };
-    if ((![1, 2, 3, 4, 5, 6, 7, 8, SAVED_DESIGN_VERSION].includes(value.version)) ||
+    if ((![1, 2, 3, 4, 5, 6, 7, 8, 9, SAVED_DESIGN_VERSION].includes(value.version)) ||
         Object.keys(value).some(key => !['format', 'version', 'current', 'previous'].includes(key))) {
       return { status: 'corrupt' };
     }
@@ -929,7 +933,7 @@ export interface DesignContent {
 }
 
 export function parseDesignContent(value: unknown, { schemaVersion, unitOverrideLevel }: {
-  schemaVersion: 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25 | 26;
+  schemaVersion: 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 28;
   unitOverrideLevel: number;
 }): DesignContent {
   const allowedKeys = schemaVersion >= 22 ? ['rig', 'stage', 'crowd', 'look'] : ['rig', 'stage', 'crowd'];
@@ -957,6 +961,7 @@ export function parseDesignContent(value: unknown, { schemaVersion, unitOverride
   if (design.stage) checkNativeStage(design.stage, design.stage.screenEvents.at(-1)?.atMs ?? 0, rig);
   if (design.stage?.organization) checkOrganization(design.stage.organization, rig, design.stage);
   if (design.crowd) resolveCrowdLayout(rig, design.crowd);
+  schema[SHOW_SCHEMA_CHECK]?.({ rig, stage: design.stage } as unknown as StageForgeShowFile, invalid);
   return { ...design, rig };
 }
 
@@ -1053,6 +1058,7 @@ function requiredShowVersions(features: {
   cameraTrack: boolean;
   spectacle?: boolean;
   cableBook?: boolean;
+  venue?: boolean;
 }): ShowSchemaVersion[] {
   const required: ShowSchemaVersion[] = [2];
   if (features.stage) required.push(3);
@@ -1075,6 +1081,7 @@ function requiredShowVersions(features: {
   if (hasAdditionalCrowdCharacters(features.crowd?.settings)) required.push(25);
   if (features.performers) required.push(26);
   if (features.cableBook) required.push(27);
+  if (features.venue) required.push(28);
   return required;
 }
 
@@ -1197,23 +1204,31 @@ function planShowFile(
   // Deliberate exception to `checkOrganization`: never prune dangling cable endpoints on save so deleting
   // a fixture or device surfaces a visible dangling warning and D2 Undo reconnects to the original ID.
   const hasV27 = hasCableBookContent(cableBook);
+  const cleanVenue = pruneVenueArchitecture(stage?.venue);
+  const cleanStage: NativeStage | undefined = stage
+    ? (cleanVenue !== stage.venue
+        ? (cleanVenue ? { ...stage, venue: cleanVenue } : (({ venue: _drop, ...rest }) => rest)(stage))
+        : stage)
+    : undefined;
+  const hasV28 = cleanVenue !== undefined;
   const version = Math.max(...requiredShowVersions({
-    stage: !!stage, interchange: !!cleanInterchange, timecode: hasV5Timeline,
+    stage: !!cleanStage, interchange: !!cleanInterchange, timecode: hasV5Timeline,
     catalogue: hasV6, power: hasV7, audioMap: hasV8, cueFade: hasV9,
     crowd, extendedPatch: hasExtendedDmx(rig), unitOverrideLevel: fixtureUnitOverrideLevel(rig), durableReferences,
-    organization: stage?.organization !== undefined,
+    organization: cleanStage?.organization !== undefined,
     models: hasModels,
-    performers: stage?.layout?.models?.some(model => model.role === 'performer') ?? false,
+    performers: cleanStage?.layout?.models?.some(model => model.role === 'performer') ?? false,
     concertOptics: hasV22,
     cameraTrack: hasV23,
     spectacle: hasV24,
     cableBook: hasV27,
+    venue: hasV28,
   })) as ShowSchemaVersion;
   const $schema = showSchemaUrl(version);
   return {
     version,
     candidate: {
-      $schema, format: 'stageforge-show', version, rig, stage, crowd, interchange: cleanInterchange,
+      $schema, format: 'stageforge-show', version, rig, stage: cleanStage, crowd, interchange: cleanInterchange,
       ...(cleanCameraShots ? { cameraShots: cleanCameraShots } : {}),
       ...(cleanSpectacle ? { spectacle: cleanSpectacle } : {}),
       ...(cleanAudioLtc ? { audioLtc: cleanAudioLtc } : {}),

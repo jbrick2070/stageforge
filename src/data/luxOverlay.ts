@@ -3,7 +3,8 @@ import { estimateIlluminanceLux } from './measure';
 import type { NativeStage } from './showFile';
 import { getPlatforms } from './stageDesign';
 import { isCustomMainWall } from './studioGeometry';
-import { buildSceneRaySurfaces, type Vec3Tuple } from './venueBounds';
+import type { Vec3Tuple } from './venueBounds';
+import { buildSceneRaySurfaces } from './sceneRays';
 
 export const LUX_MAX_CELLS_DESKTOP = 2400;
 export const LUX_MAX_CELLS_PHONE = 600;

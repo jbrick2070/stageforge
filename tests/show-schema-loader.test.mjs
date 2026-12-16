@@ -62,7 +62,7 @@ const exampleV1 = JSON.parse(
   readFileSync(new URL('../public/examples/amber-walk-on.stageforge.show.json', import.meta.url), 'utf8'),
 );
 
-/** Build one canonical valid show document for every released schema version v1..v27. */
+/** Build one canonical valid show document for every released schema version v1..v28. */
 async function buildAllVersionFixtures() {
   __resetShowSchemaStoreForTests(null);
   await preloadAllShowSchemas();
@@ -374,6 +374,70 @@ async function buildAllVersionFixtures() {
   };
   recordVersion(draft, 27);
 
+  // v28 adds Wave L Venue V4 authored shell (walls/doors/ceiling) and seating (rows/rake/aisles/wheelchair/removed).
+  draft.stage.venue = {
+    shell: {
+      replaceProcedural: true,
+      walls: [
+        {
+          id: 'AAAA1111-1111-4111-8111-111111111111',
+          label: 'North wall',
+          x1: -12,
+          z1: 12,
+          x2: 12,
+          z2: 12,
+          baseY: 0,
+          height: 8,
+          thickness: 0.35,
+          material: 'plaster',
+          openings: [
+            {
+              id: 'AAAA2222-2222-4222-8222-222222222222',
+              kind: 'double_door',
+              startOffsetM: 11,
+              widthM: 2,
+              heightM: 2.4,
+              sillM: 0,
+              label: 'Main rear doors',
+            },
+          ],
+        },
+      ],
+      ceiling: {
+        heightM: 9.5,
+        minX: -12,
+        maxX: 12,
+        minZ: -8,
+        maxZ: 12,
+        material: 'acoustic',
+      },
+    },
+    seating: {
+      blocks: [
+        {
+          id: 'AAAA3333-3333-4333-8333-333333333333',
+          label: 'Stalls A',
+          origin: { x: 0, y: 0, z: 7 },
+          yawDeg: 0,
+          rows: 4,
+          seatsPerRow: 10,
+          rowPitchM: 0.95,
+          seatPitchM: 0.52,
+          risePerRowM: 0.25,
+          aisles: [
+            { id: 'AAAA4444-4444-4444-8444-444444444444', kind: 'vertical', afterIndex: 5, widthM: 1.2 },
+          ],
+          wheelchairSpots: [
+            { id: 'AAAA5555-5555-4555-8555-555555555555', row: 1, seat: 1, spanSeats: 2, label: 'ADA 1' },
+          ],
+          removedSeats: [{ row: 4, seat: 10 }],
+          materialStyle: 'theatre',
+        },
+      ],
+    },
+  };
+  recordVersion(draft, 28);
+
   assert.deepEqual([...byVersion.keys()].sort((a, b) => a - b), [...SHOW_SCHEMA_VERSIONS]);
   return byVersion;
 }
@@ -425,7 +489,7 @@ test('hostile, malformed, oversized, and out-of-range inputs fail before fetchin
   assert.deepEqual(requested, [], 'no schema loader may be invoked for hostile or rig-only payloads');
 });
 
-test('every show version v1..v27 loads only its single schema chunk on demand from a cold store', async (t) => {
+test('every show version v1..v28 loads only its single schema chunk on demand from a cold store', async (t) => {
   t.after(async () => {
     __resetShowSchemaStoreForTests(null);
     await preloadAllShowSchemas();
@@ -1032,4 +1096,37 @@ test('cableBook selects v27 with write-lowest omission and lazy semantic checks 
   const dupDevice = structuredClone(v27.show);
   dupDevice.cableBook.devices.push(structuredClone(dupDevice.cableBook.devices[0]));
   await assert.rejects(() => parseShowFileAsync(JSON.stringify(dupDevice)), /duplicates another cable device ID/);
+});
+
+test('stage.venue selects v28 with write-lowest omission and chains cableBook + venue checks on cold load', async (t) => {
+  t.after(async () => {
+    __resetShowSchemaStoreForTests(null);
+    await preloadAllShowSchemas();
+  });
+  const v28 = fixturesByVersion.get(28);
+  const v27 = fixturesByVersion.get(27);
+
+  // Write-lowest: empty stage.venue container strips cleanly and stays v27.
+  __resetShowSchemaStoreForTests(null);
+  const emptyArgs = structuredClone(v28.args);
+  emptyArgs[7] = { ...emptyArgs[7], venue: { shell: { walls: [] }, seating: { blocks: [] } } };
+  const stripped = await makeShowFileAsync(...emptyArgs);
+  assert.equal(stripped.version, 27);
+  assert.equal(stripped.stage?.venue, undefined);
+
+  // Cold parse rejects v27 downgrade containing stage.venue.
+  __resetShowSchemaStoreForTests(null);
+  const downgraded = { ...v28.show, version: v27.show.version, $schema: v27.show.$schema };
+  await assert.rejects(() => parseShowFileAsync(JSON.stringify(downgraded)), /venue/);
+
+  // Cold parse of v28 chains BOTH cableBook and venue semantic checks.
+  __resetShowSchemaStoreForTests(null);
+  const badCable = structuredClone(v28.show);
+  badCable.cableBook.devices.push(structuredClone(badCable.cableBook.devices[0]));
+  await assert.rejects(() => parseShowFileAsync(JSON.stringify(badCable)), /duplicates another cable device ID/);
+
+  __resetShowSchemaStoreForTests(null);
+  const badVenue = structuredClone(v28.show);
+  badVenue.stage.venue.shell.walls[0].openings.push(structuredClone(badVenue.stage.venue.shell.walls[0].openings[0]));
+  await assert.rejects(() => parseShowFileAsync(JSON.stringify(badVenue)), /duplicates another show ID/);
 });

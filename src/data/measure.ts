@@ -29,16 +29,19 @@ import type { NativeStage } from './showFile';
 import { getPlatforms, stageSurfaceHeight } from './stageDesign';
 import { resolveStudioGeometry } from './studioGeometry';
 import {
-  buildSceneRaySurfaces,
-  castRayToScene,
   computeVenueBounds,
-  intersectRayAudienceZone,
   type AudienceZoneBox,
-  type RayHitKind,
-  type SceneRaySurfaces,
   type Vec3Tuple,
   type VenueBounds,
 } from './venueBounds';
+import {
+  buildSceneRaySurfaces,
+  castRayToScene,
+  intersectRayAudienceZone,
+  intersectRayAudienceZones,
+  type RayHitKind,
+  type SceneRaySurfaces,
+} from './sceneRays';
 import {
   aimAngles,
   aimTiltOnly,
@@ -509,7 +512,7 @@ function audienceFacingRim(axis: Vec3Tuple, origin: Vec3Tuple, zone: AudienceZon
 
 function measureSpillRay(origin: Vec3Tuple, direction: Vec3Tuple, surfaces: SceneRaySurfaces, length = Infinity) {
   const hit = castRayToScene(origin, direction, surfaces);
-  return intersectRayAudienceZone(origin, direction, surfaces.bounds.audienceZone, Math.min(hit.distanceM ?? Infinity, length));
+  return intersectRayAudienceZones(origin, direction, surfaces.bounds.audienceZone, surfaces.venue, Math.min(hit.distanceM ?? Infinity, length));
 }
 
 function measureApertureRim(
@@ -547,10 +550,11 @@ export function measureFixtureUnit(
 
   const hit = castRayToScene(sample.lensOrigin, sample.direction, surfaces);
   const maxAudienceT = Math.min(hit.distanceM ?? Infinity, frustum?.length ?? Infinity);
-  const axisAudience = intersectRayAudienceZone(
+  const axisAudience = intersectRayAudienceZones(
     sample.lensOrigin,
     sample.direction,
     surfaces.bounds.audienceZone,
+    surfaces.venue,
     maxAudienceT,
   );
 
@@ -775,6 +779,7 @@ export function evaluateLaserZones(
   const safetySummary = evaluateLaserSafety(rig, laser, {
     ildaClip: options.ildaClip,
     bumpLaser: options.bumpLaser,
+    stage: options.stage,
   });
   const safetyByKey = new Map(safetySummary.projectors.map((p) => [p.projectorKey, p]));
   const placements = placeFixtures(rig).filter(

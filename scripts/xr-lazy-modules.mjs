@@ -174,4 +174,11 @@ export const XR_LAZY_PRECACHE_MODULES = Object.freeze([
     chunkPattern: /(?:^|\/)lagoonVenue-[^/]+\.js$/,
     requireDeferredSchema: false,
   }),
+  Object.freeze({
+    // Venue V4 lazy 3D shell mesh builder + geometry resolver (auto-loaded only when stage.venue is present).
+    id: 'venueShellMesh',
+    facadeSuffix: '/src/engine/venueShellMesh.ts',
+    chunkPattern: /(?:^|\/)venueShellMesh-[^/]+\.js$/,
+    requireDeferredSchema: false,
+  }),
 ]);

@@ -64,7 +64,7 @@ export function fitAuthoredFoh(subjects: THREE.Object3D[], screens: THREE.Shader
 /** Fit the deck and main screen inside the vertical slot between the rig and venue steel. */
 export function fitAuthoredOverhead(deck: THREE.Object3D, screenBounds: THREE.Box3, aspect: number,
     ceilingY: number, trussTop: number, normalFov: number,
-    stage: { stageWidth: number; stageDepth: number; stageHeight: number }) {
+    stage: { stageWidth: number; stageDepth: number; stageHeight: number; venue?: string }) {
   const bounds = authoredBounds([deck], []);
   if (bounds.isEmpty()) {
     bounds.min.set(-stage.stageWidth / 2, 0, -stage.stageDepth / 2);
@@ -75,8 +75,26 @@ export function fitAuthoredOverhead(deck: THREE.Object3D, screenBounds: THREE.Bo
   if (!screenBounds.isEmpty()) target.y = THREE.MathUtils.lerp(target.y, screenBounds.max.y, 0.17);
   const ceiling = ceilingY - 0.12;
   // A custom rig can intersect the roof. Keep the camera under the roof even when the slot is gone.
-  const y = Math.min(ceiling, Math.max(ceiling - 0.7, (ceiling + trussTop) / 2));
+  let y = Math.min(ceiling, Math.max(ceiling - 0.7, (ceiling + trussTop) / 2));
   const position = new THREE.Vector3(target.x, y, bounds.max.z + Math.max(2, (y - target.y) * 0.43));
+  // In a proscenium theatre with an active main screen, keep the Overhead sightline to the visible
+  // screen top clear of the proscenium valance (~6.6 m at z = stageDepth/2 - 1.92) before fitting FOV.
+  if (stage.venue === 'theatre' && !screenBounds.isEmpty()) {
+    const valanceZ = stage.stageDepth / 2 - 1.92;
+    const valanceClearY = 6.5;
+    const screenZ = screenBounds.max.z;
+    const topY = Math.min(screenBounds.max.y, 6.4);
+    const span = valanceZ - screenZ;
+    if (span > 0.25) {
+      for (let iter = 0; iter < 4; iter++) {
+        const maxEyeY = topY + ((valanceClearY - topY) * (position.z - screenZ)) / span;
+        if (y <= maxEyeY) break;
+        y = Math.max(target.y + 1.5, maxEyeY);
+        position.y = y;
+        position.z = bounds.max.z + Math.max(2, (y - target.y) * 0.43);
+      }
+    }
+  }
   const pitch = Math.atan2(y - target.y, position.z - target.z);
   const [sin, cos] = [Math.sin(pitch), Math.cos(pitch)];
   let tangent = Math.tan(THREE.MathUtils.degToRad(normalFov / 2));

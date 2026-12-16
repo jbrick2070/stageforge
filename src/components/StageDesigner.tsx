@@ -3,6 +3,7 @@ import type { KeyboardEvent, PointerEvent, ReactNode } from 'react';
 import { MAX_LOGICAL_DMX_UNIVERSE } from '../data/dmxUniverses';
 import { parseRigJson } from '../data/rigImport';
 import {
+  Building2,
   Check,
   DraftingCompass,
   Hand,
@@ -59,6 +60,8 @@ import {
 } from '../data/stageModels';
 import { FixtureAutoPlacePanel } from './FixtureAutoPlacePanel';
 import { GlbImportPreviewCard, StageModelInspector, useGlbImportPreview } from './StageModelInspector';
+import { VenueShellEditor } from './VenueShellEditor';
+import { wallPlanSegments } from '../data/venueArchitecture';
 import { CustomAudienceImport } from './CustomAudienceImport';
 import {
   CROWD_MODEL_PRESETS,
@@ -143,7 +146,7 @@ import { linkedLayoutIds, linkedSelectionObjects, type LinkedSelectionTarget } f
 import { buildStageOverlay, type StageOverlayMode } from '../data/stageOverlay';
 import { StageOverlayControls } from './StageOverlayControls';
 
-type Tool = 'select' | 'platform' | 'path' | 'wall' | 'hang' | 'span' | 'prop' | 'pan' | 'crowd';
+type Tool = 'select' | 'platform' | 'path' | 'wall' | 'hang' | 'span' | 'prop' | 'venue' | 'pan' | 'crowd';
 type Kind = 'platform' | 'truss' | PlanItemKind | 'fixture' | 'model';
 type Selection = { kind: Kind; id: string; node?: number };
 type View = { x: number; z: number; width: number };
@@ -200,6 +203,7 @@ const guides = [
   { id: 'hang', name: 'Speaker hang', Icon: Speaker },
   { id: 'span', name: 'Layout truss', Icon: Slash },
   { id: 'prop', name: 'Layout prop', Icon: Shapes },
+  { id: 'venue', name: 'Venue shell', Icon: Building2 },
   { id: 'pan', name: 'Pan', Icon: Hand },
 ] as const;
 const PREFIX: Record<Kind, string> = { platform: 'p', truss: 't', wall: 'w', hang: 'h', span: 's', prop: 'o', fixture: 'f', model: 'm' };
@@ -562,6 +566,7 @@ export function StageDesigner({
   const placementFilm = crowdModel(crowdCharacter).filmReference;
   const crowdUpgrade = pendingCrowdUpgrade && pendingCrowdUpgrade.draft === crowdDraft && pendingCrowdUpgrade.rig === draft ? pendingCrowdUpgrade : undefined;
   const [tool, setTool] = useState<Tool>('select');
+  const [selectedVenueWallId, setSelectedVenueWallId] = useState<string | null>(null);
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
   const [applying, setApplying] = useState(false);
   const applyGateRef = useRef<DesignerApplyGate | null>(null);
@@ -2103,6 +2108,66 @@ export function StageDesigner({
                   )}
                 </g>
               ))}
+              {stageDraft?.venue?.shell && (
+                <g data-testid="plan-venue-shell" aria-label="Authored venue shell">
+                  {stageDraft.venue.shell.ceiling && (
+                    <rect
+                      x={stageDraft.venue.shell.ceiling.minX}
+                      y={stageDraft.venue.shell.ceiling.minZ}
+                      width={stageDraft.venue.shell.ceiling.maxX - stageDraft.venue.shell.ceiling.minX}
+                      height={stageDraft.venue.shell.ceiling.maxZ - stageDraft.venue.shell.ceiling.minZ}
+                      fill="none"
+                      stroke="rgba(148, 178, 194, 0.45)"
+                      strokeWidth={1.2 * units}
+                      strokeDasharray={`${5 * units} ${4 * units}`}
+                      pointerEvents="none"
+                    />
+                  )}
+                  {(stageDraft.venue.shell.walls ?? []).map((vw, idx) => {
+                    const { solid, openings } = wallPlanSegments(vw);
+                    const isSel = selectedVenueWallId === vw.id;
+                    const strokeW = Math.max(vw.thickness ?? 0.3, 2.5 * units);
+                    return (
+                      <g
+                        key={vw.id}
+                        data-testid={`plan-venue-wall-${idx}`}
+                        aria-label={vw.label?.trim() || `Venue wall ${idx + 1}`}
+                        className={`sd-plan-venue-wall${isSel ? ' is-selected' : ''}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelected(undefined);
+                          setSelectedVenueWallId(vw.id);
+                          setTool('venue');
+                        }}
+                      >
+                        {solid.map((seg, si) => (
+                          <line
+                            key={`s${si}`}
+                            className="sd-vw-solid"
+                            x1={seg.x1}
+                            y1={seg.z1}
+                            x2={seg.x2}
+                            y2={seg.z2}
+                            strokeWidth={strokeW}
+                          />
+                        ))}
+                        {openings.map((op) => (
+                          <line
+                            key={op.id}
+                            className="sd-vw-opening"
+                            x1={op.x1}
+                            y1={op.z1}
+                            x2={op.x2}
+                            y2={op.z2}
+                            strokeWidth={Math.max(0.08, 1.5 * units)}
+                            strokeDasharray={`${3 * units} ${2 * units}`}
+                          />
+                        ))}
+                      </g>
+                    );
+                  })}
+                </g>
+              )}
               {layoutProps.map((p, i) => (
                 <g key={'o' + i} data-item="prop" {...planVisibility('prop:' + p.id)} data-id={i} aria-label={`${p.type === 'inflatable' ? 'Inflatable' : 'Scenic'} prop ${i + 1}`}
                   className={objectClass('prop', selected?.kind === 'prop' && index === i)}>
@@ -2248,7 +2313,8 @@ export function StageDesigner({
           <aside className="sd-inspector">
             <h3>
               {tool === 'path' ? 'Draw truss path' : tool === 'platform' ? 'Draw platform' : tool === 'span' ? 'Draw layout truss'
-                : tool === 'wall' ? 'Place screen' : tool === 'hang' ? 'Place speaker hang' : tool === 'prop' ? 'Place layout prop' : tool === 'crowd' ? 'Place crowd characters' : 'Selection'}
+                : tool === 'wall' ? 'Place screen' : tool === 'hang' ? 'Place speaker hang' : tool === 'prop' ? 'Place layout prop'
+                : tool === 'venue' ? 'Venue shell' : tool === 'crowd' ? 'Place crowd characters' : 'Selection'}
             </h3>
             {glbPreview.pendingPreview && (
               <GlbImportPreviewCard
@@ -2315,6 +2381,15 @@ export function StageDesigner({
                 <Field label="Truss elevation" value={elevation} min={0} onChange={setElevation} />
                 <button onClick={() => choose('select')}>Cancel drawing</button>
               </>
+            ) : tool === 'venue' ? (
+              <VenueShellEditor
+                rig={draft}
+                stage={stageDraft}
+                selectedWallId={selectedVenueWallId}
+                onSelectWall={setSelectedVenueWallId}
+                onCommitStage={commitStage}
+                onStatus={setMessage}
+              />
             ) : tool === 'prop' ? (
               <>
                 <label className="sd-field">
@@ -2586,6 +2661,14 @@ export function StageDesigner({
                 ) : (
                   <>
                     <p>{counts}</p>
+                    <VenueShellEditor
+                      rig={draft}
+                      stage={stageDraft}
+                      selectedWallId={selectedVenueWallId}
+                      onSelectWall={setSelectedVenueWallId}
+                      onCommitStage={commitStage}
+                      onStatus={setMessage}
+                    />
                     <StageModelInspector
                       models={layoutModels}
                       availableDigests={allAvailableDigests}

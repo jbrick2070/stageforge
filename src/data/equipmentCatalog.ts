@@ -2086,3 +2086,28 @@ export function formatCatalogSpecBadges(entry: CatalogEntry, modeName?: string):
   }
   return badges;
 }
+
+export function bodyFamilyFor(type: HardwareType, catalogId?: string): CatalogBodyFamily {
+  const entry = getCatalogEntry(catalogId) ?? getCatalogEntry(LEGACY_DEFAULTS[type]);
+  if (entry) return entry.body;
+  switch (type) {
+    case 'beam':
+    case 'floor_beam':
+      return 'moving-beam';
+    case 'wash':
+      return 'moving-wash';
+    case 'strobe':
+      return 'strobe-panel';
+    case 'blinder':
+      return 'blinder-4lite';
+    case 'laser':
+    case 'floor_laser':
+      return 'laser-head';
+    case 'hazer':
+      return 'hazer-box';
+    case 'smoke':
+      return 'fogger-box';
+    case 'co2':
+      return 'co2-jet';
+  }
+}

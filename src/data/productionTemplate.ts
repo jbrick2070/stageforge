@@ -457,6 +457,15 @@ export function remapProductionTemplateShow(
   for (const model of show.stage?.layout?.models ?? []) registerOldId(model.id);
   for (const layer of show.stage?.organization?.layers ?? []) registerOldId(layer.id);
   for (const cls of show.stage?.organization?.classes ?? []) registerOldId(cls.id);
+  for (const wall of show.stage?.venue?.shell?.walls ?? []) {
+    registerOldId(wall.id);
+    for (const op of wall.openings ?? []) registerOldId(op.id);
+  }
+  for (const block of show.stage?.venue?.seating?.blocks ?? []) {
+    registerOldId(block.id);
+    for (const aisle of block.aisles ?? []) registerOldId(aisle.id);
+    for (const spot of block.wheelchairSpots ?? []) registerOldId(spot.id);
+  }
   const registerCableTargetUuid = (target?: string) => {
     if (!target) return;
     for (const prefix of REMAP_CABLE_TARGET_PREFIXES) {
@@ -561,6 +570,24 @@ export function remapProductionTemplateShow(
           member.object = prefix + requireMapped(oldId, `organization member (${prefix})`);
           break;
         }
+      }
+    }
+  }
+
+  if (show.stage?.venue) {
+    for (const wall of show.stage.venue.shell?.walls ?? []) {
+      wall.id = requireMapped(wall.id, 'venue wall');
+      for (const op of wall.openings ?? []) {
+        op.id = requireMapped(op.id, 'venue opening');
+      }
+    }
+    for (const block of show.stage.venue.seating?.blocks ?? []) {
+      block.id = requireMapped(block.id, 'venue seating block');
+      for (const aisle of block.aisles ?? []) {
+        aisle.id = requireMapped(aisle.id, 'venue seating aisle');
+      }
+      for (const spot of block.wheelchairSpots ?? []) {
+        spot.id = requireMapped(spot.id, 'venue wheelchair spot');
       }
     }
   }

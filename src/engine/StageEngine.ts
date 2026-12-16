@@ -96,7 +96,7 @@ import {
   aimSpotlightAxis, createSpotlightPose, pickSpotlightPoint, returnSpotlightToCue, stepSpotlightPose, sweepSpotlight,
   type SpotlightPickPoint, type SpotlightPose,
 } from './previewSpotlight';
-import { AUDIENCE_FRONT_RAILS, VENUE_WALL_THICKNESS, castRayToScene, clubStandingArea, computeVenueBounds, type Vec3Tuple } from '../data/venueBounds';
+import { AUDIENCE_FRONT_RAILS, VENUE_WALL_THICKNESS, clubStandingArea, computeVenueBounds, type Vec3Tuple } from '../data/venueBounds';
 import {
   CROWD_BANDS,
   CROWD_RHYTHMS,
@@ -125,7 +125,7 @@ import type { RigLoadsReport } from '../data/rigLoads';
 import type { MvrInterchange, NativeStage } from '../data/showFile';
 import type { PsnPreviewController, PsnResolvedPose } from '../tracking/psnPreview';
 import { defaultAudienceCrowd, resolveCrowdLayout, type CrowdCastMode, type CrowdLayout } from '../data/crowdPlacement';
-import { authoredWallSurface, isCustomMainWall, resolveStudioGeometry, resolveWallFrame } from '../data/studioGeometry';
+import { authoredWallSurface, hasVenueContent, isCustomMainWall, resolveStudioGeometry, resolveWallFrame } from '../data/studioGeometry';
 import { createAuthoredProp } from './authoredScenery';
 import { DJ_BOOTH_Z, ledPlacement, monitorPositions, stageBayWidth, subwooferPositions, type LedSurface } from '../data/stageEquipment';
 import { selectBeamDecks, type BeamDeckUniforms } from './beamDecks';
@@ -160,6 +160,7 @@ import type {
   SceneRaySurfaces,
   buildMeasureSnapshot,
   buildSceneRaySurfaces,
+  castRayToScene,
   computeReachMap,
   evaluateLaserZones,
 } from '../data/measure';
@@ -183,6 +184,7 @@ import type {
 export interface StageMeasureRuntime {
   readonly buildMeasureSnapshot: typeof buildMeasureSnapshot;
   readonly buildSceneRaySurfaces: typeof buildSceneRaySurfaces;
+  readonly castRayToScene: typeof castRayToScene;
   readonly computeReachMap: typeof computeReachMap;
   readonly evaluateLaserZones: typeof evaluateLaserZones;
   readonly MeasureOverlay3D: typeof MeasureOverlay3D;
@@ -826,6 +828,8 @@ export class StageEngine {
   private platformDeck?: THREE.Group;
   private deckAssembly?: THREE.Group;
   private stageDetail?: typeof import('./stageDetail') | null;
+  private venueShellMod?: typeof import('./venueShellMesh');
+  private pendingVenueShellLoad: Promise<void> | null = null;
   private filteredDeckKey = '';
   private particleEmitters: { type: 'smoke' | 'co2'; position: THREE.Vector3; key: string }[] = [];
   private previewHasBeam = true;
@@ -5029,7 +5033,7 @@ export class StageEngine {
     const camera = this.viewportCamera;
     camera.updateMatrixWorld();
     ray.setFromCamera(pointer, camera);
-    const { point } = castRayToScene(ray.ray.origin, ray.ray.direction, surfaces, camera.far, true);
+    const { point } = this.measureRuntime!.castRayToScene(ray.ray.origin, ray.ray.direction, surfaces, camera.far, true);
     if (!point) return null;
     const previous = lease.pose.point;
     lease.pose.point = point;
@@ -5940,6 +5944,7 @@ export class StageEngine {
 
   public async exportCurrentStageGlb(): Promise<Blob> {
     if (!this.currentRig || this.disposed) throw new Error('There is no stage to export.');
+    if (this.pendingVenueShellLoad) await this.pendingVenueShellLoad;
     const { exportStageGlb } = await import('./stageGlb');
     if (!this.currentRig || this.disposed) throw new Error('There is no stage to export.');
     const roots = [...this.rigGroup.children, ...Array.from(this.scenicPieces.values(), piece => piece.root)];
@@ -6482,7 +6487,7 @@ export class StageEngine {
     const layoutWithoutModels = stage?.layout
       ? { ...stage.layout, models: undefined }
       : null;
-    const layoutKey = JSON.stringify([layoutWithoutModels, this.screenLayout ?? null]);
+    const layoutKey = JSON.stringify([layoutWithoutModels, this.screenLayout ?? null, stage?.venue ?? null]);
     const sameLayout = layoutKey === this.geometryKey;
     const geometry = sameLayout && this.geometrySource === sourceRig && this.geometryCache
       ? this.geometryCache : resolveStudioGeometry(sourceRig, stage?.layout);
@@ -6570,12 +6575,37 @@ export class StageEngine {
     const omitConcertFootprints = Boolean(
       this.xrShowLighting && effectivePresentation === 'concert' && this.crowdCastMode === 'mixed',
     );
+    const venueMainWall = (stage?.walls ?? []).find(w => w.id === 'main-led');
+    const mainScreenOn = isCustomMainWall(venueMainWall) || (rig.ledWall.enabled && rig.ledWall.height > 0);
+    const hideProceduralShell = stage?.venue?.shell?.replaceProcedural === true;
     const venueBuild = buildVenueArchitecture(rig.venue, legacyDensity, this.mats, rig.stageWidth,
       rig.stageDepth, rig.stageHeight, resolvedCrowd, this.renderTier, effectivePresentation,
-      concertMod, this.opticsDirector?.getConcertPhoneGlowUniform(), omitConcertFootprints);
+      concertMod, this.opticsDirector?.getConcertPhoneGlowUniform(), omitConcertFootprints,
+      undefined, { mainScreenOn, hideProceduralShell });
     venueBuild.group.name = 'Venue';
     this.venueRoot = venueBuild.group;
     this.rigGroup.add(venueBuild.group);
+    this.pendingVenueShellLoad = null;
+    if (stage?.venue && hasVenueContent(stage.venue)) {
+      const venueData = stage.venue;
+      const gen = this.rigRebuildCount;
+      const attachShell = (mod: typeof import('./venueShellMesh')) => {
+        if (this.disposed || this.rigRebuildCount !== gen || this.venueRoot !== venueBuild.group) return;
+        const shellGroup = mod.buildAuthoredVenueShellGroup(venueData);
+        if (shellGroup) venueBuild.group.add(shellGroup);
+      };
+      if (this.venueShellMod) {
+        attachShell(this.venueShellMod);
+      } else {
+        this.pendingVenueShellLoad = import('./venueShellMesh').then(mod => {
+          this.venueShellMod = mod;
+          if (this.disposed || this.rigRebuildCount !== gen || this.venueRoot !== venueBuild.group) return;
+          attachShell(mod);
+          this.measureSurfacesCache = null;
+          this.batcher?.rebuild(this.rigGroup);
+        }).catch(() => {});
+      }
+    }
     this.houseColors = venueBuild.practicals.map(material => ({ color: material.color, full: material.color.clone() }));
     this.crowdMesh = venueBuild.crowdMesh;
     this.crowdBatches = venueBuild.crowdBatches;

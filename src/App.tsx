@@ -195,6 +195,7 @@ import {
 import {
   buildMeasureSnapshot,
   buildSceneRaySurfaces,
+  castRayToScene,
   computeReachMap,
   evaluateLaserZones,
   LASER_LSO_NOTICE,
@@ -3694,6 +3695,7 @@ export const App: React.FC = () => {
           measureRuntime: {
             buildMeasureSnapshot,
             buildSceneRaySurfaces,
+            castRayToScene,
             computeReachMap,
             evaluateLaserZones,
             MeasureOverlay3D,

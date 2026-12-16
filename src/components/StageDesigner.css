@@ -776,3 +776,97 @@
 }
 
 .sd-object[data-local-lock], .sd-object[data-local-lock] * { pointer-events: none; }
+
+.sd-venue-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid #3c464b;
+  border-radius: 6px;
+  background: rgba(24, 30, 35, 0.72);
+}
+.sd-venue-header,
+.sd-venue-subheader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  color: #e6efee;
+}
+.sd-venue-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.sd-venue-error {
+  margin: 0;
+  padding: 6px 8px;
+  border: 1px solid #8a4b38;
+  border-radius: 4px;
+  background: rgba(138, 75, 56, 0.2);
+  color: #ffcab0;
+  font-size: 11px;
+}
+.sd-venue-wall-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 160px;
+  overflow-y: auto;
+}
+.sd-venue-wall-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid #3a4448;
+  border-radius: 4px;
+  background: #232a2f;
+  color: #dbe6e5;
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+.sd-venue-wall-item.is-selected {
+  border-color: #7cc4b5;
+  background: #243839;
+}
+.sd-venue-wall-item small {
+  color: #9bb0b2;
+  font-size: 10px;
+}
+.sd-venue-selected,
+.sd-venue-openings,
+.sd-venue-ceiling {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid #353f44;
+}
+.sd-venue-opening-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid #354147;
+  border-radius: 4px;
+  background: rgba(16, 21, 25, 0.65);
+}
+.sd-plan-venue-wall {
+  cursor: pointer;
+}
+.sd-plan-venue-wall line.sd-vw-solid {
+  stroke: #b9c8d0;
+  stroke-linecap: butt;
+}
+.sd-plan-venue-wall.is-selected line.sd-vw-solid {
+  stroke: #7fe0c8;
+}
+.sd-plan-venue-wall line.sd-vw-opening {
+  stroke: #5fb4dc;
+}

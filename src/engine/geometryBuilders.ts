@@ -1471,7 +1471,9 @@ function buildTheatreHouse(
   stageHeight: number,
   roofY: number,
   supportedSeats: ReadonlySet<string>,
-): { room: VenueRoom; seats: TheatreSeatAnchor[] } {
+  mainScreenOn = false,
+  hideProceduralShell = false,
+): { room: VenueRoom | null; seats: TheatreSeatAnchor[] } {
   const front = stageDepth / 2;
   const prosZ = front - 1.5; // 1.5 m apron (forestage) in front of the proscenium line
   const openW = Math.max(8, stageWidth - 1.2);
@@ -1489,55 +1491,58 @@ function buildTheatreHouse(
   const seatMat = new THREE.MeshStandardMaterial({ color: 0x4b1a21, roughness: 0.9 });
   const tierMat = new THREE.MeshStandardMaterial({ color: 0x241c1e, roughness: 0.95 });
 
-  // Proscenium wall, gilded arch trim, and the fly tower above the house ceiling.
-  const sideW = (houseW - openW) / 2;
-  for (const s of [-1, 1]) {
-    addBox(group, plaster, s * (openW / 2 + sideW / 2), houseCeiling / 2, prosZ, sideW, houseCeiling, 0.8);
-    addBox(group, trim, s * (openW / 2 + 0.14), openH / 2, prosZ + 0.43, 0.28, openH, 0.08);
-  }
-  addBox(group, plaster, 0, (openH + houseCeiling) / 2, prosZ, openW, houseCeiling - openH, 0.8);
-  addBox(group, trim, 0, openH + 0.14, prosZ + 0.43, openW + 0.56, 0.28, 0.08);
-  addBox(group, plaster, 0, (houseCeiling + roofY + 1) / 2, prosZ, stageHouseW, roofY + 1 - houseCeiling, 0.8);
-
-  // House tabs flown out and gathered at the sides, under a matching valance.
-  for (const s of [-1, 1]) {
-    const tab = pleatedDrape(1.4, openH, houseRed, 0.12);
-    tab.position.set(s * (openW / 2 - 0.7), openH / 2, prosZ - 0.5);
-    group.add(tab);
-  }
-  const valance = pleatedDrape(openW, 1.0, houseRed, 0.06);
-  valance.position.set(0, openH - 0.5, prosZ - 0.42);
-  group.add(valance);
-
-  // Stage house walls and the fly grid the electrics hang from.
-  const towerH = roofY + 1;
-  for (const s of [-1, 1]) {
-    addBox(group, plaster, s * (stageHouseW / 2), towerH / 2, (prosZ + backZ) / 2, 0.6, towerH, prosZ - backZ);
-  }
-  addBox(group, plaster, 0, towerH / 2, backZ, stageHouseW, towerH, 0.6);
-  for (const z of detailPositions(backZ + 0.6, prosZ - 0.4, 0.6, 128)) {
-    addBox(group, mats.darkSteel, 0, roofY, z, stageHouseW - 0.8, 0.1, 0.1);
-  }
-
-  // Black legs and borders mask the wings and the flies between the electrics.
-  for (const offset of detailPositions(2.2, prosZ + stageDepth / 2 - 1.2, 2.6, 20)) {
-    const z = prosZ - offset;
+  if (!hideProceduralShell) {
+    // Proscenium wall, gilded arch trim, and the fly tower above the house ceiling.
+    const sideW = (houseW - openW) / 2;
     for (const s of [-1, 1]) {
-      const leg = pleatedDrape(1.8, openH + 1.4, velour, 0.08);
-      leg.position.set(s * (openW / 2 + 0.6), (openH + 1.4) / 2, z);
-      group.add(leg);
+      addBox(group, plaster, s * (openW / 2 + sideW / 2), houseCeiling / 2, prosZ, sideW, houseCeiling, 0.8);
+      addBox(group, trim, s * (openW / 2 + 0.14), openH / 2, prosZ + 0.43, 0.28, openH, 0.08);
     }
-    const border = pleatedDrape(openW + 3, 1.6, velour, 0.05);
-    border.position.set(0, openH + 1.2, z - 0.25);
-    group.add(border);
-  }
+    addBox(group, plaster, 0, (openH + houseCeiling) / 2, prosZ, openW, houseCeiling - openH, 0.8);
+    addBox(group, trim, 0, openH + 0.14, prosZ + 0.43, openW + 0.56, 0.28, 0.08);
+    addBox(group, plaster, 0, (houseCeiling + roofY + 1) / 2, prosZ, stageHouseW, roofY + 1 - houseCeiling, 0.8);
 
-  // Cyclorama with a black ground row along its base.
-  const cycZ = -stageDepth / 2 + 0.45;
-  const cyc = withExportRole(new THREE.Mesh(new THREE.PlaneGeometry(openW + 3, 9.5), cyclorama), 'stage');
-  cyc.position.set(0, stageHeight + 4.75, cycZ);
-  group.add(cyc);
-  addBox(group, velour, 0, stageHeight + 0.25, cycZ + 0.6, openW + 3, 0.5, 0.1);
+    // House tabs flown out and gathered at the sides, under a matching valance.
+    for (const s of [-1, 1]) {
+      const tab = pleatedDrape(1.4, openH, houseRed, 0.12);
+      tab.position.set(s * (openW / 2 - 0.7), openH / 2, prosZ - 0.5);
+      group.add(tab);
+    }
+    const valance = pleatedDrape(openW, 1.0, houseRed, 0.06);
+    valance.position.set(0, openH - 0.5, prosZ - 0.42);
+    group.add(valance);
+
+    // Stage house walls and the fly grid the electrics hang from.
+    const towerH = roofY + 1;
+    for (const s of [-1, 1]) {
+      addBox(group, plaster, s * (stageHouseW / 2), towerH / 2, (prosZ + backZ) / 2, 0.6, towerH, prosZ - backZ);
+    }
+    addBox(group, plaster, 0, towerH / 2, backZ, stageHouseW, towerH, 0.6);
+    for (const z of detailPositions(backZ + 0.6, prosZ - 0.4, 0.6, 128)) {
+      addBox(group, mats.darkSteel, 0, roofY, z, stageHouseW - 0.8, 0.1, 0.1);
+    }
+
+    // Black legs and borders mask the wings and the flies between the electrics.
+    for (const offset of detailPositions(2.2, prosZ + stageDepth / 2 - 1.2, 2.6, 20)) {
+      const z = prosZ - offset;
+      for (const s of [-1, 1]) {
+        const leg = pleatedDrape(1.8, openH + 1.4, velour, 0.08);
+        leg.position.set(s * (openW / 2 + 0.6), (openH + 1.4) / 2, z);
+        group.add(leg);
+      }
+      const border = pleatedDrape(openW + 3, 1.6, velour, 0.05);
+      border.position.set(0, openH + 1.2, z - 0.25);
+      group.add(border);
+    }
+
+    // Cyclorama with a black ground row along its base. When the optional main LED screen is on,
+    // recess both behind the deck's upstage edge so FOH and Overhead rays hit the LED wall cleanly.
+    const cycZ = mainScreenOn ? backZ + 0.35 : -stageDepth / 2 + 0.45;
+    const cyc = withExportRole(new THREE.Mesh(new THREE.PlaneGeometry(openW + 3, 9.5), cyclorama), 'stage');
+    cyc.position.set(0, stageHeight + 4.75, cycZ);
+    group.add(cyc);
+    addBox(group, velour, 0, stageHeight + 0.25, cycZ + 0.6, openW + 3, 0.5, 0.1);
+  }
 
   // Orchestra-pit rail, then a raked stalls split by two aisles into three banks.
   const rail = AUDIENCE_FRONT_RAILS.theatre;
@@ -1565,33 +1570,35 @@ function buildTheatreHouse(
     for (const s of [-1, 1]) addBox(group, houseLamp, s * aisleX, y + 0.06, z - 0.42, 0.06, 0.03, 0.06);
   }
 
-  // House shell: side walls with sconces, rear wall with the control-booth window, ceiling.
   const rearZ = firstZ + rows * pitch + rearFloorDepth;
-  for (const s of [-1, 1]) {
-    addBox(group, plaster, s * (houseW / 2), houseCeiling / 2, (prosZ + rearZ) / 2, VENUE_WALL_THICKNESS.theatre, houseCeiling, rearZ - prosZ);
-    for (const z of detailPositions(prosZ + 3, rearZ - 1.5, 3.5, 12)) {
-      addBox(group, houseLamp, s * (houseW / 2 - 0.32), 3.4, z, 0.06, 0.35, 0.22);
+  if (!hideProceduralShell) {
+    // House shell: side walls with sconces, rear wall with the control-booth window, ceiling.
+    for (const s of [-1, 1]) {
+      addBox(group, plaster, s * (houseW / 2), houseCeiling / 2, (prosZ + rearZ) / 2, VENUE_WALL_THICKNESS.theatre, houseCeiling, rearZ - prosZ);
+      for (const z of detailPositions(prosZ + 3, rearZ - 1.5, 3.5, 12)) {
+        addBox(group, houseLamp, s * (houseW / 2 - 0.32), 3.4, z, 0.06, 0.35, 0.22);
+      }
+      // FOH box-boom pipes on the side walls.
+      addBox(group, mats.darkSteel, s * (houseW / 2 - 0.6), 4.2, prosZ + 2.6, 0.06, 5.5, 0.06);
     }
-    // FOH box-boom pipes on the side walls.
-    addBox(group, mats.darkSteel, s * (houseW / 2 - 0.6), 4.2, prosZ + 2.6, 0.06, 5.5, 0.06);
-  }
-  addBox(group, plaster, 0, houseCeiling / 2, rearZ, houseW, houseCeiling, VENUE_WALL_THICKNESS.theatre);
-  const boothGlass = new THREE.MeshBasicMaterial({ color: 0x1d3550 });
-  practicals.push(boothGlass);
-  addBox(group, boothGlass, 0, 4.6, rearZ - 0.32, 4, 0.9, 0.04);
-  const ceiling = withExportRole(new THREE.Mesh(new THREE.PlaneGeometry(houseW, rearZ - prosZ), plaster), 'stage');
-  ceiling.rotation.x = Math.PI / 2;
-  ceiling.position.set(0, houseCeiling, (prosZ + rearZ) / 2);
-  group.add(ceiling);
+    addBox(group, plaster, 0, houseCeiling / 2, rearZ, houseW, houseCeiling, VENUE_WALL_THICKNESS.theatre);
+    const boothGlass = new THREE.MeshBasicMaterial({ color: 0x1d3550 });
+    practicals.push(boothGlass);
+    addBox(group, boothGlass, 0, 4.6, rearZ - 0.32, 4, 0.9, 0.04);
+    const ceiling = withExportRole(new THREE.Mesh(new THREE.PlaneGeometry(houseW, rearZ - prosZ), plaster), 'stage');
+    ceiling.rotation.x = Math.PI / 2;
+    ceiling.position.set(0, houseCeiling, (prosZ + rearZ) / 2);
+    group.add(ceiling);
 
-  // Exit signs stay lit through blackouts.
-  const exitSign = new THREE.MeshBasicMaterial({ color: 0x2bd46b });
-  for (const s of [-1, 1]) {
-    addBox(group, exitSign, s * (houseW / 2 - 1.6), 2.6, rearZ - 0.33, 0.6, 0.22, 0.04);
-    addBox(group, exitSign, s * (houseW / 2 - 0.33), 2.6, prosZ + 1.6, 0.04, 0.22, 0.6);
+    // Exit signs stay lit through blackouts.
+    const exitSign = new THREE.MeshBasicMaterial({ color: 0x2bd46b });
+    for (const s of [-1, 1]) {
+      addBox(group, exitSign, s * (houseW / 2 - 1.6), 2.6, rearZ - 0.33, 0.6, 0.22, 0.04);
+      addBox(group, exitSign, s * (houseW / 2 - 0.33), 2.6, prosZ + 1.6, 0.04, 0.22, 0.6);
+    }
   }
 
-  return { room: { halfWidth: houseW / 2, rearZ, ceilingY: houseCeiling }, seats };
+  return { room: hideProceduralShell ? null : { halfWidth: houseW / 2, rearZ, ceilingY: houseCeiling }, seats };
 }
 
 /**
@@ -1605,10 +1612,12 @@ function buildClubRoom(
   stageWidth: number,
   stageDepth: number,
   roofY: number,
-): { room: VenueRoom; floor: { minX: number; maxX: number; minZ: number; maxZ: number } } {
+  hideProceduralShell = false,
+): { room: VenueRoom | null; floor: { minX: number; maxX: number; minZ: number; maxZ: number } } {
   const front = stageDepth / 2;
   const halfW = stageBayWidth('club', stageWidth) / 2;
   const { floor, columns, columnSize } = clubStandingArea(halfW, front);
+  if (hideProceduralShell) return { room: null, floor };
   const backZ = -stageDepth / 2 - 0.9;
   const rearZ = front + 19;
   const wallH = roofY + 0.4;
@@ -1726,6 +1735,7 @@ export function buildVenueArchitecture(
   concertPhoneGlowUniform?: { value: number },
   omitConcertFootprints = false,
   detail?: (tower: boolean) => TrussDetail,
+  venueOptions?: { mainScreenOn?: boolean; hideProceduralShell?: boolean },
 ): {
   group: THREE.Group;
   crowdMesh: THREE.InstancedMesh | null;
@@ -1765,14 +1775,18 @@ export function buildVenueArchitecture(
     : []);
   const sourceKey = (person: ResolvedCrowdPlacement): CrowdSourceKey =>
     supportedPeople.has(person) ? SEATED_HUMAN_SOURCE : person.modelId;
+  const mainScreenOn = venueOptions?.mainScreenOn === true;
+  const hideProceduralShell = venueOptions?.hideProceduralShell === true;
+  group.userData.mainScreenOn = mainScreenOn;
+  group.userData.hideProceduralShell = hideProceduralShell;
   if (venue === 'theatre') {
     const supportedSeats = new Set(Array.from(supportedPeople, theatreSeatLocation));
     ({ room, seats } = buildTheatreHouse(group, mats, practicals as THREE.MeshBasicMaterial[], houseLamp,
-      stageWidth, stageDepth, stageHeight, roofY, supportedSeats));
+      stageWidth, stageDepth, stageHeight, roofY, supportedSeats, mainScreenOn, hideProceduralShell));
   } else if (venue === 'club') {
     ({ room, floor: standingFloor } = buildClubRoom(group, mats, practicals as THREE.MeshBasicMaterial[],
-      stageWidth, stageDepth, roofY));
-  } else if (venue === 'arena' || venue === 'warehouse') {
+      stageWidth, stageDepth, roofY, hideProceduralShell));
+  } else if ((venue === 'arena' || venue === 'warehouse') && !hideProceduralShell) {
     const hallW = stageBayWidth(venue, stageWidth);
     const hallD = venue === 'warehouse' ? 46 : 78;
 
