@@ -3425,3 +3425,18 @@ Only if the user asks:
 - Correction wave `gate-wave-20261214-230110.log` passed typecheck, 1,303 units, build and default bundle before the browser test was strengthened. `gate-wave-20261214-230339.log` passed 530 browser cases with 11 skips and recorded two inconclusive phone measurements. `focused-phone-benchmark-20261214-231854.log` passed both at unchanged budgets. `gate-wave-20261214-231933.log` passed all 32 serial cases and 47 built Desktop cases with one skip.
 - Correction Studio/XR startup deltas were −6,649/−1,786 B by default and −6,550/−1,665 B in `pages-bundle-20261214-231933.log`. `restore-20261214-231933.log` rebuilt the default app and the `/` bundle guard passed. No stray StageForge test processes.
 - Pending Wave F Q17–Q19 witnesses and deployment. The physical APC40, other-controller and Resolume checks are in the [Deep House hardware checklist](docs/apc40-deep-house.md#remaining-hardware-checks).
+
+### 2026-12-15 Sprint 51 — Custom stage performers (Wave G)
+
+- `7bac9e4..304b3f9` adds GLB performer import to Stage Designer, human validation before GPU allocation, Studio lighting and Show Bundle retention by digest. Placement supports rotation and scale.
+- Show v26 and local design v9 preserve performer placements and reserve Sprint 52 near/far crowd references. Cold writer and reader tests cover v1–v26.
+- Stage GLB omits performer export roles. Standalone XR and Studio WebXR omit performer meshes and placeholders, and Studio restores the placements on exit.
+- GPT-6.3 Astra returned APPROVE WITH CHANGES in `sprint-51-design-astra-reply.md`. Role-specific caches and XR entry/exit were checked against source.
+- Early Sonnet QA led to preview retention, XR regressions, Quest preview accounting and documentation fixes. Cold tests include v25 role rejection, audience reference preservation and mixed prop and performer digests. Verified all 252 bundled human GLBs.
+- `StageEngine.ts` routes model sync through the XR exclusion. Normalized SHA-256 changed from `5e190c5a4dc351de43956dc799e0c0e80e7430bbe94dd90c1e54d9ddc6334a42` to `e38c1bcf448884a23d61fc90f472415708f95e28c521f6ad09f83b618326c10e`.
+- Signal Tower used 28 phone programs against 27 on both `7bac9e4` and Sprint 51. The shared deck retained an unused shader when the panel hook changed. `304b3f9` releases it on transitions and preserves textures and other hooks. Regression failed before the fix and passed afterward.
+- `sprint-51-304b3f9-phone-20261215-090638.log` recorded 23 then 27 programs. At 60 s the fixed build retained 131 draws, 143 visible meshes and 347,651 triangles. The parallel gate also measured 27. No limits changed.
+- Sonnet 5.5 `sprint-51-qa-304b3f9.md` reviewed `7bac9e4..304b3f9` and returned CLEAN. Sprint 52 owns audience loading and asset retention. Procedural deck switching occurs during XR admission. GLB export does not call that path. The engine digest change is recorded above.
+- `gate-fast-20261215-091148.log` passed typecheck, 1,308 units, production build, bundle, 305 browser safety cases with seven configured skips, and all 12 serial safety cases. PWA teardown passed in isolation and in the final serial run after a timeout.
+- Additional `sprint-51-304b3f9` production tests passed 27 browser and two serial cases (`090719`), plus 22 built Desktop safety cases with one configured skip and four focused cases (`090852`). Mocks and loopback only.
+- Studio/XR startup deltas were −5,457/−1,145 B by default and −5,358/−1,024 B on Pages. PowerShell verified `/stageforge/` and restored default dist. Physical Quest 3S qualification remains pending. Wave G review follows Sprint 52.

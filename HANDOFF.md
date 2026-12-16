@@ -985,21 +985,6 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ## Overnight log
 
-### 2026-12-15 Sprint 51 — Custom stage performers (Wave G)
-
-- `7bac9e4..304b3f9` adds GLB performer import to Stage Designer, human validation before GPU allocation, Studio lighting and Show Bundle retention by digest. Placement supports rotation and scale.
-- Show v26 and local design v9 preserve performer placements and reserve Sprint 52 near/far crowd references. Cold writer and reader tests cover v1–v26.
-- Stage GLB omits performer export roles. Standalone XR and Studio WebXR omit performer meshes and placeholders, and Studio restores the placements on exit.
-- GPT-6.3 Astra returned APPROVE WITH CHANGES in `sprint-51-design-astra-reply.md`. Role-specific caches and XR entry/exit were checked against source.
-- Early Sonnet QA led to preview retention, XR regressions, Quest preview accounting and documentation fixes. Cold tests include v25 role rejection, audience reference preservation and mixed prop and performer digests. Verified all 252 bundled human GLBs.
-- `StageEngine.ts` routes model sync through the XR exclusion. Normalized SHA-256 changed from `5e190c5a4dc351de43956dc799e0c0e80e7430bbe94dd90c1e54d9ddc6334a42` to `e38c1bcf448884a23d61fc90f472415708f95e28c521f6ad09f83b618326c10e`.
-- Signal Tower used 28 phone programs against 27 on both `7bac9e4` and Sprint 51. The shared deck retained an unused shader when the panel hook changed. `304b3f9` releases it on transitions and preserves textures and other hooks. Regression failed before the fix and passed afterward.
-- `sprint-51-304b3f9-phone-20261215-090638.log` recorded 23 then 27 programs. At 60 s the fixed build retained 131 draws, 143 visible meshes and 347,651 triangles. The parallel gate also measured 27. No limits changed.
-- Sonnet 5.5 `sprint-51-qa-304b3f9.md` reviewed `7bac9e4..304b3f9` and returned CLEAN. Sprint 52 owns audience loading and asset retention. Procedural deck switching occurs during XR admission. GLB export does not call that path. The engine digest change is recorded above.
-- `gate-fast-20261215-091148.log` passed typecheck, 1,308 units, production build, bundle, 305 browser safety cases with seven configured skips, and all 12 serial safety cases. PWA teardown passed in isolation and in the final serial run after a timeout.
-- Additional `sprint-51-304b3f9` production tests passed 27 browser and two serial cases (`090719`), plus 22 built Desktop safety cases with one configured skip and four focused cases (`090852`). Mocks and loopback only.
-- Studio/XR startup deltas were −5,457/−1,145 B by default and −5,358/−1,024 B on Pages. PowerShell verified `/stageforge/` and restored default dist. Physical Quest 3S qualification remains pending. Wave G review follows Sprint 52.
-
 ### 2026-12-15 Sprint 52 — Custom audience members (Wave G)
 
 - `a70dba8..f2e6574` adds standing audience GLB placement, crowd lighting, removal, Undo/Redo and Show Bundle round trips. v26 retains near and optional far GLBs. Far limits are 700 triangles and 256 px. Studio falls back to built-in figures and both XR paths use them.
@@ -1059,3 +1044,16 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - Built Desktop passed 22 safety cases with one configured skip plus the focused SVG and CSV save-dialog case. Mocks and loopback only.
 - Final Studio/XR startup deltas were -3,964/+512 B by default and -3,865/+633 B for Pages. Pages passed with the XR warning at 600 B. The default build was restored and verified.
 - Wave I closeout and Q24-Q25 witnesses remain pending. No stray StageForge Vite, Playwright or Electron processes.
+
+### 2026-12-15 Sprint 50 — D6 production templates (Wave I reviewed)
+
+- `78615c5..f0f8bf4` completes Card D6 (`docs/implementation-plan.md` updated to COMPLETE) with lazy `.stageforge.template.zip` production templates (`src/data/productionTemplate.ts`) using the V2 bundle contract (`manifest.format: 'stageforge-template'`, `version: 2`, `media: []`). No show-schema bump; released v1–v26 schemas and frozen digests are untouched.
+- Claude Opus 5.5 (`sprint-50-design-opus-reply.md`) returned APPROVE WITH CHANGES: single `.stageforge.template.zip` suffix, re-mint only UUID-type durable IDs (fixture `unitId`, layout `trusses`/`hangs`/`props`/`models`, organization layers/classes) while keeping local names and `platform:*` focus links stable, strip `timeline`/`media`/`audioLtc`/`screenEvents`/`cue.screen`/`mvr.uuids`/`mvr.passthrough`, embed only referenced V2 assets (GDTF, model/audience GLBs, trajectories), close `.zip` overwrite paths, and mark instantiated copies dirty.
+- Desktop registers `.stageforge.template.zip` in `desktop/main.cjs:exportsBySuffix` and `OS_OPEN_SUFFIXES`, classifies templates `canDirectSave: false`, rejects overwriting `.stageforge.template.zip` or a renamed `.stageforge.zip` template source via `normalizeSaveTargetPath` and `assertNotProtectedTemplatePath`, and blocks templates in Pitch Viewer and Standalone XR (`openShowBundle` fails closed without `allowTemplate`).
+- Instantiation routes through `startReplacement` → `installShowDocument` → `applyDocumentEdit`, stopping live DMX synchronously and clearing pre-flight acknowledgements before marking the new copy unsaved.
+- Fresh Sonnet 5.5 diff QA (`sprint-50-qa-abdbd83.md`) returned 0 Critical, 0 High, 0 Medium, 4 Low (all verified/disposed). `8a0979c` closed the `Show files` dialog at the end of the v20 Electron test so sequential Desktop suites pass cleanly.
+- Wave I integrated review (`wave-i-agy-8a0979c.md`, base `143146a471be63008d8576aecce05fd454c3c370`, `gemini-4-neon-high`) returned `VERDICT: NO BLOCKERS` with 1 Medium (`M1`) and 2 Lows (`L1`, `L2`). `f0f8bf4` fixed all three: synchronous `captureSave()` snapshot/staleness guard on template save, removed premature Desktop save toast before `will-download` completes, trimmed/clamped cached GLB names (`<=255`), tightened XR E2E input wait, and added audience GLB, drone trajectory, and malformed-template unit coverage.
+- Sonnet 5.5 review of `8a0979c..f0f8bf4` (`wave-i-fixes-qa-f0f8bf4.md`) reported 0 Critical/High; M1 (intentional match to all other `downloadStageFile` exports per Wave I L1), M2 (immutable ref replacement + `captureSave()` matches `serializeCurrentShow`), and 3 Lows (content-addressed `assets/<sha256>` paths) were reviewed and disposed.
+- Wave I verification: `gate-wave-20261215-223446.log` passed typecheck (1.3 s), full units (32.8 s), build (1.3 s), bundle (0.3 s); `gate-wave-20261215-225438.log` + `gate-wave-20261215-230754.log` + focused `d3-surface-lighting` (2/2, 12.0 s) passed all 538 production hardware browser tests (11 skips); `gate-wave-20261215-233756.log` (29/29) + P-core pinned `@phone-benchmark` (3/3, 47.5 s) passed all 32 serial-perf tests; `gate-wave-20261215-234343.log` passed all 50 built Desktop tests (1 skip, 3.9 m).
+- Final revalidation on `f0f8bf4`: typecheck, 1,326/1,326 unit tests (58 serial + 1,268 parallel), production `production-templates.spec.mjs` (1/1, 8.3 s), and built Desktop `electron-smoke` tests 29–31 (3/3, 16.6 s; mocks/loopback only).
+- Final Studio/XR startup deltas: −2,108/+512 B default and −2,009/+633 B on Pages (`/stageforge/` verified in PowerShell; 0 B added to XR vs Sprint 49; default `dist/` restored and verified). Physical Q24–Q25 witnesses remain pending. No stray StageForge processes.
