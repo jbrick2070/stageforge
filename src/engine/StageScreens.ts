@@ -54,6 +54,8 @@ export class WallPlayer {
   private hasScreenCue = false;
   private anchoredAt = 0;
   private texture: THREE.Texture | null = null;
+  private borrowedTexture: THREE.Texture | null = null;
+  private borrowedIsVideo = false;
   private missingTex: THREE.CanvasTexture | null = null;
   private video: HTMLVideoElement | null = null;
   private playRequest?: Promise<void>;
@@ -79,13 +81,30 @@ export class WallPlayer {
     this.bindTexture();
   }
 
+  getMaterial(): THREE.ShaderMaterial | undefined {
+    return this.material;
+  }
+
+  /** Borrow a shared texture owned by `AvVideoMappingController` (never disposed by `WallPlayer`). */
+  setBorrowedTexture(texture: THREE.Texture | null, isVideo = false) {
+    this.borrowedTexture = texture;
+    this.borrowedIsVideo = Boolean(texture && isVideo);
+    this.bindTexture();
+  }
+
+  isBorrowed(): boolean {
+    return this.borrowedTexture !== null;
+  }
+
   private bindTexture() {
     if (!this.material) return;
-    const active = this.texture ?? this.missingTex;
+    const active = this.borrowedTexture ?? this.texture ?? this.missingTex;
     this.material.uniforms.uCustomTex.value = active ?? this.fallbackTex;
     this.material.uniforms.uHasCustom.value = active ? 1 : 0;
     if (this.material.uniforms.uCustomTexDecode) {
-      const isVideo = Boolean(this.texture && this.state.kind === 'video');
+      const isVideo = this.borrowedTexture
+        ? this.borrowedIsVideo
+        : Boolean(this.texture && this.state.kind === 'video');
       this.material.uniforms.uCustomTexDecode.value = isVideo && this.videoSrgbDecode ? 1.0 : 0.0;
     }
   }
@@ -177,7 +196,7 @@ export class WallPlayer {
   setProcedural(mode: number, brightness: number, time: number, phase: number, speed: number,
     primary: THREE.Color, accent: THREE.Color,
     audio: { bass: number; mid: number; high: number; beatPulse: number; ledFlashLimited: boolean }) {
-    if (!this.material || this.hasScreenCue) return;
+    if (!this.material || this.hasScreenCue || this.borrowedTexture) return;
     const u = this.material.uniforms;
     u.uMode.value = mode;
     u.uBrightness.value = brightness;
@@ -195,6 +214,11 @@ export class WallPlayer {
 
   setMaster(master: number, procedural = false) {
     if (!this.material) return;
+    if (this.borrowedTexture) {
+      this.material.uniforms.uMode.value = LED_MODE_INDEX.custom;
+      this.material.uniforms.uBrightness.value = master;
+      return;
+    }
     const level = THREE.MathUtils.clamp(this.state.brightness ?? 1, 0, 1);
     const active = this.texture ?? this.missingTex;
     if (procedural && !this.hasScreenCue) {
@@ -244,6 +268,8 @@ export class WallPlayer {
   }
 
   dispose() {
+    this.borrowedTexture = null;
+    this.borrowedIsVideo = false;
     this.material = undefined;
     this.missingTex?.dispose();
     this.missingTex = null;

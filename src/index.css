@@ -3392,3 +3392,18 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
     justify-content: center;
   }
 }
+
+.av-out-btn {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  z-index: 18;
+  background: rgba(15, 23, 42, 0.88);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}

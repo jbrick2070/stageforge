@@ -16,6 +16,7 @@ import {
   type LinkedViewMode, type OrthoViewMode, type PerspectiveCameraPose, type SectionClipState,
 } from './linkedViewState';
 import type { CinematicEngineBindings, EnginePostPipelineLike, StageEngineRuntime, ViewControlsLike } from './engineRuntime';
+import type { AvRuntimeHost } from './avRuntimeHost';
 
 import {
   AudioMetrics,
@@ -182,6 +183,13 @@ import type {
   LuxOverlayView,
 } from './luxOverlayView';
 
+export interface StageLuxRuntime {
+  readonly buildLuxOccluders: typeof buildLuxOccluders;
+  readonly buildLuxReceiverGrid: typeof buildLuxReceiverGrid;
+  readonly emptyLuxOverlaySummary: typeof emptyLuxOverlaySummary;
+  readonly LuxOverlayView: typeof LuxOverlayView;
+}
+
 export interface StageMeasureRuntime {
   readonly buildMeasureSnapshot: typeof buildMeasureSnapshot;
   readonly buildSceneRaySurfaces: typeof buildSceneRaySurfaces;
@@ -189,10 +197,11 @@ export interface StageMeasureRuntime {
   readonly computeReachMap: typeof computeReachMap;
   readonly evaluateLaserZones: typeof evaluateLaserZones;
   readonly MeasureOverlay3D: typeof MeasureOverlay3D;
-  readonly buildLuxOccluders: typeof buildLuxOccluders;
-  readonly buildLuxReceiverGrid: typeof buildLuxReceiverGrid;
-  readonly emptyLuxOverlaySummary: typeof emptyLuxOverlaySummary;
-  readonly LuxOverlayView: typeof LuxOverlayView;
+  readonly buildLuxOccluders?: typeof buildLuxOccluders;
+  readonly buildLuxReceiverGrid?: typeof buildLuxReceiverGrid;
+  readonly emptyLuxOverlaySummary?: typeof emptyLuxOverlaySummary;
+  readonly LuxOverlayView?: typeof LuxOverlayView;
+  readonly loadLuxRuntime?: () => Promise<StageLuxRuntime>;
 }
 
 const DEFAULT_STAGE_MEASURE_OPTIONS: MeasureOverlayOptions = Object.freeze({
@@ -926,6 +935,12 @@ export class StageEngine {
   private customVideoEl: HTMLVideoElement | null = null;
   /** Session-only video texture for the main wall. */
   private liveScreenTexture: THREE.VideoTexture | null = null;
+  /** Borrowed shared texture from lazy `AvRuntimeHost` (never disposed by `StageEngine`). */
+  private mainBorrowedTex: THREE.Texture | null = null;
+  private mainBorrowedIsVideo = false;
+  private avHost: AvRuntimeHost | null = null;
+  private avMediaResolver?: (mediaName: string) => { kind: 'video' | 'image'; url: string } | null;
+  private avSyncGen = 0;
   private screenWantsPlay = true;
   private screenRunning = false;
   private onScreenPlayingChange?: (playing: boolean) => void;
@@ -1082,6 +1097,8 @@ export class StageEngine {
     occluders: readonly LuxOccluder[];
     lastTickMs: number;
   } | null = null;
+  private luxRuntime: StageLuxRuntime | null = null;
+  private luxRuntimeLoading = false;
   private luxSampleCount = 0;
   private luxListener?: (summary: LuxOverlaySummary) => void;
   private appliedLaserProjectorKeys: string[] = [];
@@ -2342,6 +2359,7 @@ export class StageEngine {
     this.webXrLease = lease;
     this.opticsDirector.onWebXrEnter();
     this.setLuxOverlayEnabled(false);
+    this.avHost?.hideOverlay();
     try {
       session.addEventListener('end', lease.endListener);
       session.addEventListener('visibilitychange', lease.visibilityListener);
@@ -2538,6 +2556,7 @@ export class StageEngine {
     this.syncDetailedHumanPolicy();
     this.syncAuthoredVenueShellForXr();
     this.modelCache.gear?.setTargets(this.movingFixtures);
+    this.syncStageAv();
     this.camera.quaternion.copy(lease.cameraQuaternion);
     this.camera.scale.copy(lease.cameraScale);
     this.camera.up.copy(lease.cameraUp);
@@ -4791,6 +4810,21 @@ export class StageEngine {
     }
   }
 
+  private resolveLuxRuntime(): StageLuxRuntime | null {
+    if (this.luxRuntime) return this.luxRuntime;
+    const rt = this.measureRuntime;
+    if (rt?.buildLuxOccluders && rt.buildLuxReceiverGrid && rt.emptyLuxOverlaySummary && rt.LuxOverlayView) {
+      this.luxRuntime = {
+        buildLuxOccluders: rt.buildLuxOccluders,
+        buildLuxReceiverGrid: rt.buildLuxReceiverGrid,
+        emptyLuxOverlaySummary: rt.emptyLuxOverlaySummary,
+        LuxOverlayView: rt.LuxOverlayView,
+      };
+      return this.luxRuntime;
+    }
+    return null;
+  }
+
   public setLuxOverlayEnabled(enabled: boolean, { phone = false }: { phone?: boolean } = {}) {
     const active = enabled && !this.disposed && !this.webXrLease && !this.xrShowLighting;
     if (active && this.luxOverlay?.phone === phone) return;
@@ -4798,6 +4832,18 @@ export class StageEngine {
     this.luxOverlay = active ? {
       phone, view: null, receiverKey: '', sceneDirty: true, occluders: [], lastTickMs: -Infinity,
     } : null;
+    if (active && !this.resolveLuxRuntime() && !this.luxRuntimeLoading && this.measureRuntime?.loadLuxRuntime) {
+      this.luxRuntimeLoading = true;
+      void this.measureRuntime.loadLuxRuntime().then((loaded) => {
+        this.luxRuntimeLoading = false;
+        if (this.disposed) return;
+        this.luxRuntime = loaded;
+        if (this.luxOverlay) {
+          this.luxOverlay.sceneDirty = true;
+          this.luxOverlay.lastTickMs = -Infinity;
+        }
+      }).catch(() => { this.luxRuntimeLoading = false; });
+    }
   }
 
   public setLuxOverlayListener(listener?: (summary: LuxOverlaySummary) => void) {
@@ -4807,8 +4853,9 @@ export class StageEngine {
   public getLuxOverlaySummary(): LuxOverlaySummary {
     const overlay = this.luxOverlay;
     if (overlay?.view) return overlay.view.summary(overlay.phone, this.luxSampleCount);
-    if (this.measureRuntime) {
-      return this.measureRuntime.emptyLuxOverlaySummary(Boolean(overlay), overlay?.phone ?? false, this.luxSampleCount);
+    const luxRt = this.resolveLuxRuntime();
+    if (luxRt) {
+      return luxRt.emptyLuxOverlaySummary(Boolean(overlay), overlay?.phone ?? false, this.luxSampleCount);
     }
     return {
       enabled: Boolean(overlay),
@@ -4858,8 +4905,9 @@ export class StageEngine {
   }
 
   private buildLuxSceneOccluders(rig: RigConfig): LuxOccluder[] {
-    if (!this.measureRuntime) return [];
-    const occluders = this.measureRuntime.buildLuxOccluders(this.lastRebuildSource ?? rig, this.lastRebuildStage, { hidden: this.layerAccess.hidden });
+    const luxRt = this.resolveLuxRuntime();
+    if (!luxRt) return [];
+    const occluders = luxRt.buildLuxOccluders(this.lastRebuildSource ?? rig, this.lastRebuildStage, { hidden: this.layerAccess.hidden });
     const box = new THREE.Box3();
     const addScenicBoxes = (root: THREE.Object3D) => root.traverseVisible(object => {
       if (!(object instanceof THREE.Mesh) || !(object.geometry instanceof THREE.BoxGeometry)) return;
@@ -4885,7 +4933,7 @@ export class StageEngine {
   private refreshLuxOverlay(nowMs: number) {
     const overlay = this.luxOverlay;
     const rig = this.currentRig;
-    const rt = this.measureRuntime;
+    const rt = this.resolveLuxRuntime();
     if (!overlay || !rig || !rt || nowMs - overlay.lastTickMs < (overlay.phone ? 200 : 125)) return;
     overlay.lastTickMs = nowMs;
 
@@ -5746,8 +5794,9 @@ export class StageEngine {
     const videoDecode = resolveEffectiveLookOutput(this.renderSettings, this.renderTier, this.prefersReducedMotion).videoSrgbDecode;
     for (const material of this.ledWallMats) {
       const live = includeLive && material === this.ledWallMats[0] ? this.liveScreenTexture : null;
-      const texture = live ?? this.customTex ?? this.missingScreenTex;
-      const decodeVideo = videoDecode && (live || (this.customTex && this.customVideoEl));
+      const borrowed = material === this.ledWallMats[0] ? this.mainBorrowedTex : null;
+      const texture = live ?? borrowed ?? this.customTex ?? this.missingScreenTex;
+      const decodeVideo = videoDecode && (live || (borrowed && this.mainBorrowedIsVideo) || (!borrowed && this.customTex && this.customVideoEl));
       material.uniforms.uCustomTex.value = texture ?? this.textTex;
       material.uniforms.uHasCustom.value = texture ? 1 : 0;
       if (material.uniforms.uCustomTexDecode) {
@@ -6008,6 +6057,48 @@ export class StageEngine {
 
   public syncSecondaryScreens(states: Readonly<Record<string, SecondaryScreenState>>) {
     for (const [id, player] of this.secondaryPlayers) player.apply(Object.hasOwn(states, id) ? states[id] : undefined);
+    this.avHost?.syncSecondaryStates(states);
+  }
+
+  public setAvMediaResolver(resolver?: (mediaName: string) => { kind: 'video' | 'image'; url: string } | null): void {
+    this.avMediaResolver = resolver;
+    if (this.lastRebuildStage?.av?.videoMappings?.length) this.syncStageAv();
+  }
+
+  public getAvHost(): AvRuntimeHost | null {
+    return this.avHost;
+  }
+
+  private syncStageAv(): void {
+    const gen = ++this.avSyncGen;
+    const av = this.lastRebuildStage?.av;
+    const allow = !this.xrShowLighting && !this.webXrLease;
+    if (this.avHost) {
+      this.avHost.sync(this.currentRig, this.lastRebuildStage, allow);
+      return;
+    }
+    if (!av?.videoMappings?.length && !av?.projectors?.length) return;
+    void import('./avRuntimeHost').then(({ AvRuntimeHost }) => {
+      if (this.disposed || gen !== this.avSyncGen) return;
+      if (!this.avHost) {
+        this.avHost = new AvRuntimeHost(this.scene, {
+          getLedMaterialForWall: (wallId) =>
+            wallId === 'main-led' ? this.ledWallMats[0] : this.secondaryPlayers.get(wallId)?.getMaterial(),
+          setWallBorrowedTexture: (wallId, texture, isVideo) => {
+            if (wallId === 'main-led') {
+              this.mainBorrowedTex = texture;
+              this.mainBorrowedIsVideo = Boolean(texture && isVideo);
+              this.bindScreenTexture();
+            } else {
+              this.secondaryPlayers.get(wallId)?.setBorrowedTexture(texture, isVideo);
+            }
+          },
+          resolveMediaByName: (name) => this.avMediaResolver?.(name) ?? null,
+          onError: (msg) => this.onMediaError?.(msg),
+        });
+      }
+      this.avHost.sync(this.currentRig, this.lastRebuildStage, !this.xrShowLighting && !this.webXrLease);
+    }).catch(() => {});
   }
 
   public screenDiagnostics() {
@@ -6566,6 +6657,7 @@ export class StageEngine {
       old.ledWall === rig.ledWall && old.trussPods === rig.trussPods && old.floorFx === rig.floorFx) {
       this.applyOrganizationView();
       this.setLinkedSelection(this.linkedSelection);
+      this.syncStageAv();
       return;
     }
     this.lastBuiltCrowdPresentation = effectivePresentation;
@@ -7304,6 +7396,7 @@ export class StageEngine {
       this.syncCrowdLightingFromCommittedState();
     }
     this.syncQualityPresentation();
+    this.syncStageAv();
     } finally {
       this.modelCache.endRebuild();
     }
@@ -10008,7 +10101,7 @@ export class StageEngine {
         player.setProcedural(LED_MODE_INDEX[mode], wallBright,
           t, index, s.led.speed, previewPrimaryColor, previewAccentColor, previewFlash);
       }
-      player.setMaster(darkOpening ? 0 : previewMaster, index !== undefined);
+      player.setMaster((blackoutActive || darkOpening) ? 0 : previewMaster, index !== undefined);
     }
     const ledModeNum = LED_MODE_INDEX[s.led.visualMode];
     const useProceduralWings = ledModeNum === LED_MODE_INDEX.tour_text && !this.hasTourSubtitle;
@@ -10027,9 +10120,13 @@ export class StageEngine {
       m.uniforms.uBeatPulse.value = previewFlash.beatPulse;
       if (m.uniforms.uFlashLimited) m.uniforms.uFlashLimited.value = ledFlashLimitedUniform;
     }
-    if (this.liveScreenTexture && this.ledWallMats[0]) {
+    if ((this.liveScreenTexture || this.mainBorrowedTex) && this.ledWallMats[0]) {
       this.ledWallMats[0].uniforms.uMode.value = LED_MODE_INDEX.custom;
+      if (this.mainBorrowedTex && !this.liveScreenTexture) {
+        this.ledWallMats[0].uniforms.uBrightness.value = (blackoutActive || darkOpening) ? 0 : previewMaster;
+      }
     }
+    this.avHost?.setMasterLevel((blackoutActive || darkOpening) ? 0 : previewMaster);
     const customSource = this.customVideoEl ?? (this.customTex?.image as HTMLImageElement | HTMLCanvasElement | undefined) ?? null;
     this.opticsDirector.updateOpticalScenery({
       timeSec: t,
@@ -10385,6 +10482,11 @@ export class StageEngine {
     this.stopControlFallbackTimer();
     this.captureFrameObserver = null;
     this.dmxFrameListener = undefined;
+    this.avSyncGen++;
+    this.avHost?.dispose();
+    this.avHost = null;
+    this.mainBorrowedTex = null;
+    this.mainBorrowedIsVideo = false;
     for (const player of this.secondaryPlayers.values()) player.dispose();
     this.secondaryPlayers.clear();
     this.allLedMaterials = [];

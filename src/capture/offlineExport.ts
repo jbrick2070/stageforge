@@ -210,6 +210,12 @@ export interface OfflineExportHost {
   readonly restoreShowStateAfterExport?: () => void;
   readonly getLedVideoElement?: () => HTMLVideoElement | null;
   readonly markLedVideoTextureDirty?: () => void;
+  /** Wave N (Sprint 62): shared-clock AV mapping videos sought once per offline frame. */
+  readonly getAvOfflineExportVideos?: (showSeconds: number) => Array<{
+    readonly video: HTMLVideoElement;
+    readonly targetSeconds: number;
+    readonly texture: { needsUpdate: boolean };
+  }>;
   /**
    * Wave F1 hook points (`FL11`), called in this order before frame 0 and pure no-ops when absent:
    * await spectacle readiness, analyze program audio (LTC), then prewarm the room flash governor.
@@ -2805,6 +2811,13 @@ async function executeOfflineFramePump(params: SharedOfflineFramePumpParams): Pr
         if (video) {
           await seekLedVideoToFrame(video, showMs, OFFLINE_LED_VIDEO_SEEK_TIMEOUT_MS, signal);
           host.markLedVideoTextureDirty?.();
+        }
+      }
+      const avVideos = host.getAvOfflineExportVideos?.(showMs / 1000);
+      if (avVideos?.length) {
+        for (const av of avVideos) {
+          await seekLedVideoToFrame(av.video, av.targetSeconds * 1000, OFFLINE_LED_VIDEO_SEEK_TIMEOUT_MS, signal);
+          av.texture.needsUpdate = true;
         }
       }
 

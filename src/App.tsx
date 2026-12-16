@@ -202,8 +202,6 @@ import {
   LASER_LSO_NOTICE,
   type MeasureSnapshot,
 } from './data/measure';
-import { buildLuxOccluders, buildLuxReceiverGrid } from './data/luxOverlay';
-import { emptyLuxOverlaySummary, LuxOverlayView } from './engine/luxOverlayView';
 import { LASER_SAFETY_DISCLAIMER } from './data/laserSafety';
 import {
   EMPTY_PREFLIGHT_ACKS,
@@ -290,6 +288,7 @@ const ShortcutOverlay = deferredComponent(() => import('./components/ShortcutOve
 const PreflightPanel = deferredComponent(() => import('./components/PreflightPanel').then((m) => m.PreflightPanel));
 const HelpTutorialModal = deferredComponent(() => import('./components/HelpTutorialModal').then((m) => m.HelpTutorialModal));
 const CaptureExportModal = deferredComponent(() => import('./components/CaptureExportModal').then((m) => m.CaptureExportModal));
+const AvOutputPreviewModal = deferredComponent(() => import('./components/AvOutputPreviewModal').then((m) => m.AvOutputPreviewModal));
 import { createLiveStore, useLive } from './state/liveTelemetry';
 import { deferredComponent } from './components/deferred';
 import { RIG_TEMPLATES } from './data/presets';
@@ -1743,6 +1742,11 @@ export const App: React.FC = () => {
   const [linkedEnabled, setLinkedEnabled] = useState(false);
   const [luxEnabled, setLuxEnabled] = useState(false);
   const [luxCell, setLuxCell] = useState<ReturnType<StageEngine['pickLuxCell']>>(null);
+  const [avOutputPreview, setAvOutputPreview] = useState<{
+    stage?: NativeStage;
+    projectorId?: string;
+    mappingId?: string;
+  } | null>(null);
   const [narrowPane, setNarrowPane] = useState<LinkedPane>('stage');
   const { width: linkedViewportWidth, height: linkedViewportHeight } = useViewportResolution();
   const [linkedTarget, setLinkedTarget] = useState<LinkedSelectionTarget | null>(null);
@@ -2617,6 +2621,13 @@ export const App: React.FC = () => {
     setLinkedVersion(v => v + 1);
     return asset;
   };
+  const resolveAvMedia = (name: string): { kind: 'video' | 'image'; url: string } | null => {
+    const v = assets.current.get('video:' + name);
+    if (v?.url) return { kind: 'video', url: v.url };
+    const i = assets.current.get('image:' + name);
+    return i?.url ? { kind: 'image', url: i.url } : null;
+  };
+  useEffect(() => { engineRef.current?.setAvMediaResolver(resolveAvMedia); }, [linkedVersion]);
   useEffect(() => () => {
     flushRetiredMediaUrls();
     mediaUrls.current.forEach(url => URL.revokeObjectURL(url));
@@ -3707,10 +3718,15 @@ export const App: React.FC = () => {
             computeReachMap,
             evaluateLaserZones,
             MeasureOverlay3D,
-            buildLuxOccluders,
-            buildLuxReceiverGrid,
-            emptyLuxOverlaySummary,
-            LuxOverlayView,
+            loadLuxRuntime: () => Promise.all([
+              import('./data/luxOverlay'),
+              import('./engine/luxOverlayView'),
+            ]).then(([lux, view]) => ({
+              buildLuxOccluders: lux.buildLuxOccluders,
+              buildLuxReceiverGrid: lux.buildLuxReceiverGrid,
+              emptyLuxOverlaySummary: view.emptyLuxOverlaySummary,
+              LuxOverlayView: view.LuxOverlayView,
+            })),
           },
           framePacingBypass: () => {
             if (liveDmxRef.current.isLive) return 'physical-output';
@@ -3764,6 +3780,7 @@ export const App: React.FC = () => {
     const viewportNav = createViewportNav3d(container, engine);
     viewportNavRef.current = viewportNav;
     engine.setUserModelBytesResolver(digest => activeBundleAssets.current?.readByDigest('venue-prop-glb', digest));
+    engine.setAvMediaResolver(resolveAvMedia);
     engine.setGdtfPersonalities(gdtfBindings, fixtureSpecs);
     if (typeof window.stageforgeDesktop?.artNetInput === 'function') engine.setArtNetPreview(artNetInput.preview);
     engine.setPsnPreview(psnInput.preview);
@@ -3849,6 +3866,8 @@ export const App: React.FC = () => {
       seekTrack: (seconds: number) => handleSeekTrackRef.current(seconds),
       jumpDemoSection: (delta: -1 | 1) => handleJumpDemoSectionRef.current(delta),
       screens: () => engine.screenDiagnostics(),
+      avMappings: () => engine.getAvHost()?.diagnostics() ?? [],
+      avProjectors: () => engine.getAvHost()?.projectorSnapshot() ?? null,
       bundleAssetsDiagnostics: () => ({
         ...bundleAssetStore.diagnostics(),
         activeAssets: activeBundleAssets.current?.entries ?? [],
@@ -5708,6 +5727,7 @@ export const App: React.FC = () => {
       // Wave F (FL11/FL15): runtime ready with the latest doc, LTC audio prep, governor prewarm, show-time map.
       prepareSpectacleReady: syncSpectacle,
       getOfflineLtc: () => ({ config: fxRef.current.audioLtc, ...showControlRef.current.settings }),
+      getAvOfflineExportVideos: (showSeconds) => engineRef.current?.getAvHost()?.getOfflineExportVideos(showSeconds) ?? [],
       ...overrides,
     };
   }
@@ -10663,6 +10683,12 @@ export const App: React.FC = () => {
                 <LuxOverlayLegend store={live.lux} phone={luxPhone} cell={luxCell} />
               </ErrorBoundary>
             )}
+            {!viewerMode && !designerRig && (studioStage?.av?.projectors?.length || studioStage?.av?.videoMappings?.length) ? (
+              <button type="button" className="av-out-btn" data-testid="studio-av-output-preview-btn"
+                onClick={(e) => { e.stopPropagation(); setAvOutputPreview({ stage: studioStage }); }}>
+                Mapped Output Preview
+              </button>
+            ) : null}
           </div>
           {workspaceLayout !== 'stage' && <div className="linked-workspace-plan">
             <ErrorBoundary label="Linked plan pane" onReset={() => setLinkedEnabled(false)} {...recoveryExports}>
@@ -11439,6 +11465,9 @@ export const App: React.FC = () => {
             resolveAssetBytes={digest => activeBundleAssets.current?.readByDigest('venue-prop-glb', digest)}
             modelLoadErrors={modelLoadErrors}
             reservedWallIds={cableBookWallIds}
+            availableMedia={[...assets.current].flatMap<{ kind: 'video' | 'image'; name: string }>(([k, v]) => k.startsWith('video:') ? [{ kind: 'video', name: v.file.name }] : k.startsWith('image:') ? [{ kind: 'image', name: v.file.name }] : [])}
+            onRegisterMediaFile={(kind, file) => { registerAsset(kind, file); }}
+            onOpenAvOutputPreview={(draftStage, projectorId, mappingId) => setAvOutputPreview({ stage: draftStage, projectorId, mappingId })}
             crowd={designerSavedDraft ? designerSavedDraft.crowd : studioCrowd} laserState={showState.laser} ildaClip={ildaClip} onClose={closeDesigner} onChange={(next, stage, crowd, replacing, stagedAssets) => {
             if (!capabilitiesRef.current.edit || !designerOpenRef.current) return false;
             const mountedAt = designerMountEpochRef.current;
@@ -11552,6 +11581,19 @@ export const App: React.FC = () => {
               onNotify={showToast}
             />
           </Suspense>
+        </ErrorBoundary>
+      )}
+      {avOutputPreview && !viewerMode && (
+        <ErrorBoundary label="Mapped output preview" onReset={() => setAvOutputPreview(null)} {...recoveryExports}>
+          <AvOutputPreviewModal
+            stage={avOutputPreview.stage ?? studioStage}
+            initialProjectorId={avOutputPreview.projectorId}
+            initialMappingId={avOutputPreview.mappingId}
+            getPreviewSource={(id) => engineRef.current?.getAvHost()?.getPreviewSource(id) ?? null}
+            getMasterLevel={() => (showStateRef.current.blackout || operatorBlackoutRef.current) ? 0 : (engineRef.current?.getAvHost()?.getMasterLevel() ?? 1)}
+            onToggleBlackout={() => applyOperatorBlackout()}
+            onClose={() => setAvOutputPreview(null)}
+          />
         </ErrorBoundary>
       )}
       {helpOpen && (

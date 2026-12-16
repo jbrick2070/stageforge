@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, PointerEvent, ReactNode } from 'react';
+import type { ProjectorBlendOverlap, ResolvedProjectorFootprint } from '../data/avProjectors';
 import { MAX_LOGICAL_DMX_UNIVERSE } from '../data/dmxUniverses';
 import { parseRigJson } from '../data/rigImport';
 import {
@@ -18,6 +19,7 @@ import {
   Speaker,
   Square,
   Undo2,
+  Video,
   X,
   Minus,
 } from 'lucide-react';
@@ -155,7 +157,11 @@ import { linkedLayoutIds, linkedSelectionObjects, type LinkedSelectionTarget } f
 import { buildStageOverlay, type StageOverlayMode } from '../data/stageOverlay';
 import { StageOverlayControls } from './StageOverlayControls';
 
-type Tool = 'select' | 'platform' | 'path' | 'wall' | 'hang' | 'span' | 'prop' | 'venue' | 'pan' | 'crowd';
+const AvProjectorMappingEditor = lazy(() =>
+  import('./AvProjectorMappingEditor').then((m) => ({ default: m.AvProjectorMappingEditor })),
+);
+
+type Tool = 'select' | 'platform' | 'path' | 'wall' | 'hang' | 'span' | 'prop' | 'venue' | 'av' | 'pan' | 'crowd';
 type Kind = 'platform' | 'truss' | PlanItemKind | 'fixture' | 'model';
 type Selection = { kind: Kind; id: string; node?: number };
 type View = { x: number; z: number; width: number };
@@ -194,6 +200,9 @@ type EditorProps = {
   modelLoadErrors?: Readonly<Record<string, string>>;
   /** Wall IDs referenced by cableBook so newly added walls never silently reuse a deleted wall's ID. */
   reservedWallIds?: ReadonlySet<string>;
+  availableMedia?: readonly { kind: 'video' | 'image'; name: string }[];
+  onRegisterMediaFile?: (kind: 'video' | 'image', file: File) => void;
+  onOpenAvOutputPreview?: (draftStage: NativeStage | undefined, projectorId?: string, mappingId?: string) => void;
   /** Return false to keep the designer open (for example when the user declines a discard prompt). */
   onChange: (
     rig: RigConfig,
@@ -213,6 +222,7 @@ const guides = [
   { id: 'span', name: 'Layout truss', Icon: Slash },
   { id: 'prop', name: 'Layout prop', Icon: Shapes },
   { id: 'venue', name: 'Venue shell', Icon: Building2 },
+  { id: 'av', name: 'AV & Projectors', Icon: Video },
   { id: 'pan', name: 'Pan', Icon: Hand },
 ] as const;
 const PREFIX: Record<Kind, string> = { platform: 'p', truss: 't', wall: 'w', hang: 'h', span: 's', prop: 'o', fixture: 'f', model: 'm' };
@@ -538,7 +548,8 @@ function SavedCrowdControls({ settings, venue, placed, onChange }: {
 
 export function StageDesigner({
   rig, stage, crowd, legacyFixtureUuids, laserState, ildaClip, layerView, onLayerView, overlayMode, onOverlayMode,
-  initialLinkedTarget, linkedSourceStage, availableAssetDigests, retainedAssetBytes = 0, resolveAssetBytes, modelLoadErrors, reservedWallIds, onChange, onClose,
+  initialLinkedTarget, linkedSourceStage, availableAssetDigests, retainedAssetBytes = 0, resolveAssetBytes, modelLoadErrors, reservedWallIds,
+  availableMedia, onRegisterMediaFile, onOpenAvOutputPreview, onChange, onClose,
 }: EditorProps) {
   const [history, setHistory] = useState(() => ({
     past: [] as Draft[],
@@ -579,6 +590,25 @@ export function StageDesigner({
   const [selectedVenueWallId, setSelectedVenueWallId] = useState<string | null>(null);
   const [selectedSeatingBlockId, setSelectedSeatingBlockId] = useState<string | null>(null);
   const [venueEditorTab, setVenueEditorTab] = useState<'shell' | 'seating' | 'sightlines' | 'access'>('shell');
+  const [avPlanOverlay, setAvPlanOverlay] = useState<{
+    footprints: readonly ResolvedProjectorFootprint[];
+    overlaps: readonly ProjectorBlendOverlap[];
+  } | null>(null);
+  useEffect(() => {
+    const projectors = stageDraft?.av?.projectors;
+    if (!projectors?.length) {
+      setAvPlanOverlay(null);
+      return;
+    }
+    let cancelled = false;
+    void import('../data/avProjectors').then(({ evaluateProjectorBlendOverlaps, evaluateProjectorFootprint }) => {
+      if (cancelled) return;
+      const footprints = projectors.map((p) => evaluateProjectorFootprint(p, draft, stageDraft));
+      const overlaps = evaluateProjectorBlendOverlaps(footprints);
+      setAvPlanOverlay({ footprints, overlaps });
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [draft, stageDraft]);
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
   const [applying, setApplying] = useState(false);
   const applyGateRef = useRef<DesignerApplyGate | null>(null);
@@ -2522,6 +2552,56 @@ export function StageDesigner({
                     </g>
                   );
                 })}
+              {avPlanOverlay && avPlanOverlay.footprints.length > 0 && (
+                <g data-testid="plan-av-projectors" aria-label="Projector footprints and blend overlaps" pointerEvents="none">
+                  {avPlanOverlay.footprints.map((fp) => {
+                    const p = stageDraft?.av?.projectors?.find((item) => item.id === fp.projectorId);
+                    if (!p) return null;
+                    const c = fp.worldCorners;
+                    const footPts = c.map((pt) => `${pt.x},${pt.z}`).join(' ');
+                    return (
+                      <g key={fp.projectorId} data-testid={`plan-projector-${fp.projectorId}`}>
+                        {c.map((pt, ci) => (
+                          <line
+                            key={ci}
+                            x1={p.position.x}
+                            y1={p.position.z}
+                            x2={pt.x}
+                            y2={pt.z}
+                            stroke="rgba(56, 189, 248, 0.45)"
+                            strokeWidth={1.1 * units}
+                            strokeDasharray={`${4 * units} ${3 * units}`}
+                          />
+                        ))}
+                        <polygon
+                          points={footPts}
+                          fill="rgba(56, 189, 248, 0.16)"
+                          stroke="#38bdf8"
+                          strokeWidth={1.5 * units}
+                        />
+                        <circle
+                          cx={p.position.x}
+                          cy={p.position.z}
+                          r={4.8 * units}
+                          fill="#0ea5e9"
+                          stroke="#e0f2fe"
+                          strokeWidth={1.2 * units}
+                        />
+                      </g>
+                    );
+                  })}
+                  {avPlanOverlay.overlaps.map((ov) => (
+                    <polygon
+                      key={`${ov.projectorAId}-${ov.projectorBId}`}
+                      data-testid="plan-av-blend-overlap"
+                      points={ov.overlapWorldPoly.map((pt) => `${pt.x},${pt.z}`).join(' ')}
+                      fill="rgba(245, 158, 11, 0.35)"
+                      stroke="#f59e0b"
+                      strokeWidth={1.8 * units}
+                    />
+                  ))}
+                </g>
+              )}
               {displayOverlay && (
                 <g pointerEvents="none" aria-hidden="true" data-testid="designer-colour-overlay">
                   {displayOverlay.markers.map(({ organizationKey, position, color }) => (
@@ -2570,7 +2650,7 @@ export function StageDesigner({
             <h3>
               {tool === 'path' ? 'Draw truss path' : tool === 'platform' ? 'Draw platform' : tool === 'span' ? 'Draw layout truss'
                 : tool === 'wall' ? 'Place screen' : tool === 'hang' ? 'Place speaker hang' : tool === 'prop' ? 'Place layout prop'
-                : tool === 'venue' ? 'Venue shell' : tool === 'crowd' ? 'Place crowd characters' : 'Selection'}
+                : tool === 'venue' ? 'Venue shell' : tool === 'av' ? 'AV & Projectors' : tool === 'crowd' ? 'Place crowd characters' : 'Selection'}
             </h3>
             {glbPreview.pendingPreview && (
               <GlbImportPreviewCard
@@ -2711,6 +2791,22 @@ export function StageDesigner({
                   />
                 )}
               </>
+            ) : tool === 'av' ? (
+              <Suspense fallback={<p>Loading AV editor…</p>}>
+                <AvProjectorMappingEditor
+                  rig={draft}
+                  stage={stageDraft}
+                  availableMedia={availableMedia}
+                  onRegisterMediaFile={onRegisterMediaFile}
+                  onCommitStage={commitStage}
+                  onOpenOutputPreview={
+                    onOpenAvOutputPreview
+                      ? (projectorId, mappingId) => onOpenAvOutputPreview(stageDraft, projectorId, mappingId)
+                      : undefined
+                  }
+                  onStatus={setMessage}
+                />
+              </Suspense>
             ) : tool === 'prop' ? (
               <>
                 <label className="sd-field">
