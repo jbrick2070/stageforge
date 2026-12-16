@@ -985,21 +985,6 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ## Overnight log
 
-### 2026-12-14 Sprint 80 — Offline wall media and cue-preview parity
-
-- `990f50d..af5947f` closes Findings 15 and 16. Capture resolves the recorded binding, fractional clip time and pauses, and waits for video frames and image textures at cuts.
-- Preview fades sample the take clock. Success, cancellation and frame failure restore the desk, including newer desk edits and hidden-video play intent.
-- GPT-6.3 Astra returned APPROVE WITH CHANGES for lazy ownership and ordered restoration. Its source inspection could not initialize, so the advice was checked locally.
-- Sonnet 5.5 `sprint-80-qa-990f50d.md` reported one High, two Medium and one Low. The single recheck, `sprint-80-recheck-990f50d.md`, cleared the High. Regressions cover its fractional seek and desk rebinding findings.
-- Mid-decode source replacements fail before that frame is captured and restore the latest desk. The Act 5 benchmark caller passed its three-resolution RTX 5080 smoke check.
-- `gate-fast-20261214-202241.log` passed typecheck, 1,300 units, production build and default bundle. `gate-fast-20261214-203042.log` passed 305 parallel safety cases with seven skips, all 12 serial cases and Pages.
-- Signal Tower’s 28-program result against 27 also occurred in two of three untouched-base runs. The retry passed at 27. The earlier `201530` run was stopped for the recheck fixes.
-- Nine focused hardware browser cases and the built Desktop video check passed. Desktop also passed 22 safety cases with one configured skip.
-- Default Studio/XR deltas +1,279 B/−1,786 B. Pages +1,378 B/−1,665 B, leaving 158 B of Studio headroom. The default build was restored.
-- Automatic Sonnet 5.5 `sprint-80-qa-56ff329.md` found zero Critical or High issues. The follow-up fixes both remaining findings. No-take frames use authored cue levels and the desk fade resumes. Look-only takes honor hidden-video play intent. `sprint-80-follow-up-qa-56ff329.md` returned CLEAN on the full diff plus these fixes.
-- Final `gate-fast-20261214-205516.log` passed typecheck, 1,300 units, build, default bundle and 305 parallel safety cases with seven skips. `gate-fast-20261214-210544.log` passed all 12 serial cases and Pages after the known PWA teardown timeout. Ten focused hardware browser tests, 22 Desktop safety tests and one Desktop video test passed. Pages Studio headroom was 158 B.
-- Wave F Q17–Q19 witnesses, integrated review and deployment remain pending. Local main, upstream `990f50d`. No stray StageForge test processes.
-
 ### 2026-12-14 Sprint 81 — OSC shutdown, feedback consent and controller completeness
 
 - `5322b79..b0c7716` implements Findings 20 and 21. Native OSC stop closes the owned listener even when feedback validation fails. Retired sockets and queued IPC events cannot drive the desk. Desktop shows confirmed receiver state. Loopback covers invalid feedback, a busy port, a late event and feedback edits after native stop.
@@ -1060,3 +1045,17 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - Final `sprint-47-d5eaa1c` checks at `130757` passed eight focused hardware browser cases. Built Desktop passed 22 safety tests with one configured skip and four focused file tests including both new save dialogs.
 - Studio/XR startup deltas were -6,230/-404 B by default and -6,131/-283 B on Pages. The final `/stageforge/` check passed and restored the default build.
 - Wave H integrated review follows Sprint 48 from `b5df438`. No stray StageForge test processes.
+
+### 2026-12-15 Sprint 48 — Read-only colour overlays (Wave H, validation blocked)
+
+- `f9f52fc..703c535` adds layer, first assigned class and typed custom-field overlays to the viewport, linked plan and Stage Designer. The palette has 12 colours, Other values and Unknown / unassigned. No schema change.
+- Desk and Pitch Viewer use separate temporary settings. No change to cue colours, saved shows or output. The five fixture-property modes remain unqueued.
+- Codex restarted during testing at 14:37. Runner 26424 and writer 564 exited without cleanup. Both temporary Git push guards stayed in place.
+- The initial candidate passed the browser cohort in `gate-wave-20261215-141353.log`. After a PWA activation timeout and noisy phone samples, focused cases and `150820` passed serial, Desktop and Pages. Those results predate the corrections.
+- Sonnet 5.5 reviewed the full staged diff in `sprint-48-candidate-qa-f9f52fc.md`. Sol fixed M1 hover, focus and selection contrast and L1 cue blackout with regressions. Markers stay visible during idle editing because skipped frames clear the viewport.
+- The first review’s hidden-plan rendering concern is covered on mobile. Markers follow committed fixture positions, field values sort by typed JSON and a removed field is labelled unavailable.
+- `look-sprint-48.json` records the final production code. After warming camera assets, all eight views add one draw and one geometry, add no triangles and restore identical pixels and resources. Detroit had zero particle-free pixel differences against 8801.
+- `gate-wave-20261215-152107.log` passed typecheck, 1,318 units, build and default bundle. Studio/XR deltas were −4,574/+307 B. The browser test sampled zeroes before the first control tick. The test now waits for a nonzero simulated dimmer and checks that physical output stays off.
+- Four simultaneous overlay cases passed at `153408`. The overlay passed in all three browser resumes. `153428`, `155154` and `161321` failed 13, 17 and 14 other cases. All three groups passed focused with four workers. A four-second host sampler recorded a 38.64 s gap.
+- BLOCKED on the complete browser cohort. Preserve the saved failure reports. Resume `scripts/check-sprint.ps1 -Gate wave -From browser` on a stable 5080. Serial, Desktop, Pages and default restore still apply.
+- After guard recovery, run integrated Neon review from `b5df438` before publishing. Sprint 47 remains live. Physical Quest validation is separate.

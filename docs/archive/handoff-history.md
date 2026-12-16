@@ -3394,3 +3394,18 @@ Only if the user asks:
 - Focused hardware production passed seven browser cases and one serial case. Built Desktop passed 22 safety cases with one configured skip and all 12 focused native file cases.
 - Default Studio/XR startup deltas +1,296 B/−1,786 B. Pages +1,395 B/−1,665 B, with 141 B of Studio headroom. The default build was restored.
 - Wave F Q17–Q19 witnesses, integrated review and deployment are pending. Local main, upstream `576e1c8`. No stray StageForge test processes.
+
+### 2026-12-14 Sprint 80 — Offline wall media and cue-preview parity
+
+- `990f50d..af5947f` closes Findings 15 and 16. Capture resolves the recorded binding, fractional clip time and pauses, and waits for video frames and image textures at cuts.
+- Preview fades sample the take clock. Success, cancellation and frame failure restore the desk, including newer desk edits and hidden-video play intent.
+- GPT-6.3 Astra returned APPROVE WITH CHANGES for lazy ownership and ordered restoration. Its source inspection could not initialize, so the advice was checked locally.
+- Sonnet 5.5 `sprint-80-qa-990f50d.md` reported one High, two Medium and one Low. The single recheck, `sprint-80-recheck-990f50d.md`, cleared the High. Regressions cover its fractional seek and desk rebinding findings.
+- Mid-decode source replacements fail before that frame is captured and restore the latest desk. The Act 5 benchmark caller passed its three-resolution RTX 5080 smoke check.
+- `gate-fast-20261214-202241.log` passed typecheck, 1,300 units, production build and default bundle. `gate-fast-20261214-203042.log` passed 305 parallel safety cases with seven skips, all 12 serial cases and Pages.
+- Signal Tower’s 28-program result against 27 also occurred in two of three untouched-base runs. The retry passed at 27. The earlier `201530` run was stopped for the recheck fixes.
+- Nine focused hardware browser cases and the built Desktop video check passed. Desktop also passed 22 safety cases with one configured skip.
+- Default Studio/XR deltas +1,279 B/−1,786 B. Pages +1,378 B/−1,665 B, leaving 158 B of Studio headroom. The default build was restored.
+- Automatic Sonnet 5.5 `sprint-80-qa-56ff329.md` found zero Critical or High issues. The follow-up fixes both remaining findings. No-take frames use authored cue levels and the desk fade resumes. Look-only takes honor hidden-video play intent. `sprint-80-follow-up-qa-56ff329.md` returned CLEAN on the full diff plus these fixes.
+- Final `gate-fast-20261214-205516.log` passed typecheck, 1,300 units, build, default bundle and 305 parallel safety cases with seven skips. `gate-fast-20261214-210544.log` passed all 12 serial cases and Pages after the known PWA teardown timeout. Ten focused hardware browser tests, 22 Desktop safety tests and one Desktop video test passed. Pages Studio headroom was 158 B.
+- Wave F Q17–Q19 witnesses, integrated review and deployment remain pending. Local main, upstream `990f50d`. No stray StageForge test processes.
