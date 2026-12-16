@@ -332,7 +332,7 @@ export const CableBookPanel: React.FC<CableBookPanelProps> = ({
   const handleDeleteDevice = (device: CableDevice) => {
     if (readOnly || !cableBook) return;
     const nextBook = removeCableDevice(cableBook, device.id);
-    commitBook(nextBook);
+    if (!commitBook(nextBook)) return;
     onNotify?.(`Removed "${device.name}". Any connected runs now show dangling endpoint warnings (close Gear to Undo).`);
   };
 

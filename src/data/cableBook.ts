@@ -32,6 +32,7 @@ import { identifyStageLayout, planWalls, resolveStudioGeometry } from './studioG
 export const CABLE_BOOK_SENTINEL = 'stageforge.cableBook.v1';
 export const MAX_CABLE_DEVICES = 512;
 export const MAX_CABLE_RUNS = 2048;
+export const MAX_CABLE_UNIT_PORTS = 1024;
 export const MAX_CABLE_PORTS_PER_DEVICE = 64;
 const MAX_LABEL_SNAPSHOT_CODEPOINTS = 120;
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f-\u009f\ufffe\uffff]/g;
@@ -53,8 +54,14 @@ export function cableBookSizeError(book: CableBookDocument | undefined): string 
   if (book.runs.length > MAX_CABLE_RUNS) {
     return `Cable book supports at most ${MAX_CABLE_RUNS} cable runs.`;
   }
-  if (book.devices.some((d) => d.ports.length > MAX_CABLE_PORTS_PER_DEVICE)) {
-    return `Each cable device supports at most ${MAX_CABLE_PORTS_PER_DEVICE} ports.`;
+  if ((book.unitPorts?.length ?? 0) > MAX_CABLE_UNIT_PORTS) {
+    return `Cable book supports at most ${MAX_CABLE_UNIT_PORTS} target port overrides.`;
+  }
+  if (
+    book.devices.some((d) => d.ports.length > MAX_CABLE_PORTS_PER_DEVICE) ||
+    (book.unitPorts?.some((u) => u.ports.length > MAX_CABLE_PORTS_PER_DEVICE) ?? false)
+  ) {
+    return `Each cable device or target supports at most ${MAX_CABLE_PORTS_PER_DEVICE} ports.`;
   }
   if (new TextEncoder().encode(JSON.stringify(book)).byteLength > MAX_CABLE_BOOK_BYTES) {
     return 'Cable book exceeds the 512 KiB size limit. Remove unused runs or shorten notes before adding more.';
