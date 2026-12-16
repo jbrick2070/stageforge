@@ -3485,3 +3485,18 @@ Only if the user asks:
 - `gate-wave-20261215-203838.log` passed typecheck, 1,318 units, build, bundle, 536 browser cases with 11 configured skips, all 32 serial cases and 49 built Desktop cases with one skip. Signal Tower and Detroit XR checks passed. Physical Quest qualification is separate.
 - Studio/XR startup deltas were −4,306/+422 B by default and −4,207/+543 B on Pages. PowerShell verified `/stageforge/` and restored the default build. The default bundle check passed again.
 - Final reports are in `%LOCALAPPDATA%\stageforge-overnight\verification\sprint-48`. Earlier temporary logs disappeared during cleanup.
+
+### 2026-12-15 Sprint 49 - D6 fixture label tokens
+
+- `143146a..e09f8ea` adds a device-local allowlist for authored labels, models, original FixtureIDs and D4 fixture fields. Preview and print keep fixture numbers and DMX addresses.
+- Labels resolve by durable fixture ID. Missing and blank values use the authored label when present. A4 and Letter retain truncation and the dense number-only fallback.
+- Instrument CSV adds an opt-in Plot label column with formula guarding. Stage SVG escapes resolved fixture titles and preserves the selected export scope.
+- No advisor was needed. Local settings use `stageforge.fixtureLabel` and require no show schema bump.
+- Sonnet 5.5 `sprint-49-qa-e09f8ea.md` reported zero Critical, High and Medium findings and four Lows.
+- L1: the default CSV keeps its existing guard. Selecting a token enables the stricter guard for the opt-in CSV. L2: unplaced units have no corresponding plot label.
+- L3: Paperwork keeps its current selection and Show Files reads the device preference. Cross-tab synchronization is outside this slice. L4: the browser regression already opens a second show and checks unavailable-field fallback.
+- `gate-fast-20261215-210930.log` passed typecheck, 1,320 unit and packaging tests, build, bundle, 305 parallel browser safety tests with seven skips, and all 12 serial safety tests.
+- The initial browser test exposed an ambiguous picker name. An explicit accessible name fixed it. Eight focused production browser tests passed.
+- Built Desktop passed 22 safety cases with one configured skip plus the focused SVG and CSV save-dialog case. Mocks and loopback only.
+- Final Studio/XR startup deltas were -3,964/+512 B by default and -3,865/+633 B for Pages. Pages passed with the XR warning at 600 B. The default build was restored and verified.
+- Wave I closeout and Q24-Q25 witnesses remain pending. No stray StageForge Vite, Playwright or Electron processes.

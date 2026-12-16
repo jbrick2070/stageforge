@@ -985,21 +985,6 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ## Overnight log
 
-### 2026-12-15 Sprint 49 - D6 fixture label tokens
-
-- `143146a..e09f8ea` adds a device-local allowlist for authored labels, models, original FixtureIDs and D4 fixture fields. Preview and print keep fixture numbers and DMX addresses.
-- Labels resolve by durable fixture ID. Missing and blank values use the authored label when present. A4 and Letter retain truncation and the dense number-only fallback.
-- Instrument CSV adds an opt-in Plot label column with formula guarding. Stage SVG escapes resolved fixture titles and preserves the selected export scope.
-- No advisor was needed. Local settings use `stageforge.fixtureLabel` and require no show schema bump.
-- Sonnet 5.5 `sprint-49-qa-e09f8ea.md` reported zero Critical, High and Medium findings and four Lows.
-- L1: the default CSV keeps its existing guard. Selecting a token enables the stricter guard for the opt-in CSV. L2: unplaced units have no corresponding plot label.
-- L3: Paperwork keeps its current selection and Show Files reads the device preference. Cross-tab synchronization is outside this slice. L4: the browser regression already opens a second show and checks unavailable-field fallback.
-- `gate-fast-20261215-210930.log` passed typecheck, 1,320 unit and packaging tests, build, bundle, 305 parallel browser safety tests with seven skips, and all 12 serial safety tests.
-- The initial browser test exposed an ambiguous picker name. An explicit accessible name fixed it. Eight focused production browser tests passed.
-- Built Desktop passed 22 safety cases with one configured skip plus the focused SVG and CSV save-dialog case. Mocks and loopback only.
-- Final Studio/XR startup deltas were -3,964/+512 B by default and -3,865/+633 B for Pages. Pages passed with the XR warning at 600 B. The default build was restored and verified.
-- Wave I closeout and Q24-Q25 witnesses remain pending. No stray StageForge Vite, Playwright or Electron processes.
-
 ### 2026-12-15 Sprint 50 — D6 production templates (Wave I reviewed)
 
 - `78615c5..f0f8bf4` completes Card D6 (`docs/implementation-plan.md` updated to COMPLETE) with lazy `.stageforge.template.zip` production templates (`src/data/productionTemplate.ts`) using the V2 bundle contract (`manifest.format: 'stageforge-template'`, `version: 2`, `media: []`). No show-schema bump; released v1–v26 schemas and frozen digests are untouched.
@@ -1042,3 +1027,13 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - Fresh Sonnet 5.5 diff QA (`sprint-55-qa-4a6009e.md`) returned 0 Critical, 0 High, 0 Medium, and 4 Low (all reviewed/disposed).
 - Verification on `4a6009e`: `gate-fast-20261216-024706.log` passed typecheck (1.3 s), full unit suite (34.5 s, incl. `tests/cable-schedule.test.mjs`), build (1.4 s), bundle (0.3 s), 305 parallel safety browser tests (7 configured skips, 6.7 m), and 12 serial safety tests (1.6 m), plus `PAGES_BUNDLE_PASS`; focused production Playwright `cable-schedule.spec.mjs` + `show-paperwork.spec.mjs` + `plot-plan.spec.mjs` passed 5/5 (7.1 s); built Desktop `electron-smoke.spec.mjs` Paperwork & Show Files `.cable-schedule.csv` parity test passed (4.5 s; mocks/loopback only).
 - Final Studio/XR startup deltas: +25/+547 B default and +124/+668 B on Pages (+0 B XR vs Sprint 54; +0 B global CSS; default `dist/` restored and verified). Wave K closeout (Sprint 56 diagrams + Wave K integrated review + full `gate:wave`) follows. No stray StageForge processes.
+
+### 2026-12-16 Sprint 56 — Cable book G3 diagrams & dense fallback (Wave K reviewed)
+
+- `e7446bd..735a94d` completes Card G3 (`docs/implementation-plan.md` updated to COMPLETE) with lazy `src/data/cableDiagrams.ts` (`stageforge.cableDiagrams.v1`) and `src/components/CableDiagramView.tsx` (zero schema bump — reuses `v27`; zero XR growth; guarded in `scripts/check-bundle.mjs`).
+- Deterministic branching and cyclic diagrams for Power, DMX, Network, and AV domains (plus Other when present) are built directly from `buildCableSchedule()` so every diagram edge matches Cable Schedule CSV endpoints byte-for-byte. Iterative cycle-breaking DFS + longest-path topological layering + barycenter ordering lay out splitters, breakouts, valid network rings, and invalid power/DMX loops deterministically without infinite loops.
+- Automatic A4/Letter single-page legibility fallback switches dense topologies, >5-layer daisy chains, and tall fan-outs (>165 mm scaled height) to structured adjacency tables in screen UI, black-on-white `PaperworkPrintSheet`, and exported SVG files. Logical Production Book sheet numbering (`resolvePaperworkBookSections`) dynamically assigns `cables` and `cableDiagrams` when present (6 empty, 7 commissioning-only, 8 cable-only with runs, 9 combined).
+- `desktop/main.cjs:exportsBySuffix` registers `.cable-diagrams.svg` (`Export cable diagrams`) ahead of generic `.svg`; Paperwork and Show Files share `exportCableDiagramsSvg` (behind one consolidated dynamic `import('./data/cableDiagrams')` in `App.tsx`) for byte-for-byte identical SVG and CSV exports.
+- Fresh Sonnet 5.5 diff QA (`sprint-56-qa-f58932e.md`) returned 0 Critical, 0 High, 1 Medium, 3 Low; cross-family Wave K integrated review (`wave-k-opus-f58932e.md`, `claude-opus-5-5`, base `28a9482`) returned `VERDICT: NO BLOCKERS` with 1 High, 1 Medium, 1 Low. `d3d79bd` resolved all findings (XML-escaped port labels in standalone SVG `<title>`, XML 1.0 control-char stripping, A4/Letter single-page width/height fallback thresholds, and unified Paperwork/Show Files SVG export); Sonnet recheck (`wave-k-fixes-recheck-d3d79bd.md`) returned `VERDICT: CLEAN`. `735a94d` ordered `.cable-diagrams.svg` before `.svg` in `exportsBySuffix` (caught by built Electron Desktop!) with regression guard; Sonnet recheck (`wave-k-suffix-order-recheck-735a94d.md`) returned `VERDICT: CLEAN`.
+- Full Wave K integrated gate on `d3d79bd` / `735a94d`: `gate-wave-20261216-031055.log` passed typecheck (1.2 s), full unit suite (33.7 s, incl. `tests/cable-schedule.test.mjs` and `tests/cable-diagrams.test.mjs`), build (1.3 s), bundle (0.4 s), and all 541/541 production hardware browser tests (11 configured skips, 10.6 m); all 32/32 `@serial-perf` checks passed on RTX 5080 P-cores (29/29 regular + `sprint23-look-output` 0.0 ms + `sprint23-wet-deck` −0.2 ms + `sprint69` positive control 7.0 ms, 49.5 s); built Electron Desktop passed all 50/50 tests (1 skip, 3.9 m, incl. `.cable-schedule.csv` parity and `.cable-diagrams.svg`; mocks/loopback only).
+- Final Studio/XR startup deltas: +376/+547 B default and +475/+668 B on Pages (`/stageforge/` verified in PowerShell; +0 B XR vs Sprint 53; default `dist/` restored and verified). Physical Q24–Q25 witnesses remain pending. Wave L (Sprints 57–58, Venue V4 + `show-v28.schema.json`) follows. No stray StageForge processes.
