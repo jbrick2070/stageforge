@@ -908,9 +908,33 @@ siteTest('XR2 PWA retains the open editor offline until release B can retire rel
   await expect(page.locator('main')).toHaveAttribute('data-file-dirty', 'true');
   expect(await page.evaluate(() => performance.getEntriesByType('resource').some(({ name }) => name.includes('ShortcutOverlay')))).toBe(false);
 
+  const replacement = await page.evaluateHandle(async () => {
+    const registration = await navigator.serviceWorker.getRegistration();
+    const incumbent = navigator.serviceWorker.controller;
+    const postMessage = incumbent.postMessage;
+    const trace = { installed: false, statusProbes: 0 };
+    incumbent.postMessage = (message, ...options) => {
+      if (message?.type === 'stageforge-pwa-status') trace.statusProbes++;
+      return postMessage.call(incumbent, message, ...options);
+    };
+    registration.addEventListener('updatefound', () => {
+      const worker = registration.installing ?? registration.waiting;
+      const observe = () => { if (worker.state === 'installed') trace.installed = true; };
+      worker.addEventListener('statechange', observe);
+      observe();
+    }, { once: true });
+    return { trace, restore: () => { delete incumbent.postMessage; } };
+  });
   site.deploy('B');
   await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
   await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.waiting?.state), pollOptions).toBe('installed');
+  await expect.poll(() => replacement.evaluate(({ trace }) => trace.installed), pollOptions).toBe(true);
+  const incumbentStatusProbes = await replacement.evaluate(({ trace, restore }) => {
+    restore();
+    return trace.statusProbes;
+  });
+  await replacement.dispose();
+  expect(incumbentStatusProbes).toBe(0);
   await expect.poll(site.workerRequests, pollOptions).toContain('B');
   expect(await projectCaches(page)).toEqual(expect.arrayContaining(before));
 

@@ -88,17 +88,20 @@ export async function startRegistration(
     }, RETRY_DELAYS_MS[Math.max(0, coldAttempts - 1)]);
   }
 
-  function observeUpdate() {
+  function observeUpdate(updateFound?: Event) {
     const pending = registration?.installing ?? registration?.waiting;
+    const controller = ownController();
+    const incumbent = pending === controller ? null : controller;
     if (pending && !watched.has(pending)) {
       watched.add(pending);
       pending.addEventListener('statechange', () => {
         if (pending.state === 'redundant' && !registration?.active) retryColdInstall();
-        void refreshStatus();
+        // Keep the incumbent captured after the registration's pending slots clear.
+        if (!incumbent || ownController() !== incumbent) void refreshStatus();
       });
       if (pending.state === 'redundant' && !registration?.active) retryColdInstall();
     }
-    void refreshStatus();
+    if (!updateFound || !incumbent) void refreshStatus();
   }
 
   function update() {
