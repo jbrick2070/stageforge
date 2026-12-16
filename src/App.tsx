@@ -8546,14 +8546,16 @@ export const App: React.FC = () => {
       downloadStageFile(rig.name, 'cue-sheet.csv', new Blob([cueSheetCsv(pw)], { type: 'text/csv;charset=utf-8' }));
     } else if (action === 'cableScheduleCsv' || action === 'cableDiagramsSvg') {
       const currentCableBook = cableBookRef.current;
-      const { buildCableSchedule, cableScheduleCsv, buildCableDiagrams, cableDiagramsSvg } = await import('./data/cableDiagrams');
+      const { buildCableSchedule, cableScheduleCsv, exportCableDiagramsSvg } = await import('./data/cableDiagrams');
       if (rigRef.current !== rig || cableBookRef.current !== currentCableBook || !capabilitiesRef.current.save) return;
       if (action === 'cableScheduleCsv') {
         const schedule = buildCableSchedule(rig, studioStage, currentCableBook);
         downloadStageFile(rig.name, 'cable-schedule.csv', new Blob([cableScheduleCsv(schedule)], { type: 'text/csv;charset=utf-8' }));
       } else {
-        const diagrams = buildCableDiagrams(rig, studioStage, currentCableBook, { monochrome: true });
-        downloadStageFile(rig.name, 'cable-diagrams.svg', new Blob([cableDiagramsSvg(diagrams, { monochrome: true })], { type: 'image/svg+xml;charset=utf-8' }));
+        const svg = exportCableDiagramsSvg(rig, studioStage, currentCableBook, {
+          hasCommissioning: Boolean(readPreflightReport()),
+        });
+        downloadStageFile(rig.name, 'cable-diagrams.svg', new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }));
       }
     } else {
       const { patchCsv } = await import('./data/patchCsv');

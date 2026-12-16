@@ -7,7 +7,7 @@ import {
   buildCableDiagrams,
   CABLE_DIAGRAMS_SENTINEL,
   CABLE_DIAGRAMS_SVG_SUFFIX,
-  cableDiagramsSvg,
+  exportCableDiagramsSvg,
   type CableDiagramDomainId,
 } from '../data/cableDiagrams';
 import {
@@ -208,9 +208,9 @@ export const PaperworkPanel: React.FC<PaperworkPanelProps> = ({
   const cableDiagrams = useMemo(
     () =>
       activeSheet === 'cableDiagrams' && cableSchedule
-        ? buildCableDiagrams(rig, stage, cableBook, { monochrome: false }, cableSchedule)
+        ? buildCableDiagrams(rig, stage, cableBook, { paper: titleBlock.paper, monochrome: false }, cableSchedule)
         : null,
-    [activeSheet, rig, stage, cableBook, cableSchedule],
+    [activeSheet, rig, stage, cableBook, titleBlock.paper, cableSchedule],
   );
   const fieldKeys = useMemo(() => fixtureLabelFieldKeys(stage?.organization), [stage?.organization]);
   const selectedField = fixtureLabelToken.startsWith('field:') ? fixtureLabelToken.slice(6) : undefined;
@@ -237,13 +237,11 @@ export const PaperworkPanel: React.FC<PaperworkPanelProps> = ({
     else if (activeSheet === 'cables') {
       csv = cableScheduleCsv(cableSchedule ?? buildCableSchedule(rig, stage, cableBook));
     } else if (activeSheet === 'cableDiagrams') {
-      const bundle = cableDiagrams ?? buildCableDiagrams(rig, stage, cableBook);
-      const svg = cableDiagramsSvg(bundle, {
-        paper: titleBlock.paper,
+      const svg = exportCableDiagramsSvg(rig, stage, cableBook, {
         titleBlock,
+        hasCommissioning: Boolean(preflight),
         generatedDate: today,
-        sheetLabel: bookSections.find((s) => s.id === 'cableDiagrams')?.sheetLabel,
-        monochrome: true,
+        preBundle: cableDiagrams ?? undefined,
       });
       downloadStageFile(rig.name, CABLE_DIAGRAMS_SVG_SUFFIX, new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }));
       setExportNotice(currentMeta.csvNotice);

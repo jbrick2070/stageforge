@@ -223,6 +223,22 @@ test('G3 cable schedule shares one sorted model across Paperwork and Show Files 
   const sfSvgBody = await readFile(await sfSvgDl.path(), 'utf8');
   expect(sfSvgBody).toContain('stageforge.cableDiagrams.v1');
   expect(sfSvgBody).toContain('data-cable-diagram-domain="power"');
+  // Paperwork switched titleBlock.paper to 'letter' in step 5; Show Files reads the exact same local titleBlock!
+  expect(sfSvgBody).toContain('data-paper="letter"');
+  expect(sfSvgBody).toContain('Paper: LETTER');
+  expect(sfSvgBody).toContain('Sheet 8 of 9');
+
+  // Re-export from Paperwork with Letter active and confirm BYTE-FOR-BYTE SVG parity with Show Files!
+  await page.keyboard.press('Escape');
+  await expect(filesDialog).toBeHidden();
+  const dialog2 = await openGearModal(page);
+  await dialog2.getByRole('tab', { name: /Paperwork/ }).click();
+  const pwPanel2 = dialog2.getByRole('tabpanel', { name: /Paperwork/ });
+  await pwPanel2.getByRole('radio', { name: /Cable diagrams/ }).click({ force: true });
+  const pwLetterSvgPromise = page.waitForEvent('download');
+  await pwPanel2.getByRole('button', { name: 'Export SVG' }).click();
+  const pwLetterSvgBody = await readFile(await (await pwLetterSvgPromise).path(), 'utf8');
+  expect(pwLetterSvgBody).toBe(sfSvgBody);
 
   expect(errors).toEqual([]);
 });

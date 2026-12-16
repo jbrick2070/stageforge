@@ -9,13 +9,18 @@
 import type { CableBookDocument, CableSignal } from '../types/cableBookTypes';
 import type { RigConfig, VenueType } from '../types/show';
 import type { NativeStage } from './showFile';
-import type { PlotPaperSize, PlotTitleBlockState } from './plotPlan';
+import { loadTitleBlock, type PlotPaperSize, type PlotTitleBlockState } from './plotPlan';
 import {
   buildCableSchedule,
   type CableSchedule,
   type CableScheduleRow,
   type CableScheduleRowStatus,
 } from './cableSchedule';
+import {
+  hasPaperworkCableDiagramsSection,
+  hasPaperworkCableSection,
+  resolvePaperworkBookSections,
+} from './showPaperwork';
 
 export { buildCableSchedule, cableScheduleCsv } from './cableSchedule';
 
@@ -25,7 +30,9 @@ export const CABLE_DIAGRAMS_SVG_SUFFIX = 'cable-diagrams.svg';
 /** Thresholds above which a domain switches to structured text/table fallback for A4/Letter legibility. */
 export const CABLE_DIAGRAM_DENSE_NODE_LIMIT = 36;
 export const CABLE_DIAGRAM_DENSE_EDGE_LIMIT = 48;
-export const CABLE_DIAGRAM_DENSE_LAYER_LIMIT = 12;
+export const CABLE_DIAGRAM_DENSE_LAYER_LIMIT = 5;
+export const CABLE_DIAGRAM_DENSE_WIDTH_LIMIT = 1500;
+export const CABLE_DIAGRAM_MAX_PAGE_HEIGHT_MM = 165;
 
 export type CableDiagramDomainId = 'power' | 'dmx' | 'network' | 'av' | 'other';
 
@@ -166,8 +173,11 @@ export function domainForCableSignal(signal: CableSignal): CableDiagramDomainId 
   }
 }
 
+const XML_ILLEGAL_CTRL_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g;
+
 export function escapeXml(raw: string): string {
   return raw
+    .replace(XML_ILLEGAL_CTRL_RE, '')
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
@@ -318,7 +328,7 @@ function renderDomainSvg(
     const extraPorts = node.ports.length - shownPorts.length;
     parts.push(
       `<g data-cable-node="${escapeXml(node.id)}" data-node-label="${escapeXml(node.label)}">` +
-        `<title>${escapeXml(node.label)}${node.ports.length ? ` · Ports: ${node.ports.join(', ')}` : ''}</title>` +
+        `<title>${escapeXml(node.label)}${node.ports.length ? ` · Ports: ${escapeXml(node.ports.join(', '))}` : ''}</title>` +
         `<rect x="${node.x}" y="${node.y}" width="${node.width}" height="${node.height}" rx="6" fill="${cardFill}" stroke="${stroke}" stroke-width="${node.isDangling ? 1.8 : 1.2}"${dash} />` +
         `<text x="${node.x + 10}" y="${node.y + 18}" fill="${fg}" font-family="Inter, system-ui, sans-serif" font-size="11" font-weight="700">${escapeXml(displayTitle)}</text>` +
         shownPorts
@@ -532,16 +542,7 @@ function buildDomainDiagram(
     layers[l].forEach((id, idx) => slotByNode.set(id, idx));
   }
 
-  // 4) Check dense-graph thresholds for automatic text/table fallback.
-  const isDense =
-    canonicalNodeIds.length > denseNodeLimit ||
-    rawEdges.length > denseEdgeLimit ||
-    layerCount > CABLE_DIAGRAM_DENSE_LAYER_LIMIT;
-  const denseReason = isDense
-    ? `Dense topology (${canonicalNodeIds.length} nodes, ${rawEdges.length} runs, ${layerCount} layers) exceeds readable diagram threshold (${denseNodeLimit} nodes / ${denseEdgeLimit} runs) — using structured text/table fallback.`
-    : null;
-
-  // 5) Compute deterministic node boxes.
+  // 4) Compute deterministic node boxes first so A4/Letter physical page legibility can be measured accurately.
   const NODE_W = 196;
   const COL_PITCH = 288;
   const START_X = 24;
@@ -584,6 +585,31 @@ function buildDomainDiagram(
       if (y + height + 36 > maxBottom) maxBottom = y + height + 36;
     }
   }
+
+  // Estimate back-edge lanes to determine total graph dimensions before checking page legibility.
+  const backEdgeCount = rawEdges.filter((e) => {
+    const u = positionedById.get(e.fromId)!;
+    const v = positionedById.get(e.toId)!;
+    return e.fromId !== e.toId && (e.isBackEdge || v.x <= u.x);
+  }).length;
+  const candidateGraphW = Math.max(640, Math.ceil(maxRight));
+  const candidateGraphH = Math.max(180, Math.ceil(maxBottom + backEdgeCount * 28 + 20));
+  const printableWidthMm = options.paper === 'letter' ? 259 : 277;
+  // When scaled to fit printable page width, keep diagram height <= 165 mm (one landscape sheet without sliced boxes)
+  // and width <= 1500 px so 9 px cable/port labels stay >= ~5.0 pt on Letter and A4.
+  const scaledHeightMm = (candidateGraphH * printableWidthMm) / Math.max(candidateGraphW, 960);
+  const exceedsPageLegibility =
+    candidateGraphW > CABLE_DIAGRAM_DENSE_WIDTH_LIMIT ||
+    scaledHeightMm > CABLE_DIAGRAM_MAX_PAGE_HEIGHT_MM;
+
+  const isDense =
+    canonicalNodeIds.length > denseNodeLimit ||
+    rawEdges.length > denseEdgeLimit ||
+    layerCount > CABLE_DIAGRAM_DENSE_LAYER_LIMIT ||
+    exceedsPageLegibility;
+  const denseReason = isDense
+    ? `Dense or oversize topology (${canonicalNodeIds.length} nodes, ${rawEdges.length} runs, ${layerCount} layers, ${Math.round(scaledHeightMm)} mm scaled height) exceeds readable ${(options.paper ?? 'a4').toUpperCase()} single-page threshold — using structured text/table fallback.`
+    : null;
 
   // Count parallel edges per ordered (fromId, toId) pair so multi-runs fan cleanly without overlapping.
   const pairTotals = new Map<string, number>();
@@ -833,4 +859,44 @@ export function cableDiagramsSvg(
     ...embedded,
     `</svg>`,
   ].join('\n');
+}
+
+function formatLocalDateNow(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
+/**
+ * Shared single-source exporter for Paperwork and Show Files so both entry points
+ * use identical title block, paper size, logical sheet label, date, and monochrome SVG bytes.
+ */
+export function exportCableDiagramsSvg(
+  rig: RigConfig,
+  stage: NativeStage | undefined,
+  book: CableBookDocument | undefined,
+  options: {
+    titleBlock?: PlotTitleBlockState;
+    hasCommissioning?: boolean;
+    generatedDate?: string;
+    preBundle?: CableDiagramsBundle;
+  } = {},
+): string {
+  const titleBlock = options.titleBlock ?? loadTitleBlock();
+  const generatedDate = options.generatedDate ?? formatLocalDateNow();
+  const sections = resolvePaperworkBookSections({
+    hasCables: hasPaperworkCableSection(book),
+    hasCableDiagrams: hasPaperworkCableDiagramsSection(book),
+    hasCommissioning: Boolean(options.hasCommissioning),
+  });
+  const sheetLabel = sections.find((s) => s.id === 'cableDiagrams')?.sheetLabel;
+  const bundle =
+    options.preBundle ??
+    buildCableDiagrams(rig, stage, book, { paper: titleBlock.paper, monochrome: true });
+  return cableDiagramsSvg(bundle, {
+    paper: titleBlock.paper,
+    titleBlock,
+    generatedDate,
+    sheetLabel,
+    monochrome: true,
+  });
 }

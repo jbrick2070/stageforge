@@ -237,3 +237,69 @@ test('G3 dense topology triggers automatic text/table fallback, escapes hostile 
   const desktopMain = readFileSync(new URL('../desktop/main.cjs', import.meta.url), 'utf8');
   assert.match(desktopMain, /\['\.cable-diagrams\.svg',\s*'Export cable diagrams'/);
 });
+
+test('Wave K review regressions: graph-mode hostile port XML escaping, control-char stripping, and A4/Letter chain & fan-out legibility fallback', () => {
+  const rig = structuredClone(RIG_TEMPLATES.club_stage);
+
+  // H1 + L2: Graph-mode (2 nodes, 1 run) with hostile port labels (`Audio L&R`, `</title><script>alert(1)</script><title>`, BEL \u0007).
+  const src = makeDevice('70000000-0000-4000-8000-000000000001', 'Rack <A&B>', [
+    { id: 'out-1', label: 'Audio L&R </title><script>alert(1)</script><title>\u0007', connector: 'xlr3_m', signal: 'audio_line', direction: 'out' },
+  ]);
+  const dst = makeDevice('70000000-0000-4000-8000-000000000002', 'Amp "1"', [
+    { id: 'in-1', label: 'Ch <1> & "2"', connector: 'xlr3_f', signal: 'audio_line', direction: 'in' },
+  ]);
+  const hostileBundle = buildCableDiagrams(rig, undefined, {
+    devices: [src, dst],
+    runs: [{
+      id: '71000000-0000-4000-8000-000000000001',
+      cableNumber: 'A-1',
+      signal: 'audio_line',
+      from: { target: `device:${src.id}`, portId: 'out-1' },
+      to: { target: `device:${dst.id}`, portId: 'in-1' },
+    }],
+  }, { paper: 'a4' });
+  assert.equal(hostileBundle.domains[0].mode, 'graph', '2-node hostile test must exercise graph mode');
+  const hostileSvg = cableDiagramsSvg(hostileBundle, { paper: 'a4' });
+  assert.equal(hostileSvg.includes('<script>'), false, 'Port label must never inject raw <script>');
+  assert.equal(hostileSvg.includes('\u0007'), false, 'XML 1.0 illegal control chars must be stripped');
+  assert.equal(/&(?!amp;|lt;|gt;|quot;|apos;)/.test(hostileSvg), false, 'SVG must contain zero unescaped ampersands');
+  assert.ok(hostileSvg.includes('Audio L&amp;R &lt;/title&gt;&lt;script&gt;'));
+
+  // M1 (chain): 8-device DMX daisy chain (8 layers) exceeds single-page readable width -> dense-fallback!
+  const chainDevs = Array.from({ length: 8 }, (_, i) =>
+    makeDevice(`72000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`, `Chain ${i + 1}`, [
+      { id: 'in', label: 'In', connector: 'xlr5_m', signal: 'dmx512', direction: 'in' },
+      { id: 'thru', label: 'Thru', connector: 'xlr5_f', signal: 'dmx512', direction: 'thru' },
+    ]),
+  );
+  const chainRuns = Array.from({ length: 7 }, (_, i) => ({
+    id: `73000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`,
+    cableNumber: `D-${i + 1}`,
+    signal: 'dmx512',
+    from: { target: `device:${chainDevs[i].id}`, portId: 'thru' },
+    to: { target: `device:${chainDevs[i + 1].id}`, portId: 'in' },
+  }));
+  const chainBundle = buildCableDiagrams(rig, undefined, { devices: chainDevs, runs: chainRuns }, { paper: 'a4' });
+  assert.equal(chainBundle.domains[0].mode, 'dense-fallback', '8-layer DMX chain must switch to text/table fallback for A4 legibility');
+
+  // M1 (tall fan-out): 1 distro feeding 10 loads (> 165 mm scaled height on A4/Letter) -> dense-fallback!
+  const fanSrc = makeDevice('74000000-0000-4000-8000-000000000000', 'Main Distro',
+    Array.from({ length: 10 }, (_, i) => ({ id: `out-${i + 1}`, label: `Out ${i + 1}`, connector: 'powercon_true1_out', signal: 'power_ac_1p', direction: 'out' })),
+  );
+  const fanDsts = Array.from({ length: 10 }, (_, i) =>
+    makeDevice(`74000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`, `Load ${i + 1}`, [
+      { id: 'in', label: 'In', connector: 'powercon_true1_in', signal: 'power_ac_1p', direction: 'in' },
+    ]),
+  );
+  const fanRuns = fanDsts.map((d, i) => ({
+    id: `75000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`,
+    cableNumber: `P-${i + 1}`,
+    signal: 'power_ac_1p',
+    from: { target: `device:${fanSrc.id}`, portId: `out-${i + 1}` },
+    to: { target: `device:${d.id}`, portId: 'in' },
+  }));
+  for (const paper of ['a4', 'letter']) {
+    const fanBundle = buildCableDiagrams(rig, undefined, { devices: [fanSrc, ...fanDsts], runs: fanRuns }, { paper });
+    assert.equal(fanBundle.domains[0].mode, 'dense-fallback', `1-to-10 fan-out must switch to fallback on ${paper}`);
+  }
+});

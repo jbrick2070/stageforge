@@ -114,9 +114,9 @@ export const PaperworkPrintSheet: React.FC<PaperworkPrintSheetProps> = ({
   const cableDiagrams = useMemo(
     () =>
       needCableDiagrams && cableSchedule
-        ? buildCableDiagrams(rig, stage, cableBook, { monochrome: true }, cableSchedule)
+        ? buildCableDiagrams(rig, stage, cableBook, { paper: titleBlock.paper, monochrome: true }, cableSchedule)
         : null,
-    [needCableDiagrams, rig, stage, cableBook, cableSchedule],
+    [needCableDiagrams, rig, stage, cableBook, titleBlock.paper, cableSchedule],
   );
   const plotPlan = useMemo(
     () =>
