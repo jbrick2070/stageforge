@@ -65,9 +65,29 @@ export interface LuxFixture {
   readonly maxThrowM?: number;
 }
 
+export interface LuxObbOccluder {
+  readonly cx: number;
+  readonly cy: number;
+  readonly cz: number;
+  readonly ux: number;
+  readonly uy: number;
+  readonly uz: number;
+  readonly vx: number;
+  readonly vy: number;
+  readonly vz: number;
+  readonly nx: number;
+  readonly ny: number;
+  readonly nz: number;
+  readonly halfU: number;
+  readonly halfV: number;
+  readonly halfW: number;
+}
+
 export interface LuxOccluder extends LuxReceiverPatch {
   readonly minY: number;
   readonly maxY: number;
+  /** Present for pitched/rolled LED walls so tilted panels occlude as an exact 3D OBB rather than a coarse AABB. */
+  readonly obb?: LuxObbOccluder;
 }
 
 export interface LuxCellReading {
@@ -219,10 +239,31 @@ export function buildLuxOccluders(
     const stock = index >= authoredCount;
     const wallLayer = stock ? 'main-led' : wall.id;
     if (hidden?.has(`wall:${wallLayer}`) || (stock && wall.id === 'main-led' && rig.ledWall.curved)) continue;
-    const halfX = Math.abs(wall.ux) * wall.halfW + Math.abs(wall.nx) * 0.005;
-    const halfZ = Math.abs(wall.uz) * wall.halfW + Math.abs(wall.nz) * 0.005;
-    boxes.push({ minX: wall.cx - halfX, maxX: wall.cx + halfX, minY: wall.cy - wall.halfH,
-      maxY: wall.cy + wall.halfH, minZ: wall.cz - halfZ, maxZ: wall.cz + halfZ });
+    const uy = wall.uy ?? 0;
+    const vx = wall.vx ?? 0;
+    const vy = wall.vy ?? 1;
+    const vz = wall.vz ?? 0;
+    const halfX = Math.abs(wall.ux) * wall.halfW + Math.abs(vx) * wall.halfH + Math.abs(wall.nx) * 0.005;
+    const halfY = Math.abs(uy) * wall.halfW + Math.abs(vy) * wall.halfH + Math.abs(wall.ny) * 0.005;
+    const halfZ = Math.abs(wall.uz) * wall.halfW + Math.abs(vz) * wall.halfH + Math.abs(wall.nz) * 0.005;
+    const isTilted = Math.abs(wall.ny) > 1e-6 || Math.abs(uy) > 1e-6;
+    boxes.push({
+      minX: wall.cx - halfX,
+      maxX: wall.cx + halfX,
+      minY: wall.cy - halfY,
+      maxY: wall.cy + halfY,
+      minZ: wall.cz - halfZ,
+      maxZ: wall.cz + halfZ,
+      ...(isTilted ? {
+        obb: {
+          cx: wall.cx, cy: wall.cy, cz: wall.cz,
+          ux: wall.ux, uy, uz: wall.uz,
+          vx, vy, vz,
+          nx: wall.nx, ny: wall.ny, nz: wall.nz,
+          halfU: wall.halfW, halfV: wall.halfH, halfW: 0.005,
+        },
+      } : {}),
+    });
   }
   return boxes;
 }
@@ -248,31 +289,50 @@ function prepareFixtures(fixtures: readonly LuxFixture[]): PreparedFixture[] {
   });
 }
 
+function clipInterval(entry: number, exit: number, o: number, d: number, min: number, max: number): [number, number] | null {
+  if (d === 0) return o >= min && o <= max ? [entry, exit] : null;
+  const a = (min - o) / d;
+  const b = (max - o) / d;
+  const nextEntry = Math.max(entry, Math.min(a, b));
+  const nextExit = Math.min(exit, Math.max(a, b));
+  return nextEntry <= nextExit ? [nextEntry, nextExit] : null;
+}
+
 function intersectsSegment(
   box: LuxOccluder, origin: Vec3Tuple, dx: number, dy: number, dz: number, throwM: number,
 ): boolean {
   // Clip both endpoints so the box carrying a receiver top does not shade its own surface.
   let entry = RAY_ENDPOINT_EPSILON_M;
   let exit = throwM - RAY_ENDPOINT_EPSILON_M;
-  if (dx === 0) {
-    if (origin.x < box.minX || origin.x > box.maxX) return false;
-  } else {
-    const a = (box.minX - origin.x) / dx, b = (box.maxX - origin.x) / dx;
-    entry = Math.max(entry, Math.min(a, b));
-    exit = Math.min(exit, Math.max(a, b));
-    if (entry > exit) return false;
-  }
-  if (dy === 0) {
-    if (origin.y < box.minY || origin.y > box.maxY) return false;
-  } else {
-    const a = (box.minY - origin.y) / dy, b = (box.maxY - origin.y) / dy;
-    entry = Math.max(entry, Math.min(a, b));
-    exit = Math.min(exit, Math.max(a, b));
-    if (entry > exit) return false;
-  }
-  if (dz === 0) return origin.z >= box.minZ && origin.z <= box.maxZ;
-  const a = (box.minZ - origin.z) / dz, b = (box.maxZ - origin.z) / dz;
-  return Math.max(entry, Math.min(a, b)) <= Math.min(exit, Math.max(a, b));
+  const rx = clipInterval(entry, exit, origin.x, dx, box.minX, box.maxX);
+  if (!rx) return false;
+  [entry, exit] = rx;
+  const ry = clipInterval(entry, exit, origin.y, dy, box.minY, box.maxY);
+  if (!ry) return false;
+  [entry, exit] = ry;
+  const rz = clipInterval(entry, exit, origin.z, dz, box.minZ, box.maxZ);
+  if (!rz) return false;
+  if (!box.obb) return true;
+  // Refine tilted panels against their exact 3D oriented bounding box.
+  const o = box.obb;
+  const relX = origin.x - o.cx;
+  const relY = origin.y - o.cy;
+  const relZ = origin.z - o.cz;
+  const ou = relX * o.ux + relY * o.uy + relZ * o.uz;
+  const ov = relX * o.vx + relY * o.vy + relZ * o.vz;
+  const ow = relX * o.nx + relY * o.ny + relZ * o.nz;
+  const du = dx * o.ux + dy * o.uy + dz * o.uz;
+  const dv = dx * o.vx + dy * o.vy + dz * o.vz;
+  const dw = dx * o.nx + dy * o.ny + dz * o.nz;
+  let oe = RAY_ENDPOINT_EPSILON_M;
+  let ox = throwM - RAY_ENDPOINT_EPSILON_M;
+  const ru = clipInterval(oe, ox, ou, du, -o.halfU, o.halfU);
+  if (!ru) return false;
+  [oe, ox] = ru;
+  const rv = clipInterval(oe, ox, ov, dv, -o.halfV, o.halfV);
+  if (!rv) return false;
+  [oe, ox] = rv;
+  return clipInterval(oe, ox, ow, dw, -o.halfW, o.halfW) !== null;
 }
 
 type LuxSamplePoint = Pick<LuxReceiverCell, 'position' | 'normal'>;

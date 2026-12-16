@@ -17,7 +17,8 @@ import {
 import { pathLength, podWorldPoint, trussCenterLine } from './stageDesign';
 import { GRID_HEIGHT, ledPlacement } from './stageEquipment';
 import type { NativeStage } from './showFile';
-import { authoredWallFrames, authoredWallSurface, defaultSpeakerHangs, resolveStudioGeometry } from './studioGeometry';
+import type { WallSupportKind } from '../types/avTypes';
+import { authoredWallFrames, authoredWallSurface, defaultSpeakerHangs, resolveStudioGeometry, stockWingPose } from './studioGeometry';
 
 export const RIGGING_DISCLAIMER =
   'Simplified static guidance only — not structural engineering sign-off. Always verify spans, bridles, dynamic loads, and roof steel with a qualified rigger.';
@@ -491,11 +492,15 @@ export interface OtherFlownLoad {
   estimated: boolean;
   located: boolean;
   position: RigLoadPosition | null;
+  support?: WallSupportKind;
+  supportWarning?: string;
 }
 
 export interface RigLoadsReport {
   pods: PodRiggingReport[];
   otherFlown: OtherFlownLoad[];
+  /** Floor-supported assemblies excluded from suspended/roof totals and flown CoG. */
+  groundSupported: OtherFlownLoad[];
   centerOfGravity: RigCenterOfGravityReport;
   totals: {
     podCount: number;
@@ -507,6 +512,7 @@ export interface RigLoadsReport {
     totalSuspendedKg: number;
     totalRoofLoadKg: number;
     otherFlownKg: number;
+    groundSupportedKg: number;
     grandTotalFlownKg: number;
     overloadPods: number;
     cautionPods: number;
@@ -1193,8 +1199,10 @@ export function evaluateRigLoads(
     };
   });
 
-  // Separate "Other flown loads" section (flown PA line arrays & flown LED walls; never mixed into truss pods).
+  // Separate "Other flown loads" section (flown PA line arrays & flown LED walls; never mixed into truss pods)
+  // plus separate "Ground-supported" list excluded from suspended/roof totals and flown CoG.
   const otherFlown: OtherFlownLoad[] = [];
+  const groundSupported: OtherFlownLoad[] = [];
   const flownReasons: string[] = [];
   let unknownFlownMassCount = 0;
   let unlocatedFlownMassCount = 0;
@@ -1211,8 +1219,47 @@ export function evaluateRigLoads(
     }
     if (unknownMass) unknownFlownMassCount++;
     if (estimate) flownReasons.push(`${load.label}: ${estimate}`);
+    if (load.supportWarning) flownReasons.push(`${load.label}: ${load.supportWarning}`);
     const position = located ? { x: candidate.x, y: candidate.y, z: candidate.z } : null;
     otherFlown.push({ ...load, position, located, estimated: !!estimate });
+  };
+  const addLedWallLoad = (
+    base: Omit<OtherFlownLoad, 'position' | 'located' | 'estimated' | 'support' | 'supportWarning'>,
+    candidate: RigLoadPosition,
+    support: WallSupportKind | undefined,
+    tilted: boolean,
+    estimate?: string,
+    unknownMass = false,
+  ) => {
+    if (support === 'floor-supported') {
+      const located = isLocated(candidate);
+      groundSupported.push({
+        ...base,
+        recommendedPoints: 0,
+        perPointEstimateKg: 0,
+        position: located ? { x: candidate.x, y: candidate.y, z: candidate.z } : null,
+        located,
+        estimated: !!estimate,
+        support: 'floor-supported',
+      });
+      return;
+    }
+    const flaggedUnknown = support === 'unknown' || (support === undefined && tilted);
+    const supportWarning = flaggedUnknown
+      ? (support === 'unknown'
+        ? 'Support marked unknown — conservatively counted as flown; verify ground vs flown rigging.'
+        : 'Support unspecified on tilted LED surface — conservatively counted as flown; set support to Floor-supported or Flown.')
+      : undefined;
+    addFlownLoad(
+      {
+        ...base,
+        ...(support ? { support } : {}),
+        ...(supportWarning ? { supportWarning } : {}),
+      },
+      candidate,
+      estimate,
+      unknownMass,
+    );
   };
   const k2 = rig.audioRig.speakerProfile === 'k2';
   const boxWeightLbs = k2 ? 123 : 200;
@@ -1254,6 +1301,7 @@ export function evaluateRigLoads(
     ? `Unknown cabinet mass for catalog item "${rig.ledWall.cabinets?.cabinetId}". Using an area-based allowance.`
     : 'Panel mass uses an area-based allowance.';
 
+  const rawMainWall = (stage?.walls ?? []).find((w) => w.id === 'main-led');
   if (customMain) {
     const surface = authoredWallSurface(rig, customMain);
     const area = customMain.width * customMain.height;
@@ -1261,7 +1309,7 @@ export function evaluateRigLoads(
     const weightLb = surface.cabinets && usePanelSpecs ? cabs * panelEntry!.weightKg! * RIG_KG_TO_LBS : area * 62;
     const weightKg = weightLb / RIG_KG_TO_LBS;
     const pts = Math.max(2, Math.ceil(customMain.width / 3));
-    addFlownLoad({
+    addLedWallLoad({
       id: 'led-main',
       category: 'LED Video',
       label: 'Main LED wall (authored)',
@@ -1270,14 +1318,15 @@ export function evaluateRigLoads(
       totalWeightLb: weightLb,
       recommendedPoints: pts,
       perPointEstimateKg: weightKg / pts,
-    }, customMain, surface.cabinets && usePanelSpecs ? undefined : panelEstimate, surface.cabinets && unknownPanelMass);
+    }, customMain, customMain.support, Boolean(customMain.pitch || customMain.roll),
+      surface.cabinets && usePanelSpecs ? undefined : panelEstimate, surface.cabinets && unknownPanelMass);
   } else if (stockWall && stockWall.height > 0) {
     const mainArea = stockWall.width * stockWall.height;
     const mainCabs = stockWall.columns * stockWall.rows;
     const mainLb = rig.ledWall.cabinets && usePanelSpecs ? mainCabs * panelEntry!.weightKg! * RIG_KG_TO_LBS : mainArea * 62;
     const mainKg = mainLb / RIG_KG_TO_LBS;
     const mainPts = Math.max(2, Math.ceil(stockWall.width / 3));
-    addFlownLoad({
+    addLedWallLoad({
       id: 'led-main',
       category: 'LED Video',
       label: `Main LED wall${rig.ledWall.curved ? ' (curved)' : ''}`,
@@ -1286,7 +1335,7 @@ export function evaluateRigLoads(
       totalWeightLb: mainLb,
       recommendedPoints: mainPts,
       perPointEstimateKg: mainKg / mainPts,
-    }, stockWall, rig.ledWall.cabinets && usePanelSpecs
+    }, stockWall, rawMainWall?.support, false, rig.ledWall.cabinets && usePanelSpecs
       ? rig.ledWall.curved ? 'Curved wall mass is placed at the wall frame center.' : undefined
       : panelEstimate, unknownPanelMass);
     if (stockWall.wing.width > 0 && stockWall.wing.height > 0) {
@@ -1296,6 +1345,8 @@ export function evaluateRigLoads(
       const wingKg = wingLb / RIG_KG_TO_LBS;
       const wingPts = Math.max(2, Math.ceil(stockWall.wing.width / 3));
       for (const side of ['L', 'R'] as const) {
+        const wingPose = stockWingPose(rig, side === 'L' ? -1 : 1);
+        if (!wingPose) continue;
         addFlownLoad({
           id: `led-wing-${side.toLowerCase()}`,
           category: 'LED Video',
@@ -1306,9 +1357,9 @@ export function evaluateRigLoads(
           recommendedPoints: wingPts,
           perPointEstimateKg: wingKg / wingPts,
         }, {
-          x: stockWall.x + (side === 'L' ? -1 : 1) * (stockWall.width / 2 + stockWall.wingGap + stockWall.wing.width / 2),
-          y: stockWall.y,
-          z: stockWall.z + 2.2,
+          x: wingPose.x,
+          y: wingPose.y,
+          z: wingPose.z,
         }, rig.ledWall.cabinets && usePanelSpecs ? undefined : panelEstimate, unknownPanelMass);
       }
     }
@@ -1319,7 +1370,7 @@ export function evaluateRigLoads(
     const weightLb = area * 62;
     const weightKg = weightLb / RIG_KG_TO_LBS;
     const pts = Math.max(2, Math.ceil(w.width / 3));
-    addFlownLoad({
+    addLedWallLoad({
       id: `led-sec-${idx}`,
       category: 'LED Video',
       label: w.label || `Secondary LED wall #${idx + 1}`,
@@ -1328,7 +1379,7 @@ export function evaluateRigLoads(
       totalWeightLb: weightLb,
       recommendedPoints: pts,
       perPointEstimateKg: weightKg / pts,
-    }, w, 'Panel mass uses an area-based allowance.');
+    }, w, w.support, Boolean(w.pitch || w.roll), 'Panel mass uses an area-based allowance.');
   });
 
   const suspendedMoment = massMoment();
@@ -1367,6 +1418,7 @@ export function evaluateRigLoads(
   const totalSuspendedKg = pods.reduce((s, p) => s + p.totalSuspendedKg, 0);
   const totalRoofLoadKg = pods.reduce((s, p) => s + p.totalRoofLoadKg, 0);
   const otherFlownKg = otherFlown.reduce((s, o) => s + o.totalWeightKg, 0);
+  const groundSupportedKg = groundSupported.reduce((s, o) => s + o.totalWeightKg, 0);
 
   let worstStatus: LoadStatus = 'ok';
   let overloadPods = 0;
@@ -1382,6 +1434,7 @@ export function evaluateRigLoads(
   return {
     pods,
     otherFlown,
+    groundSupported,
     centerOfGravity,
     totals: {
       podCount: pods.length,
@@ -1393,6 +1446,7 @@ export function evaluateRigLoads(
       totalSuspendedKg,
       totalRoofLoadKg,
       otherFlownKg,
+      groundSupportedKg,
       grandTotalFlownKg: totalRoofLoadKg + otherFlownKg,
       overloadPods,
       cautionPods,

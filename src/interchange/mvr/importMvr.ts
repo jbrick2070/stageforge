@@ -28,6 +28,7 @@ import {
   poseMatrix,
   readMatrix,
   readPose,
+  readWallPose,
   type MvrMatrix,
 } from './coords';
 import { classifyGdtf, readGdtf, readGdtfPlayback, singleBreakGdtfMode, type GdtfSummary, type Hardware } from './gdtf';
@@ -726,10 +727,17 @@ function restore(
   if (payload.version < 8 && rawVenue && ['sightlines', 'replaceAutoAccess', 'stairs', 'ramps', 'drapes'].some(k => Object.hasOwn(rawVenue, k))) {
     throw new Error('Venue V5 sightlines, access, and drapes require embedded StageForge MVR version 8.');
   }
+  const rawWalls = Array.isArray(payload.stage?.walls) ? (payload.stage!.walls as Array<Record<string, unknown>>) : [];
+  if (payload.version < 9 && (
+    (payload.stage && Object.hasOwn(payload.stage, 'av')) ||
+    rawWalls.some(w => w && typeof w === 'object' && (Object.hasOwn(w, 'pitch') || Object.hasOwn(w, 'roll') || Object.hasOwn(w, 'support')))
+  )) {
+    throw new Error('Pitched LED walls and stage.av data require embedded StageForge MVR version 9.');
+  }
   try {
     const candidate = payload.stage !== undefined
       ? parseDesignContent({ rig, stage: payload.stage }, {
-        schemaVersion: payload.version >= 8 ? 29 : payload.version >= 7 ? 28 : payload.version >= 6 ? 20 : payload.version >= 5 ? 19 : 18,
+        schemaVersion: payload.version >= 9 ? 30 : payload.version >= 8 ? 29 : payload.version >= 7 ? 28 : payload.version >= 6 ? 20 : payload.version >= 5 ? 19 : 18,
         unitOverrideLevel: overrideLevel,
       }).stage
       : undefined;
@@ -1035,7 +1043,7 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
       payload = undefined;
     }
     if (payload?.format === 'stageforge-mvr') {
-      if (payload.version !== 1 && payload.version !== 2 && payload.version !== 3 && payload.version !== 4 && payload.version !== 5 && payload.version !== 6 && payload.version !== 7 && payload.version !== 8) {
+      if (payload.version !== 1 && payload.version !== 2 && payload.version !== 3 && payload.version !== 4 && payload.version !== 5 && payload.version !== 6 && payload.version !== 7 && payload.version !== 8 && payload.version !== 9) {
         throw new Error('Unsupported embedded StageForge MVR version.');
       }
       if (payload.version >= 3 && !payload.rig) throw new Error('The embedded StageForge MVR rig is missing.');
@@ -1606,16 +1614,22 @@ export function importMvr(bytes: Uint8Array, options?: ImportMvrOptions): MvrImp
   let stage: NativeStage | undefined;
   const screens = usable.filter((i) => i.kind === 'VideoScreen');
   screens.slice(0, MAX_STAGE_WALLS).forEach((item, i) => {
-    const pose = readPose(item.matrix);
+    const pose = readWallPose(item.matrix);
     const geo = geometryBounds(item.node, files, bounds);
     if (geo.unsupported) unsupportedGeometryIds.push(itemLabel(item.node, item.name, item.uuid, 'VideoScreen'));
-    const yaw = pose.yawDeg * DEG_TO_RAD;
     const cx = geo.bounds?.cx ?? 0;
+    const cy = geo.bounds?.cy ?? 0;
+    const { right, up } = pose.basis;
     const wallId = `mvr-screen-${i + 1}`;
     stage = upsertStageWall(finalRig, stage, {
       id: wallId, label: name(item.name, 512) || `Screen ${i + 1}`,
-      x: pose.position.x + Math.cos(yaw) * cx, y: pose.position.y + (geo.bounds?.cy ?? 0), z: pose.position.z - Math.sin(yaw) * cx,
-      width: geo.bounds?.width ?? 3, height: geo.bounds?.height ?? 2, yaw: pose.yawDeg,
+      x: pose.position.x + right.x * cx + up.x * cy,
+      y: pose.position.y + right.y * cx + up.y * cy,
+      z: pose.position.z + right.z * cx + up.z * cy,
+      width: geo.bounds?.width ?? 3, height: geo.bounds?.height ?? 2,
+      yaw: pose.yawDeg,
+      ...(pose.pitchDeg ? { pitch: pose.pitchDeg } : {}),
+      ...(pose.rollDeg ? { roll: pose.rollDeg } : {}),
     });
     trackObjectUuid(`wall:${wallId}`, item);
   });

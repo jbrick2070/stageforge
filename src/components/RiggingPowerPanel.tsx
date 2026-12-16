@@ -533,6 +533,14 @@ export const RiggingPowerPanel: React.FC<RiggingPowerPanelProps> = ({
                         {item.estimated && (
                           <span className="font-mono-tech text-[9px] text-zinc-400">(est.)</span>
                         )}
+                        {item.supportWarning && (
+                          <span
+                            className="ml-1.5 inline-block rounded border border-amber-400/40 bg-amber-500/15 px-1 py-0.5 font-mono-tech text-[9px] text-amber-200"
+                            title={item.supportWarning}
+                          >
+                            support unverified (counted flown)
+                          </span>
+                        )}
                       </span>
                     </td>
                     <td data-label="Detail" className="py-1.5 px-2 text-zinc-300">
@@ -549,6 +557,60 @@ export const RiggingPowerPanel: React.FC<RiggingPowerPanelProps> = ({
                     </td>
                     <td data-label="Avg / point" className="py-1.5 pl-2 text-right font-mono-tech text-cyan-200">
                       <span>{Math.round(item.perPointEstimateKg).toLocaleString()} kg</span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        )}
+
+        {/* Section 2b: Ground-Supported LED Surfaces (Excluded from Roof / Flown Totals) */}
+        {loads.groundSupported.length > 0 && (
+          <section aria-labelledby="ground-supported-heading" className="space-y-2">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h3
+                id="ground-supported-heading"
+                className="font-mono-tech text-xs font-semibold text-emerald-300 uppercase tracking-wider"
+              >
+                Ground-Supported LED Surfaces (Excluded from Roof / Flown Totals)
+              </h3>
+              <span className="font-mono-tech text-[10px] text-zinc-400">
+                Total: {Math.round(loads.totals.groundSupportedKg).toLocaleString()} kg (
+                {Math.round(loads.totals.groundSupportedKg * RIG_KG_TO_LBS).toLocaleString()} lb)
+              </span>
+            </div>
+            <table className="inventory-table w-full text-xs border-collapse">
+              <thead>
+                <tr className="border-b border-white/10 font-mono-tech text-[10px] text-zinc-400 uppercase text-left">
+                  <th className="py-1.5 pr-2">Assembly</th>
+                  <th className="py-1.5 px-2">Detail</th>
+                  <th className="py-1.5 px-2 text-right">Total weight</th>
+                  <th className="py-1.5 pl-2 text-right">Support</th>
+                </tr>
+              </thead>
+              <tbody>
+                {loads.groundSupported.map((item) => (
+                  <tr key={item.id} className="border-b border-white/5 last:border-0">
+                    <td className="py-1.5 pr-2 text-zinc-100 font-medium">
+                      <span>
+                        {item.label}{' '}
+                        {item.estimated && (
+                          <span className="font-mono-tech text-[9px] text-zinc-400">(est.)</span>
+                        )}
+                      </span>
+                    </td>
+                    <td data-label="Detail" className="py-1.5 px-2 text-zinc-300">
+                      <span>{item.detail}</span>
+                    </td>
+                    <td data-label="Total weight" className="py-1.5 px-2 text-right font-mono-tech">
+                      <span>
+                        {Math.round(item.totalWeightKg).toLocaleString()} kg (
+                        {Math.round(item.totalWeightLb).toLocaleString()} lb)
+                      </span>
+                    </td>
+                    <td data-label="Support" className="py-1.5 pl-2 text-right font-mono-tech text-emerald-200">
+                      <span>Floor-supported</span>
                     </td>
                   </tr>
                 ))}

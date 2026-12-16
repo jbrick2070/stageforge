@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Monitor, Plus, Trash2 } from 'lucide-react';
 import type { RigConfig } from '../types/show';
+import type { WallSupportKind } from '../types/avTypes';
 import type { NativeStage } from '../data/showFile';
+import { stageSurfaceHeight } from '../data/stageDesign';
 import {
   createSecondaryWall,
   isCustomMainWall,
@@ -27,7 +29,7 @@ function ScreenNumber({
   value: number;
   min: number;
   max: number;
-  step: number;
+  step?: number | 'any';
   onChange: (value: number) => void;
 }) {
   const [draft, setDraft] = useState(String(value));
@@ -50,7 +52,7 @@ function ScreenNumber({
         aria-label={label}
         min={min}
         max={max}
-        step={step}
+        step={step ?? 'any'}
         value={draft}
         className="w-full rounded border border-white/15 bg-zinc-900 px-1.5 py-1 text-zinc-100 font-mono-tech"
         onChange={e => setDraft(e.currentTarget.value)}
@@ -103,7 +105,11 @@ export function ScreenWallsEditor({
   const round2 = (n: number) => Number(n.toFixed(2));
   const resolved = (wall: StageWall) => {
     const f = resolveWallFrame(rig, wall);
-    return { x: round2(f.x), y: round2(f.y), z: round2(f.z), width: round2(f.width), height: round2(f.height), yaw: f.yaw };
+    return {
+      x: round2(f.x), y: round2(f.y), z: round2(f.z),
+      width: round2(f.width), height: round2(f.height),
+      yaw: f.yaw, pitch: f.pitch ?? 0, roll: f.roll ?? 0,
+    };
   };
 
   // Pin only the edited field. Unset main-led fields keep following the rig's stock
@@ -168,7 +174,11 @@ export function ScreenWallsEditor({
               <button
                 type="button"
                 title="Return the main wall to the rig's stock placement, size and IMAG wings"
-                onClick={() => editWall({ x: undefined, y: undefined, z: undefined, width: undefined, height: undefined, yaw: undefined })}
+                onClick={() => editWall({
+                  x: undefined, y: undefined, z: undefined,
+                  width: undefined, height: undefined, yaw: undefined,
+                  pitch: undefined, roll: undefined, support: undefined,
+                })}
                 className="px-1.5 py-1 rounded bg-white/5 hover:bg-white/10 border border-white/15 text-[10px] font-mono-tech text-zinc-300 cursor-pointer"
               >
                 Use rig placement
@@ -192,12 +202,57 @@ export function ScreenWallsEditor({
             />
           </label>
           <div className="grid grid-cols-2 gap-2">
-            <ScreenNumber label="Screen X (m)" value={dims.x} min={-40} max={40} step={0.1} onChange={x => editWall({ x })} />
-            <ScreenNumber label="Screen Y (m)" value={dims.y} min={0.2} max={25} step={0.1} onChange={y => editWall({ y })} />
-            <ScreenNumber label="Screen Z (m)" value={dims.z} min={-40} max={40} step={0.1} onChange={z => editWall({ z })} />
-            <ScreenNumber label="Screen width (m)" value={dims.width} min={0.2} max={MAX_WALL_WIDTH} step={0.1} onChange={width => editWall({ width })} />
-            <ScreenNumber label="Screen height (m)" value={dims.height} min={0.2} max={MAX_WALL_HEIGHT} step={0.1} onChange={height => editWall({ height })} />
-            <ScreenNumber label="Screen yaw (°)" value={dims.yaw} min={-180} max={180} step={1} onChange={yaw => editWall({ yaw })} />
+            <ScreenNumber label="Screen X (m)" value={dims.x} min={-40} max={40} onChange={x => editWall({ x })} />
+            <ScreenNumber label="Screen Y (m)" value={dims.y} min={0.05} max={25} onChange={y => editWall({ y })} />
+            <ScreenNumber label="Screen Z (m)" value={dims.z} min={-40} max={40} onChange={z => editWall({ z })} />
+            <ScreenNumber label="Screen width (m)" value={dims.width} min={0.2} max={MAX_WALL_WIDTH} onChange={width => editWall({ width })} />
+            <ScreenNumber label="Screen height (m)" value={dims.height} min={0.2} max={MAX_WALL_HEIGHT} onChange={height => editWall({ height })} />
+            <ScreenNumber label="Screen yaw (°)" value={dims.yaw} min={-180} max={180} onChange={yaw => editWall({ yaw })} />
+            <ScreenNumber label="Screen pitch (°)" value={dims.pitch} min={-90} max={90} onChange={pitch => editWall({ pitch })} />
+            <ScreenNumber label="Screen roll (°)" value={dims.roll} min={-180} max={180} onChange={roll => editWall({ roll })} />
+          </div>
+          <label className="grid gap-0.5 text-[10px] text-zinc-300">
+            <span>Support</span>
+            <select
+              aria-label="Screen support"
+              value={selected.support ?? ''}
+              onChange={e => {
+                const raw = e.currentTarget.value as '' | WallSupportKind;
+                editWall({ support: raw || undefined });
+              }}
+              className="w-full rounded border border-white/15 bg-zinc-900 px-1.5 py-1 text-[11px] text-zinc-100"
+            >
+              <option value="">Auto (flown unless specified)</option>
+              <option value="flown">Flown (roof load)</option>
+              <option value="floor-supported">Floor-supported (excluded from roof load)</option>
+              <option value="unknown">Unknown (flagged, counted flown)</option>
+            </select>
+          </label>
+          <div className="flex flex-wrap gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                const deckY = stageSurfaceHeight(rig, dims.x, dims.z);
+                editWall({ pitch: -90, roll: 0, y: round2(deckY + 0.14), support: 'floor-supported' });
+              }}
+              className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/10 border border-white/15 text-[10px] font-mono-tech text-zinc-200 cursor-pointer"
+            >
+              Floor LED (-90°)
+            </button>
+            <button
+              type="button"
+              onClick={() => editWall({ pitch: 90, roll: 0, support: 'flown' })}
+              className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/10 border border-white/15 text-[10px] font-mono-tech text-zinc-200 cursor-pointer"
+            >
+              Ceiling LED (+90°)
+            </button>
+            <button
+              type="button"
+              onClick={() => editWall({ pitch: 0, roll: 0 })}
+              className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/10 border border-white/15 text-[10px] font-mono-tech text-zinc-200 cursor-pointer"
+            >
+              Vertical (0°)
+            </button>
           </div>
         </>
       )}

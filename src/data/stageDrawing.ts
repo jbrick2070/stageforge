@@ -70,7 +70,7 @@ export function exportStageSvg(
     } else {
       for (const point of outline) include(point.x, point.z);
       const points = outline.map(point => `${point.x},${point.z}`).join(' ');
-      shape = target.kind === 'truss' || target.kind === 'wall'
+      shape = target.kind === 'truss' || (target.kind === 'wall' && outline.length <= 2)
         ? `<polyline points="${points}"/>` : `<polygon points="${points}"/>`;
     }
     const layerAttrs = member?.layerId ? ` data-layer-id="${xml(member.layerId)}" data-layer="${xml(layer ?? '')}"` : '';

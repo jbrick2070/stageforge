@@ -11,7 +11,7 @@ import { PROP_CATALOG } from './stageProps';
 import { placeFixtures, type FixturePlacement } from './fixturePlacement';
 import { dxfBlockName, symbolForHardware } from './equipmentSymbols';
 import type { NativeStage } from './showFile';
-import { authoredWallFrames, resolveStudioGeometry } from './studioGeometry';
+import { authoredWallFrames, resolveStudioGeometry, wallPlanOutline } from './studioGeometry';
 import { resolveSeatingBlock, wallPlanSegments } from './venueArchitecture';
 import { evaluateVenueAccessAndDrapes } from './venueAccessDrapes';
 import { evaluateVenueSightlines } from './venueSightlines';
@@ -227,13 +227,10 @@ export function exportStageDxf(sourceRig: RigConfig, stage?: NativeStage, scope?
     }
   }
   for (const wall of visibleWalls) {
-    const { width: w, x, y, z } = wall;
-    // Three.js yaw about +Y maps local +X to (cos, -sin) in plan; cad() then flips Z.
-    const rad = (wall.yaw * Math.PI) / 180;
-    const dx = Math.cos(rad) * (w / 2), dz = -Math.sin(rad) * (w / 2);
-    const pts: PlanPoint[] = [{ x: x - dx, z: z - dz }, { x: x + dx, z: z + dz }];
+    const { x, y, z } = wall;
+    const { points: pts, closed } = wallPlanOutline(wall);
     const key = 'wall:' + wall.id;
-    addClasses(outline(drawing, pts, y, layerFor(key, 'VIDEO_WALLS'), false), key);
+    addClasses(outline(drawing, pts, y, layerFor(key, 'VIDEO_WALLS'), closed), key);
     pts.forEach(include);
     label(wall.label || wall.id, { x: x + 0.15, z: z - 0.25 }, y);
   }

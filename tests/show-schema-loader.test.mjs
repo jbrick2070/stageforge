@@ -478,6 +478,61 @@ async function buildAllVersionFixtures() {
   };
   recordVersion(draft, 29);
 
+  draft.stage = {
+    ...draft.stage,
+    walls: [
+      ...draft.stage.walls,
+      {
+        id: 'floor-led-1',
+        label: 'Floor LED',
+        x: 0, y: 1.34, z: 0,
+        width: 4, height: 3,
+        yaw: 0, pitch: -90,
+        support: 'floor-supported',
+      },
+    ],
+    av: {
+      projectors: [{
+        id: 'BBBB1111-1111-4111-8111-111111111111',
+        label: 'FOH Projector 1',
+        position: { x: 0, y: 5, z: 12 },
+        yaw: 180,
+        pitch: -10,
+        throwRatio: 1.5,
+        aspectRatio: 1.778,
+        targetWallId: 'main-led',
+        mappingId: 'BBBB2222-2222-4222-8222-222222222222',
+      }],
+      videoMappings: [{
+        id: 'BBBB2222-2222-4222-8222-222222222222',
+        label: 'Main Canvas',
+        source: { mediaName: 'backdrop.mp4' },
+        receivers: [{
+          id: 'BBBB3333-3333-4333-8333-333333333333',
+          wallId: 'floor-led-1',
+          crop: { u0: 0, v0: 0, u1: 1, v1: 1 },
+          corners: [[0, 0], [1, 0], [1, 1], [0, 1]],
+        }],
+      }],
+    },
+  };
+  draft.cameraShots = [
+    ...(draft.cameraShots ?? []),
+    {
+      id: 'cam-tele',
+      name: 'FOH Tele 200mm',
+      position: [0, 3, 25],
+      target: [0, 2, 0],
+      fov: 6.87,
+      sensorWidthMm: 36,
+      sensorHeightMm: 24,
+      focalLengthMm: 200,
+      nearM: 0.5,
+      farM: 120,
+    },
+  ];
+  recordVersion(draft, 30);
+
   assert.deepEqual([...byVersion.keys()].sort((a, b) => a - b), [...SHOW_SCHEMA_VERSIONS]);
   return byVersion;
 }
@@ -1208,4 +1263,49 @@ test('Venue V5 selects v29 with write-lowest omission and lazy V5 semantic valid
   const badVp = structuredClone(v29.show);
   badVp.stage.venue.sightlines.viewpoints[0].position = { x: 0, y: 0, z: 8 };
   await assert.rejects(() => parseShowFileAsync(JSON.stringify(badVp)), /exactly one of seatRef, wheelchairSpotId, or position/);
+});
+
+test('Wave N AV & camera optics selects v30 with write-lowest omission and lazy v30 semantic validation on cold load', async (t) => {
+  t.after(async () => {
+    __resetShowSchemaStoreForTests(null);
+    await preloadAllShowSchemas();
+  });
+  const v30 = fixturesByVersion.get(30);
+  const v29 = fixturesByVersion.get(29);
+
+  // Write-lowest: zero pitch/roll + empty stage.av + standard >=15° camera shots stay v29.
+  __resetShowSchemaStoreForTests(null);
+  const emptyAvArgs = structuredClone(v29.args);
+  emptyAvArgs[7] = {
+    ...emptyAvArgs[7],
+    walls: emptyAvArgs[7].walls.map((w) => ({ ...w, pitch: 0, roll: 0 })),
+    av: { projectors: [], videoMappings: [] },
+  };
+  const stripped = await makeShowFileAsync(...emptyAvArgs);
+  assert.equal(stripped.version, 29);
+  assert.equal(stripped.stage?.av, undefined);
+  assert.equal(stripped.stage?.walls.every((w) => w.pitch === undefined && w.roll === undefined), true);
+
+  // Cold parse rejects v29 downgrade containing v30 fields.
+  __resetShowSchemaStoreForTests(null);
+  const downgraded = { ...v30.show, version: v29.show.version, $schema: v29.show.$schema };
+  await assert.rejects(() => parseShowFileAsync(JSON.stringify(downgraded)), /pitch|av|fov|sensorWidthMm/);
+
+  // Cold parse of v30 enforces non-convex quad rejection & lens-FOV consistency in lazy avValidate.
+  __resetShowSchemaStoreForTests(null);
+  const badQuad = structuredClone(v30.show);
+  badQuad.stage.av.videoMappings[0].receivers[0].corners = [[0, 0], [1, 1], [1, 0], [0, 1]]; // bowtie
+  await assert.rejects(() => parseShowFileAsync(JSON.stringify(badQuad)), /convex/);
+
+  __resetShowSchemaStoreForTests(null);
+  const badLens = structuredClone(v30.show);
+  badLens.cameraShots.find((s) => s.id === 'cam-tele').fov = 25; // mismatch vs 200mm / 24mm = 6.87°
+  await assert.rejects(() => parseShowFileAsync(JSON.stringify(badLens)), /within 0\.05°/);
+
+  __resetShowSchemaStoreForTests(null);
+  const badNearFar = structuredClone(v30.show);
+  const teleShot = badNearFar.cameraShots.find((s) => s.id === 'cam-tele');
+  teleShot.nearM = 40;
+  teleShot.farM = 20;
+  await assert.rejects(() => parseShowFileAsync(JSON.stringify(badNearFar)), /strictly less than farM/);
 });

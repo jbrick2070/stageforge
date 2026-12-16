@@ -2,6 +2,7 @@ import { fixtureInterchangeKey, fixtureScope, FLOOR_FIXTURE_SCOPE } from './dmxP
 import { LIVE_WALL_URL } from './liveWall';
 import { LATEST_SHOW_SCHEMA_VERSION, SHOW_SCHEMA_VERSIONS, showSchemaUrl, type ShowSchemaVersion } from '../schemas/registry';
 import type { CableBookDocument } from '../types/cableBookTypes';
+import type { StageAvConfig, WallSupportKind } from '../types/avTypes';
 import type { VenueArchitecture } from '../types/venueTypes';
 import type { AudioLtcConfig, SpectacleBinding, SpectacleDocument, SpectacleShowFields } from '../types/spectacleTypes';
 import {
@@ -15,6 +16,8 @@ import {
   type SpectacleBindingSite,
 } from './spectacleSemantics';
 import {
+  cloneShowCameraShot,
+  hasCameraShotV30Fields,
   hasNonZeroCameraLookVector,
   type CameraShotBinding,
   type ShowCameraShot,
@@ -30,7 +33,7 @@ import { parseRigJson } from './rigImport';
 import { hasExtendedDmx, MAX_LOGICAL_DMX_UNIVERSE } from './dmxUniverses';
 import { focusMarks } from '../engine/focusAim';
 import { laserProjectors, remapLaserReferences } from './laserProjectors';
-import { defaultSpeakerHangs, hasVenueContent, hasVenueV5Content, layoutObjects, pruneVenueArchitecture, resolveStudioGeometry } from './studioGeometry';
+import { defaultSpeakerHangs, hasV30StageContent, hasVenueContent, hasVenueV5Content, layoutObjects, pruneStageAv, pruneVenueArchitecture, resolveStudioGeometry } from './studioGeometry';
 import {
   allowsNegativeAmount,
   HAZE_MIN_ATTACK_MS,
@@ -112,11 +115,25 @@ export interface StageLayoutModel {
 export interface NativeStage {
   format: 'stageforge-native-stage';
   version: 1;
-  walls: Array<{ id: string; label?: string; x?: number; y?: number; z?: number; yaw?: number; width?: number; height?: number }>;
+  walls: Array<{
+    id: string;
+    label?: string;
+    x?: number;
+    y?: number;
+    z?: number;
+    yaw?: number;
+    pitch?: number;
+    roll?: number;
+    width?: number;
+    height?: number;
+    support?: WallSupportKind;
+  }>;
   screenEvents: Array<Omit<ScreenRef, 'target'> & { target: string; atMs: number }>;
   organization?: StageOrganization;
   /** Optional Venue V4 authored shell (walls/doors/ceiling) and seating (Show v28). */
   venue?: VenueArchitecture;
+  /** Optional Wave N AV projectors and multi-surface video mappings (Show v30). */
+  av?: StageAvConfig;
   layout?: {
     replace?: boolean;
     trusses?: Array<{ id?: string; x: number; z: number; endX: number; endZ: number; height: number }>;
@@ -254,13 +271,13 @@ export function isShowSchemaVersion(value: unknown): value is ShowSchemaVersion 
   return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= LATEST_SHOW_SCHEMA_VERSION;
 }
 
-export const STAGE_DESIGNER_SCHEMA_VERSIONS: readonly ShowSchemaVersion[] = [3, 6, 7, 15, 17, 18, 19, 20, 21, 28, 29];
-export const MVR_IMPORT_SCHEMA_VERSIONS: readonly ShowSchemaVersion[] = [3, 4, 6, 7, 15, 17, 18, 19, 20, 21, 28, 29];
+export const STAGE_DESIGNER_SCHEMA_VERSIONS: readonly ShowSchemaVersion[] = [3, 6, 7, 15, 17, 18, 19, 20, 21, 28, 29, 30];
+export const MVR_IMPORT_SCHEMA_VERSIONS: readonly ShowSchemaVersion[] = [3, 4, 6, 7, 15, 17, 18, 19, 20, 21, 28, 29, 30];
 export const MVR_XCHANGE_SCHEMA_VERSIONS: readonly ShowSchemaVersion[] = MVR_IMPORT_SCHEMA_VERSIONS;
-export const SAVED_DESIGN_SCHEMA_VERSIONS: readonly ShowSchemaVersion[] = [18, 19, 20, 21, 22, 25, 26, 28, 29];
+export const SAVED_DESIGN_SCHEMA_VERSIONS: readonly ShowSchemaVersion[] = [18, 19, 20, 21, 22, 25, 26, 28, 29, 30];
 
-export function savedDesignFormatSchemaVersion(formatVersion: number): 18 | 19 | 20 | 21 | 22 | 25 | 26 | 28 | 29 {
-  return formatVersion >= 11 ? 29 : formatVersion >= 10 ? 28 : formatVersion >= 9 ? 26 : formatVersion >= 8 ? 25 : formatVersion >= 7 ? 22 : formatVersion >= 6 ? 21 : formatVersion >= 5 ? 20 : formatVersion >= 4 ? 19 : 18;
+export function savedDesignFormatSchemaVersion(formatVersion: number): 18 | 19 | 20 | 21 | 22 | 25 | 26 | 28 | 29 | 30 {
+  return formatVersion >= 12 ? 30 : formatVersion >= 11 ? 29 : formatVersion >= 10 ? 28 : formatVersion >= 9 ? 26 : formatVersion >= 8 ? 25 : formatVersion >= 7 ? 22 : formatVersion >= 6 ? 21 : formatVersion >= 5 ? 20 : formatVersion >= 4 ? 19 : 18;
 }
 
 export function canonicalSavedDesignContent(design: DesignContent): DesignContent {
@@ -281,7 +298,8 @@ export function canonicalSavedDesignContent(design: DesignContent): DesignConten
 }
 
 export function versionForSavedDesign(design: DesignContent): number {
-  return hasVenueV5Content(design.stage?.venue) ? 11
+  return hasV30StageContent(design.stage) ? 12
+    : hasVenueV5Content(design.stage?.venue) ? 11
     : hasVenueContent(design.stage?.venue) ? 10
     : design.stage?.layout?.models?.some(model => model.role === 'performer') ||
       design.crowd?.placements.some(placement => placement.customPerson) ? 9
@@ -295,7 +313,7 @@ export function versionForSavedDesign(design: DesignContent): number {
 
 export const SAVED_DESIGN_KEY = 'stageforge.design.v1';
 const SAVED_DESIGN_FORMAT = 'stageforge-local-design';
-const SAVED_DESIGN_VERSION = 11;
+const SAVED_DESIGN_VERSION = 12;
 const MAX_SAVED_DESIGN_LENGTH = 64 * 1024 * 1024;
 
 export interface SavedDesignRecord {
@@ -311,7 +329,7 @@ export function peekSavedDesignJsonSchemaVersions(raw: string | null, maxLen = M
   if (raw === null || raw.length > maxLen) return [];
   try {
     const value = JSON.parse(raw);
-    if (value?.format !== SAVED_DESIGN_FORMAT || ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, SAVED_DESIGN_VERSION].includes(value.version)) return [];
+    if (value?.format !== SAVED_DESIGN_FORMAT || ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, SAVED_DESIGN_VERSION].includes(value.version)) return [];
     return [savedDesignFormatSchemaVersion(value.version)];
   } catch {
     return [];
@@ -347,7 +365,7 @@ export function readSavedDesign(storage?: Pick<Storage, 'getItem'>): SavedDesign
       return { status: 'ready', record: { current: { rig: parseRigJson(raw) } } };
     }
     if (Number.isSafeInteger(value.version) && value.version > SAVED_DESIGN_VERSION) return { status: 'newer' };
-    if ((![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, SAVED_DESIGN_VERSION].includes(value.version)) ||
+    if ((![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, SAVED_DESIGN_VERSION].includes(value.version)) ||
         Object.keys(value).some(key => !['format', 'version', 'current', 'previous'].includes(key))) {
       return { status: 'corrupt' };
     }
@@ -917,10 +935,13 @@ function checkNativeStage(stage: NativeStage, durationMs: number, rig: RigConfig
     if (walls.has(wall.id)) invalid('show.stage.walls', 'contains a duplicate wall ID');
     walls.add(wall.id);
   }
+  const mappingIds = new Set((stage.av?.videoMappings ?? []).map((m) => m.id));
   let previous = 0;
   for (const [i, event] of stage.screenEvents.entries()) {
     const path = 'show.stage.screenEvents[' + i + ']';
-    if (!walls.has(event.target) || event.target === 'main-led') invalid(path + '.target', 'must identify a secondary wall');
+    const isSecondaryWall = walls.has(event.target) && event.target !== 'main-led';
+    const isMapping = mappingIds.has(event.target);
+    if (!isSecondaryWall && !isMapping) invalid(path + '.target', 'must identify a secondary wall or video mapping');
     if (event.atMs < previous || event.atMs > durationMs) invalid(path + '.atMs', 'falls outside the ordered timeline');
     previous = event.atMs;
   }
@@ -934,7 +955,7 @@ export interface DesignContent {
 }
 
 export function parseDesignContent(value: unknown, { schemaVersion, unitOverrideLevel }: {
-  schemaVersion: 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 28 | 29;
+  schemaVersion: 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 28 | 29 | 30;
   unitOverrideLevel: number;
 }): DesignContent {
   const allowedKeys = schemaVersion >= 22 ? ['rig', 'stage', 'crowd', 'look'] : ['rig', 'stage', 'crowd'];
@@ -1061,6 +1082,7 @@ function requiredShowVersions(features: {
   cableBook?: boolean;
   venue?: boolean;
   venueV5?: boolean;
+  avOptics?: boolean;
 }): ShowSchemaVersion[] {
   const required: ShowSchemaVersion[] = [2];
   if (features.stage) required.push(3);
@@ -1085,6 +1107,7 @@ function requiredShowVersions(features: {
   if (features.cableBook) required.push(27);
   if (features.venue) required.push(28);
   if (features.venueV5) required.push(29);
+  if (features.avOptics) required.push(30);
   return required;
 }
 
@@ -1189,13 +1212,7 @@ function planShowFile(
     (cleanTimeline?.events.some((e) => hasConcertOpticsField(e.look)) ?? false);
   const cleanCameraShots: ShowCameraShot[] | undefined =
     cameraShots && cameraShots.length > 0
-      ? cameraShots.map((shot) => ({
-          id: shot.id,
-          name: shot.name,
-          position: [shot.position[0], shot.position[1], shot.position[2]],
-          target: [shot.target[0], shot.target[1], shot.target[2]],
-          fov: shot.fov,
-        }))
+      ? cameraShots.map(cloneShowCameraShot)
       : undefined;
   const hasV23 =
     (cleanCameraShots !== undefined && cleanCameraShots.length > 0) ||
@@ -1208,13 +1225,35 @@ function planShowFile(
   // a fixture or device surfaces a visible dangling warning and D2 Undo reconnects to the original ID.
   const hasV27 = hasCableBookContent(cableBook);
   const cleanVenue = pruneVenueArchitecture(stage?.venue);
-  const cleanStage: NativeStage | undefined = stage
-    ? (cleanVenue !== stage.venue
-        ? (cleanVenue ? { ...stage, venue: cleanVenue } : (({ venue: _drop, ...rest }) => rest)(stage))
-        : stage)
-    : undefined;
+  const cleanAv = pruneStageAv(stage?.av);
+  const cleanWalls = stage?.walls.some((w) => (w.pitch !== undefined && Math.abs(w.pitch) <= 1e-9) || (w.roll !== undefined && Math.abs(w.roll) <= 1e-9))
+    ? stage.walls.map((w) => {
+        const dropPitch = w.pitch !== undefined && Math.abs(w.pitch) <= 1e-9;
+        const dropRoll = w.roll !== undefined && Math.abs(w.roll) <= 1e-9;
+        if (!dropPitch && !dropRoll) return w;
+        const copy = { ...w };
+        if (dropPitch) delete copy.pitch;
+        if (dropRoll) delete copy.roll;
+        return copy;
+      })
+    : stage?.walls;
+  let cleanStage: NativeStage | undefined = stage;
+  if (cleanStage) {
+    if (cleanVenue !== cleanStage.venue) {
+      cleanStage = cleanVenue ? { ...cleanStage, venue: cleanVenue } : (({ venue: _drop, ...rest }) => rest)(cleanStage);
+    }
+    if (cleanAv !== cleanStage.av) {
+      cleanStage = cleanAv ? { ...cleanStage, av: cleanAv } : (({ av: _drop, ...rest }) => rest)(cleanStage);
+    }
+    if (cleanWalls && cleanWalls !== cleanStage.walls) {
+      cleanStage = { ...cleanStage, walls: cleanWalls };
+    }
+  }
   const hasV28 = cleanVenue !== undefined;
   const hasV29 = hasVenueV5Content(cleanVenue);
+  const hasV30 =
+    hasV30StageContent(cleanStage) ||
+    (cleanCameraShots?.some(hasCameraShotV30Fields) ?? false);
   const version = Math.max(...requiredShowVersions({
     stage: !!cleanStage, interchange: !!cleanInterchange, timecode: hasV5Timeline,
     catalogue: hasV6, power: hasV7, audioMap: hasV8, cueFade: hasV9,
@@ -1228,6 +1267,7 @@ function planShowFile(
     cableBook: hasV27,
     venue: hasV28,
     venueV5: hasV29,
+    avOptics: hasV30,
   })) as ShowSchemaVersion;
   const $schema = showSchemaUrl(version);
   return {
@@ -1478,8 +1518,10 @@ export function validateSecondaryScreenEventForStage(
   const schema = schemaFor(LATEST_SHOW_SCHEMA_VERSION);
   const parsed = read(value, schema.$defs.secondaryScreenEvent, path, false, schema) as NativeStage['screenEvents'][number];
   const walls = new Set((stage?.walls ?? []).map((w) => w.id));
-  if (!walls.has(parsed.target) || parsed.target === 'main-led') {
-    invalid(`${path}.target`, 'must identify an existing secondary wall');
+  const mappings = new Set((stage?.av?.videoMappings ?? []).map((m) => m.id));
+  const isSecondaryWall = walls.has(parsed.target) && parsed.target !== 'main-led';
+  if (!isSecondaryWall && !mappings.has(parsed.target)) {
+    invalid(`${path}.target`, 'must identify an existing secondary wall or video mapping');
   }
   return parsed;
 }

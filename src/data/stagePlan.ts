@@ -19,6 +19,7 @@ import {
   removeStageWall,
   setAuthoredHangs,
   upsertStageWall,
+  wallPlanOutline,
   widthAxis,
   type LayoutProp,
   type PlanWall,
@@ -69,11 +70,18 @@ export function yawToward(from: PlanPoint, at: PlanPoint, stepDeg = 0): number {
 export function authorWall(entry: PlanWall): StageWall {
   if (!entry.primary || !entry.stock) return entry.wall;
   const { frame } = entry;
-  return { id: 'main-led', ...(entry.wall.label ? { label: entry.wall.label } : {}), x: frame.x, y: frame.y, z: frame.z,
-    width: frame.width, height: frame.height, yaw: frame.yaw };
+  return {
+    id: 'main-led',
+    ...(entry.wall.label ? { label: entry.wall.label } : {}),
+    x: frame.x, y: frame.y, z: frame.z,
+    width: frame.width, height: frame.height, yaw: frame.yaw,
+    ...(frame.pitch ? { pitch: frame.pitch } : {}),
+    ...(frame.roll ? { roll: frame.roll } : {}),
+    ...(entry.wall.support ? { support: entry.wall.support } : {}),
+  };
 }
 
-const WALL_GEOMETRY = ['x', 'y', 'z', 'width', 'height', 'yaw'] as const;
+const WALL_GEOMETRY = ['x', 'y', 'z', 'width', 'height', 'yaw', 'pitch', 'roll'] as const;
 
 /**
  * Apply a patch to a plan wall. Only geometry edits pin the stock main wall's frame;
@@ -286,8 +294,7 @@ export function canAddHang(rig: RigConfig, stage?: NativeStage): boolean {
 export function stagePlanPoints(rig: RigConfig, stage?: NativeStage): PlanPoint[] {
   const points: PlanPoint[] = [];
   for (const { frame } of planWalls(rig, stage)) {
-    const axis = widthAxis(frame.yaw);
-    for (const s of [-1, 1]) points.push({ x: frame.x + s * axis.x * frame.width / 2, z: frame.z + s * axis.z * frame.width / 2 });
+    points.push(...wallPlanOutline(frame).points);
   }
   for (const h of effectiveHangs(rig, stage).hangs) points.push(h, hangAimHandle(h));
   for (const t of stage?.layout?.trusses ?? []) points.push({ x: t.x, z: t.z }, { x: t.endX, z: t.endZ });

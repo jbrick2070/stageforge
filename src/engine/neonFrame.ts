@@ -1,7 +1,7 @@
 import { withExportRole } from './exportRole';
 import * as THREE from 'three';
 import { GRID_HEIGHT, ledPlacement } from '../data/stageEquipment';
-import { isCustomMainWall, resolveWallFrame } from '../data/studioGeometryCore';
+import { isCustomMainWall, resolveWallBasis, resolveWallFrame, stockWingPose } from '../data/studioGeometryCore';
 import type { RigConfig, StagePlatform } from '../types/show';
 import type { StageScreen } from './StageScreens';
 import type { RenderTier } from './hardwareMaterials';
@@ -92,18 +92,20 @@ function frameSegments(
   z: number,
   width: number,
   height: number,
-  yaw: number,
+  yawDeg: number,
   paletteOffset: 0 | 1,
+  pitchDeg = 0,
+  rollDeg = 0,
 ): NeonFrameSegment[] {
   if (width <= 0 || height <= 0) return [];
-  const c = Math.cos(yaw), s = Math.sin(yaw);
-  const ux: [number, number, number] = [c, 0, -s];
-  const normal: [number, number, number] = [s, 0, c];
-  const cx = x + normal[0] * 0.035, cz = z + normal[2] * 0.035;
+  const { right, up, normal } = resolveWallBasis(yawDeg, pitchDeg, rollDeg);
+  const cx = x + normal.x * 0.035;
+  const cy = y + normal.y * 0.035;
+  const cz = z + normal.z * 0.035;
   const corner = (sx: number, sy: number) => point(
-    cx + ux[0] * width * 0.5 * sx,
-    y + height * 0.5 * sy,
-    cz + ux[2] * width * 0.5 * sx,
+    cx + right.x * width * 0.5 * sx + up.x * height * 0.5 * sy,
+    cy + right.y * width * 0.5 * sx + up.y * height * 0.5 * sy,
+    cz + right.z * width * 0.5 * sx + up.z * height * 0.5 * sy,
   );
   const bl = corner(-1, -1), br = corner(1, -1), tl = corner(-1, 1), tr = corner(1, 1);
   return [
@@ -165,20 +167,22 @@ export function buildNeonFrameSegments(
   if (customMain && authoredMain) {
     const f = resolveWallFrame(rig, authoredMain);
     screenFrames.push(...frameSegments(`screen:${f.id}`, f.x, f.y, f.z, f.width, f.height,
-      THREE.MathUtils.degToRad(f.yaw), 0));
+      f.yaw, 0, f.pitch ?? 0, f.roll ?? 0));
   } else if (rig.ledWall.enabled) {
     const wall = ledPlacement(rig);
     screenFrames.push(...frameSegments('screen:main-led', wall.x, wall.y, wall.z, wall.width, wall.height, 0, 0));
     if (wall.wing.width > 0) {
       for (const side of [-1, 1] as const) {
+        const wingPose = stockWingPose(rig, side);
+        if (!wingPose) continue;
         screenFrames.push(...frameSegments(
           `screen:stock-wing:${side < 0 ? 'left' : 'right'}`,
-          wall.x + side * (wall.width / 2 + wall.wing.width / 2 + wall.wingGap),
-          wall.y,
-          wall.z + 2.2,
-          wall.wing.width,
-          wall.wing.height,
-          side * -0.32,
+          wingPose.x,
+          wingPose.y,
+          wingPose.z,
+          wingPose.width,
+          wingPose.height,
+          wingPose.yawDeg,
           side < 0 ? 1 : 0,
         ));
       }
@@ -187,7 +191,7 @@ export function buildNeonFrameSegments(
   for (const [index, screen] of screens.filter((value) => value.id !== 'main-led').sort((a, b) => a.id.localeCompare(b.id)).entries()) {
     const f = resolveWallFrame(rig, screen);
     screenFrames.push(...frameSegments(`screen:${f.id}`, f.x, f.y, f.z, f.width, f.height,
-      THREE.MathUtils.degToRad(f.yaw), index % 2 as 0 | 1));
+      f.yaw, index % 2 as 0 | 1, f.pitch ?? 0, f.roll ?? 0));
   }
 
   const multiplier = tier === 'low' ? 1 : 4;

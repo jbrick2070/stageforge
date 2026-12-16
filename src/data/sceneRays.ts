@@ -3,7 +3,7 @@ import type { VenueArchitecture } from '../types/venueTypes';
 import type { NativeStage } from './showFile';
 import { getPlatforms } from './stageDesign';
 import { ledPlacement } from './stageEquipment';
-import { authoredWallFrames, hasVenueRayContent, isCustomMainWall, resolveStudioGeometry } from './studioGeometryCore';
+import { authoredWallFrames, hasVenueRayContent, isCustomMainWall, resolveStudioGeometry, resolveWallBasis, stockWingPose } from './studioGeometryCore';
 import {
   computeVenueBounds,
   type AudienceZoneBox,
@@ -33,9 +33,14 @@ export interface WallQuadSurface {
   readonly nx: number;
   readonly ny: number;
   readonly nz: number;
-  /** Unit right axis along wall width. */
+  /** Unit right axis along wall width (vertical default `uy = 0`). */
   readonly ux: number;
+  readonly uy?: number;
   readonly uz: number;
+  /** Unit up axis along wall height (vertical default `(0, 1, 0)`). */
+  readonly vx?: number;
+  readonly vy?: number;
+  readonly vz?: number;
 }
 
 /** Opaque handle produced by the lazy `venueArchitecture.ts` resolver when `stage.venue` is authored. */
@@ -135,9 +140,7 @@ export function buildSceneRaySurfaces(sourceRig: RigConfig, stage?: NativeStage)
   const hasCustomMain = isCustomMainWall(authoredMain);
 
   for (const frame of authored) {
-    const yawRad = (frame.yaw * Math.PI) / 180;
-    const sinY = Math.sin(yawRad);
-    const cosY = Math.cos(yawRad);
+    const basis = resolveWallBasis(frame.yaw, frame.pitch ?? 0, frame.roll ?? 0);
     walls.push({
       id: frame.id,
       label: frame.label || frame.id,
@@ -146,11 +149,15 @@ export function buildSceneRaySurfaces(sourceRig: RigConfig, stage?: NativeStage)
       cz: frame.z,
       halfW: frame.width / 2,
       halfH: frame.height / 2,
-      nx: sinY,
-      ny: 0,
-      nz: cosY,
-      ux: cosY,
-      uz: -sinY,
+      nx: basis.normal.x,
+      ny: basis.normal.y,
+      nz: basis.normal.z,
+      ux: basis.right.x,
+      uy: basis.right.y,
+      uz: basis.right.z,
+      vx: basis.up.x,
+      vy: basis.up.y,
+      vz: basis.up.z,
     });
   }
 
@@ -169,28 +176,36 @@ export function buildSceneRaySurfaces(sourceRig: RigConfig, stage?: NativeStage)
         ny: 0,
         nz: 1,
         ux: 1,
+        uy: 0,
         uz: 0,
+        vx: 0,
+        vy: 1,
+        vz: 0,
       });
     }
-    if (rig.ledWall.sideWings && stock.wing.width > 0 && stock.wing.height > 0) {
-      const wingOffset = stock.width / 2 + stock.wingGap + stock.wing.width / 2;
+    if (rig.ledWall.sideWings) {
       for (const side of [-1, 1] as const) {
-        const yawRad = side * -0.22;
-        const sinY = Math.sin(yawRad);
-        const cosY = Math.cos(yawRad);
+        const wingPose = stockWingPose(rig, side);
+        if (!wingPose) continue;
+        const sinY = Math.sin(wingPose.yawRad);
+        const cosY = Math.cos(wingPose.yawRad);
         walls.push({
-          id: side < 0 ? 'wing-left' : 'wing-right',
-          label: side < 0 ? 'IMAG Wing L' : 'IMAG Wing R',
-          cx: stock.x + side * wingOffset,
-          cy: stock.y,
-          cz: stock.z + 1.0,
-          halfW: stock.wing.width / 2,
-          halfH: stock.wing.height / 2,
+          id: wingPose.id,
+          label: wingPose.label,
+          cx: wingPose.x,
+          cy: wingPose.y,
+          cz: wingPose.z,
+          halfW: wingPose.width / 2,
+          halfH: wingPose.height / 2,
           nx: sinY,
           ny: 0,
           nz: cosY,
           ux: cosY,
+          uy: 0,
           uz: -sinY,
+          vx: 0,
+          vy: 1,
+          vz: 0,
         });
       }
     }
@@ -279,7 +294,7 @@ export function castRayToScene(
     }
   }
 
-  // 3. Authored & stock LED walls (finite vertical quads)
+  // 3. Authored & stock LED walls (finite 3D oriented quads)
   for (const wall of groundOnly ? [] : surfaces.walls) {
     const denom = dx * wall.nx + dy * wall.ny + dz * wall.nz;
     if (Math.abs(denom) < EPS) continue;
@@ -288,8 +303,13 @@ export function castRayToScene(
     const rx = origin.x + t * dx - wall.cx;
     const ry = origin.y + t * dy - wall.cy;
     const rz = origin.z + t * dz - wall.cz;
-    const localU = rx * wall.ux + rz * wall.uz;
-    if (Math.abs(localU) <= wall.halfW + 1e-4 && Math.abs(ry) <= wall.halfH + 1e-4) {
+    const uy = wall.uy ?? 0;
+    const vx = wall.vx ?? 0;
+    const vy = wall.vy ?? 1;
+    const vz = wall.vz ?? 0;
+    const localU = rx * wall.ux + ry * uy + rz * wall.uz;
+    const localV = rx * vx + ry * vy + rz * vz;
+    if (Math.abs(localU) <= wall.halfW + 1e-4 && Math.abs(localV) <= wall.halfH + 1e-4) {
       consider(t, 'wall', wall.label, wall.nx, wall.ny, wall.nz);
     }
   }

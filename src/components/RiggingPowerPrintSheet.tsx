@@ -176,13 +176,41 @@ export const RiggingPowerPrintContent: React.FC<RiggingPowerPrintContentProps> =
             {loads.otherFlown.map((o) => (
               <tr key={o.id}>
                 <td>{o.category}</td>
-                <td>{o.label}</td>
+                <td>{o.label}{o.supportWarning ? ' [support unverified — counted flown]' : ''}</td>
                 <td>{o.detail}</td>
                 <td>
                   {Math.round(o.totalWeightKg).toLocaleString()} kg ({Math.round(o.totalWeightLb).toLocaleString()} lb)
                 </td>
                 <td>{o.recommendedPoints}</td>
                 <td>{Math.round(o.perPointEstimateKg).toLocaleString()} kg</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
+      {loads.groundSupported.length > 0 && (
+        <table>
+          <caption>Ground-Supported LED Surfaces (Excluded from Roof / Flown Totals)</caption>
+          <thead>
+            <tr>
+              <th scope="col">Category</th>
+              <th scope="col">Assembly</th>
+              <th scope="col">Detail</th>
+              <th scope="col">Total Weight (kg / lb)</th>
+              <th scope="col">Support</th>
+            </tr>
+          </thead>
+          <tbody>
+            {loads.groundSupported.map((o) => (
+              <tr key={o.id}>
+                <td>{o.category}</td>
+                <td>{o.label}</td>
+                <td>{o.detail}</td>
+                <td>
+                  {Math.round(o.totalWeightKg).toLocaleString()} kg ({Math.round(o.totalWeightLb).toLocaleString()} lb)
+                </td>
+                <td>Floor-supported</td>
               </tr>
             ))}
           </tbody>

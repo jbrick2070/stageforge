@@ -125,7 +125,7 @@ import type { RigLoadsReport } from '../data/rigLoads';
 import type { MvrInterchange, NativeStage } from '../data/showFile';
 import type { PsnPreviewController, PsnResolvedPose } from '../tracking/psnPreview';
 import { defaultAudienceCrowd, resolveCrowdLayout, type CrowdCastMode, type CrowdLayout } from '../data/crowdPlacement';
-import { authoredWallSurface, hasVenueContent, isCustomMainWall, resolveStudioGeometry, resolveWallFrame } from '../data/studioGeometryCore';
+import { authoredWallSurface, hasVenueContent, isCustomMainWall, resolveStudioGeometry, resolveWallFrame, stockWingPose } from '../data/studioGeometryCore';
 import { createAuthoredProp } from './authoredScenery';
 import { DJ_BOOTH_Z, ledPlacement, monitorPositions, stageBayWidth, subwooferPositions, type LedSurface } from '../data/stageEquipment';
 import { selectBeamDecks, type BeamDeckUniforms } from './beamDecks';
@@ -6843,10 +6843,23 @@ export class StageEngine {
       const material = this.createLedMaterial(surface, cabinetGrid);
       const mount = new THREE.Group();
       mount.position.set(placement.x, placement.y, placement.z);
-      mount.rotation.y = THREE.MathUtils.degToRad(placement.yaw);
+      if (placement.pitch || placement.roll) {
+        mount.rotation.order = 'YXZ';
+        mount.rotation.set(
+          THREE.MathUtils.degToRad(placement.pitch ?? 0),
+          THREE.MathUtils.degToRad(placement.yaw),
+          THREE.MathUtils.degToRad(placement.roll ?? 0),
+        );
+      } else {
+        mount.rotation.y = THREE.MathUtils.degToRad(placement.yaw);
+      }
       mount.name = screen.label || screen.id;
-      mount.userData = { kind: 'screen', screenId: screen.id, width, height, yaw: placement.yaw, ...(cabinetGrid ? {
-        cabinetGrid: [surface.columns, surface.rows], canvasPixels: [surface.pixelsWide, surface.pixelsHigh] } : {}) };
+      mount.userData = {
+        kind: 'screen', screenId: screen.id, width, height, yaw: placement.yaw,
+        ...(placement.pitch ? { pitch: placement.pitch } : {}),
+        ...(placement.roll ? { roll: placement.roll } : {}),
+        ...(cabinetGrid ? { cabinetGrid: [surface.columns, surface.rows], canvasPixels: [surface.pixelsWide, surface.pixelsHigh] } : {}),
+      };
       const panel = withExportRole(new THREE.Mesh(new THREE.PlaneGeometry(width, height), material), 'stage');
       panel.name = 'LED surface ' + screen.id;
       const frame = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(width + 0.10, height + 0.10, 0.12), this.mats.darkSteel), 'stage');
@@ -6971,7 +6984,9 @@ export class StageEngine {
         wingMat.uniforms.uTextRegion.value = 0.5;
         this.ledWallMats.push(wingMat);
 
-        for (const side of [-1, 1]) {
+        for (const side of [-1, 1] as const) {
+          const wingPose = stockWingPose(rig, side);
+          if (!wingPose) continue;
           const wingGroup = new THREE.Group();
           wingGroup.name = `LED wing — audience ${side < 0 ? 'left' : 'right'}`;
           wingGroup.userData = cabinetMetadata(wall.wing);
@@ -6986,12 +7001,8 @@ export class StageEngine {
             const wingBacks = this.createLedCabinetBacks(wall.wing, -0.01);
             if (wingBacks) wingGroup.add(wingBacks);
           }
-          wingGroup.position.set(
-            wall.x + side * (wall.width / 2 + wingW / 2 + wall.wingGap),
-            wallY,
-            wallZ + 2.2
-          );
-          wingGroup.rotation.y = side * -0.32;
+          wingGroup.position.set(wingPose.x, wingPose.y, wingPose.z);
+          wingGroup.rotation.y = wingPose.yawRad;
           this.rigGroup.add(wingGroup);
         }
       }

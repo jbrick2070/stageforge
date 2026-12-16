@@ -1,5 +1,5 @@
 import {
-  clampCameraShotFov,
+  clampCameraPoseFov,
   clampCameraShotMoveMs,
   createCameraPoseScratch,
   isCameraShotEase,
@@ -67,7 +67,7 @@ export function applyDirectorPerspectivePose(
   if (bindings.getViewMode() !== 'perspective') {
     bindings.setViewMode('perspective');
   }
-  const safeFov = clampCameraShotFov(fov);
+  const safeFov = clampCameraPoseFov(fov);
   if (Math.abs(bindings.perspectiveCamera.fov - safeFov) > 1e-4 || Math.abs(bindings.perspectiveCamera.zoom - 1) > 1e-4) {
     bindings.perspectiveCamera.fov = safeFov;
     bindings.perspectiveCamera.zoom = 1;
@@ -168,7 +168,7 @@ export class CameraDirector {
     this.fallbackTarget[0] = t.x;
     this.fallbackTarget[1] = t.y;
     this.fallbackTarget[2] = t.z;
-    this.fallbackScratch.fov = clampCameraShotFov(bindings.perspectiveCamera.fov);
+    this.fallbackScratch.fov = clampCameraPoseFov(bindings.perspectiveCamera.fov);
     this.hasFallback = true;
   }
 
@@ -321,7 +321,7 @@ export class CameraDirector {
     lt.fromTarget[0] = t.x;
     lt.fromTarget[1] = t.y;
     lt.fromTarget[2] = t.z;
-    lt.fromFov = clampCameraShotFov(bindings.perspectiveCamera.fov);
+    lt.fromFov = clampCameraPoseFov(bindings.perspectiveCamera.fov);
     lt.toPos[0] = targetShot.position[0];
     lt.toPos[1] = targetShot.position[1];
     lt.toPos[2] = targetShot.position[2];

@@ -1,9 +1,11 @@
 import type { NativeStage } from './showFile';
+import type { StageAvConfig, WallSupportKind } from '../types/avTypes';
 import type { VenueArchitecture, VenueSeating, VenueShell, VenueSightlines } from '../types/venueTypes';
 import type { PlanPoint, RigConfig } from '../types/show';
 import { GRID_HEIGHT, ledPlacement } from './stageEquipment';
 import {
   claimLayoutTrussPodId,
+  hasStageAvContent,
   isCustomMainWall,
   MAX_WALL_HEIGHT,
   MAX_WALL_WIDTH,
@@ -18,6 +20,9 @@ export {
   authoredWallFrames,
   authoredWallSurface,
   defaultSpeakerHangs,
+  hasStageAvContent,
+  hasV30StageContent,
+  hasV30WallFields,
   hasVenueContent,
   hasVenueRayContent,
   isCustomMainWall,
@@ -25,12 +30,19 @@ export {
   MAX_WALL_WIDTH,
   planWalls,
   resolveStudioGeometry,
+  resolveWallBasis,
   resolveWallFrame,
+  stockWingPose,
+  wallPlanOutline,
+  wallWorldCorners,
   widthAxis,
   type LayoutProp,
   type PlanWall,
   type SpeakerHang,
   type StageWall,
+  type StockWingPose,
+  type WallBasis,
+  type WallBasisVec3,
   type WallFrame,
 } from './studioGeometryCore';
 
@@ -161,18 +173,52 @@ export function pruneVenueArchitecture(v?: VenueArchitecture): VenueArchitecture
   return Object.keys(out).length ? out : undefined;
 }
 
+export function pruneStageAv(av?: StageAvConfig): StageAvConfig | undefined {
+  if (!av) return undefined;
+  const out: StageAvConfig = {};
+  if (av.projectors?.length) out.projectors = av.projectors;
+  if (av.videoMappings?.length) out.videoMappings = av.videoMappings;
+  return hasStageAvContent(out) ? out : undefined;
+}
+
+/** Strip explicit zero `pitch`/`roll` fields from authored walls so zero-pitch walls stay byte-identical to v1–v29. */
+export function normalizeStageWallZeros(stage?: NativeStage): NativeStage | undefined {
+  if (!stage) return undefined;
+  const hasZero = stage.walls.some(
+    (w) => (w.pitch !== undefined && Math.abs(w.pitch) <= 1e-9) || (w.roll !== undefined && Math.abs(w.roll) <= 1e-9),
+  );
+  if (!hasZero) return stage;
+  return {
+    ...stage,
+    walls: stage.walls.map((w) => {
+      const dropPitch = w.pitch !== undefined && Math.abs(w.pitch) <= 1e-9;
+      const dropRoll = w.roll !== undefined && Math.abs(w.roll) <= 1e-9;
+      if (!dropPitch && !dropRoll) return w;
+      const copy = { ...w };
+      if (dropPitch) delete copy.pitch;
+      if (dropRoll) delete copy.roll;
+      return copy;
+    }),
+  };
+}
+
 /** Drop an empty stage wrapper so plain v1/v2 rigs stay minimal on export. */
 export function pruneNativeStage(stage?: NativeStage): NativeStage | undefined {
   if (!stage) return undefined;
   const venue = pruneVenueArchitecture(stage.venue);
-  const next = venue !== stage.venue
-    ? (venue ? { ...stage, venue } : (({ venue: _drop, ...rest }) => rest)(stage))
-    : stage;
+  const av = pruneStageAv(stage.av);
+  let next = stage;
+  if (venue !== stage.venue) {
+    next = venue ? { ...next, venue } : (({ venue: _drop, ...rest }) => rest)(next);
+  }
+  if (av !== stage.av) {
+    next = av ? { ...next, av } : (({ av: _drop, ...rest }) => rest)(next);
+  }
   const hasSecondaryWalls = next.walls.some(wall => wall.id !== 'main-led');
   const mainWall = next.walls.find(wall => wall.id === 'main-led');
-  const hasCustomMain = isCustomMainWall(mainWall) || mainWall?.label !== undefined;
+  const hasCustomMain = isCustomMainWall(mainWall) || mainWall?.label !== undefined || mainWall?.support !== undefined;
   const hasLayout = hasLayoutContent(next.layout);
-  if (!hasSecondaryWalls && !hasCustomMain && !next.screenEvents.length && !hasLayout && !next.organization && !venue) return undefined;
+  if (!hasSecondaryWalls && !hasCustomMain && !next.screenEvents.length && !hasLayout && !next.organization && !venue && !av) return undefined;
   return next;
 }
 
@@ -222,8 +268,15 @@ export function createSecondaryWall(
   return { id, label, x, y, z, width: 1.5, height: 2.05, yaw: side * -18 };
 }
 
+function cleanWallSupport(support?: WallSupportKind): WallSupportKind | undefined {
+  return support === 'floor-supported' || support === 'flown' || support === 'unknown' ? support : undefined;
+}
+
 export function upsertStageWall(rig: RigConfig, stage: NativeStage | undefined, wall: StageWall): NativeStage {
   const next = ensureNativeStage(rig, stage);
+  const cleanPitch = wall.pitch !== undefined ? round3(clamp(wall.pitch, -90, 90)) : undefined;
+  const cleanRoll = wall.roll !== undefined ? round3(clamp(wall.roll, -180, 180)) : undefined;
+  const support = cleanWallSupport(wall.support);
   const clean: StageWall = {
     id: wall.id.trim(),
     ...(wall.label?.trim() ? { label: wall.label.trim() } : {}),
@@ -233,6 +286,9 @@ export function upsertStageWall(rig: RigConfig, stage: NativeStage | undefined, 
     ...(wall.width !== undefined ? { width: round3(clamp(wall.width, 0.2, MAX_WALL_WIDTH)) } : {}),
     ...(wall.height !== undefined ? { height: round3(clamp(wall.height, 0.2, MAX_WALL_HEIGHT)) } : {}),
     ...(wall.yaw !== undefined ? { yaw: round3(clamp(wall.yaw, -360, 360)) } : {}),
+    ...(cleanPitch !== undefined && cleanPitch !== 0 ? { pitch: cleanPitch } : {}),
+    ...(cleanRoll !== undefined && cleanRoll !== 0 ? { roll: cleanRoll } : {}),
+    ...(support !== undefined ? { support } : {}),
   };
   const index = next.walls.findIndex(w => w.id === clean.id);
   if (index >= 0) next.walls[index] = clean;
@@ -245,12 +301,30 @@ export function removeStageWall(rig: RigConfig, stage: NativeStage | undefined, 
   const next = ensureNativeStage(rig, stage);
   next.walls = next.walls.filter(w => w.id !== wallId);
   next.screenEvents = next.screenEvents.filter(e => e.target !== wallId);
+  if (next.av) {
+    const projectors = next.av.projectors?.map((p) =>
+      p.targetWallId === wallId ? (({ targetWallId: _drop, ...rest }) => rest)(p) : p,
+    );
+    const videoMappings = next.av.videoMappings?.map((m) => ({
+      ...m,
+      receivers: m.receivers.filter((r) => r.wallId !== wallId),
+    }));
+    const prunedAv = pruneStageAv({
+      ...(projectors ? { projectors } : {}),
+      ...(videoMappings ? { videoMappings } : {}),
+    });
+    if (prunedAv) next.av = prunedAv;
+    else delete next.av;
+  }
   return pruneNativeStage(next);
 }
 
 export function upsertSecondaryScreenEvent(rig: RigConfig, stage: NativeStage | undefined, event: SecondaryScreenEvent): NativeStage {
   const next = ensureNativeStage(rig, stage);
-  if (event.target === 'main-led' || !next.walls.some(w => w.id === event.target) || !Number.isFinite(event.atMs)) return next;
+  const validTarget =
+    (event.target !== 'main-led' && next.walls.some(w => w.id === event.target)) ||
+    (next.av?.videoMappings?.some(m => m.id === event.target) ?? false);
+  if (!validTarget || !Number.isFinite(event.atMs)) return next;
   const atMs = Math.max(0, Math.min(MAX_WALL_CUE_MS, Math.round(event.atMs)));
   const name = event.name.split(/[\\/]/).pop()!.replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 512);
   if (event.kind !== 'none' && !name) return next;

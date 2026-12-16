@@ -10,6 +10,8 @@
  * rotation, a yaw about StageForge +Y becomes the same-signed yaw about MVR +Z.
  */
 
+import { resolveWallBasis, type WallBasis } from '../../data/studioGeometryCore';
+
 export interface Vec3 {
   x: number;
   y: number;
@@ -61,6 +63,92 @@ export function poseMatrix(position: Vec3, yawDeg: number, standing = false): Mv
     v: rotate(IDENTITY.v, c, s, standing),
     w: rotate(IDENTITY.w, c, s, standing),
     o: toMvrPoint(position),
+  };
+}
+
+/**
+ * Full 3D MVR matrix for a StageForge wall with YXZ Euler orientation `(pitch, yaw, roll)`.
+ * Change of basis `C(x, y, z) = (x, -z, y)` maps `u = C·right`, `v = C·(-normal)`, `w = C·up`.
+ * Delegates directly to `poseMatrix` when pitch and roll are zero for byte-identical v1–v29 exports.
+ */
+export function wallPoseMatrix(position: Vec3, yawDeg: number, pitchDeg = 0, rollDeg = 0): MvrMatrix {
+  if (!pitchDeg && !rollDeg) return poseMatrix(position, yawDeg);
+  const { right, up, normal } = resolveWallBasis(yawDeg, pitchDeg, rollDeg);
+  const z0 = (n: number) => (n === 0 ? 0 : n);
+  return {
+    u: { x: z0(right.x), y: z0(-right.z), z: z0(right.y) },
+    v: { x: z0(-normal.x), y: z0(normal.z), z: z0(-normal.y) },
+    w: { x: z0(up.x), y: z0(-up.z), z: z0(up.y) },
+    o: toMvrPoint(position),
+  };
+}
+
+export interface WallPose {
+  position: Vec3;
+  yawDeg: number;
+  pitchDeg: number;
+  rollDeg: number;
+  basis: WallBasis;
+}
+
+function wrapSigned180(deg: number): number {
+  const wrapped = ((((deg + 180) % 360) + 360) % 360) - 180;
+  const clamped = wrapped === -180 ? 180 : wrapped;
+  return Math.abs(clamped) < 1e-6 ? 0 : Number(clamped.toFixed(3));
+}
+
+/**
+ * Extract full 3D YXZ Euler wall orientation `(yaw, pitch, roll)` and orthonormal StageForge basis
+ * from an MVR `VideoScreen` matrix. Handles gimbal lock at `pitch = ±90°` by setting `roll = 0`
+ * and reading `yaw` from the wall's `right` axis.
+ */
+export function readWallPose(m: MvrMatrix): WallPose {
+  const norm = (a: Vec3, fallback: Vec3): Vec3 => {
+    const l = Math.hypot(a.x, a.y, a.z);
+    return l > 1e-9 ? { x: a.x / l, y: a.y / l, z: a.z / l } : fallback;
+  };
+  const fromMvrAxis = (a: Vec3): Vec3 => ({ x: a.x, y: a.z, z: -a.y });
+  const uHat = norm(m.u, { x: 1, y: 0, z: 0 });
+  const wRaw = norm(m.w, { x: 0, y: 0, z: 1 });
+  // Orthonormalize StageForge basis (right, up, normal) starting from right & up so scaled/sheared MVR matrices stay valid.
+  const right = fromMvrAxis(uHat);
+  const upRaw = fromMvrAxis(wRaw);
+  const dotRU = right.x * upRaw.x + right.y * upRaw.y + right.z * upRaw.z;
+  const up = norm(
+    { x: upRaw.x - dotRU * right.x, y: upRaw.y - dotRU * right.y, z: upRaw.z - dotRU * right.z },
+    { x: 0, y: 1, z: 0 },
+  );
+  const normal = norm(
+    {
+      x: right.y * up.z - right.z * up.y,
+      y: right.z * up.x - right.x * up.z,
+      z: right.x * up.y - right.y * up.x,
+    },
+    { x: 0, y: 0, z: 1 },
+  );
+
+  const sp = Math.max(-1, Math.min(1, -normal.y));
+  const pitchRad = Math.asin(sp);
+  const cp = Math.cos(pitchRad);
+  let yawRad: number;
+  let rollRad: number;
+  if (cp > 1e-6) {
+    yawRad = Math.atan2(normal.x, normal.z);
+    rollRad = Math.atan2(right.y, up.y);
+  } else {
+    rollRad = 0;
+    yawRad = Math.atan2(-right.z, right.x);
+  }
+  const rawPitch = (pitchRad / DEG);
+  const pitchDeg = Math.abs(rawPitch) < 1e-6 ? 0 : Math.max(-90, Math.min(90, Number(rawPitch.toFixed(3))));
+  const yawDeg = wrapSigned180(yawRad / DEG);
+  const rollDeg = wrapSigned180(rollRad / DEG);
+  return {
+    position: fromMvrPoint(m.o),
+    yawDeg,
+    pitchDeg,
+    rollDeg,
+    basis: { right, up, normal },
   };
 }
 

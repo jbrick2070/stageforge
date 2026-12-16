@@ -1,3 +1,4 @@
+import { clampCameraPoseFov } from '../data/cameraShotTypes';
 import {
   captureStillPng,
   resolveStillPresetCapability,
@@ -312,7 +313,7 @@ export function applyEngineCameraShotPose(
     ortho.camera.updateMatrixWorld(true);
     return true;
   }
-  bindings.perspectiveCamera.fov = Math.max(15, Math.min(110, pose.fov));
+  bindings.perspectiveCamera.fov = clampCameraPoseFov(pose.fov);
   bindings.perspectiveCamera.zoom = safeZoom;
   bindings.perspectiveCamera.updateProjectionMatrix();
   const prevDamping = bindings.perspectiveControls.enableDamping;

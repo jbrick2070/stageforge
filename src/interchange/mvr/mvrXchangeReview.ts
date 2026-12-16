@@ -6,7 +6,7 @@ import { getPlatforms, normalizeDesign } from '../../data/stageDesign';
 import { orderedOrganizationEntries, organizationObjects, type StageOrganization } from '../../data/stageOrganization';
 import { effectiveHangs, planWalls } from '../../data/stagePlan';
 import { placeFixtures } from '../../data/fixturePlacement';
-import { hasVenueV5Content, resolveStudioGeometry } from '../../data/studioGeometry';
+import { hasStageAvContent, hasV30StageContent, hasV30WallFields, hasVenueV5Content, resolveStudioGeometry } from '../../data/studioGeometry';
 import { allowsNegativeAmount, HAZE_MIN_ATTACK_MS, HAZE_MIN_RELEASE_MS, isValidAudioTargetParam } from '../../engine/audioModulation';
 import { focusMarks } from '../../engine/focusAim';
 import type { AudioTargetGroup, AudioTargetParam, RigConfig, ScreenRef, ShowCue, ShowState } from '../../types/show';
@@ -150,12 +150,19 @@ function candidateScene(result: MvrImport, local: SceneDesk): SceneDesk & { orga
     const localMain = local.stage?.walls.find(wall => wall.id === 'main-led');
     const mainUuid = resolveUuid('wall:main-led', local.interchange);
     let matchedMain = false;
+    const renamedToMain: string[] = [];
+    const localSupportById = new Map((local.stage?.walls ?? []).flatMap((w) => w.support ? [[w.id, w.support] as const] : []));
     const walls = (stage?.walls ?? []).map(wall => {
       const key = 'wall:' + wall.id;
-      if (uuids[key] !== mainUuid) return wall;
+      if (uuids[key] !== mainUuid) {
+        const prevSupport = localSupportById.get(wall.id);
+        return prevSupport && !wall.support ? { ...wall, support: prevSupport } : wall;
+      }
       delete uuids[key];
       matchedMain = true;
-      return { ...wall, id: 'main-led' };
+      renamedToMain.push(wall.id);
+      const mainSupport = localSupportById.get('main-led');
+      return { ...wall, id: 'main-led', ...(mainSupport && !wall.support ? { support: mainSupport } : {}) };
     });
     if (localMain && !matchedMain) walls.unshift(localMain);
     const localHangs = effectiveHangs(local.rig, local.stage);
@@ -173,36 +180,76 @@ function candidateScene(result: MvrImport, local: SceneDesk): SceneDesk & { orga
     });
     const hangs = local.stage?.layout?.hangs;
     const venue = local.stage?.venue;
-    if (walls.length || hangs !== undefined || props?.length || venue !== undefined) {
+    const renamedSet = new Set(renamedToMain);
+    const av = local.stage?.av ? {
+      ...(local.stage.av.projectors ? {
+        projectors: local.stage.av.projectors.map(p =>
+          p.targetWallId && renamedSet.has(p.targetWallId) ? { ...p, targetWallId: 'main-led' } : p,
+        ),
+      } : {}),
+      ...(local.stage.av.videoMappings ? {
+        videoMappings: local.stage.av.videoMappings.map(m => ({
+          ...m,
+          receivers: m.receivers.map(r => renamedSet.has(r.wallId) ? { ...r, wallId: 'main-led' } : r),
+        })),
+      } : {}),
+    } : undefined;
+    if (walls.length || hangs !== undefined || props?.length || venue !== undefined || hasStageAvContent(av)) {
       stage = { format: 'stageforge-native-stage', version: 1, walls, screenEvents: [],
         ...((hangs !== undefined || props?.length) && { layout: { hangs, props: props?.length ? props : undefined } }),
         ...(venue !== undefined ? { venue } : {}),
+        ...(hasStageAvContent(av) ? { av } : {}),
       };
     } else stage = undefined;
     for (const [key, uuid] of Object.entries(local.interchange?.mvr?.uuids ?? {})) {
       if (key === 'wall:main-led' || /^(?:deck|focus|scenery|hang):/.test(key)) uuids[key] = uuid;
     }
     if (matchedMain) uuids['wall:main-led'] = mainUuid;
-  } else if (!stage?.venue && local.stage?.venue) {
-    // Preserve local authored venue architecture when accepting a StageForge peer revision that has none.
-    stage = {
-      ...(stage ?? { format: 'stageforge-native-stage', version: 1, walls: [], screenEvents: [] }),
-      venue: local.stage.venue,
-    };
-  } else if (stage?.venue && !hasVenueV5Content(stage.venue) && hasVenueV5Content(local.stage?.venue)) {
-    // Preserve local V5 fields when accepting an older v7 V4-only StageForge peer revision.
-    const lv = local.stage!.venue!;
-    stage = {
-      ...stage,
-      venue: {
-        ...stage.venue,
-        ...(lv.sightlines !== undefined ? { sightlines: lv.sightlines } : {}),
-        ...(lv.replaceAutoAccess ? { replaceAutoAccess: true } : {}),
-        ...(lv.stairs !== undefined ? { stairs: lv.stairs } : {}),
-        ...(lv.ramps !== undefined ? { ramps: lv.ramps } : {}),
-        ...(lv.drapes !== undefined ? { drapes: lv.drapes } : {}),
-      },
-    };
+  } else {
+    if (!stage?.venue && local.stage?.venue) {
+      // Preserve local authored venue architecture when accepting a StageForge peer revision that has none.
+      stage = {
+        ...(stage ?? { format: 'stageforge-native-stage', version: 1, walls: [], screenEvents: [] }),
+        venue: local.stage.venue,
+      };
+    } else if (stage?.venue && !hasVenueV5Content(stage.venue) && hasVenueV5Content(local.stage?.venue)) {
+      // Preserve local V5 fields when accepting an older v7 V4-only StageForge peer revision.
+      const lv = local.stage!.venue!;
+      stage = {
+        ...stage,
+        venue: {
+          ...stage.venue,
+          ...(lv.sightlines !== undefined ? { sightlines: lv.sightlines } : {}),
+          ...(lv.replaceAutoAccess ? { replaceAutoAccess: true } : {}),
+          ...(lv.stairs !== undefined ? { stairs: lv.stairs } : {}),
+          ...(lv.ramps !== undefined ? { ramps: lv.ramps } : {}),
+          ...(lv.drapes !== undefined ? { drapes: lv.drapes } : {}),
+        },
+      };
+    }
+    // Preserve local Wave N stage.av and wall pitch/roll/support when accepting an older (< v9) StageForge peer revision.
+    if (!hasStageAvContent(stage?.av) && hasStageAvContent(local.stage?.av)) {
+      stage = {
+        ...(stage ?? { format: 'stageforge-native-stage', version: 1, walls: [], screenEvents: [] }),
+        av: local.stage!.av,
+      };
+    }
+    if (stage && !hasV30WallFields(stage.walls) && hasV30WallFields(local.stage?.walls)) {
+      const localById = new Map((local.stage?.walls ?? []).map((w) => [w.id, w]));
+      stage = {
+        ...stage,
+        walls: stage.walls.map((w) => {
+          const prev = localById.get(w.id);
+          if (!prev) return w;
+          return {
+            ...w,
+            ...(prev.pitch ? { pitch: prev.pitch } : {}),
+            ...(prev.roll ? { roll: prev.roll } : {}),
+            ...(prev.support ? { support: prev.support } : {}),
+          };
+        }),
+      };
+    }
   }
   const interchange = normalizeInterchange({ mvr: { ...result.interchange?.mvr, uuids } });
   const { organization, organizationFinding } = reconcileOrganization(local, { rig, stage, interchange });
@@ -308,7 +355,10 @@ function targets({ rig, stage, interchange }: SceneDesk): Record<TargetKind, Tar
   // Haze is a scene-wide effect even if the rig has no hazer.
   audioGroups.push('haze');
   return {
-    wall: walls.filter(({ id }) => id !== 'main-led'),
+    wall: [
+      ...walls.filter(({ id }) => id !== 'main-led'),
+      ...(stage?.av?.videoMappings ?? []).map(({ id, label }) => ({ id, label, uuid: `av-mapping:${id}` })),
+    ],
     'main-wall': walls.filter(({ id }) => id === 'main-led'),
     projector: laserProjectors(rig).flatMap(({ key, ordinalKey, label }) => {
       const uuid = projectorUuids.get(ordinalKey)!;
@@ -592,7 +642,7 @@ export function resolveMvrXchangeProposal(
     ? { rig: resolved.rig, stage: resolved.stage, ...(resolved.stage.venue && proposal.local.crowd ? { crowd: proposal.local.crowd } : {}) }
     : { rig: resolved.rig };
   parseDesignContent(designPayload, {
-    schemaVersion: hasVenueV5Content(resolved.stage?.venue) ? 29 : resolved.stage?.venue ? 28 : 21,
+    schemaVersion: hasV30StageContent(resolved.stage) ? 30 : hasVenueV5Content(resolved.stage?.venue) ? 29 : resolved.stage?.venue ? 28 : 21,
     unitOverrideLevel: 2,
   });
   if (resolved.interchange) parseInterchange(resolved.interchange);

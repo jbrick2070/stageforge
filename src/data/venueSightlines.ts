@@ -13,7 +13,7 @@ import { formatCsv, type CsvValue } from './csv';
 import { getPlatforms, stageSurfaceHeight } from './stageDesign';
 import { ledPlacement } from './stageEquipment';
 import { effectiveHangs } from './stagePlan';
-import { isCustomMainWall, planWalls, resolveStudioGeometry, widthAxis } from './studioGeometryCore';
+import { isCustomMainWall, planWalls, resolveStudioGeometry, resolveWallBasis, stockWingPose, widthAxis } from './studioGeometryCore';
 import { computeVenueBounds, type Vec3Tuple } from './venueBounds';
 import {
   allocateVenueUuid,
@@ -553,16 +553,39 @@ interface OrientedSlabOccluder {
   readonly ledWallId?: string;
 }
 
+interface OrientedBoxOccluder {
+  readonly label: string;
+  readonly cx: number;
+  readonly cy: number;
+  readonly cz: number;
+  readonly ux: number;
+  readonly uy: number;
+  readonly uz: number;
+  readonly vx: number;
+  readonly vy: number;
+  readonly vz: number;
+  readonly nx: number;
+  readonly ny: number;
+  readonly nz: number;
+  readonly halfU: number;
+  readonly halfV: number;
+  readonly halfW: number;
+  readonly checkTopGrazing?: boolean;
+  readonly ledWallId?: string;
+}
+
 function buildSightlineOccluders(
   sourceRig: RigConfig,
   stage: NativeStage | undefined,
   resolvedBlocks: readonly ResolvedSeatingBlock[],
 ): {
   slabs: OrientedSlabOccluder[];
+  boxes: OrientedBoxOccluder[];
   aabb: Array<{ label: string; minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number; checkTopGrazing?: boolean }>;
 } {
   const { rig } = resolveStudioGeometry(sourceRig, stage?.layout);
   const slabs: OrientedSlabOccluder[] = [];
+  const boxes: OrientedBoxOccluder[] = [];
   const aabb: Array<{ label: string; minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number; checkTopGrazing?: boolean }> = [];
 
   // 1. Solid stage decks (floor y=0 to top height so low rays hit the front fascia)
@@ -643,55 +666,75 @@ function buildSightlineOccluders(
   const rawMain = (stage?.walls ?? []).find((w) => w.id === 'main-led');
   const hasCustomMain = isCustomMainWall(rawMain);
   for (const { frame } of planWalls(rig, stage)) {
-    const yawRad = (frame.yaw * Math.PI) / 180;
-    const ux = Math.cos(yawRad);
-    const uz = -Math.sin(yawRad);
-    const nx = Math.sin(yawRad);
-    const nz = Math.cos(yawRad);
-    slabs.push({
-      label: `LED wall: ${frame.label || frame.id}`,
-      ox: frame.x,
-      oz: frame.z,
-      ux,
-      uz,
-      nx,
-      nz,
-      minU: -frame.width / 2,
-      maxU: frame.width / 2,
-      minY: frame.y - frame.height / 2,
-      maxY: frame.y + frame.height / 2,
-      minW: -0.08,
-      maxW: 0.08,
-      ledWallId: frame.id,
-    });
+    if (frame.pitch || frame.roll) {
+      const basis = resolveWallBasis(frame.yaw, frame.pitch ?? 0, frame.roll ?? 0);
+      boxes.push({
+        label: `LED wall: ${frame.label || frame.id}`,
+        cx: frame.x,
+        cy: frame.y,
+        cz: frame.z,
+        ux: basis.right.x,
+        uy: basis.right.y,
+        uz: basis.right.z,
+        vx: basis.up.x,
+        vy: basis.up.y,
+        vz: basis.up.z,
+        nx: basis.normal.x,
+        ny: basis.normal.y,
+        nz: basis.normal.z,
+        halfU: frame.width / 2,
+        halfV: frame.height / 2,
+        halfW: 0.08,
+        ledWallId: frame.id,
+      });
+    } else {
+      const yawRad = (frame.yaw * Math.PI) / 180;
+      const ux = Math.cos(yawRad);
+      const uz = -Math.sin(yawRad);
+      const nx = Math.sin(yawRad);
+      const nz = Math.cos(yawRad);
+      slabs.push({
+        label: `LED wall: ${frame.label || frame.id}`,
+        ox: frame.x,
+        oz: frame.z,
+        ux,
+        uz,
+        nx,
+        nz,
+        minU: -frame.width / 2,
+        maxU: frame.width / 2,
+        minY: frame.y - frame.height / 2,
+        maxY: frame.y + frame.height / 2,
+        minW: -0.08,
+        maxW: 0.08,
+        ledWallId: frame.id,
+      });
+    }
   }
   if (rig.ledWall.enabled && !hasCustomMain && rig.ledWall.sideWings) {
-    const stock = ledPlacement(rig);
-    if (stock.wing.width > 0 && stock.wing.height > 0) {
-      const wingOffset = stock.width / 2 + stock.wingGap + stock.wing.width / 2;
-      for (const side of [-1, 1] as const) {
-        const yawRad = side * -0.22;
-        const ux = Math.cos(yawRad);
-        const uz = -Math.sin(yawRad);
-        const nx = Math.sin(yawRad);
-        const nz = Math.cos(yawRad);
-        slabs.push({
-          label: side < 0 ? 'LED wall: IMAG Wing L' : 'LED wall: IMAG Wing R',
-          ox: stock.x + side * wingOffset,
-          oz: stock.z + 1.0,
-          ux,
-          uz,
-          nx,
-          nz,
-          minU: -stock.wing.width / 2,
-          maxU: stock.wing.width / 2,
-          minY: stock.y - stock.wing.height / 2,
-          maxY: stock.y + stock.wing.height / 2,
-          minW: -0.08,
-          maxW: 0.08,
-          ledWallId: side < 0 ? 'wing-left' : 'wing-right',
-        });
-      }
+    for (const side of [-1, 1] as const) {
+      const wingPose = stockWingPose(rig, side);
+      if (!wingPose) continue;
+      const ux = Math.cos(wingPose.yawRad);
+      const uz = -Math.sin(wingPose.yawRad);
+      const nx = Math.sin(wingPose.yawRad);
+      const nz = Math.cos(wingPose.yawRad);
+      slabs.push({
+        label: `LED wall: ${wingPose.label}`,
+        ox: wingPose.x,
+        oz: wingPose.z,
+        ux,
+        uz,
+        nx,
+        nz,
+        minU: -wingPose.width / 2,
+        maxU: wingPose.width / 2,
+        minY: wingPose.y - wingPose.height / 2,
+        maxY: wingPose.y + wingPose.height / 2,
+        minW: -0.08,
+        maxW: 0.08,
+        ledWallId: wingPose.id,
+      });
     }
   }
 
@@ -871,7 +914,7 @@ function buildSightlineOccluders(
     }
   }
 
-  return { slabs, aabb };
+  return { slabs, boxes, aabb };
 }
 
 /** Evaluate all sightline rays for a rig and stage (pure, deterministic, shared by 2D plan and 3D overlay). */
@@ -993,6 +1036,54 @@ export function evaluateVenueSightlines(rig: RigConfig, stage?: NativeStage): Si
             const c = yMin - box.maxY;
             if (c >= 0 && c < criteria.grazingMarginM) {
               considerClearance(c, `Grazing clearance (${formatSightlineDistance(c, units)} < ${formatSightlineDistance(criteria.grazingMarginM, units)}) over ${box.label}`);
+            }
+          }
+        }
+      }
+
+      // B2. Full 3D oriented box occluders (pitched/rolled LED walls)
+      for (const obb of occluders.boxes) {
+        if (obb.ledWallId && targetKind === 'led_center') {
+          const rx = target.x - obb.cx;
+          const ry = target.y - obb.cy;
+          const rz = target.z - obb.cz;
+          const tu = rx * obb.ux + ry * obb.uy + rz * obb.uz;
+          const tv = rx * obb.vx + ry * obb.vy + rz * obb.vz;
+          const tw = rx * obb.nx + ry * obb.ny + rz * obb.nz;
+          if (
+            Math.abs(tu) <= obb.halfU + 0.15 &&
+            Math.abs(tv) <= obb.halfV + 0.15 &&
+            Math.abs(tw) <= 0.25
+          ) {
+            continue;
+          }
+        }
+        const relX = vp.eye.x - obb.cx;
+        const relY = vp.eye.y - obb.cy;
+        const relZ = vp.eye.z - obb.cz;
+        const ou = relX * obb.ux + relY * obb.uy + relZ * obb.uz;
+        const ov = relX * obb.vx + relY * obb.vy + relZ * obb.vz;
+        const ow = relX * obb.nx + relY * obb.ny + relZ * obb.nz;
+        const du = dx * obb.ux + dy * obb.uy + dz * obb.uz;
+        const dv = dx * obb.vx + dy * obb.vy + dz * obb.vz;
+        const dw = dx * obb.nx + dy * obb.ny + dz * obb.nz;
+        const hit = raySlabInterval(
+          ou, ov, ow, du, dv, dw,
+          -obb.halfU, obb.halfU, -obb.halfV, obb.halfV, -obb.halfW, obb.halfW,
+          Math.min(rayLen, bestHitT),
+        );
+        if (hit) {
+          considerHardHit(hit[0], obb.label);
+        } else if (obb.checkTopGrazing && criteria.grazingMarginM > 0) {
+          const halfX = Math.abs(obb.ux) * obb.halfU + Math.abs(obb.vx) * obb.halfV + Math.abs(obb.nx) * obb.halfW;
+          const halfY = Math.abs(obb.uy) * obb.halfU + Math.abs(obb.vy) * obb.halfV + Math.abs(obb.ny) * obb.halfW;
+          const halfZ = Math.abs(obb.uz) * obb.halfU + Math.abs(obb.vz) * obb.halfV + Math.abs(obb.nz) * obb.halfW;
+          const xz = rayXzInterval(vp.eye.x, vp.eye.z, dx, dz, obb.cx - halfX, obb.cx + halfX, obb.cz - halfZ, obb.cz + halfZ, 0.08, rayLen);
+          if (xz) {
+            const yMin = Math.min(vp.eye.y + xz[0] * dy, vp.eye.y + xz[1] * dy);
+            const c = yMin - (obb.cy + halfY);
+            if (c >= 0 && c < criteria.grazingMarginM) {
+              considerClearance(c, `Grazing clearance (${formatSightlineDistance(c, units)} < ${formatSightlineDistance(criteria.grazingMarginM, units)}) over ${obb.label}`);
             }
           }
         }

@@ -32,9 +32,11 @@ import {
   pathLength,
   podLocalPoint,
   podWorldPoint,
+  stageSurfaceHeight,
   withPlatforms,
 } from '../data/stageDesign';
 import type { PlanPoint, RigConfig, ShowState, StagePlatform, TrussPodConfig } from '../types/show';
+import type { WallSupportKind } from '../types/avTypes';
 import type { IldaClip } from '../data/ilda';
 import type { NativeStage, StageLayoutModel } from '../data/showFile';
 import { MAX_RETAINED_BUNDLE_ASSET_BYTES, type BundleAssetInput } from '../data/bundleAssets';
@@ -101,7 +103,9 @@ import {
   MAX_STAGE_WALLS,
   MAX_WALL_HEIGHT,
   MAX_WALL_WIDTH,
+  resolveWallBasis,
   upsertStageWall,
+  wallPlanOutline,
   identifyStageLayout,
   type LayoutProp,
   type SpeakerHang,
@@ -1590,10 +1594,51 @@ export function StageDesigner({
             <Field label="Center Z" min={-10000} max={10000} value={f.z} onChange={(z) => editWall(wall, { z })} />
             <Field label="Center height" min={-10000} max={10000} value={f.y} onChange={(y) => editWall(wall, { y })} />
             <Field label="Yaw" unit="°" min={-360} max={360} value={f.yaw} onChange={(yaw) => editWall(wall, { yaw })} />
+            <Field label="Pitch" unit="°" min={-90} max={90} value={f.pitch ?? 0} onChange={(pitch) => editWall(wall, { pitch })} />
+            <Field label="Roll" unit="°" min={-180} max={180} value={f.roll ?? 0} onChange={(roll) => editWall(wall, { roll })} />
             <Field label="Screen width" min={0.2} max={MAX_WALL_WIDTH} value={f.width} onChange={(width) => editWall(wall, { width })} />
             <Field label="Screen height" min={0.2} max={MAX_WALL_HEIGHT} value={f.height} onChange={(h) => editWall(wall, { height: h })} />
           </div>
-          <button className="sd-delete" onClick={remove} disabled={wall.primary && wall.stock}>
+          <label className="sd-field">
+            <span>Support</span>
+            <select
+              aria-label="Screen support"
+              value={wall.wall.support ?? ''}
+              onChange={(e) => {
+                const raw = e.currentTarget.value as '' | WallSupportKind;
+                editWall(wall, { support: raw || undefined });
+              }}
+            >
+              <option value="">Auto (flown unless specified)</option>
+              <option value="flown">Flown (roof load)</option>
+              <option value="floor-supported">Floor-supported (excluded from roof load)</option>
+              <option value="unknown">Unknown (flagged, counted flown)</option>
+            </select>
+          </label>
+          <div className="sd-actions" style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={() => {
+                const deckY = stageSurfaceHeight(draft, f.x, f.z);
+                editWall(wall, { pitch: -90, roll: 0, y: Number((deckY + 0.14).toFixed(2)), support: 'floor-supported' });
+              }}
+            >
+              Floor LED (-90°)
+            </button>
+            <button
+              type="button"
+              onClick={() => editWall(wall, { pitch: 90, roll: 0, support: 'flown' })}
+            >
+              Ceiling LED (+90°)
+            </button>
+            <button
+              type="button"
+              onClick={() => editWall(wall, { pitch: 0, roll: 0 })}
+            >
+              Vertical (0°)
+            </button>
+          </div>
+          <button className="sd-delete" onClick={remove} disabled={wall.primary && wall.stock && !wall.wall.support}>
             {wall.primary ? 'Reset to rig LED wall' : 'Delete screen'}
           </button>
         </>
@@ -2385,24 +2430,47 @@ export function StageDesigner({
               })}
               {walls.map(({ wall: w, frame: f, primary, stock }) => {
                 const axis = widthAxis(f.yaw), front = facing(f.yaw), depth = 0.16;
-                const outline = [-1, 1].flatMap((s) => [-1, 1].map((d) => ({
-                  x: f.x + s * axis.x * f.width / 2 + d * front.x * depth,
-                  z: f.z + s * axis.z * f.width / 2 + d * front.z * depth,
-                })));
-                const quad = [outline[0], outline[1], outline[3], outline[2]];
+                const planShape = wallPlanOutline(f);
+                const quad = planShape.closed
+                  ? planShape.points
+                  : (() => {
+                      const outline = [-1, 1].flatMap((s) => [-1, 1].map((d) => ({
+                        x: f.x + s * axis.x * f.width / 2 + d * front.x * depth,
+                        z: f.z + s * axis.z * f.width / 2 + d * front.z * depth,
+                      })));
+                      return [outline[0], outline[1], outline[3], outline[2]];
+                    })();
+                const basis = (f.pitch || f.roll) ? resolveWallBasis(f.yaw, f.pitch ?? 0, f.roll ?? 0) : null;
+                const horizNormalLen = basis ? Math.hypot(basis.normal.x, basis.normal.z) : 1;
                 const reach = Math.max(0.9, f.width * 0.25);
                 const name = w.label ?? (primary ? 'Main LED wall' : w.id);
+                const pitchTag = f.pitch ? (f.pitch === -90 ? ' · Floor' : f.pitch === 90 ? ' · Ceiling' : ` · ${Math.round(f.pitch)}°`) : '';
                 return (
                   <g key={w.id} data-item="wall" {...planVisibility('wall:' + w.id)} data-id={w.id}
-                    aria-label={`${name} screen, facing ${Math.round(f.yaw)}°`}
+                    aria-label={`${name} screen, facing ${Math.round(f.yaw)}°${f.pitch ? `, pitch ${Math.round(f.pitch)}°` : ''}`}
                     className={objectClass('wall', wall?.wall.id === w.id, `${primary ? 'sd-main' : ''} ${stock ? 'sd-stock' : ''}`)}>
                     <polygon className="sd-hit" points={pointString(quad)} />
                     <polygon points={pointString(quad)} />
-                    <g className="sd-facing">
-                      <Arrow from={f} to={{ x: f.x + front.x * reach, z: f.z + front.z * reach }} size={0.28} />
-                    </g>
-                    <text x={f.x - front.x * 0.55} y={f.z - front.z * 0.55} fontSize={10 * units} textAnchor="middle" dominantBaseline="central">
-                      {name}
+                    {horizNormalLen > 0.2 && (
+                      <g className="sd-facing">
+                        <Arrow
+                          from={f}
+                          to={{
+                            x: f.x + (basis ? basis.normal.x / horizNormalLen : front.x) * reach,
+                            z: f.z + (basis ? basis.normal.z / horizNormalLen : front.z) * reach,
+                          }}
+                          size={0.28}
+                        />
+                      </g>
+                    )}
+                    <text
+                      x={planShape.closed ? f.x : f.x - front.x * 0.55}
+                      y={planShape.closed ? f.z : f.z - front.z * 0.55}
+                      fontSize={10 * units}
+                      textAnchor="middle"
+                      dominantBaseline="central"
+                    >
+                      {name}{pitchTag}
                     </text>
                   </g>
                 );

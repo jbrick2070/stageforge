@@ -6,7 +6,7 @@ import { getPlatforms, podWorldPoint, stageSurfaceHeight, trussCenterLine } from
 import { organizationView, trussOrganizationKey, type LayerView } from './stageOrganization';
 import { PROP_CATALOG } from './stageProps';
 import { modelPlanFootprint, modelWorldY } from './stageModelsCore';
-import { planWalls, resolveStudioGeometry, widthAxis } from './studioGeometryCore';
+import { planWalls, resolveStudioGeometry, wallPlanOutline, widthAxis } from './studioGeometryCore';
 
 export interface LinkedFixtureTarget {
   kind: 'fixture';
@@ -149,11 +149,10 @@ export function linkedSelectionObjects(source: RigConfig, stage?: NativeStage, l
       outline: [{ x: span.x, z: span.z }, { x: span.endX, z: span.endZ }] }, accessKey);
   }
   for (const { wall, frame, primary } of planWalls(rig, stage)) {
-    const axis = widthAxis(frame.yaw);
     add({ target: { kind: 'wall', id: wall.id }, organizationKey: `wall:${wall.id}`,
       label: wall.label ?? (primary ? 'Main LED wall' : wall.id),
       position: { x: frame.x, y: frame.y, z: frame.z },
-      outline: [-1, 1].map(side => ({ x: frame.x + side * axis.x * frame.width / 2, z: frame.z + side * axis.z * frame.width / 2 })) });
+      outline: wallPlanOutline(frame).points });
   }
   for (const [index, hang] of (hangs ?? []).entries()) {
     const id = hangIds[index];

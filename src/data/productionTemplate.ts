@@ -88,13 +88,30 @@ function stripTemplateInterchange(interchange?: ShowInterchange): {
   return { interchange: cleaned, droppedPassthrough };
 }
 
+function stripTemplateAv(av?: NativeStage['av']): NativeStage['av'] {
+  if (!av) return undefined;
+  return {
+    ...(av.projectors ? { projectors: av.projectors.map(p => structuredClone(p)) } : {}),
+    ...(av.videoMappings ? {
+      videoMappings: av.videoMappings.map((m) => {
+        const { source: _dropSource, ...rest } = m;
+        return structuredClone(rest);
+      }),
+    } : {}),
+  };
+}
+
 function stripTemplateStage(stage?: NativeStage): NativeStage | undefined {
   if (!stage) return undefined;
-  return {
+  const av = stripTemplateAv(stage.av);
+  const next: NativeStage = {
     ...stage,
     walls: stage.walls.map(wall => ({ ...wall })),
     screenEvents: [],
+    ...(av ? { av } : {}),
   };
+  if (!av) delete next.av;
+  return next;
 }
 
 function stripTemplateCues(cues: readonly ShowCue[]): ShowCue[] {
@@ -421,7 +438,14 @@ export function remapProductionTemplateShow(
   delete show.timeline;
   delete show.media;
   delete show.audioLtc;
-  if (show.stage) show.stage.screenEvents = [];
+  if (show.stage) {
+    show.stage.screenEvents = [];
+    if (show.stage.av?.videoMappings) {
+      for (const mapping of show.stage.av.videoMappings) {
+        delete mapping.source;
+      }
+    }
+  }
   for (const cue of show.cues) delete cue.screen;
   if (show.interchange) {
     const { interchange } = stripTemplateInterchange(show.interchange);
@@ -476,6 +500,14 @@ export function remapProductionTemplateShow(
   for (const stair of show.stage?.venue?.stairs ?? []) registerOldId(stair.id);
   for (const ramp of show.stage?.venue?.ramps ?? []) registerOldId(ramp.id);
   for (const drape of show.stage?.venue?.drapes ?? []) registerOldId(drape.id);
+  for (const projector of show.stage?.av?.projectors ?? []) {
+    registerOldId(projector.id);
+    if (projector.mappingId) registerOldId(projector.mappingId);
+  }
+  for (const mapping of show.stage?.av?.videoMappings ?? []) {
+    registerOldId(mapping.id);
+    for (const receiver of mapping.receivers) registerOldId(receiver.id);
+  }
   const registerCableTargetUuid = (target?: string) => {
     if (!target) return;
     for (const prefix of REMAP_CABLE_TARGET_PREFIXES) {
@@ -616,6 +648,21 @@ export function remapProductionTemplateShow(
     }
     for (const drape of show.stage.venue.drapes ?? []) {
       drape.id = requireMapped(drape.id, 'venue drape');
+    }
+  }
+
+  if (show.stage?.av) {
+    for (const projector of show.stage.av.projectors ?? []) {
+      projector.id = requireMapped(projector.id, 'AV projector');
+      if (projector.mappingId) {
+        projector.mappingId = requireMapped(projector.mappingId, 'AV projector mappingId');
+      }
+    }
+    for (const mapping of show.stage.av.videoMappings ?? []) {
+      mapping.id = requireMapped(mapping.id, 'AV video mapping');
+      for (const receiver of mapping.receivers) {
+        receiver.id = requireMapped(receiver.id, 'AV video receiver');
+      }
     }
   }
 

@@ -11,13 +11,13 @@ import {
 import type { PlanPoint, RigConfig, TrussPodConfig } from '../../types/show';
 import { getPlatforms, stageSurfaceHeight } from '../../data/stageDesign';
 import { modelScaledDimensions, modelWorldY } from '../../data/stageModels';
-import { hasVenueV5Content, layoutObjects, pruneNativeStage, resolveStudioGeometry } from '../../data/studioGeometry';
+import { hasV30StageContent, hasVenueV5Content, layoutObjects, normalizeStageWallZeros, pruneNativeStage, resolveStudioGeometry } from '../../data/studioGeometry';
 import { effectiveHangs, planWalls } from '../../data/stagePlan';
 import { fixtureUnitOverrideLevel, placeFixtures, supportsFixtureFocus, type FixturePlacement } from '../../data/fixturePlacement';
 import { absoluteDmxAddress, hasExtendedDmx } from '../../data/dmxUniverses';
 import { focusMarks } from '../../engine/focusAim';
 import { isRootName, MAX_ARCHIVE_BYTES, MAX_ENTRIES, writeArchive, utf8, type ArchiveEntry } from './archive';
-import { IDENTITY, matrixText, poseMatrix, toMvrPoint, type MvrMatrix } from './coords';
+import { IDENTITY, matrixText, poseMatrix, toMvrPoint, wallPoseMatrix, type MvrMatrix } from './coords';
 import { MODE_NAME, profileArchive, profileFor, PROFILES, readGdtf, singleBreakGdtfMode, type GdtfSummary } from './gdtf';
 import { boxGlb } from './glb';
 import { uuidV5 } from './uuid';
@@ -34,7 +34,7 @@ export const PAYLOAD_FILE = 'StageForge_show.json';
 
 export interface MvrPayload {
   format: 'stageforge-mvr';
-  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
   rig: RigConfig;
   stage?: NativeStage;
   interchange?: ShowInterchange;
@@ -286,15 +286,16 @@ export function exportMvrDocument(
   const visibleModels = scope ? customModels.filter(model => !scope.hidden.has(`model:${model.id}`)) : customModels;
   const passthroughSource = scope ? undefined : interchange?.mvr?.passthrough;
   const payloadStage = (() => {
-    if (!stage || !customModels.length) return stage;
-    const nextLayout = stage.layout ? { ...stage.layout } : undefined;
+    const normalized = normalizeStageWallZeros(stage);
+    if (!normalized || !customModels.length) return normalized;
+    const nextLayout = normalized.layout ? { ...normalized.layout } : undefined;
     if (nextLayout) delete nextLayout.models;
-    const nextOrg = stage.organization ? {
-      ...stage.organization,
-      members: stage.organization.members.filter(m => !m.object.startsWith('model:')),
+    const nextOrg = normalized.organization ? {
+      ...normalized.organization,
+      members: normalized.organization.members.filter(m => !m.object.startsWith('model:')),
     } : undefined;
     return pruneNativeStage({
-      ...stage,
+      ...normalized,
       ...(nextLayout && Object.keys(nextLayout).length ? { layout: nextLayout } : { layout: undefined }),
       ...(nextOrg ? { organization: nextOrg } : {}),
     });
@@ -302,9 +303,10 @@ export function exportMvrDocument(
   const overrideLevel = fixtureUnitOverrideLevel(sourceRig);
   const layoutIds = new Set(layoutObjects(payloadStage?.layout).flatMap(item => item.id ? [item.id] : []));
   const organization = stageExportOrganization(stage?.organization, scope);
+  const hasAvV30 = hasV30StageContent(payloadStage);
   const hasVenueV5 = hasVenueV5Content(payloadStage?.venue);
   const hasVenue = Boolean(payloadStage?.venue);
-  const payloadVersion = hasVenueV5 ? 8 : hasVenue ? 7 : organization ? 6 : layoutIds.size ? 5 : overrideLevel === 2 ? 4 : overrideLevel === 1 ? 3 : hasExtendedDmx(sourceRig) ? 2 : 1;
+  const payloadVersion = hasAvV30 ? 9 : hasVenueV5 ? 8 : hasVenue ? 7 : organization ? 6 : layoutIds.size ? 5 : overrideLevel === 2 ? 4 : overrideLevel === 1 ? 3 : hasExtendedDmx(sourceRig) ? 2 : 1;
   const { rig, props: layoutProps } = resolveStudioGeometry(sourceRig, stage?.layout);
   const files = new Map<string, Uint8Array>();
   const filesLower = new Map<string, string>();
@@ -493,7 +495,7 @@ export function exportMvrDocument(
     if (scope?.hidden.has(`wall:${wall.id}`)) continue;
     const file = `screen-${mm(frame.width)}x${mm(frame.height)}.glb`;
     children.VideoScreen.push(placed(wall.label ?? (primary ? 'Main LED wall' : wall.id), organizedUuid(`wall:${wall.id}`, claimUuid(`wall:${wall.id}`)),
-      poseMatrix({ x: frame.x, y: frame.y, z: frame.z }, frame.yaw), 'Video',
+      wallPoseMatrix({ x: frame.x, y: frame.y, z: frame.z }, frame.yaw, frame.pitch ?? 0, frame.roll ?? 0), 'Video',
       glb(file, () => boxGlb(frame.width, frame.height, 0.12, { color: [0.05, 0.08, 0.12] }))));
   }
 
