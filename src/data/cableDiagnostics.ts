@@ -920,8 +920,12 @@ function evaluateRunElectrical(
         : toConn;
 
   const sourceSide = loadSide === toConn ? fromConn : toConn;
+  const circuitCount = Math.max(fromConn?.port.circuits ?? 1, toConn?.port.circuits ?? 1);
   let downstreamWatts = 0;
   let hasUnknownDownstreamLoad = false;
+  let perCircuitEvalWatts: number | null = null;
+  let missingCircuitMapping = false;
+
   if (loadSide && downstreamIndex) {
     const ds = queryDownstreamSummary(
       downstreamIndex,
@@ -931,6 +935,44 @@ function evaluateRunElectrical(
     );
     downstreamWatts = ds.downstreamWatts;
     hasUnknownDownstreamLoad = ds.hasUnknownDownstreamLoad;
+
+    if (circuitCount > 1) {
+      // Multi-circuit trunk (e.g. 6-way Socapex): `maxAmps` applies per circuit, so evaluate peak single-circuit load
+      // via explicit `internals` (`fromCircuit` -> output port) rather than summing all circuits onto one conductor.
+      const circuitLinks = (loadSide.target.device?.internals ?? []).filter(
+        (link) => link.fromPortId === loadSide.port.id && link.fromCircuit !== undefined,
+      );
+      if (circuitLinks.length > 0) {
+        const portsByCircuit = new Map<number, Set<string>>();
+        for (const link of circuitLinks) {
+          const ckt = link.fromCircuit!;
+          const set = portsByCircuit.get(ckt) ?? new Set<string>();
+          set.add(link.toPortId);
+          portsByCircuit.set(ckt, set);
+        }
+        const outgoing = downstreamIndex.outgoingByTarget.get(loadSide.target.target) ?? [];
+        let maxCircuitWatts = 0;
+        let anyCircuitUnknown = false;
+        for (const portIds of portsByCircuit.values()) {
+          let cktWatts = 0;
+          let cktUnknown = false;
+          for (const edge of outgoing) {
+            if (!portIds.has(edge.fromPort.id)) continue;
+            const sub = queryDownstreamSummary(downstreamIndex, edge.runId, edge.toTarget, loadSide.target.target);
+            cktWatts += sub.downstreamWatts;
+            cktUnknown = cktUnknown || sub.hasUnknownDownstreamLoad;
+          }
+          if (cktWatts > maxCircuitWatts) maxCircuitWatts = cktWatts;
+          anyCircuitUnknown = anyCircuitUnknown || cktUnknown;
+        }
+        perCircuitEvalWatts = maxCircuitWatts;
+        hasUnknownDownstreamLoad = anyCircuitUnknown;
+      } else {
+        missingCircuitMapping = true;
+      }
+    } else {
+      perCircuitEvalWatts = downstreamWatts;
+    }
   } else {
     hasUnknownDownstreamLoad = true;
   }
@@ -975,6 +1017,9 @@ function evaluateRunElectrical(
   const effectiveMaxAmps = ratedMaxAmps !== null ? round3(ratedMaxAmps * deratingFactor) : null;
 
   const missingRatings: string[] = [];
+  if (missingCircuitMapping) {
+    missingRatings.push('per-circuit mapping');
+  }
   if (hasUnknownDownstreamLoad) {
     missingRatings.push(downstreamWatts > 0 ? 'load watts (partial)' : 'load watts');
   }
@@ -982,11 +1027,11 @@ function evaluateRunElectrical(
   if (ratedMaxAmps === null) missingRatings.push('ampacity');
 
   const estimatedAmps =
-    downstreamWatts > 0 && voltageV !== null && voltageV > 0
+    perCircuitEvalWatts !== null && perCircuitEvalWatts > 0 && voltageV !== null && voltageV > 0
       ? round3(
           phases === 3
-            ? downstreamWatts / (SQRT3 * voltageV * powerFactor)
-            : downstreamWatts / (voltageV * powerFactor),
+            ? perCircuitEvalWatts / (SQRT3 * voltageV * powerFactor)
+            : perCircuitEvalWatts / (voltageV * powerFactor),
         )
       : null;
 
@@ -1451,11 +1496,12 @@ export function diagnoseCableBook(
   const edgesByRingId = new Map<string, DomainEdge[]>();
   for (const edge of networkEdges) {
     const red = edge.run.run.redundancy;
+    const rid = red?.kind === 'ring' ? red.id.trim() : '';
     const p = runById.get(edge.run.run.id)?.profile;
-    if (red?.kind === 'ring' && red.id.trim().length > 0 && p?.allowNetworkRing !== false) {
-      const list = edgesByRingId.get(red.id) ?? [];
+    if (rid.length > 0 && p?.allowNetworkRing !== false) {
+      const list = edgesByRingId.get(rid) ?? [];
       list.push(edge);
-      edgesByRingId.set(red.id, list);
+      edgesByRingId.set(rid, list);
     }
   }
   const closedRingIds = new Set<string>();

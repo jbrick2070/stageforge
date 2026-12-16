@@ -22,8 +22,9 @@ import type {
 } from '../types/cableBookTypes';
 import type { FixtureType, FloorFxType, RigConfig } from '../types/show';
 import type { NativeStage } from './showFile';
+import { fixtureInterchangeKey } from './dmxPatch';
 import { editFixtureUnit, placeFixtures, type FixturePlacement } from './fixturePlacement';
-import { MAX_CABLE_BOOK_BYTES } from './cableBookValidate';
+import { MAX_CABLE_BOOK_BYTES, validateCableBookSchema } from './cableBookValidate';
 import { groupUnitWattsAndPf } from './powerReport';
 import { getPlatforms, stageSurfaceHeight } from './stageDesign';
 import { trussOrganizationKey } from './stageOrganization';
@@ -34,18 +35,38 @@ export const MAX_CABLE_DEVICES = 512;
 export const MAX_CABLE_RUNS = 2048;
 export const MAX_CABLE_UNIT_PORTS = 1024;
 export const MAX_CABLE_PORTS_PER_DEVICE = 64;
+export const MAX_CABLE_WAYPOINTS_PER_RUN = 64;
+export const MAX_CABLE_STOCK_TABLES = 64;
+export const MAX_CABLE_RULE_PROFILES = 64;
 const MAX_LABEL_SNAPSHOT_CODEPOINTS = 120;
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f-\u009f\ufffe\uffff]/g;
+const WHITESPACE_CONTROL_RE = /[\t\r\n]+/g;
 
-export function sanitizeLabelSnapshot(raw: string): string {
-  const cleaned = raw.replace(CONTROL_CHAR_RE, '').trim();
+/** Strip schema-forbidden control characters (collapsing tabs/newlines to spaces) and clamp to max code points. */
+export function sanitizeCableText(raw: string, maxCodePoints: number): string {
+  const cleaned = raw.replace(WHITESPACE_CONTROL_RE, ' ').replace(CONTROL_CHAR_RE, '').trim();
   const chars = [...cleaned];
-  return chars.length <= MAX_LABEL_SNAPSHOT_CODEPOINTS
+  return chars.length <= maxCodePoints
     ? cleaned
-    : chars.slice(0, MAX_LABEL_SNAPSHOT_CODEPOINTS).join('').trim();
+    : chars.slice(0, maxCodePoints).join('').trim();
 }
 
-/** Check schema count limits and the 512 KiB UTF-8 JSON cap before committing UI edits. */
+export function sanitizeLabelSnapshot(raw: string): string {
+  return sanitizeCableText(raw, MAX_LABEL_SNAPSHOT_CODEPOINTS);
+}
+
+function containsControlChars(value: unknown): boolean {
+  if (typeof value === 'string') return /[\u0000-\u001f\u007f]/.test(value);
+  if (Array.isArray(value)) return value.some(containsControlChars);
+  if (value && typeof value === 'object') {
+    for (const v of Object.values(value as Record<string, unknown>)) {
+      if (containsControlChars(v)) return true;
+    }
+  }
+  return false;
+}
+
+/** Check all v27 schema caps, control-character patterns, semantic rules, and the 512 KiB UTF-8 JSON cap before committing UI edits. */
 export function cableBookSizeError(book: CableBookDocument | undefined): string | null {
   if (!book) return null;
   if (book.devices.length > MAX_CABLE_DEVICES) {
@@ -57,14 +78,33 @@ export function cableBookSizeError(book: CableBookDocument | undefined): string 
   if ((book.unitPorts?.length ?? 0) > MAX_CABLE_UNIT_PORTS) {
     return `Cable book supports at most ${MAX_CABLE_UNIT_PORTS} target port overrides.`;
   }
+  if ((book.stockTables?.length ?? 0) > MAX_CABLE_STOCK_TABLES) {
+    return `Cable book supports at most ${MAX_CABLE_STOCK_TABLES} custom stock tables.`;
+  }
+  if ((book.profiles?.length ?? 0) > MAX_CABLE_RULE_PROFILES) {
+    return `Cable book supports at most ${MAX_CABLE_RULE_PROFILES} custom rule profiles.`;
+  }
   if (
     book.devices.some((d) => d.ports.length > MAX_CABLE_PORTS_PER_DEVICE) ||
     (book.unitPorts?.some((u) => u.ports.length > MAX_CABLE_PORTS_PER_DEVICE) ?? false)
   ) {
     return `Each cable device or target supports at most ${MAX_CABLE_PORTS_PER_DEVICE} ports.`;
   }
+  if (book.runs.some((r) => (r.waypoints?.length ?? 0) > MAX_CABLE_WAYPOINTS_PER_RUN)) {
+    return `Each cable run supports at most ${MAX_CABLE_WAYPOINTS_PER_RUN} waypoints.`;
+  }
+  if (containsControlChars(book)) {
+    return 'Cable book text fields cannot contain control characters (tabs or line breaks).';
+  }
   if (new TextEncoder().encode(JSON.stringify(book)).byteLength > MAX_CABLE_BOOK_BYTES) {
     return 'Cable book exceeds the 512 KiB size limit. Remove unused runs or shorten notes before adding more.';
+  }
+  try {
+    validateCableBookSchema({ cableBook: book }, (path, reason) => {
+      throw new Error(`${path}: ${reason}`);
+    });
+  } catch (err) {
+    return err instanceof Error ? err.message : 'Cable book violates Show v27 validation rules.';
   }
   return null;
 }
@@ -636,7 +676,19 @@ export function resolveCableTargets(
   // 1. Manually placed infrastructure devices, adapters, and fanouts.
   for (const device of book?.devices ?? []) {
     const target = cableDeviceTargetKey(device.id);
-    const loadWatts = device.electrical?.loadWatts;
+    // Prefer device-level loadWatts; otherwise sum rated input-port loads (e.g. console/splitter power-in presets).
+    let loadWatts = device.electrical?.loadWatts;
+    if (loadWatts === undefined) {
+      let portLoadSum = 0;
+      let hasPortLoad = false;
+      for (const port of device.ports) {
+        if (port.direction === 'in' && port.electrical?.loadWatts !== undefined) {
+          portLoadSum += port.electrical.loadWatts;
+          hasPortLoad = true;
+        }
+      }
+      if (hasPortLoad) loadWatts = portLoadSum;
+    }
     targets.push({
       target,
       source: 'device',
@@ -890,6 +942,7 @@ export function ensureCableEndpointTarget(
   sourceRig: RigConfig,
   stage: NativeStage | undefined,
   selection: ResolvedCableTarget,
+  legacyFixtureUuids?: Readonly<Record<string, string>>,
 ): { rig: RigConfig; stage: NativeStage | undefined; target: string; labelSnapshot: string } {
   let nextRig = sourceRig;
   let nextStage = stage;
@@ -906,7 +959,9 @@ export function ensureCableEndpointTarget(
       throw new Error('Selected fixture is no longer present in the rig.');
     }
     if (!UPPER_UUID_RE.test(liveUnit.unitId)) {
-      const edited = editFixtureUnit(nextRig, liveUnit, {});
+      const legacyKey = fixtureInterchangeKey(liveUnit.patch.scope, liveUnit.group.id, liveUnit.index);
+      const preservedUuid = legacyFixtureUuids?.[legacyKey];
+      const edited = editFixtureUnit(nextRig, liveUnit, {}, preservedUuid);
       const normalizeGroup = <T extends FixturePlacement['group']>(item: T): T => {
         if (item.id !== group.id) return item;
         const overrides = item.unitOverrides?.map((ov) =>
@@ -936,7 +991,7 @@ export function ensureCableEndpointTarget(
     nextStage?.layout &&
     (selection.source === 'truss' || selection.source === 'hang' || selection.source === 'prop' || selection.source === 'model')
   ) {
-    const identified = identifyStageLayout(nextStage, nextRig);
+    const identified = identifyStageLayout(nextStage, nextRig, legacyFixtureUuids);
     if (identified !== nextStage) {
       nextStage = identified;
     }

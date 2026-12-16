@@ -64,10 +64,12 @@ function ScreenNumber({
 export function ScreenWallsEditor({
   rig,
   stage,
+  reservedWallIds,
   onChangeStage,
 }: {
   rig: RigConfig;
   stage?: NativeStage;
+  reservedWallIds?: ReadonlySet<string>;
   onChangeStage: (next?: NativeStage) => void;
 }) {
   const walls = stage?.walls ?? [];
@@ -79,7 +81,7 @@ export function ScreenWallsEditor({
 
   const addWall = () => {
     if (walls.length >= MAX_STAGE_WALLS) return;
-    const created = createSecondaryWall(rig, stage);
+    const created = createSecondaryWall(rig, stage, reservedWallIds);
     onChangeStage(upsertStageWall(rig, stage, created));
     setSelectedId(created.id);
   };

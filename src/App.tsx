@@ -1136,12 +1136,13 @@ export const App: React.FC = () => {
     try { installInterchange(undefined, reference); }
     finally { reference?.release(); }
   };
-  // Replacing the rig drops authored walls, hangs and wall cues; never do that silently.
+  // Replacing the rig drops authored walls, hangs, wall cues, crowd, and cable book; never do that silently.
   const confirmDiscardStage = (desk?: DeskSessionSnapshot | null) => {
     const stage = pruneNativeStage(desk ? desk.stage : nativeStage.current);
     const crowd = desk ? desk.crowd : crowdRef.current;
-    if (!stage && !crowd) return true;
-    if (!crowd && (desk?.designMode ?? localDesignMode.current) === 'preset' &&
+    const cables = desk ? desk.cableBook : cableBookRef.current;
+    if (!stage && !crowd && !cables) return true;
+    if (!crowd && !cables && (desk?.designMode ?? localDesignMode.current) === 'preset' &&
       JSON.stringify(stage) === JSON.stringify(SIGNAL_TOWER_STAGE)) return true;
     const parts = [
       stage?.walls.some(w => w.id !== 'main-led') && 'secondary screens',
@@ -1149,6 +1150,7 @@ export const App: React.FC = () => {
       stage?.layout?.hangs && 'aimed speaker hangs',
       (stage?.layout?.trusses?.length || stage?.layout?.props?.length || stage?.layout?.models?.length) && 'authored trusses, props and 3D models',
       crowd && 'the authored crowd',
+      cables && 'the cable book',
     ].filter(Boolean);
     return window.confirm(`Replacing the rig discards ${parts.length ? parts.join(', ') : 'the authored stage layout'}. Continue?`);
   };
@@ -11262,6 +11264,7 @@ export const App: React.FC = () => {
             rig={rig}
             stage={stageWithExportedIds(studioStage)}
             legacyFixtureUuids={interchangeRef.current?.mvr?.uuids}
+            reservedWallIds={cableBookWallIds}
             shopStock={shopStock}
             onChangeShopStock={updateShopStock}
             onOpenInventory={() => {
@@ -11486,6 +11489,7 @@ export const App: React.FC = () => {
               rig={rig}
               stage={studioStage}
               cableBook={cableBook}
+              legacyFixtureUuids={interchangeRef.current?.mvr?.uuids}
               cues={cues}
               timeline={timeline.timeline}
               preflight={readPreflightReport()}

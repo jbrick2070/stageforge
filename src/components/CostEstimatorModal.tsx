@@ -72,6 +72,7 @@ export interface CostEstimatorModalProps {
   rig: RigConfig;
   stage?: NativeStage;
   cableBook?: CableBookDocument;
+  legacyFixtureUuids?: Readonly<Record<string, string>>;
   cues?: ShowCue[];
   timeline?: ShowTimeline;
   preflight?: PreflightReport;
@@ -94,6 +95,7 @@ export const CostEstimatorModal: React.FC<CostEstimatorModalProps> = ({
   rig,
   stage,
   cableBook,
+  legacyFixtureUuids,
   cues = NO_CUES,
   timeline,
   preflight: passedPreflight,
@@ -470,6 +472,7 @@ export const CostEstimatorModal: React.FC<CostEstimatorModalProps> = ({
                   rig={rig}
                   stage={stage}
                   cableBook={cableBook}
+                  legacyFixtureUuids={legacyFixtureUuids}
                   readOnly={readOnly}
                   onCommit={onCommitCableBook}
                   onNotify={onNotify}

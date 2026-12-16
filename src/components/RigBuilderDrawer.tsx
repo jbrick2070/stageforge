@@ -69,6 +69,7 @@ interface RigBuilderDrawerProps {
   stage?: NativeStage;
   layerView: LayerView;
   legacyFixtureUuids?: Readonly<Record<string, string>>;
+  reservedWallIds?: ReadonlySet<string>;
   shopStock?: ShopStockState;
   onChangeShopStock?: (next: ShopStockState) => void;
   onOpenInventory?: () => void;
@@ -256,6 +257,7 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
   stage,
   layerView,
   legacyFixtureUuids,
+  reservedWallIds,
   shopStock = DEFAULT_SHOP_STATE,
   onChangeShopStock,
   onOpenInventory,
@@ -754,7 +756,7 @@ export const RigBuilderDrawer: React.FC<RigBuilderDrawerProps> = ({
                 : `No clearance for the LED wall under the ${gridHeight} m grid at this deck height.`}
             </p>
           )}
-          <ScreenWallsEditor rig={rig} stage={stage} onChangeStage={onChangeStage} />
+          <ScreenWallsEditor rig={rig} stage={stage} reservedWallIds={reservedWallIds} onChangeStage={onChangeStage} />
           <label className="flex items-center gap-2">
             <span className="font-mono-tech text-[10px] text-zinc-300">Speaker system</span>
             <select aria-label="Speaker system" value={profileId}

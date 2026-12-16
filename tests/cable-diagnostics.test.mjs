@@ -17,10 +17,13 @@ const {
 } = await compiler.ssrLoadModule('/src/data/showFile.ts');
 const {
   CABLE_DEVICE_PRESETS,
+  cableBookSizeError,
   ensureCableEndpointTarget,
   mintCableUuid,
   resolveCableBook,
+  sanitizeCableText,
 } = await compiler.ssrLoadModule('/src/data/cableBook.ts');
+const { fixtureInterchangeKey } = await compiler.ssrLoadModule('/src/data/dmxPatch.ts');
 const {
   awgToCrossSectionMm2,
   diagnoseCableBook,
@@ -772,4 +775,103 @@ test('G2 2,000-run power daisy chain diagnoses in linear time (< 500 ms)', () =>
   assert.equal(report.runs[0].electrical.downstreamWatts, 20000);
   assert.equal(report.runs[count - 1].electrical.downstreamWatts, 10);
   assert.ok(elapsedMs < 500, `Expected 2,000-run chain to diagnose in < 500 ms, got ${elapsedMs.toFixed(1)} ms`);
+});
+
+test('Wave J Opus review regressions: schema guard (64 tables/profiles + control chars), MVR UUID preservation, Socapex per-circuit load, preset port watts, and trimmed ring IDs', () => {
+  const rig = structuredClone(RIG_TEMPLATES.club_stage);
+
+  // M1: sanitizeCableText collapses tabs/newlines cleanly; cableBookSizeError rejects control chars and >64 tables/profiles.
+  assert.equal(sanitizeCableText('DMX 101\tFOH\nMain', 120), 'DMX 101 FOH Main');
+  assert.match(
+    cableBookSizeError({
+      devices: [],
+      runs: [{ id: '92000000-0000-4000-8000-000000000001', label: 'DMX\t101', signal: 'dmx512' }],
+    }) ?? '',
+    /control characters/i,
+  );
+  const tooManyTables = Array.from({ length: 65 }, (_, i) => ({ id: `t-${i}`, name: `T${i}`, lengthsM: [5] }));
+  assert.match(cableBookSizeError({ devices: [], runs: [], stockTables: tooManyTables }) ?? '', /64 custom stock tables/);
+  const tooManyProfiles = Array.from({ length: 65 }, (_, i) => ({ id: `p-${i}`, name: `P${i}` }));
+  assert.match(cableBookSizeError({ devices: [], runs: [], profiles: tooManyProfiles }) ?? '', /64 custom rule profiles/);
+
+  // M2: Attaching a cable to an ordinal fixture preserves its stored MVR UUID when legacyFixtureUuids is passed.
+  const firstFixture = resolveCableBook(rig).targets.find((t) => t.source === 'fixture');
+  const legacyKey = fixtureInterchangeKey(
+    firstFixture.fixture.patch.scope,
+    firstFixture.fixture.group.id,
+    firstFixture.fixture.index,
+  );
+  const savedMvrUuid = 'AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE';
+  const ensured = ensureCableEndpointTarget(rig, undefined, firstFixture, { [legacyKey]: savedMvrUuid });
+  assert.equal(ensured.target, `fixture:${savedMvrUuid}`);
+
+  // M3: Socapex 6-way trunk with 6x 1,200 W balanced outputs = ~10.5 A per circuit (NO false overload!),
+  // while overloading circuit 3 to 2,400 W (~21.1 A > 20 A) DOES trigger ELECTRICAL_OVERLOAD.
+  const distro = CABLE_DEVICE_PRESETS.find((p) => p.id === 'power_distro').create('93000000-0000-4000-8000-000000000001');
+  const breakout = CABLE_DEVICE_PRESETS.find((p) => p.id === 'fanout_socapex_6way').create('93000000-0000-4000-8000-000000000002');
+  breakout.position = { x: 4, y: 1, z: -3 };
+  const cktLoads = Array.from({ length: 6 }, (_, i) =>
+    makeDevice(
+      `93000000-0000-4000-8000-00000000010${i + 1}`,
+      `Fixture C${i + 1}`,
+      { x: 6 + i, y: 1, z: -3 },
+      [{ id: 'in', label: 'In', connector: 'powercon_true1_in', signal: 'power_ac_1p', direction: 'in' }],
+      { electrical: { loadWatts: 1200 } },
+    ),
+  );
+  const socaRuns = [
+    {
+      id: '94000000-0000-4000-8000-000000000001',
+      label: 'Socapex Trunk',
+      signal: 'power_ac_1p',
+      from: { target: `device:${distro.id}`, portId: 'soca-1' },
+      to: { target: `device:${breakout.id}`, portId: 'soca-in' },
+      gaugeAwg: 12,
+    },
+    ...cktLoads.map((dev, i) => ({
+      id: `94000000-0000-4000-8000-00000000010${i + 1}`,
+      label: `Breakout C${i + 1}`,
+      signal: 'power_ac_1p',
+      from: { target: `device:${breakout.id}`, portId: `ckt-${i + 1}` },
+      to: { target: `device:${dev.id}`, portId: 'in' },
+      gaugeAwg: 12,
+    })),
+  ];
+  const socaBalanced = diagnoseCableBook(rig, undefined, { devices: [distro, breakout, ...cktLoads], runs: socaRuns });
+  assert.equal(socaBalanced.runs[0].electrical.downstreamWatts, 7200);
+  assert.ok(socaBalanced.runs[0].electrical.estimatedAmps > 10 && socaBalanced.runs[0].electrical.estimatedAmps < 11);
+  assert.equal(socaBalanced.runs[0].diagnostics.some((d) => d.code === 'ELECTRICAL_OVERLOAD'), false);
+
+  const socaOverloadedLoads = structuredClone(cktLoads);
+  socaOverloadedLoads[2].electrical.loadWatts = 2400;
+  const socaOverloaded = diagnoseCableBook(rig, undefined, {
+    devices: [distro, breakout, ...socaOverloadedLoads],
+    runs: socaRuns,
+  });
+  assert.ok(socaOverloaded.runs[0].diagnostics.some((d) => d.code === 'ELECTRICAL_OVERLOAD'));
+
+  // L2: Preset console (180 W) and opto-splitter (15 W) surface their input-port loadWatts.
+  const consoleDev = CABLE_DEVICE_PRESETS.find((p) => p.id === 'lighting_console').create('95000000-0000-4000-8000-000000000001');
+  const splitterDev = CABLE_DEVICE_PRESETS.find((p) => p.id === 'dmx_splitter').create('95000000-0000-4000-8000-000000000002');
+  const presetResolved = resolveCableBook(rig, undefined, { devices: [consoleDev, splitterDev], runs: [] });
+  assert.equal(presetResolved.targetByKey.get(`device:${consoleDev.id}`).watts, 180);
+  assert.equal(presetResolved.targetByKey.get(`device:${splitterDev.id}`).watts, 15);
+
+  // Sonnet L2: Ring IDs with trailing whitespace still match cleanly.
+  const sw1 = CABLE_DEVICE_PRESETS.find((p) => p.id === 'network_switch').create('96000000-0000-4000-8000-000000000001');
+  const sw2 = CABLE_DEVICE_PRESETS.find((p) => p.id === 'network_switch').create('96000000-0000-4000-8000-000000000002');
+  const sw3 = CABLE_DEVICE_PRESETS.find((p) => p.id === 'network_switch').create('96000000-0000-4000-8000-000000000003');
+  const sw4 = CABLE_DEVICE_PRESETS.find((p) => p.id === 'network_switch').create('96000000-0000-4000-8000-000000000004');
+  const trimmedRingReport = diagnoseCableBook(rig, undefined, {
+    devices: [sw1, sw2, sw3, sw4],
+    runs: [
+      { id: '97000000-0000-4000-8000-000000000001', signal: 'sacn_artnet', from: { target: `device:${sw1.id}`, portId: 'eth-1' }, to: { target: `device:${sw2.id}`, portId: 'eth-1' }, redundancy: { id: 'ring-a ', kind: 'ring' } },
+      { id: '97000000-0000-4000-8000-000000000002', signal: 'sacn_artnet', from: { target: `device:${sw2.id}`, portId: 'eth-2' }, to: { target: `device:${sw3.id}`, portId: 'eth-1' }, redundancy: { id: 'ring-a', kind: 'ring' } },
+      { id: '97000000-0000-4000-8000-000000000003', signal: 'sacn_artnet', from: { target: `device:${sw3.id}`, portId: 'eth-2' }, to: { target: `device:${sw1.id}`, portId: 'eth-2' }, redundancy: { id: ' ring-a', kind: 'ring' } },
+      { id: '97000000-0000-4000-8000-000000000004', signal: 'sacn_artnet', from: { target: `device:${sw3.id}`, portId: 'eth-3' }, to: { target: `device:${sw4.id}`, portId: 'eth-1' }, redundancy: { id: 'ring-b', kind: 'ring' } },
+      { id: '97000000-0000-4000-8000-000000000005', signal: 'sacn_artnet', from: { target: `device:${sw4.id}`, portId: 'eth-2' }, to: { target: `device:${sw2.id}`, portId: 'eth-3' }, redundancy: { id: 'ring-b', kind: 'ring' } },
+    ],
+  });
+  assert.ok(trimmedRingReport.diagnostics.some((d) => d.code === 'VALID_NETWORK_RING'));
+  assert.equal(trimmedRingReport.diagnostics.some((d) => d.code === 'UNMANAGED_NETWORK_LOOP'), false);
 });

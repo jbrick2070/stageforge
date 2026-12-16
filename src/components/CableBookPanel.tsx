@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Cable, Link2, Plus, Trash2, Unlink } from 'lucide-react';
 import type {
   CableBookDocument,
@@ -37,6 +37,7 @@ import {
   normalizeCableBook,
   removeCableDevice,
   removeCableRun,
+  sanitizeCableText,
   updateCableDevice,
   updateCableRun,
   type CableDevicePresetId,
@@ -66,6 +67,7 @@ export interface CableBookPanelProps {
   rig: RigConfig;
   stage?: NativeStage;
   cableBook?: CableBookDocument;
+  legacyFixtureUuids?: Readonly<Record<string, string>>;
   readOnly?: boolean;
   onCommit?: (commit: CableBookCommit) => void;
   onNotify?: (message: string) => void;
@@ -112,12 +114,18 @@ const BlurTextInput: React.FC<BlurTextInputProps> = ({
 }) => {
   const [draft, setDraft] = useState(value);
   const [editing, setEditing] = useState(false);
+  const cancellingRef = useRef(false);
   const shown = editing ? draft : value;
 
   const commit = () => {
     setEditing(false);
-    const trimmed = draft.trim();
-    if (trimmed !== value) onCommit(trimmed);
+    if (cancellingRef.current) {
+      cancellingRef.current = false;
+      setDraft(value);
+      return;
+    }
+    const cleaned = sanitizeCableText(draft, maxLength);
+    if (cleaned !== value) onCommit(cleaned);
   };
 
   return (
@@ -129,6 +137,7 @@ const BlurTextInput: React.FC<BlurTextInputProps> = ({
       maxLength={maxLength}
       disabled={disabled}
       onFocus={() => {
+        cancellingRef.current = false;
         setDraft(value);
         setEditing(true);
       }}
@@ -138,6 +147,7 @@ const BlurTextInput: React.FC<BlurTextInputProps> = ({
         if (e.key === 'Enter') {
           e.currentTarget.blur();
         } else if (e.key === 'Escape') {
+          cancellingRef.current = true;
           setDraft(value);
           setEditing(false);
           e.currentTarget.blur();
@@ -174,10 +184,16 @@ const BlurNumberInput: React.FC<BlurNumberInputProps> = ({
   const formatted = value === undefined ? '' : String(value);
   const [draft, setDraft] = useState(formatted);
   const [editing, setEditing] = useState(false);
+  const cancellingRef = useRef(false);
   const shown = editing ? draft : formatted;
 
   const commit = () => {
     setEditing(false);
+    if (cancellingRef.current) {
+      cancellingRef.current = false;
+      setDraft(formatted);
+      return;
+    }
     const trimmed = draft.trim();
     if (!trimmed) {
       if (value !== undefined) onCommit(undefined);
@@ -201,6 +217,7 @@ const BlurNumberInput: React.FC<BlurNumberInputProps> = ({
       step={step}
       disabled={disabled}
       onFocus={() => {
+        cancellingRef.current = false;
         setDraft(formatted);
         setEditing(true);
       }}
@@ -209,6 +226,7 @@ const BlurNumberInput: React.FC<BlurNumberInputProps> = ({
       onKeyDown={(e) => {
         if (e.key === 'Enter') e.currentTarget.blur();
         else if (e.key === 'Escape') {
+          cancellingRef.current = true;
           setDraft(formatted);
           setEditing(false);
           e.currentTarget.blur();
@@ -311,6 +329,7 @@ export const CableBookPanel: React.FC<CableBookPanelProps> = ({
   rig,
   stage,
   cableBook,
+  legacyFixtureUuids,
   readOnly = false,
   onCommit,
   onNotify,
@@ -380,8 +399,8 @@ export const CableBookPanel: React.FC<CableBookPanelProps> = ({
     if (readOnly) return;
     const preset = CABLE_DEVICE_PRESETS.find((p) => p.id === presetId) ?? CABLE_DEVICE_PRESETS[0];
     const device = preset.create();
-    const customName = newDeviceName.trim();
-    if (customName) device.name = customName.slice(0, 80);
+    const customName = sanitizeCableText(newDeviceName, 80);
+    if (customName) device.name = customName;
     const nextBook = addCableDevice(cableBook, device);
     if (!commitBook(nextBook)) return;
     setNewDeviceName('');
@@ -398,7 +417,7 @@ export const CableBookPanel: React.FC<CableBookPanelProps> = ({
 
   const handleAddPortToDevice = (device: CableDevice) => {
     if (readOnly || !cableBook) return;
-    const label = newPortLabel.trim();
+    const label = sanitizeCableText(newPortLabel, 80);
     if (!label) return;
     const existingIds = new Set(device.ports.map((p) => p.id));
     const id = slugifyPortId(label, existingIds);
@@ -466,7 +485,7 @@ export const CableBookPanel: React.FC<CableBookPanelProps> = ({
       if (selectedFromTarget) {
         const chosenPort = fromPortId || selectedFromTarget.ports[0]?.id;
         if (!chosenPort) return;
-        const ensured = ensureCableEndpointTarget(nextRig, nextStage, selectedFromTarget);
+        const ensured = ensureCableEndpointTarget(nextRig, nextStage, selectedFromTarget, legacyFixtureUuids);
         nextRig = ensured.rig;
         nextStage = ensured.stage;
         fromEndpoint = {
@@ -478,7 +497,7 @@ export const CableBookPanel: React.FC<CableBookPanelProps> = ({
       if (selectedToTarget) {
         const chosenPort = toPortId || selectedToTarget.ports[0]?.id;
         if (!chosenPort) return;
-        const ensured = ensureCableEndpointTarget(nextRig, nextStage, selectedToTarget);
+        const ensured = ensureCableEndpointTarget(nextRig, nextStage, selectedToTarget, legacyFixtureUuids);
         nextRig = ensured.rig;
         nextStage = ensured.stage;
         toEndpoint = {
@@ -492,7 +511,7 @@ export const CableBookPanel: React.FC<CableBookPanelProps> = ({
       return;
     }
 
-    const label = newRunLabel.trim();
+    const label = sanitizeCableText(newRunLabel, 120);
     const runId = mintCableUuid();
     const nextBook = addCableRun(cableBook, {
       id: runId,
@@ -527,7 +546,7 @@ export const CableBookPanel: React.FC<CableBookPanelProps> = ({
 
   const handleAddStockTable = () => {
     if (readOnly) return;
-    const name = newStockName.trim();
+    const name = sanitizeCableText(newStockName, 80);
     if (!name) return;
     const base = cableBook ?? createEmptyCableBook();
     const existingIds = new Set([...(base.stockTables ?? []), ...BUILTIN_STOCK_TABLES].map((t) => t.id));
@@ -549,7 +568,7 @@ export const CableBookPanel: React.FC<CableBookPanelProps> = ({
 
   const handleAddRuleProfile = () => {
     if (readOnly) return;
-    const name = newProfileName.trim();
+    const name = sanitizeCableText(newProfileName, 80);
     if (!name) return;
     const base = cableBook ?? createEmptyCableBook();
     const existingIds = new Set([...(base.profiles ?? []), ...BUILTIN_RULE_PROFILES].map((p) => p.id));
@@ -1528,7 +1547,7 @@ export const CableBookPanel: React.FC<CableBookPanelProps> = ({
                     aria-label="Automatic vertical drop"
                     value={cableBook?.settings?.autoVerticalDrop === false ? 'off' : 'on'}
                     disabled={readOnly}
-                    onChange={(e) => updateSettings({ autoVerticalDrop: e.target.value === 'on' })}
+                    onChange={(e) => updateSettings({ autoVerticalDrop: e.target.value === 'off' ? false : undefined })}
                     className="cb-input"
                   >
                     <option value="on">Enabled (only where drops absent)</option>
