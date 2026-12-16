@@ -393,12 +393,13 @@ test('D4 marker batches draw only in the interactive viewport and release on rep
     scene,
     renderer: { xr: { isPresenting: false }, info: { reset() {} } },
     currentState: { blackout: false },
+    standby: false,
+    lastCrowdFrameInputs: { master: 1 },
     stageDetail: null,
     elapsed: 0, fpsAccum: 0, frameCounter: 0, deferredSceneTime: 0, controlLoopSeq: 0, telemetryAccum: 0,
     audioGetter: () => ({ beat: false }),
     updateScene: () => false,
     refreshLinkedHighlight() {},
-    isLinkedViewportDrawing: () => false,
   });
   const track = () => {
     const points = new Points();
@@ -446,6 +447,23 @@ test('D4 marker batches draw only in the interactive viewport and release on rep
   engine.directedStep = DEMO_BLACKOUT_STEPS;
   engine.runControlTick(64, 'draw');
   assert.deepEqual(frames, ['clear', 'markers', 'clear', 'markers']);
+  assert.equal(second.points.visible, false);
+
+  frames.length = 0;
+  engine.standby = true;
+  const seqBeforeStandby = engine.controlLoopSeq;
+  engine.runControlTick(80, 'draw');
+  assert.deepEqual(frames, ['clear']);
+  assert.equal(engine.controlLoopSeq, seqBeforeStandby);
+
+  engine.linkedViewportActive = true;
+  engine.runControlTick(96, 'draw');
+  assert.equal(engine.controlLoopSeq, seqBeforeStandby);
+  engine.linkedViewportActive = false;
+  engine.previewRig();
+  engine.runControlTick(112, 'draw');
+  assert.deepEqual(frames, ['clear', 'markers', 'markers']);
+  assert.equal(engine.controlLoopSeq, seqBeforeStandby + 1);
   assert.equal(second.points.visible, false);
 
   engine.renderer.xr.isPresenting = true;

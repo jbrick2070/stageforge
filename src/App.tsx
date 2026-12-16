@@ -8390,7 +8390,15 @@ export const App: React.FC = () => {
     } else if (action === 'dxf' || action === 'svg' || action === 'fieldsCsv' || (action === 'mvr' && visibleOnly)) {
       const { stageDrawingDownload } = await import('./data/stageDrawingDownload');
       if (rigRef.current !== rig || !capabilitiesRef.current.save) return;
-      const drawing = await stageDrawingDownload(action, rig, studioStage, visibleOnly ? layerView : undefined,
+      const authoredStage = nativeStage.current;
+      const stage = action === 'mvr'
+        ? identifyStageLayout(stageForExchange(authoredStage), rig, interchangeRef.current?.mvr?.uuids)
+        : studioStage;
+      // Share layout IDs with full MVR without promoting the native show on a scoped export.
+      if (action === 'mvr' && authoredStage?.layout && stage?.layout && authoredStage.layout !== stage.layout) {
+        mvrOfferedLayouts.current.set(authoredStage.layout, stage.layout);
+      }
+      const drawing = await stageDrawingDownload(action, rig, stage, visibleOnly ? layerView : undefined,
         interchangeRef.current, action === 'mvr' ? bundleMvrResources(activeBundleAssets.current) : undefined);
       if (rigRef.current !== rig || !capabilitiesRef.current.save) return;
       downloadStageFile(rig.name, drawing.extension, drawing.blob);
@@ -8399,7 +8407,7 @@ export const App: React.FC = () => {
       const [{ exportMvrDocument }, { version }] = await Promise.all([import('./interchange/mvr/exportMvr'), import('../package.json')]);
       if (rigRef.current !== rig || !capabilitiesRef.current.save) return;
       const prev = retireSupersededFixtureFocus(interchangeRef.current, rig);
-      const stage = identifyStageLayout(stageWithExportedIds(nativeStage.current), rig, prev?.mvr?.uuids);
+      const stage = identifyStageLayout(stageForExchange(nativeStage.current), rig, prev?.mvr?.uuids);
       const exported = exportMvrDocument(rig, stage, version, prev, bundleMvrResources(activeBundleAssets.current));
       // Preserve unrelated source passthrough even if this export omitted unsupported fragments.
       const nextInterchange = prev?.mvr?.passthrough

@@ -6350,7 +6350,7 @@ export class StageEngine {
 
   private canDrawStageOverlay() {
     return !this.offlineAudio && !this.captureFrameObserver && !this.webXrLease &&
-      !this.renderer.xr.isPresenting && !this.operatorBlackout && !this.currentState.blackout &&
+      !this.renderer.xr.isPresenting && !this.isViewportInStandby() && !this.operatorBlackout && !this.currentState.blackout &&
       !(this.currentState.autoDirector && this.directedStep !== undefined && this.directedStep <= DEMO_BLACKOUT_STEPS);
   }
 

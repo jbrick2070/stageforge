@@ -43,6 +43,42 @@ const viewMenu = page => page.locator('summary').filter({ hasText: /^Layers$/ })
 const undo = page => page.getByRole('button', { name: 'Undo document edit', exact: true });
 const redo = page => page.getByRole('button', { name: 'Redo document edit', exact: true });
 
+test('legacy MVR layout UUIDs agree across visible and full exports', async ({ page }) => {
+  await page.goto('/?probe');
+  await expect(await openJson(page, source)).toBeHidden();
+  const files = await filesDialog(page);
+  const scope = files.getByRole('combobox', { name: 'Drawing export scope', exact: true });
+  const downloadMvr = async () => {
+    const pending = page.waitForEvent('download');
+    await files.getByRole('button', { name: /Rig for consoles and visualizers/ }).click();
+    return unzipSync(await readFile(await (await pending).path()));
+  };
+  const layoutUuids = archive => Object.fromEntries(
+    [...strFromU8(archive['GeneralSceneDescription.xml']).matchAll(
+      /<(?:Truss|SceneObject) uuid="([A-F0-9-]{36})" name="(Authored truss \d+|Inflatable prop \d+|PA hang \d+ \(\d+ boxes\))"/g,
+    )].map(([, id, name]) => [name, id]),
+  );
+
+  await scope.selectOption('visible');
+  const first = await downloadMvr();
+  expect(first['StageForge_show.json']).toBeUndefined();
+  expect(Object.keys(layoutUuids(first)).sort()).toEqual([
+    'Authored truss 1', 'Inflatable prop 1', 'PA hang 1 (4 boxes)', 'PA hang 2 (7 boxes)',
+  ]);
+  const saved = JSON.parse(await downloadText(page, files, 'Save show JSON'));
+  expect(saved.stage.layout).toEqual(source.stage.layout);
+
+  await scope.selectOption('full');
+  const full = await downloadMvr();
+  expect(full['StageForge_show.json']).toBeDefined();
+  expect(layoutUuids(full)).toEqual(layoutUuids(first));
+
+  await scope.selectOption('visible');
+  const last = await downloadMvr();
+  expect(last['StageForge_show.json']).toBeUndefined();
+  expect(layoutUuids(last)).toEqual(layoutUuids(first));
+});
+
 test('colour overlays share visible objects across the viewports and reset on open', async ({ page }) => {
   const id = n => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
   const show = structuredClone(source);
