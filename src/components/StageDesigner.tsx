@@ -812,11 +812,16 @@ export function StageDesigner({
   const crowdResult = useMemo(() => {
     if (!shownCrowd) return null;
     try {
-      return { value: resolveCrowdLayout(shownRig, shownCrowd), error: '' };
+      return {
+        value: resolveCrowdLayout(shownRig, shownCrowd, {
+          hideProceduralSeating: shownStage?.venue?.seating?.replaceProcedural === true,
+        }),
+        error: '',
+      };
     } catch (error) {
       return { value: null, error: error instanceof Error ? error.message : 'Invalid crowd layout.' };
     }
-  }, [shownRig, shownCrowd]);
+  }, [shownRig, shownCrowd, shownStage?.venue?.seating?.replaceProcedural]);
   const access = useMemo(() => organizationView(stageDraft?.organization, layerView), [stageDraft?.organization, layerView]);
   const displayOverlay = useMemo(() => {
     if (overlayMode === 'off' || !shownStage?.organization) return undefined;
@@ -931,7 +936,7 @@ export function StageDesigner({
       setMessage('Enable the authored crowd before placing a character.');
       return;
     }
-    const result = planCrowdPlacement(draft, crowdDraft, request);
+    const result = planCrowdPlacement(draft, crowdDraft, request, { hideProceduralSeating });
     if (result.status === 'needs-v1-approval') {
       setPendingCrowdUpgrade({ rig: draft, draft: crowdDraft, request, preview: result.preview });
       setMessage(result.message);

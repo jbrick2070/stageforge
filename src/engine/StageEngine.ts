@@ -830,7 +830,6 @@ export class StageEngine {
   private stageDetail?: typeof import('./stageDetail') | null;
   private venueShellMod?: typeof import('./venueShellMesh');
   private pendingVenueShellLoad: Promise<void> | null = null;
-  private venueShellLoadError: Error | null = null;
   private filteredDeckKey = '';
   private particleEmitters: { type: 'smoke' | 'co2'; position: THREE.Vector3; key: string }[] = [];
   private previewHasBeam = true;
@@ -5954,15 +5953,13 @@ export class StageEngine {
       try {
         const mod = await import('./venueShellMesh');
         this.venueShellMod = mod;
-        this.venueShellLoadError = null;
         if (this.venueRoot && !this.venueRoot.children.some(c => c.userData.kind === 'authoredVenueShell')) {
-          const shellGroup = mod.buildAuthoredVenueShellGroup(this.lastRebuildStage.venue, { xr: Boolean(this.xrShowLighting) });
+          const shellGroup = mod.buildAuthoredVenueShellGroup(this.lastRebuildStage.venue);
           if (shellGroup) this.venueRoot.add(shellGroup);
         }
       } catch (err) {
-        const error = err instanceof Error ? err : new Error('Authored venue geometry failed to load.');
-        this.venueShellLoadError = error;
-        throw new Error(`Authored venue geometry failed to load before GLB export: ${error.message}`);
+        const msg = err instanceof Error ? err.message : 'Authored venue geometry failed to load.';
+        throw new Error(`Authored venue geometry failed to load before GLB export: ${msg}`);
       }
     }
     const { exportStageGlb } = await import('./stageGlb');
@@ -6610,13 +6607,12 @@ export class StageEngine {
     this.venueRoot = venueBuild.group;
     this.rigGroup.add(venueBuild.group);
     this.pendingVenueShellLoad = null;
-    this.venueShellLoadError = null;
     if (stage?.venue && hasVenueContent(stage.venue)) {
       const venueData = stage.venue;
       const gen = this.rigRebuildCount;
       const attachShell = (mod: typeof import('./venueShellMesh')) => {
         if (this.disposed || this.rigRebuildCount !== gen || this.venueRoot !== venueBuild.group) return;
-        const shellGroup = mod.buildAuthoredVenueShellGroup(venueData, { xr: Boolean(this.xrShowLighting) });
+        const shellGroup = mod.buildAuthoredVenueShellGroup(venueData);
         if (shellGroup) venueBuild.group.add(shellGroup);
       };
       if (this.venueShellMod) {
@@ -6624,15 +6620,12 @@ export class StageEngine {
       } else {
         const load = import('./venueShellMesh').then(mod => {
           this.venueShellMod = mod;
-          this.venueShellLoadError = null;
           if (this.disposed || this.rigRebuildCount !== gen || this.venueRoot !== venueBuild.group) return;
           attachShell(mod);
           this.measureSurfacesCache = null;
           this.batcher?.rebuild(this.rigGroup);
         }).catch(err => {
-          const error = err instanceof Error ? err : new Error(String(err));
-          this.venueShellLoadError = error;
-          console.warn('StageForge: failed to load authored venue mesh module:', error);
+          console.warn('StageForge: failed to load authored venue mesh module:', err);
         }).finally(() => {
           if (this.pendingVenueShellLoad === load) this.pendingVenueShellLoad = null;
         });

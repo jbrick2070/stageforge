@@ -55,7 +55,7 @@ const { buildAuthoredVenueShellGroup } = await compiler.ssrLoadModule('/src/engi
 const { exportStageGlb } = await compiler.ssrLoadModule('/src/engine/stageGlb.ts');
 const { fitAuthoredOverhead } = await compiler.ssrLoadModule('/src/engine/fohFraming.ts');
 const { ledPlacement } = await compiler.ssrLoadModule('/src/data/stageEquipment.ts');
-const { resolveCrowdLayout, theatreSeatAnchors } = await compiler.ssrLoadModule('/src/data/crowdPlacement.ts');
+const { planCrowdPlacement, resolveCrowdLayout, theatreSeatAnchors } = await compiler.ssrLoadModule('/src/data/crowdPlacement.ts');
 const { worldwideCrowdWeights } = await compiler.ssrLoadModule('/src/data/crowdSettings.ts');
 const { exportMvr, exportMvrDocument } = await compiler.ssrLoadModule('/src/interchange/mvr/exportMvr.ts');
 const { importMvr } = await compiler.ssrLoadModule('/src/interchange/mvr/importMvr.ts');
@@ -1021,6 +1021,14 @@ test('Wave L review regressions (B1, H1, H2, H3, M1, M2, M3, L1, L3 + yawed seat
   };
   const suppressedCrowd = resolveCrowdLayout(tRig, configuredTheatreCrowd, { hideProceduralSeating: true });
   assert.equal(suppressedCrowd.placements.filter((p) => p.pose === 'seated').length, 0, 'no generated seated people on hidden procedural stalls');
+  const blockedSeated = planCrowdPlacement(tRig, configuredTheatreCrowd, {
+    kind: 'single', modelId: 'stageforge-human-v1', target: { pose: 'seated', seatId: firstSeat.id },
+  }, { hideProceduralSeating: true });
+  assert.equal(blockedSeated.status, 'blocked', 'seated placement must be blocked when procedural seating is replaced');
+  const standingOverStalls = planCrowdPlacement(tRig, configuredTheatreCrowd, {
+    kind: 'single', modelId: 'stageforge-human-v1', target: { pose: 'standing', x: firstSeat.x, z: firstSeat.z },
+  }, { hideProceduralSeating: true });
+  assert.equal(standingOverStalls.status, 'added', 'standing placement over suppressed theatre stalls must succeed without phantom seated collision');
 
   // M3: Adversarial 16-block alternating-seat-removed checkerboard stays within Quest 3S triangle budget
   const checkerBlocks = [];

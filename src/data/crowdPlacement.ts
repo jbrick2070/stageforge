@@ -774,7 +774,12 @@ function searchCastSeats(seats: readonly TheatreSeatAnchor[], anchor: CrowdPlanP
 }
 
 /** Compute an entire edit without changing the input, its arrays, or editor history. */
-export function planCrowdPlacement(rig: CrowdPlannerRig, layout: CrowdLayout, request: CrowdPlacementRequest): CrowdPlacementPlan {
+export function planCrowdPlacement(
+  rig: CrowdPlannerRig,
+  layout: CrowdLayout,
+  request: CrowdPlacementRequest,
+  options?: { hideProceduralSeating?: boolean },
+): CrowdPlacementPlan {
   try {
     const pose = request.kind === 'single' ? request.target.pose : request.pose;
     if (request.yaw !== undefined && (!Number.isFinite(request.yaw) || Math.abs(request.yaw) > 360)) {
@@ -785,8 +790,12 @@ export function planCrowdPlacement(rig: CrowdPlannerRig, layout: CrowdLayout, re
     if (customPerson && pose !== 'standing') {
       return placementBlocked('invalid-target', 'Custom audience models need a standing floor position.');
     }
-    if (pose === 'seated' && rig.venue !== 'theatre') return placementBlocked('invalid-target', 'A seated placement needs a theatre seat.');
-    const before = resolveCrowdLayout(rig, layout);
+    if (pose === 'seated' && (rig.venue !== 'theatre' || options?.hideProceduralSeating)) {
+      return placementBlocked('invalid-target', options?.hideProceduralSeating
+        ? 'Procedural theatre seating is replaced; place characters on the standing floor instead.'
+        : 'A seated placement needs a theatre seat.');
+    }
+    const before = resolveCrowdLayout(rig, layout, options);
     const usedIds = new Set([...layout.zones, ...layout.exclusions, ...layout.placements].map(item => item.id));
     const missing = request.kind === 'cast' ? missingCastMembers(layout, usedIds)
       : [{ id: availableCrowdId('crowd-person', usedIds), modelId: request.modelId }];
@@ -801,7 +810,7 @@ export function planCrowdPlacement(rig: CrowdPlannerRig, layout: CrowdLayout, re
     const working = layout.generatorVersion === CROWD_GENERATOR_VERSION_1 && (layout.settings || upgrade)
       ? { ...layout, generatorVersion: CROWD_GENERATOR_VERSION_2 }
       : layout;
-    const baseline = upgrade ? resolveCrowdLayout(rig, working) : before;
+    const baseline = upgrade ? resolveCrowdLayout(rig, working, options) : before;
     const capacity = working.settings ? configuredCrowdCapacity(rig) : CROWD_MAX_AUTHORED_OCCUPANTS;
     const freePeople = capacity - (working.settings ? working.placements.length : baseline.placed);
     if (missing.length > freePeople) {
@@ -863,7 +872,7 @@ export function planCrowdPlacement(rig: CrowdPlannerRig, layout: CrowdLayout, re
       return placementBlocked('area-exhausted', area + summary);
     }
     const next = { ...working, placements: [...working.placements, ...additions] };
-    const final = resolveCrowdLayout(rig, next);
+    const final = resolveCrowdLayout(rig, next, options);
     const byId = new Map(final.placements.map(person => [person.id, person]));
     // With a saved headcount, deliberate additions take priority over generated people.
     if ((!working.settings && final.placed !== baseline.placed + additions.length) ||

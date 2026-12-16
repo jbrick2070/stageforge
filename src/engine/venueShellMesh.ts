@@ -236,27 +236,58 @@ export function buildAuthoredVenueShellGroup(
     const risersByStyle = new Map<VenueSeatingMaterialStyle, THREE.BufferGeometry[]>();
     const wheelchairGeos: THREE.BufferGeometry[] = [];
 
-    const resolvedBlocks = blocks.map((rawBlock) => resolveSeatingBlock(rawBlock));
+    const resolvedEntries = blocks.map((raw) => ({ raw, resolved: resolveSeatingBlock(raw) }));
     const TRIS_PER_BOX = 12;
-    const maxSeatTris = options?.xr ? 16_000 : 24_000;
-    const totalRuns = resolvedBlocks.reduce((sum, b) => sum + b.seatRuns.length, 0);
-    // Adaptive LOD guarantees authored seating stays within Quest 3S triangle budget even under adversarial checkerboard removals.
+    // Unified 16k seat-triangle cap protects both xr-show and main-app WebXR (webXrLease) without rebuilding on XR entry.
+    const maxSeatTris = options?.xr === false ? 24_000 : 16_000;
+    const totalRuns = resolvedEntries.reduce((sum, e) => sum + e.resolved.seatRuns.length, 0);
+    // Helper: split a block's seat runs per row across vertical aisles and wheelchair bays (coalescing only removed-seat micro-gaps).
+    const rowSegmentsFor = (entry: typeof resolvedEntries[number]) => {
+      const { raw, resolved } = entry;
+      const verticalAisles = (raw.aisles ?? []).filter((a) => a.kind === 'vertical').map((a) => a.afterIndex);
+      const segments: Array<{ row: number; minX: number; maxX: number; worldY: number; localCenterZ: number }> = [];
+      const byRow = new Map<number, typeof resolved.seatRuns[number][]>();
+      for (const run of resolved.seatRuns) {
+        const list = byRow.get(run.row);
+        if (list) list.push(run);
+        else byRow.set(run.row, [run]);
+      }
+      for (const [row, runs] of byRow) {
+        runs.sort((a, b) => a.startSeat - b.startSeat);
+        const wcGaps = resolved.wheelchairSpots.filter((w) => row >= w.row && row < w.row + w.spanRows);
+        let cur: { row: number; endSeat: number; minX: number; maxX: number; worldY: number; localCenterZ: number } | null = null;
+        for (const run of runs) {
+          const crossesWheelchair = cur !== null && wcGaps.some((w) => w.seat > cur!.endSeat && w.seat < run.startSeat);
+          const crossesAisle = cur !== null && verticalAisles.some((idx) => idx >= cur!.endSeat && idx < run.startSeat);
+          if (!cur || crossesWheelchair || crossesAisle) {
+            cur = { row, endSeat: run.endSeat, minX: run.localMinX, maxX: run.localMaxX, worldY: run.worldY, localCenterZ: run.localCenterZ };
+            segments.push(cur);
+          } else {
+            cur.endSeat = run.endSeat;
+            cur.maxX = Math.max(cur.maxX, run.localMaxX);
+          }
+        }
+      }
+      return segments;
+    };
     type SeatDetailMode = 'full' | 'compact' | 'row-bank' | 'block-bank';
     let seatDetail: SeatDetailMode = 'full';
+    const cachedSegments = new Map<string, ReturnType<typeof rowSegmentsFor>>();
     if (totalRuns * 2 * TRIS_PER_BOX > maxSeatTris) {
       if (totalRuns * TRIS_PER_BOX <= maxSeatTris) {
         seatDetail = 'compact';
       } else {
-        let totalOccupiedRows = 0;
-        for (const b of resolvedBlocks) {
-          const rows = new Set(b.seatRuns.map((r) => r.row));
-          totalOccupiedRows += rows.size;
+        let totalSegments = 0;
+        for (const entry of resolvedEntries) {
+          const segs = rowSegmentsFor(entry);
+          cachedSegments.set(entry.resolved.id, segs);
+          totalSegments += segs.length;
         }
-        seatDetail = totalOccupiedRows * TRIS_PER_BOX <= maxSeatTris ? 'row-bank' : 'block-bank';
+        seatDetail = totalSegments * TRIS_PER_BOX <= maxSeatTris ? 'row-bank' : 'block-bank';
       }
     }
 
-    for (const resolved of resolvedBlocks) {
+    for (const { resolved } of resolvedEntries) {
       const style = resolved.materialStyle;
       const spec = SPRINT_88_SEAT_SPECS[style];
       const seatList = seatsByStyle.get(style) ?? [];
@@ -317,21 +348,11 @@ export function buildAuthoredVenueShellGroup(
           }
         }
       } else if (seatDetail === 'row-bank') {
-        // Coalesce fragmented runs within each occupied row into one bounded Sprint 88 seat bank per row.
-        const byRow = new Map<number, { minX: number; maxX: number; worldY: number; localCenterZ: number }>();
-        for (const run of resolved.seatRuns) {
-          const existing = byRow.get(run.row);
-          if (!existing) {
-            byRow.set(run.row, { minX: run.localMinX, maxX: run.localMaxX, worldY: run.worldY, localCenterZ: run.localCenterZ });
-          } else {
-            if (run.localMinX < existing.minX) existing.minX = run.localMinX;
-            if (run.localMaxX > existing.maxX) existing.maxX = run.localMaxX;
-          }
-        }
-        for (const [row, bank] of byRow) {
+        // Coalesce removed-seat micro-gaps while keeping aisles and wheelchair bays open.
+        for (const bank of cachedSegments.get(resolved.id) ?? []) {
           const spanW = Math.max(0.28, (bank.maxX - bank.minX) - 0.05);
           const midX = (bank.minX + bank.maxX) * 0.5;
-          const tintHex = spec.tints[(row - 1) % spec.tints.length];
+          const tintHex = spec.tints[(bank.row - 1) % spec.tints.length];
           const aoBounds = { minX: blockMinX, maxX: blockMaxX, floorY: bank.worldY, ceilingY: ceilY, minZ: blockMinZ, maxZ: blockMaxZ };
           const seatPos = toWorld(midX, bank.worldY + 0.52, bank.localCenterZ + 0.04);
           const seatBox = addOrientedBox(seatList, spanW, 0.68, 0.48, seatPos.x, seatPos.y, seatPos.z, yawRad);
