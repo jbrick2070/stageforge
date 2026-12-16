@@ -93,6 +93,7 @@ export interface VenueRayResolver {
     data: ResolvedVenueRayData,
     maxT: number,
   ): RayAudienceCrossing;
+  nearestAudienceDistance?(origin: Vec3Tuple, data: ResolvedVenueRayData): number | null;
 }
 
 let venueRayResolver: VenueRayResolver | null = null;
@@ -456,4 +457,19 @@ export function intersectRayAudienceZones(
   if (!venue?.hasSeatingTiers) return base;
   if (!venueRayResolver) throw new Error('Venue resolver not loaded.');
   return venueRayResolver.intersectAudience(origin, rawDir, base, venue, maxT);
+}
+
+/** Minimum Euclidean distance from a world point to the flat audience zone or any authored seating keep-out box. */
+export function nearestAudienceDistance(origin: Vec3Tuple, surfaces: SceneRaySurfaces): number {
+  const az = surfaces.bounds.audienceZone;
+  const cx = Math.max(az.minX, Math.min(az.maxX, origin.x));
+  const cy = Math.max(az.minY, Math.min(az.maxY, origin.y));
+  const cz = Math.max(az.minZ, Math.min(az.maxZ, origin.z));
+  let best = Math.hypot(cx - origin.x, cy - origin.y, cz - origin.z);
+  if (surfaces.venue?.hasSeatingTiers) {
+    if (!venueRayResolver) throw new Error('Venue resolver not loaded.');
+    const venueDist = venueRayResolver.nearestAudienceDistance?.(origin, surfaces.venue);
+    if (venueDist !== null && venueDist !== undefined && venueDist < best) best = venueDist;
+  }
+  return best;
 }

@@ -55,7 +55,12 @@ const { buildAuthoredVenueShellGroup } = await compiler.ssrLoadModule('/src/engi
 const { exportStageGlb } = await compiler.ssrLoadModule('/src/engine/stageGlb.ts');
 const { fitAuthoredOverhead } = await compiler.ssrLoadModule('/src/engine/fohFraming.ts');
 const { ledPlacement } = await compiler.ssrLoadModule('/src/data/stageEquipment.ts');
-const { theatreSeatAnchors } = await compiler.ssrLoadModule('/src/data/crowdPlacement.ts');
+const { resolveCrowdLayout, theatreSeatAnchors } = await compiler.ssrLoadModule('/src/data/crowdPlacement.ts');
+const { worldwideCrowdWeights } = await compiler.ssrLoadModule('/src/data/crowdSettings.ts');
+const { exportMvr, exportMvrDocument } = await compiler.ssrLoadModule('/src/interchange/mvr/exportMvr.ts');
+const { importMvr } = await compiler.ssrLoadModule('/src/interchange/mvr/importMvr.ts');
+const { createMvrXchangeProposal, resolveMvrXchangeProposal } = await compiler.ssrLoadModule('/src/interchange/mvr/mvrXchangeReview.ts');
+const { unzipSync, zipSync, strToU8 } = await import('fflate');
 
 const createSharedMaterials = () =>
   new Proxy({}, { get: (cache, key) => (cache[key] ??= new THREE.MeshStandardMaterial()) });
@@ -877,4 +882,284 @@ test('Sprint 58: Sprint 88 seating materials, merged-run 8000-seat Quest budget,
 
   const mainCjs = await readFile(new URL('../desktop/main.cjs', import.meta.url), 'utf8');
   assert.match(mainCjs, /\['\.seating-inventory\.csv',\s*'Export seating inventory'/);
+});
+
+test('Wave L review regressions (B1, H1, H2, H3, M1, M2, M3, L1, L3 + yawed seating & GLB)', async () => {
+  await preloadAllShowSchemas();
+
+  // B1 & H1 & H2: MVR v7 export/import round-trip + StageForge & third-party MVR-xchange preservation
+  const arenaRig = structuredClone(RIG_TEMPLATES.arena_mainstage);
+  const venueStage = sampleVenueStage({
+    shell: {
+      replaceProcedural: false,
+      walls: [{
+        id: '11111111-1111-4111-8111-111111111111',
+        label: 'North Wall',
+        x1: -10, z1: -12, x2: 10, z2: -12,
+        height: 8, thickness: 0.3, material: 'plaster',
+      }],
+    },
+    seating: {
+      blocks: [{
+        id: '22222222-2222-4222-8222-222222222222',
+        label: 'Main Riser',
+        origin: { x: 0, y: 0, z: 8 },
+        yawDeg: 0,
+        rows: 5,
+        seatsPerRow: 10,
+        rowPitchM: 1.0,
+        seatPitchM: 0.55,
+        risePerRowM: 0.35,
+        materialStyle: 'arena',
+      }],
+    },
+  });
+
+  // H1: StageForge MVR export with venue emits payload v7 and re-imports venue cleanly
+  const mvrWithVenue = exportMvrDocument(arenaRig, venueStage);
+  const entries = unzipSync(mvrWithVenue.bytes);
+  const payloadJson = JSON.parse(new TextDecoder().decode(entries['StageForge_show.json']));
+  assert.equal(payloadJson.version, 7);
+  const reimported = importMvr(mvrWithVenue.bytes);
+  assert.deepEqual(reimported.stage?.venue, venueStage.venue);
+
+  // H1 guard: payload v6 smuggling stage.venue must be rejected
+  const tamperedPayload = { ...payloadJson, version: 6 };
+  const tamperedEntries = { ...entries, 'StageForge_show.json': strToU8(JSON.stringify(tamperedPayload)) };
+  assert.throws(() => importMvr(zipSync(tamperedEntries)), /version 7/);
+
+  // B1: Accepting a StageForge MVR-xchange revision WITHOUT venue preserves local venue + keep-out volumes
+  const peerRig = structuredClone(arenaRig);
+  peerRig.trussPods[0].x += 0.5;
+  const peerStageForgeMvr = exportMvr(peerRig); // no venue -> payload v1..v6
+  const localDesk = {
+    rig: arenaRig,
+    stage: venueStage,
+    interchange: mvrWithVenue.interchange,
+    cues: [],
+    look: INITIAL_SHOW_STATE,
+    activeCueId: null,
+  };
+  const sfProposal = await createMvrXchangeProposal(peerStageForgeMvr, {
+    showId: 'show-b1',
+    localDocumentRevision: 1,
+    peerSessionId: 'peer-1',
+    commitUuid: 'BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB',
+    fileName: 'peer.mvr',
+    comment: 'Truss tweak',
+    fileSize: peerStageForgeMvr.byteLength,
+  }, localDesk);
+  const sfResolved = resolveMvrXchangeProposal(sfProposal, 'show-b1', 1, {});
+  assert.deepEqual(sfResolved.stage?.venue, venueStage.venue, 'StageForge MVR-xchange must not silently drop local venue');
+
+  // H2: Third-party MVR-xchange revision (StageForge payload & UserData stripped) accepted into local show with venue
+  const peerEntries = unzipSync(peerStageForgeMvr);
+  delete peerEntries['StageForge_show.json'];
+  const peerXml = new TextDecoder().decode(peerEntries['GeneralSceneDescription.xml'])
+    .replace(/provider="StageForge"/g, 'provider="OtherCAD"')
+    .replace(/<UserData>[\s\S]*?<\/UserData>/g, '');
+  peerEntries['GeneralSceneDescription.xml'] = strToU8(peerXml);
+  const thirdPartyBytes = zipSync(peerEntries);
+  const tpProposal = await createMvrXchangeProposal(thirdPartyBytes, {
+    showId: 'show-h2',
+    localDocumentRevision: 1,
+    peerSessionId: 'peer-2',
+    commitUuid: 'CCCCCCCC-CCCC-4CCC-8CCC-CCCCCCCCCCCC',
+    fileName: 'cad.mvr',
+    comment: 'CAD update',
+    fileSize: thirdPartyBytes.byteLength,
+  }, localDesk);
+  const tpResolved = resolveMvrXchangeProposal(tpProposal, 'show-h2', 1, {});
+  assert.deepEqual(tpResolved.stage?.venue, venueStage.venue, 'Third-party MVR-xchange must accept & preserve local venue');
+
+  // H3 / Sonnet M1: finalizeStage validates with crowd and rejects hidden procedural theatre stalls
+  const tRig = structuredClone(RIG_TEMPLATES.small_theatre);
+  const firstSeat = theatreSeatAnchors(tRig)[0];
+  const seatedCrowd = {
+    generatorVersion: 2,
+    seed: 1,
+    zones: [],
+    exclusions: [],
+    placements: [{ id: 's1', modelId: 'stageforge-human-v1', pose: 'seated', seatId: firstSeat.id, yaw: 0 }],
+  };
+  assert.throws(
+    () => finalizeStage(tRig, sampleVenueStage({ seating: { replaceProcedural: true, blocks: [] } }), seatedCrowd),
+    /seating\.replaceProcedural/,
+  );
+
+  // M1: Downward ray starting INSIDE raked seating block AABB hits the row tier below it (not venue floor)
+  const rakedStage = sampleVenueStage({
+    seating: {
+      blocks: [{
+        id: '33333333-3333-4333-8333-333333333333',
+        label: 'Steep Rake',
+        origin: { x: 0, y: 0, z: 6 },
+        yawDeg: 0,
+        rows: 20,
+        seatsPerRow: 10,
+        rowPitchM: 1.0,
+        seatPitchM: 0.55,
+        risePerRowM: 0.5, // row 5 topY = 4 * 0.5 = 2.0 m, maxTierY = 9.5 m
+        materialStyle: 'arena',
+      }],
+    },
+  });
+  const rakedSurfaces = buildSceneRaySurfaces(arenaRig, rakedStage);
+  // Row 5 spans local z [4.0, 5.0] -> world z [10.0, 11.0]; origin y = 7.0 is inside block AABB [0, 9.5]!
+  const insideHit = castRayToScene({ x: 0, y: 7, z: 10.5 }, { x: 0, y: -1, z: 0 }, rakedSurfaces);
+  assert.equal(insideHit.kind, 'deck');
+  assert.ok(Math.abs(insideHit.distanceM - 5.0) < 1e-3, `expected 5.0 m hit to row 5 tier (topY=2.0), got ${insideHit.distanceM}`);
+
+  // M2: Saved theatre crowd with settings.seatedPercent > 0 generates ZERO seated people when hideProceduralSeating is true
+  const configuredTheatreCrowd = {
+    generatorVersion: 2,
+    seed: 42,
+    settings: { totalCount: 120, seatedPercent: 80, phonePercent: 10, costumePercent: 5, characterWeights: worldwideCrowdWeights() },
+    zones: [],
+    exclusions: [],
+    placements: [],
+  };
+  const suppressedCrowd = resolveCrowdLayout(tRig, configuredTheatreCrowd, { hideProceduralSeating: true });
+  assert.equal(suppressedCrowd.placements.filter((p) => p.pose === 'seated').length, 0, 'no generated seated people on hidden procedural stalls');
+
+  // M3: Adversarial 16-block alternating-seat-removed checkerboard stays within Quest 3S triangle budget
+  const checkerBlocks = [];
+  for (let b = 0; b < 16; b++) {
+    const removedSeats = [];
+    for (let r = 1; r <= 20; r++) {
+      for (let s = 1; s <= 25; s += 2) {
+        if (removedSeats.length < 250) removedSeats.push({ row: r, seat: s });
+      }
+    }
+    const hex = b.toString(16).padStart(2, '0').toUpperCase();
+    checkerBlocks.push({
+      id: `44444444-4444-4444-8444-4444444444${hex}`,
+      label: `Checker ${b + 1}`,
+      origin: { x: (b % 4 - 1.5) * 18, y: 0, z: 10 + Math.floor(b / 4) * 24 },
+      yawDeg: 0,
+      rows: 20,
+      seatsPerRow: 25,
+      rowPitchM: 0.9,
+      seatPitchM: 0.5,
+      risePerRowM: 0.15,
+      removedSeats,
+      materialStyle: 'arena',
+    });
+  }
+  const checkerXr = buildAuthoredVenueShellGroup({ seating: { blocks: checkerBlocks } }, { xr: true });
+  let checkerSeatTris = 0;
+  let checkerDraws = 0;
+  checkerXr.traverse((obj) => {
+    if (obj.isMesh) {
+      checkerDraws++;
+      const tris = obj.geometry.index ? obj.geometry.index.count / 3 : obj.geometry.attributes.position.count / 3;
+      if (obj.userData.venueShellPart === 'seating-seats') checkerSeatTris += tris;
+    }
+  });
+  assert.ok(checkerDraws <= 4, `expected <= 4 draws for checkerboard seating, got ${checkerDraws}`);
+  assert.ok(checkerSeatTris <= 16_000, `expected XR seat tris <= 16,000, got ${checkerSeatTris}`);
+
+  // L1: NOHD audienceInsideNohd detects authored seating placed beside/behind stage even when flat audience is untouched
+  const laserRig = structuredClone(RIG_TEMPLATES.festival_mega);
+  laserRig.floorFx = [];
+  laserRig.trussPods = [{
+    id: 'rear-laser-pod',
+    name: 'Rear Laser Truss',
+    shape: 'box',
+    width: 6,
+    depth: 1,
+    x: 0,
+    z: -4,
+    baseY: 4,
+    rotationY: Math.PI, // aims toward -Z, away from normal flat audience (+Z)
+    fixtures: [{
+      id: 'rear-laser',
+      type: 'laser',
+      catalogId: 'kvant-clubmax',
+      modelName: 'KVANT Clubmax 12W',
+      count: 1,
+      dmxUniverse: 2,
+      dmxStartChannel: 1,
+    }],
+  }];
+  const behindStageSeating = sampleVenueStage({
+    seating: {
+      blocks: [{
+        id: '55555555-5555-4555-8555-555555555555',
+        label: 'Rear VIP',
+        origin: { x: 0, y: 0, z: -7 },
+        yawDeg: 180,
+        rows: 4,
+        seatsPerRow: 8,
+        rowPitchM: 1.0,
+        seatPitchM: 0.55,
+        risePerRowM: 0.4,
+        materialStyle: 'arena',
+      }],
+    },
+  });
+  const laserLook = {
+    ...INITIAL_SHOW_STATE.laser,
+    enabled: true,
+    intensity: 1,
+    tilt: 0.15, // aims down into the rear seating block behind stage
+    spreadX: 0.4,
+    spreadY: 0.2,
+  };
+  const zonesWithoutRear = evaluateLaserZones(laserRig, laserLook);
+  const zonesWithRear = evaluateLaserZones(laserRig, laserLook, { stage: behindStageSeating });
+  assert.equal(zonesWithoutRear.zones.length, 1);
+  assert.equal(zonesWithoutRear.zones[0].audienceInsideNohd, false, 'rear-aiming laser without rear seating should not flag flat audience');
+  assert.equal(zonesWithRear.zones[0].audienceInsideNohd, true, 'NOHD must flag authored seating behind stage within NOHD');
+
+  // L3: Replacing theatre or club procedural shell must NOT add a concert barricade
+  const mats = createSharedMaterials();
+  for (const venueKey of ['small_theatre', 'club_stage']) {
+    const r = structuredClone(RIG_TEMPLATES[venueKey]);
+    const built = buildVenueArchitecture(
+      r.venue, 0, mats, r.stageWidth, r.stageDepth, r.stageHeight,
+      undefined, 'high', 'library', null, undefined, false, undefined, { hideProceduralShell: true },
+    );
+    const hasBarricadeRail = built.group.children.some((c) => {
+      if (!c.isMesh) return false;
+      const box = new THREE.Box3().setFromObject(c);
+      const size = box.getSize(new THREE.Vector3());
+      const center = box.getCenter(new THREE.Vector3());
+      return Math.abs(center.z - (r.stageDepth / 2 + 1.5)) < 0.5 && size.x > r.stageWidth * 0.7 && size.y < 1.3;
+    });
+    assert.equal(hasBarricadeRail, false, `${venueKey} with hideProceduralShell must not spawn concert barricade`);
+  }
+
+  // Sonnet L3: Yawed 3D seating mesh matches resolveSeatingBlock world coordinates + seatRuns split at wheelchair & removed seats
+  const yawBlock = {
+    id: '66666666-6666-4666-8666-666666666666',
+    label: 'Yawed Block',
+    origin: { x: 4, y: 0, z: 10 },
+    yawDeg: 35,
+    rows: 2,
+    seatsPerRow: 8,
+    rowPitchM: 1.0,
+    seatPitchM: 0.6,
+    risePerRowM: 0.4,
+    wheelchairSpots: [{ id: '66666666-6666-4666-8666-666666666601', row: 1, seat: 3, spanSeats: 2 }],
+    removedSeats: [{ row: 2, seat: 5 }],
+    materialStyle: 'theatre',
+  };
+  const resolvedYaw = resolveSeatingBlock(yawBlock);
+  // Row 1 splits into [1..2] and [5..8] around wheelchair [3..4]; Row 2 splits into [1..4] and [6..8] around removed seat 5
+  assert.deepEqual(
+    resolvedYaw.seatRuns.map((r) => [r.row, r.startSeat, r.endSeat]),
+    [[1, 1, 2], [1, 5, 8], [2, 1, 4], [2, 6, 8]],
+  );
+  const yawGroup = buildAuthoredVenueShellGroup({ seating: { blocks: [yawBlock] } });
+  const riserMesh = yawGroup.children.find((c) => c.userData.venueShellPart === 'seating-risers');
+  assert.ok(riserMesh, 'yawed block should build riser mesh for row 2');
+  const riserBox = new THREE.Box3().setFromObject(riserMesh);
+  const riserCenter = riserBox.getCenter(new THREE.Vector3());
+  const row2Tier = resolvedYaw.tiers[1];
+  const midLx = (row2Tier.minX + row2Tier.maxX) * 0.5;
+  const midLz = (row2Tier.minZ + row2Tier.maxZ) * 0.5;
+  const expectedX = resolvedYaw.origin.x + midLx * resolvedYaw.cosYaw + midLz * resolvedYaw.sinYaw;
+  const expectedZ = resolvedYaw.origin.z - midLx * resolvedYaw.sinYaw + midLz * resolvedYaw.cosYaw;
+  assert.ok(Math.hypot(riserCenter.x - expectedX, riserCenter.z - expectedZ) < 1e-3, 'yawed riser 3D center must match resolveSeatingBlock');
 });

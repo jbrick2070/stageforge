@@ -88,13 +88,21 @@ function tintGeometryWithSprint88Ao(
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 }
 
+export interface VenueShellBuildOptions {
+  /** Tighten seating geometry budget for Quest 3S XR (`<= 16,000` seat tris). */
+  readonly xr?: boolean;
+}
+
 /**
  * Build merged, low-draw-call 3D geometry for Venue V4 authored shell (walls with openings,
  * subtle door/opening jamb frames, ceiling) and authored seating blocks (stepped risers,
  * merged-run seats using Sprint 88 materials & architectural AO, and wheelchair bays).
  * Parented under `venueRoot` so ortho hiding, FOH framing exclusion, and GLB export stay consistent.
  */
-export function buildAuthoredVenueShellGroup(venue: VenueArchitecture): THREE.Group | null {
+export function buildAuthoredVenueShellGroup(
+  venue: VenueArchitecture,
+  options?: VenueShellBuildOptions,
+): THREE.Group | null {
   const shell = venue.shell;
   const seating = venue.seating;
   const walls = shell?.walls ?? [];
@@ -228,8 +236,27 @@ export function buildAuthoredVenueShellGroup(venue: VenueArchitecture): THREE.Gr
     const risersByStyle = new Map<VenueSeatingMaterialStyle, THREE.BufferGeometry[]>();
     const wheelchairGeos: THREE.BufferGeometry[] = [];
 
-    for (const rawBlock of blocks) {
-      const resolved = resolveSeatingBlock(rawBlock);
+    const resolvedBlocks = blocks.map((rawBlock) => resolveSeatingBlock(rawBlock));
+    const TRIS_PER_BOX = 12;
+    const maxSeatTris = options?.xr ? 16_000 : 24_000;
+    const totalRuns = resolvedBlocks.reduce((sum, b) => sum + b.seatRuns.length, 0);
+    // Adaptive LOD guarantees authored seating stays within Quest 3S triangle budget even under adversarial checkerboard removals.
+    type SeatDetailMode = 'full' | 'compact' | 'row-bank' | 'block-bank';
+    let seatDetail: SeatDetailMode = 'full';
+    if (totalRuns * 2 * TRIS_PER_BOX > maxSeatTris) {
+      if (totalRuns * TRIS_PER_BOX <= maxSeatTris) {
+        seatDetail = 'compact';
+      } else {
+        let totalOccupiedRows = 0;
+        for (const b of resolvedBlocks) {
+          const rows = new Set(b.seatRuns.map((r) => r.row));
+          totalOccupiedRows += rows.size;
+        }
+        seatDetail = totalOccupiedRows * TRIS_PER_BOX <= maxSeatTris ? 'row-bank' : 'block-bank';
+      }
+    }
+
+    for (const resolved of resolvedBlocks) {
       const style = resolved.materialStyle;
       const spec = SPRINT_88_SEAT_SPECS[style];
       const seatList = seatsByStyle.get(style) ?? [];
@@ -267,22 +294,64 @@ export function buildAuthoredVenueShellGroup(venue: VenueArchitecture): THREE.Gr
         addOrientedBox(riserList, tier.maxX - tier.minX, tier.topY, tier.maxZ - tier.minZ, wp.x, wp.y, wp.z, yawRad);
       }
 
-      // 2. Merged contiguous seat runs (1 cushion box + 1 backrest box per contiguous bank) with Sprint 88 vertex AO.
-      for (const run of resolved.seatRuns) {
-        const spanW = Math.max(0.28, (run.localMaxX - run.localMinX) - 0.05);
-        const midX = (run.localMinX + run.localMaxX) * 0.5;
-        const tintHex = spec.tints[(run.row - 1) % spec.tints.length];
-        const aoBounds = { minX: blockMinX, maxX: blockMaxX, floorY: run.worldY, ceilingY: ceilY, minZ: blockMinZ, maxZ: blockMaxZ };
+      // 2. Merged contiguous seat runs with Sprint 88 vertex AO, bounded by `maxSeatTris`.
+      if (seatDetail === 'full' || seatDetail === 'compact') {
+        for (const run of resolved.seatRuns) {
+          const spanW = Math.max(0.28, (run.localMaxX - run.localMinX) - 0.05);
+          const midX = (run.localMinX + run.localMaxX) * 0.5;
+          const tintHex = spec.tints[(run.row - 1) % spec.tints.length];
+          const aoBounds = { minX: blockMinX, maxX: blockMaxX, floorY: run.worldY, ceilingY: ceilY, minZ: blockMinZ, maxZ: blockMaxZ };
 
-        // Seat cushion
-        const cushionPos = toWorld(midX, run.worldY + 0.42, run.localCenterZ);
-        const cushion = addOrientedBox(seatList, spanW, 0.10, 0.44, cushionPos.x, cushionPos.y, cushionPos.z, yawRad);
-        if (cushion) tintGeometryWithSprint88Ao(cushion, tintHex, aoBounds);
+          if (seatDetail === 'full') {
+            const cushionPos = toWorld(midX, run.worldY + 0.42, run.localCenterZ);
+            const cushion = addOrientedBox(seatList, spanW, 0.10, 0.44, cushionPos.x, cushionPos.y, cushionPos.z, yawRad);
+            if (cushion) tintGeometryWithSprint88Ao(cushion, tintHex, aoBounds);
 
-        // Seat backrest (toward +Z in block-local frame since audience faces -Z)
-        const backPos = toWorld(midX, run.worldY + 0.72, run.localCenterZ + 0.24);
-        const backrest = addOrientedBox(seatList, spanW, 0.56, 0.08, backPos.x, backPos.y, backPos.z, yawRad);
-        if (backrest) tintGeometryWithSprint88Ao(backrest, tintHex, aoBounds);
+            const backPos = toWorld(midX, run.worldY + 0.72, run.localCenterZ + 0.24);
+            const backrest = addOrientedBox(seatList, spanW, 0.56, 0.08, backPos.x, backPos.y, backPos.z, yawRad);
+            if (backrest) tintGeometryWithSprint88Ao(backrest, tintHex, aoBounds);
+          } else {
+            const seatPos = toWorld(midX, run.worldY + 0.52, run.localCenterZ + 0.04);
+            const seatBox = addOrientedBox(seatList, spanW, 0.68, 0.48, seatPos.x, seatPos.y, seatPos.z, yawRad);
+            if (seatBox) tintGeometryWithSprint88Ao(seatBox, tintHex, aoBounds);
+          }
+        }
+      } else if (seatDetail === 'row-bank') {
+        // Coalesce fragmented runs within each occupied row into one bounded Sprint 88 seat bank per row.
+        const byRow = new Map<number, { minX: number; maxX: number; worldY: number; localCenterZ: number }>();
+        for (const run of resolved.seatRuns) {
+          const existing = byRow.get(run.row);
+          if (!existing) {
+            byRow.set(run.row, { minX: run.localMinX, maxX: run.localMaxX, worldY: run.worldY, localCenterZ: run.localCenterZ });
+          } else {
+            if (run.localMinX < existing.minX) existing.minX = run.localMinX;
+            if (run.localMaxX > existing.maxX) existing.maxX = run.localMaxX;
+          }
+        }
+        for (const [row, bank] of byRow) {
+          const spanW = Math.max(0.28, (bank.maxX - bank.minX) - 0.05);
+          const midX = (bank.minX + bank.maxX) * 0.5;
+          const tintHex = spec.tints[(row - 1) % spec.tints.length];
+          const aoBounds = { minX: blockMinX, maxX: blockMaxX, floorY: bank.worldY, ceilingY: ceilY, minZ: blockMinZ, maxZ: blockMaxZ };
+          const seatPos = toWorld(midX, bank.worldY + 0.52, bank.localCenterZ + 0.04);
+          const seatBox = addOrientedBox(seatList, spanW, 0.68, 0.48, seatPos.x, seatPos.y, seatPos.z, yawRad);
+          if (seatBox) tintGeometryWithSprint88Ao(seatBox, tintHex, aoBounds);
+        }
+      } else if (resolved.seatRuns.length) {
+        // Extreme 24-block x 80-row fallback: one seat volume per block so XR always stays <= 16k seat tris.
+        let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity, minY = Infinity, maxY = -Infinity;
+        for (const run of resolved.seatRuns) {
+          if (run.localMinX < minX) minX = run.localMinX;
+          if (run.localMaxX > maxX) maxX = run.localMaxX;
+          if (run.localCenterZ - 0.22 < minZ) minZ = run.localCenterZ - 0.22;
+          if (run.localCenterZ + 0.28 > maxZ) maxZ = run.localCenterZ + 0.28;
+          if (run.worldY < minY) minY = run.worldY;
+          if (run.worldY + 0.86 > maxY) maxY = run.worldY + 0.86;
+        }
+        const aoBounds = { minX: blockMinX, maxX: blockMaxX, floorY: minY, ceilingY: ceilY, minZ: blockMinZ, maxZ: blockMaxZ };
+        const pos = toWorld((minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5);
+        const box = addOrientedBox(seatList, Math.max(0.28, maxX - minX), Math.max(0.4, maxY - minY), Math.max(0.4, maxZ - minZ), pos.x, pos.y, pos.z, yawRad);
+        if (box) tintGeometryWithSprint88Ao(box, spec.tints[0], aoBounds);
       }
 
       // 3. Accessible wheelchair bays (flat deck marker + low front boundary bar).

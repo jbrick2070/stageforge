@@ -1,5 +1,6 @@
 import type { NativeStage } from './showFile';
 import { makeShowFile, planShowFileVersions } from './showFile';
+import type { CrowdLayout } from './crowdPlacement';
 import type { ShowSchemaVersion } from '../schemas/registry';
 import type { PlanPoint, RigConfig, TrussPodConfig } from '../types/show';
 import { GRID_HEIGHT } from './stageEquipment';
@@ -324,12 +325,12 @@ export function createDesignerApplyGate(): DesignerApplyGate {
   };
 }
 
-export function finalizeStageVersions(rig: RigConfig, stage: NativeStage | undefined): ShowSchemaVersion[] {
+export function finalizeStageVersions(rig: RigConfig, stage: NativeStage | undefined, crowd?: CrowdLayout): ShowSchemaVersion[] {
   const pruned = pruneNativeStage(stage && structuredClone(stage));
-  return pruned ? planShowFileVersions(rig, [], INITIAL_SHOW_STATE, null, undefined, undefined, undefined, pruned) : [];
+  return pruned ? planShowFileVersions(rig, [], INITIAL_SHOW_STATE, null, undefined, undefined, undefined, pruned, undefined, crowd) : [];
 }
 
-export function finalizeStage(rig: RigConfig, stage: NativeStage | undefined): NativeStage | undefined {
+export function finalizeStage(rig: RigConfig, stage: NativeStage | undefined, crowd?: CrowdLayout): NativeStage | undefined {
   const pruned = pruneNativeStage(stage && structuredClone(stage));
   if (!pruned) return undefined;
   const ids = new Set<string>();
@@ -337,6 +338,6 @@ export function finalizeStage(rig: RigConfig, stage: NativeStage | undefined): N
     if (ids.has(wall.id)) throw new Error(`Two screens share the ID "${wall.id}".`);
     ids.add(wall.id);
   }
-  makeShowFile(rig, [], INITIAL_SHOW_STATE, null, undefined, undefined, undefined, pruned);
+  makeShowFile(rig, [], INITIAL_SHOW_STATE, null, undefined, undefined, undefined, pruned, undefined, crowd);
   return pruned;
 }

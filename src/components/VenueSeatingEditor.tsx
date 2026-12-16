@@ -10,6 +10,7 @@ import type {
   VenueWheelchairSpot,
 } from '../types/venueTypes';
 import type { NativeStage } from '../data/showFile';
+import type { CrowdLayout } from '../data/crowdPlacement';
 import { ensureNativeStage, layoutObjects, pruneNativeStage, pruneVenueArchitecture } from '../data/studioGeometry';
 import {
   allocateVenueUuid,
@@ -102,16 +103,14 @@ function SeatNumInput({
           max={max}
           step={integer ? 1 : step}
           value={text}
-          onChange={(e) => {
-            const raw = e.target.value;
-            setText(raw);
-            const parsed = Number(raw);
-            if (raw !== '' && raw !== '-' && Number.isFinite(parsed)) {
-              const norm = integer ? Math.round(parsed) : Math.round(parsed * 1000) / 1000;
-              if (norm >= min && norm <= max && norm !== value) onCommit(norm);
+          onChange={(e) => setText(e.target.value)}
+          onBlur={(e) => commit(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              commit(e.currentTarget.value);
             }
           }}
-          onBlur={(e) => commit(e.target.value)}
         />
         {unit && <span>{unit}</span>}
       </div>
@@ -122,6 +121,7 @@ function SeatNumInput({
 export interface VenueSeatingEditorProps {
   rig: RigConfig;
   stage?: NativeStage;
+  crowd?: CrowdLayout;
   selectedBlockId: string | null;
   onSelectBlock: (id: string | null) => void;
   onCommitStage: (nextStage: NativeStage | undefined) => void;
@@ -131,6 +131,7 @@ export interface VenueSeatingEditorProps {
 export function VenueSeatingEditor({
   rig,
   stage,
+  crowd,
   selectedBlockId,
   onSelectBlock,
   onCommitStage,
@@ -161,7 +162,7 @@ export function VenueSeatingEditor({
 
     if (pruned?.venue) {
       try {
-        validateVenueSchema({ rig, stage: pruned }, (path, msg) => {
+        validateVenueSchema({ rig, stage: pruned, crowd }, (path, msg) => {
           throw new Error(`${path}: ${msg}`);
         });
       } catch (err) {

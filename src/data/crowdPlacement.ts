@@ -442,8 +442,13 @@ function configuredStandingFloors(rig: CrowdPlannerRig, bounds: ReturnType<typeo
   return [{ ...floor, minZ: front + rail.offset + rail.depth / 2 }];
 }
 
-export function resolveCrowdLayout(rig: Pick<RigConfig, 'venue' | 'stageWidth' | 'stageDepth'>, layout: CrowdLayout): ResolvedCrowdLayout {
+export function resolveCrowdLayout(
+  rig: Pick<RigConfig, 'venue' | 'stageWidth' | 'stageDepth'>,
+  layout: CrowdLayout,
+  options?: { hideProceduralSeating?: boolean },
+): ResolvedCrowdLayout {
   validateHeader(layout);
+  const hideProceduralSeating = Boolean(options?.hideProceduralSeating && rig.venue === 'theatre');
   const bounds = computeVenueBounds(rig);
   const venueRect: CrowdRect = {
     minX: bounds.audienceZone.minX,
@@ -461,7 +466,7 @@ export function resolveCrowdLayout(rig: Pick<RigConfig, 'venue' | 'stageWidth' |
     const half = club.columnSize / 2;
     return { minX: x - half, maxX: x + half, minZ: z - half, maxZ: z + half };
   }) ?? [];
-  const seats = theatreSeatAnchors(rig);
+  const seats = hideProceduralSeating ? [] : theatreSeatAnchors(rig);
   const seatById = new Map(seats.map((seat) => [seat.id, seat]));
   const exclusions = [...layout.exclusions].sort((a, b) => a.id.localeCompare(b.id));
   for (const [index, exclusion] of exclusions.entries()) {
@@ -504,7 +509,7 @@ export function resolveCrowdLayout(rig: Pick<RigConfig, 'venue' | 'stageWidth' |
   const fallbackZones: CrowdZone[] = [];
   if (settings && rig.venue === 'theatre') {
     const usedIds = new Set([...zones, ...layout.placements, ...exclusions].map(item => item.id));
-    for (const kind of ['seated', 'standing'] as const) {
+    for (const kind of (hideProceduralSeating ? (['standing'] as const) : (['seated', 'standing'] as const))) {
       if (kind === 'seated' && zones.some(zone => zone.kind === kind)) continue;
       fallbackZones.push({
         id: availableCrowdId(kind === 'seated' ? 'stalls' : 'theatre-floor', usedIds),

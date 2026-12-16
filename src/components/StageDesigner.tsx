@@ -552,8 +552,9 @@ export function StageDesigner({
     request: CrowdPlacementRequest;
     preview: CrowdV1UpgradePreview;
   }>();
-  const placementPose = draft.venue === 'theatre' ? crowdPose : 'standing';
-  const theatreSeats = useMemo(() => theatreSeatAnchors(draft), [draft]);
+  const hideProceduralSeating = stageDraft?.venue?.seating?.replaceProcedural === true;
+  const placementPose = draft.venue === 'theatre' && !hideProceduralSeating ? crowdPose : 'standing';
+  const theatreSeats = useMemo(() => (hideProceduralSeating ? [] : theatreSeatAnchors(draft)), [draft, hideProceduralSeating]);
   const seatRows = useMemo(() => {
     const rows = new Map<number, typeof theatreSeats>();
     for (const seat of theatreSeats) {
@@ -1491,7 +1492,7 @@ export function StageDesigner({
       setMessage(error instanceof Error ? error.message : 'Check the geometry before applying this design.');
       return;
     }
-    const needed = [...finalizeStageVersions(next, stageDraft), ...SAVED_DESIGN_SCHEMA_VERSIONS];
+    const needed = [...finalizeStageVersions(next, stageDraft, crowdDraft), ...SAVED_DESIGN_SCHEMA_VERSIONS];
     const warm = showSchemasReady(needed);
     const gate = applyGateRef.current!;
     const token = gate.begin();
@@ -1505,9 +1506,9 @@ export function StageDesigner({
       let nextStage: NativeStage | undefined;
       let nextCrowd: CrowdLayout | undefined;
       try {
-        nextStage = finalizeStage(next, stageDraft);
+        nextStage = finalizeStage(next, stageDraft, crowdDraft);
         nextCrowd = crowdDraft ? structuredClone(crowdDraft) : undefined;
-        if (nextCrowd) resolveCrowdLayout(next, nextCrowd);
+        if (nextCrowd) resolveCrowdLayout(next, nextCrowd, { hideProceduralSeating: nextStage?.venue?.seating?.replaceProcedural === true });
         const activeModelDigests = addCrowdAssetDigests(new Set(nextStage?.layout?.models?.map(m => m.assetSha256)), nextCrowd);
         const keptStagedAssets = stagedAssets.filter(a => activeModelDigests.has(a.entry.sha256));
         if (onChange(next, nextStage, nextCrowd, newDesignDrafts.current.has(draft), keptStagedAssets.length ? keptStagedAssets : undefined) === false) return;
@@ -2463,6 +2464,7 @@ export function StageDesigner({
                   <VenueShellEditor
                     rig={draft}
                     stage={stageDraft}
+                    crowd={crowdDraft}
                     selectedWallId={selectedVenueWallId}
                     onSelectWall={setSelectedVenueWallId}
                     onCommitStage={commitStage}
@@ -2472,6 +2474,7 @@ export function StageDesigner({
                   <VenueSeatingEditor
                     rig={draft}
                     stage={stageDraft}
+                    crowd={crowdDraft}
                     selectedBlockId={selectedSeatingBlockId}
                     onSelectBlock={setSelectedSeatingBlockId}
                     onCommitStage={commitStage}
@@ -2753,6 +2756,7 @@ export function StageDesigner({
                     <VenueShellEditor
                       rig={draft}
                       stage={stageDraft}
+                      crowd={crowdDraft}
                       selectedWallId={selectedVenueWallId}
                       onSelectWall={setSelectedVenueWallId}
                       onCommitStage={commitStage}
@@ -2761,6 +2765,7 @@ export function StageDesigner({
                     <VenueSeatingEditor
                       rig={draft}
                       stage={stageDraft}
+                      crowd={crowdDraft}
                       selectedBlockId={selectedSeatingBlockId}
                       onSelectBlock={setSelectedSeatingBlockId}
                       onCommitStage={commitStage}
@@ -2856,7 +2861,7 @@ export function StageDesigner({
                             {placementFilm.appearance} · {placementFilm.scene}. <a href={placementFilm.sourceUrl} target="_blank" rel="noreferrer">1928 film reference</a>
                           </p>
                         )}
-                        {draft.venue === 'theatre' && (
+                        {draft.venue === 'theatre' && !hideProceduralSeating && (
                           <label className="sd-field">
                             <span>Placement</span>
                             <select aria-label="Crowd placement pose" value={placementPose}

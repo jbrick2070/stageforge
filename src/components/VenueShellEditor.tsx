@@ -10,6 +10,7 @@ import type {
   VenueWallSegment,
 } from '../types/venueTypes';
 import type { NativeStage } from '../data/showFile';
+import type { CrowdLayout } from '../data/crowdPlacement';
 import { ensureNativeStage, layoutObjects, pruneNativeStage, pruneVenueArchitecture } from '../data/studioGeometry';
 import { computeVenueBounds } from '../data/venueBounds';
 import {
@@ -129,6 +130,7 @@ function NumInput({
 export interface VenueShellEditorProps {
   rig: RigConfig;
   stage?: NativeStage;
+  crowd?: CrowdLayout;
   selectedWallId: string | null;
   onSelectWall: (id: string | null) => void;
   onCommitStage: (nextStage: NativeStage | undefined) => void;
@@ -138,6 +140,7 @@ export interface VenueShellEditorProps {
 export function VenueShellEditor({
   rig,
   stage,
+  crowd,
   selectedWallId,
   onSelectWall,
   onCommitStage,
@@ -165,7 +168,7 @@ export function VenueShellEditor({
 
     if (pruned?.venue) {
       try {
-        validateVenueSchema({ rig, stage: pruned }, (path, msg) => {
+        validateVenueSchema({ rig, stage: pruned, crowd }, (path, msg) => {
           throw new Error(`${path}: ${msg}`);
         });
       } catch (err) {

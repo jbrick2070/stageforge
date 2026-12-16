@@ -1944,7 +1944,7 @@ export function buildVenueArchitecture(
   const barricadeLen = stageWidth + (venue === 'warehouse' ? 2 : 6);
   const rail = AUDIENCE_FRONT_RAILS.concert;
   const barricadeZ = stageDepth / 2 + rail.offset;
-  if (!room) {
+  if (!room && venue !== 'theatre' && venue !== 'club') {
     const barTop = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(barricadeLen, 0.1, 0.14), mats.darkSteel), 'stage');
     barTop.position.set(0, rail.height, barricadeZ);
     group.add(barTop);

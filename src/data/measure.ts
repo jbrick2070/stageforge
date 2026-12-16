@@ -39,6 +39,7 @@ import {
   castRayToScene,
   intersectRayAudienceZone,
   intersectRayAudienceZones,
+  nearestAudienceDistance,
   type RayHitKind,
   type SceneRaySurfaces,
 } from './sceneRays';
@@ -775,6 +776,7 @@ export function evaluateLaserZones(
   readonly lsoNotice: string;
 } {
   const { rig } = resolveStudioGeometry(sourceRig, options.stage?.layout);
+  const surfaces = buildSceneRaySurfaces(sourceRig, options.stage);
   const bounds = computeVenueBounds(rig);
   const safetySummary = evaluateLaserSafety(rig, laser, {
     ildaClip: options.ildaClip,
@@ -838,12 +840,8 @@ export function evaluateLaserZones(
           : Math.min(nohd.nohdM, 30);
       displayDistanceM = Math.min(nohd.nohdM, Math.max(1, centerClip));
 
-      // Check whether any point in the audience zone lies within NOHD distance AND inside the forward fan/sphere.
-      const az = bounds.audienceZone;
-      const clampedX = Math.max(az.minX, Math.min(az.maxX, origin.x));
-      const clampedY = Math.max(az.minY, Math.min(az.maxY, origin.y));
-      const clampedZ = Math.max(az.minZ, Math.min(az.maxZ, origin.z));
-      const nearestAudDist = Math.hypot(clampedX - origin.x, clampedY - origin.y, clampedZ - origin.z);
+      // Check whether any point in the audience zone (including authored seating tiers) lies within NOHD distance.
+      const nearestAudDist = nearestAudienceDistance(origin, surfaces);
       const fanReachesAudience = safety.minClearanceM !== null;
       audienceInsideNohd =
         nearestAudDist <= nohd.nohdM &&

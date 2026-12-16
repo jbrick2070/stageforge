@@ -34,7 +34,7 @@ export const PAYLOAD_FILE = 'StageForge_show.json';
 
 export interface MvrPayload {
   format: 'stageforge-mvr';
-  version: 1 | 2 | 3 | 4 | 5 | 6;
+  version: 1 | 2 | 3 | 4 | 5 | 6 | 7;
   rig: RigConfig;
   stage?: NativeStage;
   interchange?: ShowInterchange;
@@ -302,7 +302,8 @@ export function exportMvrDocument(
   const overrideLevel = fixtureUnitOverrideLevel(sourceRig);
   const layoutIds = new Set(layoutObjects(payloadStage?.layout).flatMap(item => item.id ? [item.id] : []));
   const organization = stageExportOrganization(stage?.organization, scope);
-  const payloadVersion = organization ? 6 : layoutIds.size ? 5 : overrideLevel === 2 ? 4 : overrideLevel === 1 ? 3 : hasExtendedDmx(sourceRig) ? 2 : 1;
+  const hasVenue = Boolean(payloadStage?.venue);
+  const payloadVersion = hasVenue ? 7 : organization ? 6 : layoutIds.size ? 5 : overrideLevel === 2 ? 4 : overrideLevel === 1 ? 3 : hasExtendedDmx(sourceRig) ? 2 : 1;
   const { rig, props: layoutProps } = resolveStudioGeometry(sourceRig, stage?.layout);
   const files = new Map<string, Uint8Array>();
   const filesLower = new Map<string, string>();

@@ -830,6 +830,7 @@ export class StageEngine {
   private stageDetail?: typeof import('./stageDetail') | null;
   private venueShellMod?: typeof import('./venueShellMesh');
   private pendingVenueShellLoad: Promise<void> | null = null;
+  private venueShellLoadError: Error | null = null;
   private filteredDeckKey = '';
   private particleEmitters: { type: 'smoke' | 'co2'; position: THREE.Vector3; key: string }[] = [];
   private previewHasBeam = true;
@@ -5949,6 +5950,21 @@ export class StageEngine {
       await pending;
       if (this.pendingVenueShellLoad === pending) break;
     }
+    if (this.lastRebuildStage?.venue && hasVenueContent(this.lastRebuildStage.venue) && !this.venueShellMod) {
+      try {
+        const mod = await import('./venueShellMesh');
+        this.venueShellMod = mod;
+        this.venueShellLoadError = null;
+        if (this.venueRoot && !this.venueRoot.children.some(c => c.userData.kind === 'authoredVenueShell')) {
+          const shellGroup = mod.buildAuthoredVenueShellGroup(this.lastRebuildStage.venue, { xr: Boolean(this.xrShowLighting) });
+          if (shellGroup) this.venueRoot.add(shellGroup);
+        }
+      } catch (err) {
+        const error = err instanceof Error ? err : new Error('Authored venue geometry failed to load.');
+        this.venueShellLoadError = error;
+        throw new Error(`Authored venue geometry failed to load before GLB export: ${error.message}`);
+      }
+    }
     const { exportStageGlb } = await import('./stageGlb');
     if (!this.currentRig || this.disposed) throw new Error('There is no stage to export.');
     const roots = [...this.rigGroup.children, ...Array.from(this.scenicPieces.values(), piece => piece.root)];
@@ -6480,7 +6496,8 @@ export class StageEngine {
 
   public rebuildRig(sourceRig: RigConfig, stage?: NativeStage, crowd?: CrowdLayout) {
     // Validate authored crowds before recording rebuild state or changing Three resources.
-    const authoredCrowd = crowd ? resolveCrowdLayout(sourceRig, crowd) : undefined;
+    const hideProceduralSeating = stage?.venue?.seating?.replaceProcedural === true;
+    const authoredCrowd = crowd ? resolveCrowdLayout(sourceRig, crowd, { hideProceduralSeating }) : undefined;
     this.setStageScreens(stage?.walls);
     this.lastRebuildSource = sourceRig;
     this.lastRebuildStage = stage;
@@ -6528,7 +6545,6 @@ export class StageEngine {
     this.lastBuiltCrowdCastMode = this.crowdCastMode;
     // The fallback audience is only drawn. Keep it out of the authored state and saved show.
     this.rigRebuildCount++;
-    const hideProceduralSeating = stage?.venue?.seating?.replaceProcedural === true;
     const suppressTheatreCrowd = hideProceduralSeating && rig.venue === 'theatre';
     const resolvedCrowd = authoredCrowd ?? (suppressTheatreCrowd ? undefined : this.defaultAudience(rig, effectivePresentation));
     this.clearPreviewSpotlight();
@@ -6594,12 +6610,13 @@ export class StageEngine {
     this.venueRoot = venueBuild.group;
     this.rigGroup.add(venueBuild.group);
     this.pendingVenueShellLoad = null;
+    this.venueShellLoadError = null;
     if (stage?.venue && hasVenueContent(stage.venue)) {
       const venueData = stage.venue;
       const gen = this.rigRebuildCount;
       const attachShell = (mod: typeof import('./venueShellMesh')) => {
         if (this.disposed || this.rigRebuildCount !== gen || this.venueRoot !== venueBuild.group) return;
-        const shellGroup = mod.buildAuthoredVenueShellGroup(venueData);
+        const shellGroup = mod.buildAuthoredVenueShellGroup(venueData, { xr: Boolean(this.xrShowLighting) });
         if (shellGroup) venueBuild.group.add(shellGroup);
       };
       if (this.venueShellMod) {
@@ -6607,11 +6624,16 @@ export class StageEngine {
       } else {
         const load = import('./venueShellMesh').then(mod => {
           this.venueShellMod = mod;
+          this.venueShellLoadError = null;
           if (this.disposed || this.rigRebuildCount !== gen || this.venueRoot !== venueBuild.group) return;
           attachShell(mod);
           this.measureSurfacesCache = null;
           this.batcher?.rebuild(this.rigGroup);
-        }).catch(() => {}).finally(() => {
+        }).catch(err => {
+          const error = err instanceof Error ? err : new Error(String(err));
+          this.venueShellLoadError = error;
+          console.warn('StageForge: failed to load authored venue mesh module:', error);
+        }).finally(() => {
           if (this.pendingVenueShellLoad === load) this.pendingVenueShellLoad = null;
         });
         this.pendingVenueShellLoad = load;

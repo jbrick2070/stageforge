@@ -587,6 +587,36 @@ export function buildVenueRayData(venue: VenueArchitecture): InternalVenueRayDat
   return resolved;
 }
 
+/**
+ * Coarse overlap test for ray segment `(EPS, maxT)` vs axis-aligned box, returning `true` even when
+ * the ray starts inside the box (e.g. inside a doorway or above low rows of a raked seating block).
+ */
+function rayOverlapsLocalBox(
+  ox: number, oy: number, oz: number,
+  dx: number, dy: number, dz: number,
+  minX: number, maxX: number,
+  minY: number, maxY: number,
+  minZ: number, maxZ: number,
+  maxT: number,
+): boolean {
+  let tMin = EPS;
+  let tMax = maxT;
+  const clip = (o: number, d: number, lo: number, hi: number): boolean => {
+    if (Math.abs(d) < EPS) return o >= lo - 1e-6 && o <= hi + 1e-6;
+    let t1 = (lo - o) / d;
+    let t2 = (hi - o) / d;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+    }
+    if (t1 > tMin) tMin = t1;
+    if (t2 < tMax) tMax = t2;
+    return tMin <= tMax + 1e-6 && tMax > EPS;
+  };
+  return clip(ox, dx, minX, maxX) && clip(oy, dy, minY, maxY) && clip(oz, dz, minZ, maxZ);
+}
+
 /** Ray vs axis-aligned box in any orthonormal local frame, returning entry t and outward local normal. */
 function intersectLocalBox(
   ox: number, oy: number, oz: number,
@@ -669,7 +699,7 @@ function castVenueRay(
       const dw = unitDir.x * wall.nx + unitDir.z * wall.nz;
 
       // Coarse rejection against wall outer envelope before testing solid sub-boxes.
-      if (!intersectLocalBox(
+      if (!rayOverlapsLocalBox(
         os, origin.y, ow,
         ds, unitDir.y, dw,
         -1e-4, wall.lengthM + 1e-4,
@@ -718,9 +748,9 @@ function castVenueRay(
     const ldx = unitDir.x * block.cosYaw - unitDir.z * block.sinYaw;
     const ldz = unitDir.x * block.sinYaw + unitDir.z * block.cosYaw;
 
-    // Coarse block-level rejection
+    // Coarse block-level rejection (supports rays starting inside the raked block envelope)
     const b = block.localKeepoutBounds;
-    if (!intersectLocalBox(
+    if (!rayOverlapsLocalBox(
       lx, origin.y, lz,
       ldx, unitDir.y, ldz,
       b.minX - 1e-4, b.maxX + 1e-4,
@@ -833,10 +863,32 @@ function intersectVenueAudience(
   return { enters, enterT, exitT, minClearanceM };
 }
 
+function nearestVenueAudienceDistance(origin: Vec3Tuple, raw: ResolvedVenueRayData): number | null {
+  const data = raw as InternalVenueRayData;
+  if (!data.seatingBlocks.length) return null;
+  let best = Infinity;
+  for (const block of data.seatingBlocks) {
+    const relX = origin.x - block.origin.x;
+    const relZ = origin.z - block.origin.z;
+    const lx = relX * block.cosYaw - relZ * block.sinYaw;
+    const lz = relX * block.sinYaw + relZ * block.cosYaw;
+    for (const tier of block.tiers) {
+      const box = tier.keepoutBox;
+      const cx = Math.max(box.minX, Math.min(box.maxX, lx));
+      const cy = Math.max(box.minY, Math.min(box.maxY, origin.y));
+      const cz = Math.max(box.minZ, Math.min(box.maxZ, lz));
+      const d = Math.hypot(cx - lx, cy - origin.y, cz - lz);
+      if (d < best) best = d;
+    }
+  }
+  return Number.isFinite(best) ? best : null;
+}
+
 export const VENUE_RAY_RESOLVER: VenueRayResolver = {
   build: buildVenueRayData,
   cast: castVenueRay,
   intersectAudience: intersectVenueAudience,
+  nearestAudienceDistance: nearestVenueAudienceDistance,
 };
 
 // Auto-register on module load so v28 schema loaders, Stage Designer, and lazy mesh imports enable V4 ray evaluation.

@@ -255,7 +255,7 @@ export function isShowSchemaVersion(value: unknown): value is ShowSchemaVersion 
 }
 
 export const STAGE_DESIGNER_SCHEMA_VERSIONS: readonly ShowSchemaVersion[] = [3, 6, 7, 15, 17, 18, 19, 20, 21, 28];
-export const MVR_IMPORT_SCHEMA_VERSIONS: readonly ShowSchemaVersion[] = [3, 4, 6, 7, 15, 17, 18, 19, 20, 21];
+export const MVR_IMPORT_SCHEMA_VERSIONS: readonly ShowSchemaVersion[] = [3, 4, 6, 7, 15, 17, 18, 19, 20, 21, 28];
 export const MVR_XCHANGE_SCHEMA_VERSIONS: readonly ShowSchemaVersion[] = MVR_IMPORT_SCHEMA_VERSIONS;
 export const SAVED_DESIGN_SCHEMA_VERSIONS: readonly ShowSchemaVersion[] = [18, 19, 20, 21, 22, 25, 26, 28];
 

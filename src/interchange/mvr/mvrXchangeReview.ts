@@ -183,6 +183,12 @@ function candidateScene(result: MvrImport, local: SceneDesk): SceneDesk & { orga
       if (key === 'wall:main-led' || /^(?:deck|focus|scenery|hang):/.test(key)) uuids[key] = uuid;
     }
     if (matchedMain) uuids['wall:main-led'] = mainUuid;
+  } else if (!stage?.venue && local.stage?.venue) {
+    // Preserve local authored venue architecture when accepting a StageForge peer revision that has none.
+    stage = {
+      ...(stage ?? { format: 'stageforge-native-stage', version: 1, walls: [], screenEvents: [] }),
+      venue: local.stage.venue,
+    };
   }
   const interchange = normalizeInterchange({ mvr: { ...result.interchange?.mvr, uuids } });
   const { organization, organizationFinding } = reconcileOrganization(local, { rig, stage, interchange });
@@ -231,6 +237,14 @@ function sceneItems({ rig, stage, interchange }: SceneDesk) {
   stage?.layout?.props?.forEach(({ id, ...prop }, index) => insert('prop', uuid('prop:' + (id ?? index), id), prop));
   const { hangs, authored } = effectiveHangs(rig, stage);
   hangs.forEach(({ id, ...hang }, index) => insert('hang', uuid('hang:' + (id ?? index), id, authored ? undefined : 'hang:rig:' + index), hang));
+  if (stage?.venue) {
+    const { shell, seating } = stage.venue;
+    for (const wall of shell?.walls ?? []) insert('venue-wall', wall.id.toUpperCase(), wall);
+    if (shell?.ceiling) insert('venue-ceiling', 'ceiling', shell.ceiling);
+    if (shell?.replaceProcedural) insert('venue-flag', 'shell-replace', true);
+    for (const block of seating?.blocks ?? []) insert('venue-seating', block.id.toUpperCase(), block);
+    if (seating?.replaceProcedural) insert('venue-flag', 'seating-replace', true);
+  }
   return { items, fixtures };
 }
 
@@ -551,8 +565,11 @@ export function resolveMvrXchangeProposal(
   if (resolved.rig.trussPods.some(pod => pod.motorized && (pod.baseY < pod.motorMinY || pod.baseY > pod.motorMaxY))) {
     throw new Error('A remote truss placement exceeds the local motor travel limits.');
   }
-  parseDesignContent(resolved.stage ? { rig: resolved.rig, stage: resolved.stage } : { rig: resolved.rig }, {
-    schemaVersion: 21, unitOverrideLevel: 2,
+  const designPayload = resolved.stage
+    ? { rig: resolved.rig, stage: resolved.stage, ...(resolved.stage.venue && proposal.local.crowd ? { crowd: proposal.local.crowd } : {}) }
+    : { rig: resolved.rig };
+  parseDesignContent(designPayload, {
+    schemaVersion: resolved.stage?.venue ? 28 : 21, unitOverrideLevel: 2,
   });
   if (resolved.interchange) parseInterchange(resolved.interchange);
   const cableBook = reconcileCableBookTargets(current?.cableBook, proposal.local, resolved);
