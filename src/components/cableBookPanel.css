@@ -332,3 +332,71 @@
 .cb-cap {
   text-transform: capitalize;
 }
+
+.cb-badge--error {
+  background: rgba(244, 63, 94, 0.2);
+  border: 1px solid rgba(251, 113, 133, 0.55);
+  color: #fecdd3;
+  font-weight: 600;
+}
+
+.cb-length-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: rgba(9, 9, 11, 0.72);
+  border: 1px solid rgba(39, 39, 42, 0.85);
+  font-size: 11px;
+}
+
+.cb-diag-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cb-diag-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-size: 11px;
+}
+
+.cb-diag-item--error {
+  background: rgba(244, 63, 94, 0.12);
+  border: 1px solid rgba(251, 113, 133, 0.4);
+  color: #ffe4e6;
+}
+
+.cb-diag-item--warn {
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(251, 191, 36, 0.4);
+  color: #fef3c7;
+}
+
+.cb-diag-item--info {
+  background: rgba(14, 165, 233, 0.1);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  color: #e0f2fe;
+}
+
+.cb-route-drawer {
+  border-top: 1px solid rgba(39, 39, 42, 0.8);
+  padding-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cb-wp-row {
+  display: grid;
+  grid-template-columns: auto repeat(3, minmax(70px, 1fr)) auto;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+}

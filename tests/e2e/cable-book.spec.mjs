@@ -164,3 +164,122 @@ test('G1 cable book authors devices/ports/runs, disambiguates identical labels, 
   await expect(page.getByRole('button', { name: 'Gear, cost and crew' })).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test('G2 route length distinguishes geometric, slack, and rental pull length and surfaces empty stock, exceeds stock, duplicate port, network ring, and power loop diagnostics', async ({ page }) => {
+  await page.goto('/?probe');
+  let dialog = await openGearTab(page, /Cable book/);
+  await expect(dialog.locator('[data-cable-diagnostics-sentinel="stageforge.cableDiagnostics.v1"]')).toBeVisible();
+
+  // Add an empty stock table and a short stock table (max 5 m) in Rules & diagnostics.
+  await dialog.getByRole('button', { name: /Rules & diagnostics/ }).click();
+  await dialog.getByLabel('New stock table name').fill('Empty Stock');
+  await dialog.getByLabel('New stock table lengths').fill('');
+  await dialog.getByRole('button', { name: 'Add stock table' }).click();
+
+  await dialog.getByLabel('New stock table name').fill('Short Stock');
+  await dialog.getByLabel('New stock table lengths').fill('2, 5');
+  await dialog.getByRole('button', { name: 'Add stock table' }).click();
+
+  // Add two Power Distros + two Network Switches for length, duplicate port, ring, and power loop checks.
+  await dialog.getByRole('button', { name: /Infrastructure & adapters/ }).click();
+  for (const [preset, name] of [
+    ['power_distro', 'Distro A'],
+    ['power_distro', 'Distro B'],
+    ['network_switch', 'Switch 1'],
+    ['network_switch', 'Switch 2'],
+  ]) {
+    await dialog.getByLabel('Device preset').selectOption(preset);
+    await dialog.getByLabel('New device name').fill(name);
+    await dialog.getByRole('button', { name: 'Add device' }).click();
+  }
+  const devices = dialog.locator('[data-cable-device-id]');
+  await expect(devices).toHaveCount(4);
+  const distroAId = await devices.nth(0).getAttribute('data-cable-device-id');
+  const distroBId = await devices.nth(1).getAttribute('data-cable-device-id');
+  const sw1Id = await devices.nth(2).getAttribute('data-cable-device-id');
+  const sw2Id = await devices.nth(3).getAttribute('data-cable-device-id');
+
+  // Position Distro A at (0, 1, 0) and Distro B at (10, 1, 0) -> 10.0 m exact geometric!
+  const cardA = dialog.locator(`[data-cable-device-id="${distroAId}"]`);
+  for (const [axis, val] of [['x', '0'], ['y', '1'], ['z', '0']]) {
+    const inp = cardA.getByLabel(`Distro A position ${axis}`);
+    await inp.fill(val);
+    await inp.blur();
+  }
+  const cardB = dialog.locator(`[data-cable-device-id="${distroBId}"]`);
+  for (const [axis, val] of [['x', '10'], ['y', '1'], ['z', '0']]) {
+    const inp = cardB.getByLabel(`Distro B position ${axis}`);
+    await inp.fill(val);
+    await inp.blur();
+  }
+
+  // Add power loop (2 runs between Distro A and Distro B) + duplicate attachment on Distro A out-1!
+  await dialog.getByRole('button', { name: /Cable runs/ }).click();
+  await dialog.getByLabel('New run label').fill('Power Leg 1');
+  await dialog.getByLabel('From target').selectOption(`device:${distroAId}`);
+  await dialog.getByLabel('From port').selectOption('out-1');
+  await dialog.getByLabel('To target').selectOption(`device:${distroBId}`);
+  await dialog.getByLabel('To port').selectOption('out-1');
+  await dialog.getByRole('button', { name: 'Add cable run' }).click();
+
+  await dialog.getByLabel('New run label').fill('Power Leg 2');
+  await dialog.getByLabel('From target').selectOption(`device:${distroAId}`);
+  await dialog.getByLabel('From port').selectOption('out-1');
+  await dialog.getByLabel('To target').selectOption(`device:${distroBId}`);
+  await dialog.getByLabel('To port').selectOption('out-2');
+  await dialog.getByRole('button', { name: 'Add cable run' }).click();
+
+  // Inspect Power Leg 1 length strip: 10.00 m geometric + 1.50 m slack -> 11.50 m required -> 15.0 m rental pull!
+  const leg1 = dialog.locator('[data-cable-run-id]').nth(0);
+  await expect(leg1.locator('[data-cable-run-length]')).toContainText('Geometric: 10.00 m');
+  await expect(leg1.locator('[data-cable-run-length]')).toContainText('Slack: +1.50 m');
+  await expect(leg1.locator('[data-cable-run-length]')).toContainText('Rental pull: 15.0 m');
+
+  // Switch Leg 1 to Empty Stock -> distinct EMPTY_STOCK_TABLE outcome.
+  const leg1Id = await leg1.getAttribute('data-cable-run-id');
+  await leg1.getByRole('button', { name: /Route & specs/ }).click();
+  await leg1.getByLabel(`Stock table ${leg1Id.slice(0, 8)}`).selectOption('empty-stock');
+  await expect(leg1.locator('[data-cable-stock-status="empty-stock-table"]')).toBeVisible();
+  await expect(leg1.locator('[data-cable-diag-code="EMPTY_STOCK_TABLE"]')).toBeVisible();
+
+  // Switch Leg 1 to Short Stock (max 5 m) -> distinct EXCEEDS_LONGEST_STOCK outcome.
+  await leg1.getByLabel(`Stock table ${leg1Id.slice(0, 8)}`).selectOption('short-stock');
+  await expect(leg1.locator('[data-cable-stock-status="exceeds-longest-stock"]')).toBeVisible();
+  await expect(leg1.locator('[data-cable-diag-code="EXCEEDS_LONGEST_STOCK"]')).toBeVisible();
+
+  // Add valid redundant network ring between Switch 1 and Switch 2.
+  for (const [label, p1, p2] of [
+    ['Ring A', 'eth-1', 'eth-1'],
+    ['Ring B', 'eth-2', 'eth-2'],
+  ]) {
+    await dialog.getByLabel('New run label').fill(label);
+    await dialog.getByLabel('From target').selectOption(`device:${sw1Id}`);
+    await dialog.getByLabel('From port').selectOption(p1);
+    await dialog.getByLabel('To target').selectOption(`device:${sw2Id}`);
+    await dialog.getByLabel('To port').selectOption(p2);
+    await dialog.getByRole('button', { name: 'Add cable run' }).click();
+  }
+  const ringRuns = dialog.locator('[data-cable-run-id]');
+  await expect(ringRuns).toHaveCount(4);
+  for (const idx of [2, 3]) {
+    const card = ringRuns.nth(idx);
+    const rid = await card.getAttribute('data-cable-run-id');
+    await card.getByRole('button', { name: /Route & specs/ }).click();
+    await card.getByLabel(`Redundancy ${rid.slice(0, 8)}`).selectOption('ring');
+  }
+
+  // Open Rules & diagnostics board and verify EVERY distinct diagnostic code appears cleanly!
+  await dialog.getByRole('button', { name: /Rules & diagnostics/ }).click();
+  const board = dialog.locator('[data-cable-diagnostics-board]');
+  await expect(board.locator('[data-cable-board-diag="EXCEEDS_LONGEST_STOCK"]')).toBeVisible();
+  await expect(board.locator('[data-cable-board-diag="DUPLICATE_PORT_ATTACHMENT"]')).toBeVisible();
+  await expect(board.locator('[data-cable-board-diag="INVALID_POWER_LOOP"]')).toBeVisible();
+  await expect(board.locator('[data-cable-board-diag="VALID_NETWORK_RING"]')).toBeVisible();
+  await closeGear(dialog);
+
+  // Export v27 JSON without any schema bump and confirm G2 stock tables & redundancy persisted.
+  const exported = await downloadShowJson(page);
+  expect(exported.version).toBe(27);
+  expect(exported.cableBook.stockTables.some((t) => t.id === 'empty-stock' && t.lengthsM.length === 0)).toBe(true);
+  expect(exported.cableBook.runs.filter((r) => r.redundancy?.kind === 'ring').length).toBe(2);
+});
