@@ -730,7 +730,15 @@ export class AvVideoMappingController {
     }
     this.liveStreams.set(mappingId, { stream, video, texture, onError: errorHandler });
     const current = [...this.entries.values()].map((e) => e.mapping);
-    if (current.length) this.sync(current);
+    try {
+      if (current.length) this.sync(current);
+    } catch (err) {
+      if (errorHandler) video.removeEventListener('error', errorHandler);
+      if (prev) this.liveStreams.set(mappingId, prev);
+      else this.liveStreams.delete(mappingId);
+      try { if (current.length) this.sync(current); } catch { /* rollback best effort */ }
+      throw err;
+    }
     if (prev) {
       if (prev.onError) prev.video.removeEventListener('error', prev.onError);
       prev.video.pause();

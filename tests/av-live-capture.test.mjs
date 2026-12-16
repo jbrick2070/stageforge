@@ -638,22 +638,44 @@ test('AvLiveCaptureManager drives multiple surfaces (incl. pitched A1 wall), res
     assert.equal(dyingTrack.stopCalls, 1);
     assert.equal(mgr.getSnapshot().activeCount, 0);
 
-    // 12. Sonnet QA L2: If commitLiveStream throws, finally stops tracks and cleans up video/texture cleanly
+    // 12. Sonnet QA L2 / Recheck M1: Transactional commit rollback keeps previous active session & host consistent on throw
+    const activePrevTrack = makeFakeTrack('prev-live-1', '');
+    await mgr.start(mappingId, 'window', {
+      canEdit: () => true,
+      isDesktop: false,
+      mediaDevices: { ...mediaMock, getDisplayMedia: async () => makeFakeStream(activePrevTrack) },
+      ensureAvHost: async () => host,
+      getMapping: () => stage.av.videoMappings[0],
+    });
+    assert.equal(mgr.getSnapshot().activeCount, 1);
+
     const throwTrack = makeFakeTrack('throw-1', '');
-    const throwingHost = {
-      ...host,
-      commitLiveStream: () => { throw new Error('Simulated commit failure'); },
+    const origSync = host.mappings.sync.bind(host.mappings);
+    let failOnce = true;
+    host.mappings.sync = (list) => {
+      if (failOnce) {
+        failOnce = false;
+        throw new Error('Simulated mid-commit sync failure');
+      }
+      return origSync(list);
     };
     const okThrow = await mgr.start(mappingId, 'window', {
       canEdit: () => true,
       isDesktop: false,
       mediaDevices: { ...mediaMock, getDisplayMedia: async () => makeFakeStream(throwTrack) },
-      ensureAvHost: async () => throwingHost,
+      ensureAvHost: async () => host,
       getMapping: () => stage.av.videoMappings[0],
     });
+    host.mappings.sync = origSync;
     assert.equal(okThrow, false);
-    assert.equal(throwTrack.stopCalls, 1);
-    assert.equal(mgr.getSnapshot().activeCount, 0);
+    assert.equal(throwTrack.stopCalls, 1, 'failed replacement track must be stopped');
+    assert.equal(activePrevTrack.stopCalls, 0, 'previous active live stream must survive a failed replacement commit');
+    assert.equal(mgr.getSnapshot().activeCount, 1);
+    assert.equal(host.hasActiveLiveCapture(), true);
+    assert.equal(host.diagnostics()[0].sourceKind, 'live');
+    mgr.stopAll();
+    assert.equal(activePrevTrack.stopCalls, 1);
+    assert.equal(host.hasActiveLiveCapture(), false);
 
     mgr.dispose();
     host.dispose();
