@@ -169,6 +169,10 @@ export function validateAvAndCameraSchema(show: Record<string, unknown>, invalid
     }
     projectorIds.add(p.id);
 
+    if (p.mappingId !== undefined && !mappingIds.has(p.mappingId)) {
+      invalid(`${pPath}.mappingId`, `references unknown video mapping "${p.mappingId}"`);
+    }
+
     if (p.blendEdge) {
       const lr = (p.blendEdge.left ?? 0) + (p.blendEdge.right ?? 0);
       const tb = (p.blendEdge.top ?? 0) + (p.blendEdge.bottom ?? 0);
@@ -181,4 +185,51 @@ export function validateAvAndCameraSchema(show: Record<string, unknown>, invalid
       if (!res.ok) invalid(`${pPath}.outputCorners`, res.reason);
     }
   }
+}
+
+export interface AvDanglingRefWarning {
+  readonly kind: 'receiver-wall' | 'projector-target-wall';
+  readonly ownerId: string;
+  readonly ownerLabel: string;
+  readonly missingWallId: string;
+  readonly message: string;
+}
+
+/**
+ * Non-fatal dangling-wall diagnostics for `stage.av` (matches Cable Book & Venue V5 policy:
+ * files referencing a deleted wall load cleanly and surface visible warnings instead of failing).
+ */
+export function collectAvDanglingRefWarnings(
+  stage?: { walls?: ReadonlyArray<{ id: string }>; av?: StageAvConfig },
+): AvDanglingRefWarning[] {
+  const av = stage?.av;
+  if (!av) return [];
+  const wallIds = new Set<string>(['main-led']);
+  for (const w of stage?.walls ?? []) wallIds.add(w.id);
+  const warnings: AvDanglingRefWarning[] = [];
+  for (const m of av.videoMappings ?? []) {
+    for (const r of m.receivers) {
+      if (!wallIds.has(r.wallId)) {
+        warnings.push({
+          kind: 'receiver-wall',
+          ownerId: m.id,
+          ownerLabel: m.label,
+          missingWallId: r.wallId,
+          message: `Video mapping "${m.label}" references missing wall "${r.wallId}".`,
+        });
+      }
+    }
+  }
+  for (const p of av.projectors ?? []) {
+    if (p.targetWallId && !wallIds.has(p.targetWallId)) {
+      warnings.push({
+        kind: 'projector-target-wall',
+        ownerId: p.id,
+        ownerLabel: p.label,
+        missingWallId: p.targetWallId,
+        message: `Projector "${p.label}" targets missing wall "${p.targetWallId}".`,
+      });
+    }
+  }
+  return warnings;
 }

@@ -1338,6 +1338,8 @@ export function evaluateRigLoads(
     }, stockWall, rawMainWall?.support, false, rig.ledWall.cabinets && usePanelSpecs
       ? rig.ledWall.curved ? 'Curved wall mass is placed at the wall frame center.' : undefined
       : panelEstimate, unknownPanelMass);
+    // Stock IMAG wings flanking a stock main wall remain conservatively counted as flown even if
+    // the center main wall is marked floor-supported, because side IMAG arrays are typically rigged independently.
     if (stockWall.wing.width > 0 && stockWall.wing.height > 0) {
       const wingArea = stockWall.wing.width * stockWall.wing.height;
       const wingCabs = stockWall.wing.columns * stockWall.wing.rows;

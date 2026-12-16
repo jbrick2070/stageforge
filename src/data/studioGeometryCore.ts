@@ -41,7 +41,8 @@ export interface WallBasis {
 
 /**
  * Exact 3D wall orientation basis matching Three.js `Euler(pitch, yaw, roll, 'YXZ')` (`Ry · Rx · Rz`).
- * Zero pitch & zero roll keep the exact legacy yaw-only expressions for bit-identical v1–v29 outputs.
+ * Zero pitch & zero roll keep the exact legacy yaw-only expressions for bit-identical authored v1–v29
+ * wall outputs (separate from the intentional Sprint 61 `stockWingPose` alignment bugfix).
  */
 export function resolveWallBasis(yawDeg: number, pitchDeg = 0, rollDeg = 0): WallBasis {
   if (!pitchDeg && !rollDeg) {

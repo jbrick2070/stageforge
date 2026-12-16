@@ -57,8 +57,11 @@ const {
   clampCameraPoseFov,
   cloneShowCameraShot,
   deriveVerticalFovDeg,
+  effectiveCameraPoseFov,
+  effectivePerspectiveFov,
   promoteLocalShotToShowShot,
 } = await compiler.ssrLoadModule('/src/data/cameraShotTypes.ts');
+const { collectAvDanglingRefWarnings } = await compiler.ssrLoadModule('/src/data/avValidate.ts');
 const { applyDirectorPerspectivePose } = await compiler.ssrLoadModule('/src/engine/cameraDirector.ts');
 const { readArchive, writeArchive, utf8 } = await compiler.ssrLoadModule('/src/interchange/mvr/archive.ts');
 
@@ -315,16 +318,36 @@ test('Raked wall & floor LED (-90°): ray hit, 3D OBB sightlines, 3D OBB lux occ
   const dxf = exportStageDxf(RIG, stage);
   assert.match(dxf, /Center Floor LED/);
 
-  // 7. Shared stock IMAG wing pose parity
+  // 7. Shared stock IMAG wing pose parity (intentional Sprint 61 bugfix: StageEngine canonical z + 2.2, ∓0.32 rad)
   const leftWing = stockWingPose(RIG, -1);
   if (leftWing) {
     assert.ok(Math.abs(leftWing.yawRad - 0.32) < 1e-6);
     const rayWing = surfaces.walls.find((w) => w.id === 'wing-left');
-    if (rayWing) {
-      assert.ok(Math.abs(rayWing.cz - leftWing.z) < 1e-6);
-      assert.ok(Math.abs(rayWing.nx - Math.sin(leftWing.yawRad)) < 1e-6);
-    }
+    assert.ok(rayWing, 'Arena rig with sideWings should expose wing-left in sceneRays');
+    assert.ok(Math.abs(rayWing.cz - leftWing.z) < 1e-6);
+    assert.ok(Math.abs(rayWing.nx - Math.sin(leftWing.yawRad)) < 1e-6);
+    // Ray aimed at canonical wing center hits wing-left; ray grazing old buggy z-1.2 plane misses wing-left
+    const wingHit = castRayToScene(
+      { x: leftWing.x + Math.sin(leftWing.yawRad) * 2, y: leftWing.y, z: leftWing.z + Math.cos(leftWing.yawRad) * 2 },
+      { x: -Math.sin(leftWing.yawRad), y: 0, z: -Math.cos(leftWing.yawRad) },
+      surfaces,
+    );
+    assert.equal(wingHit.kind, 'wall');
+    assert.equal(wingHit.surfaceLabel, 'IMAG Wing L');
   }
+
+  // 8. Vertical rolled wall (pitch = 0, roll = 90°): wallPlanOutline projects to exact height span (not un-rolled width)
+  const rolledVert = resolveWallFrame(RIG, {
+    id: 'rolled-vert', x: 0, y: 4, z: -2, width: 6, height: 2, yaw: 0, pitch: 0, roll: 90,
+  });
+  const rolledPlan = wallPlanOutline(rolledVert);
+  assert.equal(rolledPlan.closed, false);
+  assert.equal(rolledPlan.points.length, 2);
+  const rolledSpan = Math.hypot(
+    rolledPlan.points[1].x - rolledPlan.points[0].x,
+    rolledPlan.points[1].z - rolledPlan.points[0].z,
+  );
+  assert.ok(Math.abs(rolledSpan - 2) < 1e-6, `90°-rolled vertical 6×2 wall should span 2 m on plan, got ${rolledSpan}`);
 });
 
 test('Rigging loads support classification vs power report: floor-supported excluded from roof totals, unknown flagged, power counts all', () => {
@@ -525,10 +548,13 @@ test('v30 round-trips: saved design v12 & v11 compat, removeStageWall, productio
   const cloned = cloneShowCameraShot(cameraShots[0]);
   assert.deepEqual(cloned, cameraShots[0]);
 
-  // Runtime pose clamp preserves 6.87° unrounded while promoteLocalShotToShowShot stays clamped at 15..110
+  // Runtime pose clamp preserves 6.87° unrounded while promoteLocalShotToShowShot & effectivePerspectiveFov stay clamped at 15..110
   assert.equal(clampCameraPoseFov(6.867), 6.867);
   assert.equal(clampCameraPoseFov(0.2), 0.5);
   assert.equal(clampCameraPoseFov(52.34), 52.3);
+  assert.equal(effectivePerspectiveFov(5, 1), 15);
+  assert.equal(effectiveCameraPoseFov(5, 1), 5);
+  assert.ok(Math.abs(effectiveCameraPoseFov(10, 2) - 5.01) < 0.05);
   const promoted = promoteLocalShotToShowShot([], { name: 'Zoomed', position: [0, 3, 20], target: [0, 2, 0], fov: 6.87 });
   assert.equal(promoted.ok, true);
   assert.equal(promoted.added.fov, 15);
@@ -603,4 +629,24 @@ test('v30 round-trips: saved design v12 & v11 compat, removeStageWall, productio
   const collideWall = structuredClone(show);
   collideWall.stage.walls.push({ id: MAPPING_ID, x: 2, y: 2, z: -1, width: 2, height: 2, yaw: 0 });
   assert.throws(() => parseShowFile(JSON.stringify(collideWall)), /collide with a stage wall ID/i);
+
+  // Unknown projector.mappingId is strictly rejected in v30 semantic validation
+  const badProjMap = structuredClone(show);
+  badProjMap.stage.av.projectors[0].mappingId = 'EEEE9999-9999-4999-8999-999999999999';
+  assert.throws(() => parseShowFile(JSON.stringify(badProjMap)), /unknown video mapping/i);
+
+  // Unknown screenEvent target (neither secondary wall nor video mapping) is rejected
+  const badEventTarget = structuredClone(show);
+  badEventTarget.stage.screenEvents[0].target = 'EEEE8888-8888-4888-8888-888888888888';
+  assert.throws(() => parseShowFile(JSON.stringify(badEventTarget)), /secondary wall or video mapping/i);
+
+  // Dangling wall references (deleted wall in saved file) remain non-fatal on load and surface via collectAvDanglingRefWarnings
+  const danglingWallShow = structuredClone(show);
+  danglingWallShow.stage.av.projectors[0].targetWallId = 'deleted-wall';
+  danglingWallShow.stage.av.videoMappings[0].receivers[1].wallId = 'deleted-wall';
+  const parsedDangling = parseShowFile(JSON.stringify(danglingWallShow));
+  const warnings = collectAvDanglingRefWarnings(parsedDangling.stage);
+  assert.equal(warnings.length, 2);
+  assert.equal(warnings.some((w) => w.kind === 'receiver-wall' && w.missingWallId === 'deleted-wall'), true);
+  assert.equal(warnings.some((w) => w.kind === 'projector-target-wall' && w.missingWallId === 'deleted-wall'), true);
 });

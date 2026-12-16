@@ -117,7 +117,10 @@ export function hasCameraShotV30Fields(shot: ShowCameraShot): boolean {
   );
 }
 
-/** Convert perspective `(fov, zoom)` into equivalent vertical FOV at `zoom = 1` (L6). */
+/**
+ * Convert perspective `(fov, zoom)` into equivalent vertical FOV at `zoom = 1` (L6),
+ * clamped to the legacy v23–v29 `[15°, 110°]` range so `promoteLocalShotToShowShot` never silently bumps shows to v30.
+ */
 export function effectivePerspectiveFov(fov: number, zoom = 1): number {
   const safeFov = clampCameraShotFov(fov);
   if (!Number.isFinite(zoom) || zoom <= 0 || Math.abs(zoom - 1) <= 1e-4) {
@@ -126,6 +129,20 @@ export function effectivePerspectiveFov(fov: number, zoom = 1): number {
   const halfRad = (safeFov * Math.PI) / 360;
   const effRad = 2 * Math.atan(Math.tan(halfRad) / zoom);
   return clampCameraShotFov((effRad * 180) / Math.PI);
+}
+
+/**
+ * Convert perspective `(fov, zoom)` into equivalent vertical FOV at `zoom = 1` across the full
+ * Show v30 telephoto pose range `[0.5°, 110°]` for capture, director, and PiP runtime consumers.
+ */
+export function effectiveCameraPoseFov(fov: number, zoom = 1): number {
+  const safeFov = clampCameraPoseFov(fov);
+  if (!Number.isFinite(zoom) || zoom <= 0 || Math.abs(zoom - 1) <= 1e-4) {
+    return safeFov;
+  }
+  const halfRad = (safeFov * Math.PI) / 360;
+  const effRad = 2 * Math.atan(Math.tan(halfRad) / zoom);
+  return clampCameraPoseFov((effRad * 180) / Math.PI);
 }
 
 export function clampCameraShotCoord(value: number): number {

@@ -2429,16 +2429,18 @@ export function StageDesigner({
                 );
               })}
               {walls.map(({ wall: w, frame: f, primary, stock }) => {
-                const axis = widthAxis(f.yaw), front = facing(f.yaw), depth = 0.16;
+                const front = facing(f.yaw), depth = 0.16;
                 const planShape = wallPlanOutline(f);
                 const quad = planShape.closed
                   ? planShape.points
                   : (() => {
-                      const outline = [-1, 1].flatMap((s) => [-1, 1].map((d) => ({
-                        x: f.x + s * axis.x * f.width / 2 + d * front.x * depth,
-                        z: f.z + s * axis.z * f.width / 2 + d * front.z * depth,
-                      })));
-                      return [outline[0], outline[1], outline[3], outline[2]];
+                      const [p0, p1] = planShape.points;
+                      return [
+                        { x: p0.x - front.x * depth, z: p0.z - front.z * depth },
+                        { x: p0.x + front.x * depth, z: p0.z + front.z * depth },
+                        { x: p1.x + front.x * depth, z: p1.z + front.z * depth },
+                        { x: p1.x - front.x * depth, z: p1.z - front.z * depth },
+                      ];
                     })();
                 const basis = (f.pitch || f.roll) ? resolveWallBasis(f.yaw, f.pitch ?? 0, f.roll ?? 0) : null;
                 const horizNormalLen = basis ? Math.hypot(basis.normal.x, basis.normal.z) : 1;
