@@ -656,6 +656,10 @@ export class AvVideoMappingController {
       return { source: entry.videoEl, kind: entry.sourceKind };
     }
     if (entry.sourceKind === 'image' && entry.imageEl) {
+      const img = entry.imageEl as HTMLImageElement;
+      if (typeof img.complete === 'boolean' && (!img.complete || img.naturalWidth <= 0 || img.naturalHeight <= 0)) {
+        return null;
+      }
       return { source: entry.imageEl, kind: 'image' };
     }
     return null;

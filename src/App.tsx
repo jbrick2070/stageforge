@@ -289,6 +289,7 @@ const PreflightPanel = deferredComponent(() => import('./components/PreflightPan
 const HelpTutorialModal = deferredComponent(() => import('./components/HelpTutorialModal').then((m) => m.HelpTutorialModal));
 const CaptureExportModal = deferredComponent(() => import('./components/CaptureExportModal').then((m) => m.CaptureExportModal));
 const AvOutputPreviewModal = deferredComponent(() => import('./components/AvOutputPreviewModal').then((m) => m.AvOutputPreviewModal));
+const AvPixelMapPreviewModal = deferredComponent(() => import('./components/AvPixelMapEditor').then((m) => m.AvPixelMapPreviewModal));
 const AvLiveCaptureDock = deferredComponent(() => import('./components/AvLiveCaptureDock').then((m) => m.AvLiveCaptureDock));
 import { createLiveStore, useLive } from './state/liveTelemetry';
 import { deferredComponent } from './components/deferred';
@@ -1752,6 +1753,10 @@ export const App: React.FC = () => {
     stage?: NativeStage;
     projectorId?: string;
     mappingId?: string;
+  } | null>(null);
+  const [avPixelMapPreview, setAvPixelMapPreview] = useState<{
+    stage?: NativeStage;
+    pixelMapId?: string;
   } | null>(null);
   const [cameraFrustumsVisible, setCameraFrustumsVisible] = useState(false);
   const [cameraPipShotId, setCameraPipShotId] = useState<string | null>(null);
@@ -6755,6 +6760,8 @@ export const App: React.FC = () => {
       setFilesOpen(false);
       setCueEditor(false);
       closeDesigner();
+      setAvOutputPreview(null);
+      setAvPixelMapPreview(null);
       setViewingMvrReport(false);
       setCinemaMode(false);
       clearAllBumps();
@@ -10751,6 +10758,13 @@ export const App: React.FC = () => {
                 Mapped Output Preview
               </button>
             ) : null}
+            {!viewerMode && !designerRig && (studioStage?.av?.pixelMaps?.length ?? 0) > 0 ? (
+              <button type="button" className="av-out-btn" data-testid="studio-av-pixel-map-preview-btn"
+                style={{ left: (studioStage?.av?.projectors?.length || studioStage?.av?.videoMappings?.length) ? '196px' : undefined }}
+                onClick={(e) => { e.stopPropagation(); setAvPixelMapPreview({}); }}>
+                Pixel-Map Preview
+              </button>
+            ) : null}
             {!viewerMode && (studioStage?.av?.videoMappings?.length ?? 0) > 0 ? (
               <AvLiveCaptureDock
                 stage={studioStage}
@@ -11555,6 +11569,11 @@ export const App: React.FC = () => {
             availableMedia={[...assets.current].flatMap<{ kind: 'video' | 'image'; name: string }>(([k, v]) => k.startsWith('video:') ? [{ kind: 'video', name: v.file.name }] : k.startsWith('image:') ? [{ kind: 'image', name: v.file.name }] : [])}
             onRegisterMediaFile={(kind, file) => { registerAsset(kind, file); }}
             onOpenAvOutputPreview={(draftStage, projectorId, mappingId) => setAvOutputPreview({ stage: draftStage, projectorId, mappingId })}
+            onOpenAvPixelMapPreview={(draftStage, pixelMapId) => setAvPixelMapPreview({ stage: draftStage, pixelMapId })}
+            getAvLiveSampleSource={(id) => engineRef.current?.getAvHost()?.getLiveSampleSource(id) ?? null}
+            getAvMasterLevel={() => showStateRef.current.masterDimmer}
+            getAvBlackout={() => Boolean(showStateRef.current.blackout || operatorBlackoutRef.current)}
+            onToggleBlackout={() => applyOperatorBlackout()}
             crowd={designerSavedDraft ? designerSavedDraft.crowd : studioCrowd} laserState={showState.laser} ildaClip={ildaClip} onClose={closeDesigner} onChange={(next, stage, crowd, replacing, stagedAssets) => {
             if (!capabilitiesRef.current.edit || !designerOpenRef.current) return false;
             const mountedAt = designerMountEpochRef.current;
@@ -11680,6 +11699,20 @@ export const App: React.FC = () => {
             getMasterLevel={() => (showStateRef.current.blackout || operatorBlackoutRef.current) ? 0 : (engineRef.current?.getAvHost()?.getMasterLevel() ?? 1)}
             onToggleBlackout={() => applyOperatorBlackout()}
             onClose={() => setAvOutputPreview(null)}
+          />
+        </ErrorBoundary>
+      )}
+      {avPixelMapPreview && !viewerMode && (
+        <ErrorBoundary label="Pixel-map preview" onReset={() => setAvPixelMapPreview(null)} {...recoveryExports}>
+          <AvPixelMapPreviewModal
+            rig={rig}
+            stage={avPixelMapPreview.stage ?? studioStage}
+            initialPixelMapId={avPixelMapPreview.pixelMapId}
+            getLiveSampleSource={(id) => engineRef.current?.getAvHost()?.getLiveSampleSource(id) ?? null}
+            getMasterLevel={() => showStateRef.current.masterDimmer}
+            getBlackout={() => Boolean(showStateRef.current.blackout || operatorBlackoutRef.current)}
+            onToggleBlackout={() => applyOperatorBlackout()}
+            onClose={() => setAvPixelMapPreview(null)}
           />
         </ErrorBoundary>
       )}

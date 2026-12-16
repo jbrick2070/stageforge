@@ -203,6 +203,11 @@ type EditorProps = {
   availableMedia?: readonly { kind: 'video' | 'image'; name: string }[];
   onRegisterMediaFile?: (kind: 'video' | 'image', file: File) => void;
   onOpenAvOutputPreview?: (draftStage: NativeStage | undefined, projectorId?: string, mappingId?: string) => void;
+  onOpenAvPixelMapPreview?: (draftStage: NativeStage | undefined, pixelMapId?: string) => void;
+  getAvLiveSampleSource?: (mappingId: string) => { source: CanvasImageSource; kind: 'video' | 'image' | 'live' } | null;
+  getAvMasterLevel?: () => number;
+  getAvBlackout?: () => boolean;
+  onToggleBlackout?: () => void;
   /** Return false to keep the designer open (for example when the user declines a discard prompt). */
   onChange: (
     rig: RigConfig,
@@ -549,7 +554,7 @@ function SavedCrowdControls({ settings, venue, placed, onChange }: {
 export function StageDesigner({
   rig, stage, crowd, legacyFixtureUuids, laserState, ildaClip, layerView, onLayerView, overlayMode, onOverlayMode,
   initialLinkedTarget, linkedSourceStage, availableAssetDigests, retainedAssetBytes = 0, resolveAssetBytes, modelLoadErrors, reservedWallIds,
-  availableMedia, onRegisterMediaFile, onOpenAvOutputPreview, onChange, onClose,
+  availableMedia, onRegisterMediaFile, onOpenAvOutputPreview, onOpenAvPixelMapPreview, getAvLiveSampleSource, getAvMasterLevel, getAvBlackout, onToggleBlackout, onChange, onClose,
 }: EditorProps) {
   const [history, setHistory] = useState(() => ({
     past: [] as Draft[],
@@ -2804,6 +2809,15 @@ export function StageDesigner({
                       ? (projectorId, mappingId) => onOpenAvOutputPreview(stageDraft, projectorId, mappingId)
                       : undefined
                   }
+                  onOpenPixelMapPreview={
+                    onOpenAvPixelMapPreview
+                      ? (pixelMapId) => onOpenAvPixelMapPreview(stageDraft, pixelMapId)
+                      : undefined
+                  }
+                  getLiveSampleSource={getAvLiveSampleSource}
+                  getMasterLevel={getAvMasterLevel}
+                  getBlackout={getAvBlackout}
+                  onToggleBlackout={onToggleBlackout}
                   onStatus={setMessage}
                 />
               </Suspense>

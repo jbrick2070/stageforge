@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import type { RigConfig } from '../types/show';
 import {
   MAX_AV_MAPPING_RECEIVERS,
@@ -6,6 +6,7 @@ import {
   MAX_AV_VIDEO_MAPPINGS,
   type AvBlendEdge,
   type AvLiveCaptureKind,
+  type AvPixelMap,
   type AvProjector,
   type AvUvCrop,
   type AvUvQuad,
@@ -29,6 +30,10 @@ import {
   validateStageAvSchema,
 } from '../data/avStageValidate';
 
+const AvPixelMapEditor = lazy(() =>
+  import('./AvPixelMapEditor').then((m) => ({ default: m.AvPixelMapEditor })),
+);
+
 export interface AvProjectorMappingEditorProps {
   rig: RigConfig;
   stage?: NativeStage;
@@ -36,6 +41,11 @@ export interface AvProjectorMappingEditorProps {
   onRegisterMediaFile?: (kind: 'video' | 'image', file: File) => void;
   onCommitStage: (stage: NativeStage | undefined) => void;
   onOpenOutputPreview?: (projectorId?: string, mappingId?: string) => void;
+  onOpenPixelMapPreview?: (pixelMapId?: string) => void;
+  getLiveSampleSource?: (mappingId: string) => { source: CanvasImageSource; kind: 'video' | 'image' | 'live' } | null;
+  getMasterLevel?: () => number;
+  getBlackout?: () => boolean;
+  onToggleBlackout?: () => void;
   onStatus?: (message: string) => void;
 }
 
@@ -163,11 +173,17 @@ export function AvProjectorMappingEditor({
   onRegisterMediaFile,
   onCommitStage,
   onOpenOutputPreview,
+  onOpenPixelMapPreview,
+  getLiveSampleSource,
+  getMasterLevel,
+  getBlackout,
+  onToggleBlackout,
   onStatus,
 }: AvProjectorMappingEditorProps) {
-  const [subtab, setSubtab] = useState<'projectors' | 'mappings'>('projectors');
+  const [subtab, setSubtab] = useState<'projectors' | 'mappings' | 'pixelMaps'>('projectors');
   const projectors = stage?.av?.projectors ?? [];
   const mappings = stage?.av?.videoMappings ?? [];
+  const pixelMaps = stage?.av?.pixelMaps ?? [];
 
   const [selectedProjectorId, setSelectedProjectorId] = useState<string | null>(projectors[0]?.id ?? null);
   const [selectedMappingId, setSelectedMappingId] = useState<string | null>(mappings[0]?.id ?? null);
@@ -536,6 +552,14 @@ export function AvProjectorMappingEditor({
           onClick={() => setSubtab('mappings')}
         >
           Video Mappings ({mappings.length})
+        </button>
+        <button
+          type="button"
+          aria-pressed={subtab === 'pixelMaps'}
+          data-testid="av-tab-pixel-maps"
+          onClick={() => setSubtab('pixelMaps')}
+        >
+          Pixel Maps ({pixelMaps.length})
         </button>
       </div>
 
@@ -1287,6 +1311,33 @@ export function AvProjectorMappingEditor({
             </p>
           )}
         </div>
+      )}
+
+      {subtab === 'pixelMaps' && (
+        <Suspense fallback={<p style={{ fontSize: '12px', opacity: 0.8 }}>Loading pixel-map editor…</p>}>
+          <AvPixelMapEditor
+            rig={rig}
+            stage={stage}
+            allocateId={() => allocateAvUuid(collectUsedIds(rig, stage))}
+            onCommitPixelMaps={(nextPixelMaps: AvPixelMap[], statusMsg?: string) => {
+              const ok = commitAv(
+                rig,
+                stage,
+                { ...stage?.av, pixelMaps: nextPixelMaps.length ? nextPixelMaps : undefined },
+                onCommitStage,
+                onStatus,
+              );
+              if (ok && statusMsg) onStatus?.(statusMsg);
+              return ok;
+            }}
+            getLiveSampleSource={getLiveSampleSource}
+            getMasterLevel={getMasterLevel}
+            getBlackout={getBlackout}
+            onToggleBlackout={onToggleBlackout}
+            onOpenPixelMapPreview={onOpenPixelMapPreview}
+            onStatus={onStatus}
+          />
+        </Suspense>
       )}
     </div>
   );
