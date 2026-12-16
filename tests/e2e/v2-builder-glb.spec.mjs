@@ -308,13 +308,19 @@ test('removing a compressed GLB terminates its held Basis worker before the next
   await openDesk(page);
   const designer = await openDesigner(page);
   const upload = designer.getByLabel('Upload custom GLB 3D model');
-  for (const uastc of [false, true]) {
+  const importButton = designer.getByRole('button', { name: 'Import GLB 3D model', exact: true });
+  for (const { name, uastc } of [
+    { name: 'held-model', uastc: false },
+    { name: 'next-model', uastc: true },
+  ]) {
     await upload.setInputFiles({
-      name: uastc ? 'next-model.glb' : 'held-model.glb',
+      name: `${name}.glb`,
       mimeType: 'model/gltf-binary',
       buffer: await buildCompressedUserGlb({ uastc }),
     });
     await designer.getByRole('button', { name: 'Place model', exact: true }).click();
+    await expect(designer.getByLabel('Model name')).toHaveValue(name);
+    await expect(importButton).toBeEnabled();
   }
   await designer.getByRole('button', { name: 'Apply design', exact: true }).click();
   const workerEvents = () => page.evaluate(() => window.basisWorkerEvents);
