@@ -4,8 +4,17 @@ import { DJ_BOOTH_DEPTH, DJ_BOOTH_HEIGHT, DJ_BOOTH_STRIP_DEPTH, DJ_BOOTH_STRIP_Z
   GRID_HEIGHT, stageBayWidth, subwooferPositions } from '../data/stageEquipment';
 import { SPEAKER_PROFILES } from '../data/speakerProfiles';
 import { AUDIENCE_FRONT_RAILS, computeVenueBounds, VENUE_WALL_THICKNESS } from '../data/venueBounds';
+import {
+  axisAlignedRectToOriented,
+  buildAuthoredAccessReservations,
+  orientedRectsOverlap,
+  type AuthoredAccessReservations,
+  type AuthoredGuardRailOpening,
+} from '../data/venueAccessDrapes';
 import type { RigConfig } from '../types/show';
-import { withExportRole, type ExportRole } from './exportRole';
+import type { VenueArchitecture } from '../types/venueTypes';
+import { appendStairFlight, DEFAULT_GOING, Stock, type AccessEdge as Edge } from './deckAccessGeometry';
+import { withExportRole } from './exportRole';
 import { ARENA_SEAT_RISERS, buildTrussGeometry, buildVenueArchitecture, type SharedMaterials,
   type TrussDetail } from './geometryBuilders';
 import { HARDWARE_ATLAS_BAND_COUNT, HardwareAtlasBand } from './hardwareMaterials';
@@ -14,21 +23,9 @@ import { applyAtomicShaderPatch, hasShaderHook, registerShaderHook, unregisterSh
 import { evaluateArchitecturalAo } from './venueGrounding';
 
 const EPSILON = 1e-6;
-const GOING = 0.28;
+const GOING = DEFAULT_GOING;
 const FRAME_HEIGHT = 0.095;
 const GUARD_HEIGHT = 1.08;
-
-interface Edge {
-  alongX: boolean;
-  side: 1 | -1;
-  fixed: number;
-  start: number;
-  end: number;
-  top: number;
-  bottom: number;
-  upper: number;
-  lower: number;
-}
 
 interface Flight {
   edge: Edge;
@@ -57,7 +54,7 @@ function axis(extents: number[]) {
 }
 
 /** A raster of exact rectangle boundaries, with connected walkable levels and merged exposed runs. */
-export function layoutDeckAccess(rig: RigConfig, authoredRig = rig) {
+export function layoutDeckAccess(rig: RigConfig, authoredRig = rig, authoredAccess?: AuthoredAccessReservations) {
   const platforms = getPlatforms(rig).map(p => ({
     height: p.height, left: p.x - p.width / 2, right: p.x + p.width / 2,
     back: p.z - p.depth / 2, front: p.z + p.depth / 2,
@@ -126,6 +123,11 @@ export function layoutDeckAccess(rig: RigConfig, authoredRig = rig) {
   }
 
   const flights: Flight[] = [];
+  const authoredOpenings: readonly AuthoredGuardRailOpening[] = authoredAccess?.guardRailOpenings ?? [];
+  if (authoredAccess?.replaceAutoAccess) {
+    return { edges, flights, authoredOpenings };
+  }
+  const reservedBoxes = authoredAccess?.reservedBoxes;
   const occupied: Array<{ left: number; right: number; back: number; front: number }> = [];
   const floorObstacles: typeof occupied = [];
   const booth = rig.audioRig?.djBooth ? {
@@ -182,6 +184,10 @@ export function layoutDeckAccess(rig: RigConfig, authoredRig = rig) {
     const intersects = (p: typeof rect) => p.left < rect.right - EPSILON && p.right > rect.left + EPSILON &&
       p.back < rect.front - EPSILON && p.front > rect.back + EPSILON;
     if (platforms.some(p => p.height > edge.bottom + EPSILON && intersects(p)) || occupied.some(intersects)) return false;
+    if (reservedBoxes?.length) {
+      const flightObb = axisAlignedRectToOriented(rect.left, rect.right, rect.back, rect.front, edge.bottom, edge.top);
+      if (reservedBoxes.some(box => orientedRectsOverlap(flightObb, box))) return false;
+    }
     if (booth && boothAtFlight(edge) && intersects(booth)) return false;
     if (edge.bottom === 0 && floorObstacles.some(intersects)) return false;
     if (edge.bottom > 0) {
@@ -269,65 +275,7 @@ export function layoutDeckAccess(rig: RigConfig, authoredRig = rig) {
     if (placeAlong(edge, edge.start, Math.min(edge.end, blockedStart)) ||
         placeAlong(edge, Math.max(edge.start, blockedEnd), edge.end)) connected.add(key);
   }
-  return { edges, flights };
-}
-
-const unitBox = new THREE.BoxGeometry(1, 1, 1);
-const boxPositions = unitBox.getAttribute('position').array;
-const boxNormals = unitBox.getAttribute('normal').array;
-const boxIndices = unitBox.index!.array;
-const boxVertices = boxPositions.length / 3;
-
-/** Append rectangular stock in edge coordinates, then submit a single indexed mesh per material. */
-class Stock {
-  private readonly bars: Array<{
-    edge: Edge; u: number; y0: number; v0: number; y1: number; v1: number; width: number; thickness: number;
-  }> = [];
-
-  bar(edge: Edge, u: number, y0: number, v0: number, y1: number, v1: number, width: number, thickness: number) {
-    this.bars.push({ edge, u, y0, v0, y1, v1, width, thickness });
-  }
-
-  addTo(group: THREE.Group, name: string, material: THREE.Material, role: ExportRole) {
-    if (!this.bars.length) return;
-    const count = this.bars.length * boxVertices;
-    const points = new Float32Array(count * 3), normals = new Float32Array(count * 3);
-    const IndexArray = count > 65535 ? Uint32Array : Uint16Array;
-    const indices = new IndexArray(this.bars.length * boxIndices.length);
-    for (let bar = 0; bar < this.bars.length; bar++) {
-      const { edge, u, y0, v0, y1, v1, width, thickness } = this.bars[bar];
-      const base = bar * boxVertices;
-      const dy = y1 - y0, dv = v1 - v0;
-      const length = Math.hypot(dy, dv);
-      const cos = dv / length, sin = dy / length;
-      const y = (y0 + y1) / 2, v = edge.fixed + edge.side * (v0 + v1) / 2;
-      const handedness = edge.alongX ? edge.side : -edge.side;
-      for (let i = 0; i < boxPositions.length; i += 3) {
-        const along = u + boxPositions[i] * width * handedness;
-        const outward = v + edge.side * (boxPositions[i + 2] * dv - boxPositions[i + 1] * sin * thickness);
-        const height = y + boxPositions[i + 2] * dy + boxPositions[i + 1] * cos * thickness;
-        const normalAlong = boxNormals[i] * handedness;
-        const normalOut = edge.side * (boxNormals[i + 2] * cos - boxNormals[i + 1] * sin);
-        const p = base * 3 + i;
-        points[p] = edge.alongX ? along : outward;
-        points[p + 1] = height;
-        points[p + 2] = edge.alongX ? outward : along;
-        normals[p] = edge.alongX ? normalAlong : normalOut;
-        normals[p + 1] = boxNormals[i + 2] * sin + boxNormals[i + 1] * cos;
-        normals[p + 2] = edge.alongX ? normalOut : normalAlong;
-      }
-      const offset = bar * boxIndices.length;
-      for (let i = 0; i < boxIndices.length; i++) indices[offset + i] = base + boxIndices[i];
-    }
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(points, 3));
-    geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-    geometry.setIndex(new THREE.BufferAttribute(indices, 1));
-    const mesh = withExportRole(new THREE.Mesh(geometry, material), role);
-    mesh.name = name;
-    mesh.userData.noBatch = true;
-    group.add(mesh);
-  }
+  return { edges, flights, authoredOpenings };
 }
 
 export function buildDeckAccess(rig: RigConfig, mats: SharedMaterials, layout = layoutDeckAccess(rig)) {
@@ -335,30 +283,7 @@ export function buildDeckAccess(rig: RigConfig, mats: SharedMaterials, layout = 
   group.name = 'Deck access';
   const treads = new Stock(), stairs = new Stock(), rails = new Stock();
   for (const { edge, center, width, risers, run } of layout.flights) {
-    const { top, bottom } = edge;
-    const rise = (top - bottom) / risers;
-    for (let i = 1; i < risers; i++) {
-      const y = top - i * rise, front = i * GOING;
-      treads.bar(edge, center, y - 0.021, front - GOING, y - 0.021, front, width, 0.042);
-    }
-    // The deck forms the top landing. Closed riser faces join every tread to the next level.
-    for (let i = 0; i < risers; i++) {
-      const y = top - (i + 1) * rise;
-      stairs.bar(edge, center, y, i * GOING - 0.019, y + rise, i * GOING - 0.019, width, 0.038);
-    }
-    for (const side of [-1, 1]) {
-      const u = center + side * (width / 2 - 0.037);
-      stairs.bar(edge, u, top - Math.min(0.11, rise), 0, bottom + 0.044, run, 0.075, 0.085);
-      const railY = 0.94;
-      const posts = Math.max(1, Math.ceil(run / 1.4));
-      for (let i = 0; i <= posts; i++) {
-        const t = i / posts, v = run * t;
-        const y = top - (top - bottom) * t;
-        stairs.bar(edge, u, Math.max(bottom, y - Math.min(0.1, (rise + 0.022) * t)), v, y + railY, v, 0.043, 0.043);
-      }
-      stairs.bar(edge, u, top + railY, 0, bottom + railY, run, 0.048, 0.048);
-      stairs.bar(edge, u, top + 0.5, 0, bottom + 0.5, run, 0.034, 0.034);
-    }
+    appendStairFlight(treads, stairs, { edge, center, width, risers, run, treadDepth: GOING, handrails: 'both' });
   }
 
   function guard(edge: Edge, a: number, b: number) {
@@ -374,13 +299,29 @@ export function buildDeckAccess(rig: RigConfig, mats: SharedMaterials, layout = 
       rails.bar(edge, (a + b) / 2, y - 0.02, v, y + 0.02, v, b - a, 0.042);
     }
   }
+  const authoredOpenings = layout.authoredOpenings ?? [];
   for (const edge of layout.edges) {
     if ((edge.alongX && edge.side === 1) || edge.top - edge.bottom <= 1 + EPSILON) continue;
+    const openings: Array<{ a: number; b: number }> = layout.flights
+      .filter(flight => flight.edge === edge)
+      .map(flight => ({ a: flight.center - flight.width / 2, b: flight.center + flight.width / 2 }));
+    for (const op of authoredOpenings) {
+      if (
+        op.alongX === edge.alongX &&
+        op.side === edge.side &&
+        Math.abs(op.fixed - edge.fixed) < 0.05 &&
+        Math.abs(op.top - edge.top) < 0.05 &&
+        op.end > edge.start + EPSILON &&
+        op.start < edge.end - EPSILON
+      ) {
+        openings.push({ a: Math.max(edge.start, op.start), b: Math.min(edge.end, op.end) });
+      }
+    }
+    openings.sort((x, y) => x.a - y.a);
     let start = edge.start;
-    const openings = layout.flights.filter(flight => flight.edge === edge).sort((a, b) => a.center - b.center);
-    for (const { center, width } of openings) {
-      guard(edge, start, center - width / 2);
-      start = center + width / 2;
+    for (const { a, b } of openings) {
+      if (a > start) guard(edge, start, a);
+      if (b > start) start = b;
     }
     guard(edge, start, edge.end);
   }
@@ -487,14 +428,17 @@ const details = new WeakMap<THREE.Group, {
   root: THREE.Group;
   hidden: THREE.Object3D;
   skirtMaterial: THREE.Material;
+  accessKey: string;
 }>();
 
 export function updateDeckDetail(assembly: THREE.Group, fallback: THREE.Object3D, rig: RigConfig,
-  mats: SharedMaterials, enabled: boolean, desktop: boolean, authoredRig = rig) {
+  mats: SharedMaterials, enabled: boolean, desktop: boolean, authoredRig = rig, venue?: VenueArchitecture) {
   setDeckPanelsEnabled(mats.stageDeck, enabled);
+  const authoredAccess = buildAuthoredAccessReservations(rig, venue);
+  const accessKey = authoredAccess?.accessKey ?? '';
 
   let detail = details.get(assembly);
-  if (detail && detail.fallback !== fallback) {
+  if (detail && (detail.fallback !== fallback || detail.accessKey !== accessKey)) {
     detail.root.removeFromParent();
     detail.root.traverse(object => {
       if (object instanceof THREE.Mesh) object.geometry.dispose();
@@ -504,7 +448,7 @@ export function updateDeckDetail(assembly: THREE.Group, fallback: THREE.Object3D
     detail = undefined;
   }
   if (!detail && enabled) {
-    const layout = layoutDeckAccess(rig, authoredRig);
+    const layout = layoutDeckAccess(rig, authoredRig, authoredAccess);
     if (!layout.edges.length) return;
     const root = new THREE.Group();
     root.name = 'Deck detail';
@@ -532,7 +476,7 @@ export function updateDeckDetail(assembly: THREE.Group, fallback: THREE.Object3D
       root.add(top);
     }
     assembly.add(root);
-    detail = { fallback, root, hidden, skirtMaterial: velvet };
+    detail = { fallback, root, hidden, skirtMaterial: velvet, accessKey };
     details.set(assembly, detail);
   }
   if (detail) {
@@ -838,12 +782,12 @@ export function updateTrussDetail(pods: TrussDetailPods,
 
 export function updateStageDetail(rig: RigConfig, mats: SharedMaterials, enabled: boolean, desktop: boolean,
   deck: THREE.Group | undefined, platform: THREE.Object3D | undefined, hidden: ReadonlySet<string> | undefined,
-  pods: TrussDetailPods, venue: THREE.Group | undefined) {
+  pods: TrussDetailPods, venue: THREE.Group | undefined, authoredVenue?: VenueArchitecture) {
   if (deck) {
     const filtered = hidden ? {
       ...rig, platforms: rig.platforms?.filter(p => !hidden.has('deck:' + p.id)),
     } : rig;
-    updateDeckDetail(deck, platform ?? deck.children[0], filtered, mats, enabled, desktop, rig);
+    updateDeckDetail(deck, platform ?? deck.children[0], filtered, mats, enabled, desktop, rig, authoredVenue);
   }
   const venueChanged = venue ? updateVenueLook(venue, rig, enabled) : false;
   return updateTrussDetail(pods, venue, rig, mats, enabled && desktop) || venueChanged;

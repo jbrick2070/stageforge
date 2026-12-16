@@ -5,7 +5,9 @@ import { buildPlatformDeck, buildVenueArchitecture, type SharedMaterials } from 
 import { STAGE_DECK_BASE_ROUGHNESS } from './hardwareMaterials';
 import { buildScenicPiece } from './scenicProps';
 import { LED_DISPLAY_MATERIAL_NAME } from './fohFraming';
-import { authoredTrussGeometry, buildDeckAccess } from './stageDetail';
+import { authoredTrussGeometry, buildDeckAccess, layoutDeckAccess } from './stageDetail';
+import { buildAuthoredAccessReservations } from '../data/venueAccessDrapes';
+import type { VenueArchitecture } from '../types/venueTypes';
 import type { FloorFxUnit, MountedFixtureGroup, RigConfig, StageProp } from '../types/show';
 
 import type { FixturePatchUnit } from '../data/dmxPatch';
@@ -193,11 +195,12 @@ export function stageSnapshot(rig: RigConfig, roots: THREE.Object3D[], mats: Sha
 }
 
 export async function exportStageGlb(rig: RigConfig, roots: THREE.Object3D[], mats: SharedMaterials,
-  authoredProp?: AuthoredPropTransform, focusedFixture?: AuthoredFixturePose): Promise<Blob> {
+  authoredProp?: AuthoredPropTransform, focusedFixture?: AuthoredFixturePose, venue?: VenueArchitecture): Promise<Blob> {
   const { scene, copyNode, deck } = buildStageSnapshot(rig, roots, mats, authoredProp, focusedFixture);
   const { GLTFExporter } = await import('three/examples/jsm/exporters/GLTFExporter.js');
   if (deck) {
-    const access = copyNode(buildDeckAccess(rig, mats), deck.children.length);
+    const accessRes = buildAuthoredAccessReservations(rig, venue);
+    const access = copyNode(buildDeckAccess(rig, mats, layoutDeckAccess(rig, rig, accessRes)), deck.children.length);
     if (access) deck.add(access);
   }
   const binary = await new GLTFExporter().parseAsync(scene, { binary: true, maxTextureSize: 512 });

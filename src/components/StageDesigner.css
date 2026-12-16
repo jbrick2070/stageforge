@@ -994,3 +994,25 @@
   stroke: #1c1917;
   stroke-width: 0.05;
 }
+.sd-access-plan-stair polygon {
+  fill: rgba(148, 163, 184, 0.28);
+  stroke: #cbd5e1;
+}
+.sd-access-plan-stair line {
+  stroke: rgba(203, 213, 225, 0.72);
+}
+.sd-access-plan-ramp polygon {
+  fill: rgba(56, 189, 248, 0.22);
+  stroke: #38bdf8;
+}
+.sd-access-plan-ramp line {
+  stroke: rgba(125, 211, 252, 0.9);
+}
+.sd-access-plan-drape {
+  fill: none;
+  stroke: #c084fc;
+}
+.sd-access-plan-scrim {
+  fill: none;
+  stroke: #e2e8f0;
+}

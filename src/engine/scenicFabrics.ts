@@ -431,6 +431,17 @@ export function createVelvetWeaveTexture(): THREE.DataTexture {
   return tex;
 }
 
+let sharedVelvetWeaveTex: THREE.DataTexture | null = null;
+
+/** Single module-owned 256×256 RG8 velvet weave texture shared across authored drapes (175 KB once, 0 B when unused). */
+export function getSharedVelvetWeaveTexture(): THREE.DataTexture {
+  if (!sharedVelvetWeaveTex) {
+    sharedVelvetWeaveTex = createVelvetWeaveTexture();
+    sharedVelvetWeaveTex.userData.sharedVenueTexture = true;
+  }
+  return sharedVelvetWeaveTex;
+}
+
 const VELVET_WEAVE_HOOK_ID = 'velvet-weave-rg8';
 const VELVET_WEAVE_CACHE_KEY = '|stageforge-velvet-weave-rg8-v1';
 

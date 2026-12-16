@@ -1,8 +1,26 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import type { RigConfig } from '../types/show';
 import type { VenueArchitecture, VenueSeatingMaterialStyle, VenueWallMaterial } from '../types/venueTypes';
 import { resolveSeatingBlock, resolveVenueWall } from '../data/venueArchitecture';
+import {
+  evaluateVenueAccessAndDrapes,
+  resolveVenueDrapes,
+  type ResolvedVenueDrape,
+} from '../data/venueAccessDrapes';
+import {
+  appendStairFlight,
+  appendStraightRamp,
+  makeWorldAccessFrame,
+  Stock,
+} from './deckAccessGeometry';
 import { withExportRole } from './exportRole';
+import type { SharedMaterials } from './geometryBuilders';
+import {
+  buildPleatedVelvetGeometry,
+  createPleatedVelvetMaterial,
+  getSharedVelvetWeaveTexture,
+} from './scenicFabrics';
 import { evaluateArchitecturalAo } from './venueGrounding';
 
 const WALL_MATERIAL_SPECS: Readonly<Record<VenueWallMaterial, { color: number; roughness: number; metalness: number }>> = {
@@ -89,15 +107,178 @@ function tintGeometryWithSprint88Ao(
 }
 
 export interface VenueShellBuildOptions {
-  /** Tighten seating geometry budget for Quest 3S XR (`<= 16,000` seat tris). */
+  /** Tighten seating & drape geometry budgets for Quest 3S XR (`<= 16,000` seat tris, `<= 6,000` drape tris). */
   readonly xr?: boolean;
+  /** Active rig needed to resolve deck-anchored stairs & ramps. */
+  readonly rig?: RigConfig;
+  /** Shared rig materials reused for authored stairs & ramps so draw calls & GLB stay cohesive. */
+  readonly mats?: SharedMaterials;
+}
+
+type DrapeMaterialBucket = 'velvet' | 'commando' | 'cyclorama' | 'scrim_cotton' | 'scrim_silver';
+
+function buildDrapeGeometry(drape: ResolvedVenueDrape, maxTrisForDrape: number): THREE.BufferGeometry {
+  const dx = drape.source.x2 - drape.source.x1;
+  const dz = drape.source.z2 - drape.source.z1;
+  const len = Math.max(0.1, Math.hypot(dx, dz));
+  const ux = dx / len;
+  const uz = dz / len;
+  const nx = -uz;
+  const nz = ux;
+  const yawRad = Math.atan2(-uz, ux);
+  const centerX = (drape.source.x1 + drape.source.x2) * 0.5;
+  const centerZ = (drape.source.z1 + drape.source.z2) * 0.5;
+  const centerY = drape.bottomY + drape.heightM * 0.5;
+
+  const isPleated = drape.fullness > 1.05 && drape.fabric !== 'cyclorama';
+  const foldDepth = isPleated ? Math.min(0.14, 0.045 + (drape.fullness - 1) * 0.06) : 0;
+
+  let geo: THREE.BufferGeometry;
+  if (drape.curveDepthM > 0.02) {
+    // Curved backdrop or cyclorama along the exact quadratic Bezier used in sightlines & 2D plan.
+    const maxSegX = Math.max(4, Math.min(32, Math.floor(maxTrisForDrape / 4)));
+    const segX = Math.max(4, Math.min(maxSegX, Math.round(len * 2.5)));
+    const segY = 2;
+    geo = new THREE.PlaneGeometry(len, drape.heightM, segX, segY);
+    const pos = geo.getAttribute('position');
+    const midX = centerX - nx * drape.curveDepthM;
+    const midZ = centerZ - nz * drape.curveDepthM;
+    const folds = isPleated ? Math.max(4, Math.floor(segX / 2)) : 0;
+    for (let i = 0; i < pos.count; i++) {
+      const lx = pos.getX(i);
+      const ly = pos.getY(i);
+      const t = lx / len + 0.5; // 0 .. 1
+      const mt = 1 - t;
+      const bx = mt * mt * drape.source.x1 + 2 * mt * t * midX + t * t * drape.source.x2;
+      const bz = mt * mt * drape.source.z1 + 2 * mt * t * midZ + t * t * drape.source.z2;
+      const pleat = folds > 0 ? Math.sin(t * Math.PI * 2 * folds) * foldDepth * 0.5 : 0;
+      pos.setXYZ(i, bx + nx * pleat, centerY + ly, bz + nz * pleat);
+    }
+    geo.computeVertexNormals();
+  } else if (isPleated) {
+    const desiredFolds = Math.max(4, Math.min(48, Math.round(len * (1.8 + (drape.fullness - 1) * 2.2))));
+    // Reuse Sprint 88 `buildPleatedVelvetGeometry` whenever per-drape triangle budget fits >= 16 folds (256 tris).
+    if (maxTrisForDrape >= 256) {
+      const budgetFolds = Math.max(16, Math.min(48, Math.floor(maxTrisForDrape / 16)));
+      const folds = Math.min(desiredFolds, budgetFolds);
+      geo = buildPleatedVelvetGeometry(len, drape.heightM, Math.max(16, folds), foldDepth);
+    } else {
+      const budgetSegX = Math.max(4, Math.min(32, Math.floor(maxTrisForDrape / 4)));
+      const folds = Math.max(2, Math.min(desiredFolds, Math.floor(budgetSegX / 2)));
+      geo = new THREE.PlaneGeometry(len, drape.heightM, folds * 2, 2);
+      const pos = geo.getAttribute('position');
+      for (let i = 0; i < pos.count; i++) {
+        const u = pos.getX(i) / len + 0.5;
+        pos.setZ(i, Math.sin(u * Math.PI * 2 * folds) * foldDepth * 0.5);
+      }
+      geo.computeVertexNormals();
+    }
+    if (Math.abs(yawRad) > 1e-6) geo.rotateY(yawRad);
+    geo.translate(centerX, centerY, centerZ);
+  } else {
+    geo = new THREE.PlaneGeometry(len, drape.heightM, 2, 2);
+    if (Math.abs(yawRad) > 1e-6) geo.rotateY(yawRad);
+    geo.translate(centerX, centerY, centerZ);
+  }
+
+  // Bake per-drape color + subtle fold/vertical shading into static vertex colors so all drapes in a fabric family merge to 1 draw.
+  const pos = geo.getAttribute('position');
+  const norm = geo.getAttribute('normal');
+  const colors = new Float32Array(pos.count * 3);
+  const base = new THREE.Color(drape.color);
+  const c = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const vNorm = Math.max(0, Math.min(1, (pos.getY(i) - drape.bottomY) / Math.max(0.1, drape.heightM)));
+    const facingShade = isPleated
+      ? 0.72 + 0.28 * Math.abs(norm.getX(i) * nx + norm.getZ(i) * nz)
+      : 1.0;
+    const verticalShade = 0.88 + 0.12 * vNorm;
+    c.copy(base).multiplyScalar(facingShade * verticalShade);
+    c.toArray(colors, i * 3);
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return geo;
+}
+
+function createDrapeBucketMaterial(bucket: DrapeMaterialBucket, xr: boolean): THREE.Material {
+  if (bucket === 'velvet') {
+    if (!xr) {
+      const mat = createPleatedVelvetMaterial(0xffffff, 0x3b3a3c, getSharedVelvetWeaveTexture());
+      mat.name = 'Authored drapes (velvet)';
+      mat.vertexColors = true;
+      mat.userData.staticVenueColors = true;
+      return mat;
+    }
+    const mat = new THREE.MeshStandardMaterial({
+      name: 'Authored drapes (velvet)',
+      color: 0xffffff,
+      roughness: 0.92,
+      metalness: 0,
+      side: THREE.DoubleSide,
+      vertexColors: true,
+    });
+    mat.userData.staticVenueColors = true;
+    return mat;
+  }
+  if (bucket === 'commando') {
+    const mat = new THREE.MeshStandardMaterial({
+      name: 'Authored drapes (commando)',
+      color: 0xffffff,
+      roughness: 0.96,
+      metalness: 0,
+      side: THREE.DoubleSide,
+      vertexColors: true,
+    });
+    mat.userData.staticVenueColors = true;
+    return mat;
+  }
+  if (bucket === 'cyclorama') {
+    const mat = new THREE.MeshStandardMaterial({
+      name: 'Authored drapes (cyclorama)',
+      color: 0xffffff,
+      roughness: 0.95,
+      metalness: 0,
+      side: THREE.DoubleSide,
+      vertexColors: true,
+    });
+    mat.userData.staticVenueColors = true;
+    return mat;
+  }
+  if (bucket === 'scrim_silver') {
+    // Export-safe standard transparent material (NEVER createTheatricalScrim ShaderMaterial!).
+    const mat = new THREE.MeshStandardMaterial({
+      name: 'Authored drapes (silver gauze)',
+      color: 0xffffff,
+      roughness: 0.62,
+      metalness: 0.22,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      vertexColors: true,
+    });
+    mat.userData.staticVenueColors = true;
+    return mat;
+  }
+  const mat = new THREE.MeshStandardMaterial({
+    name: 'Authored drapes (scrim)',
+    color: 0xffffff,
+    roughness: 0.86,
+    metalness: 0.04,
+    transparent: true,
+    opacity: 0.48,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    vertexColors: true,
+  });
+  mat.userData.staticVenueColors = true;
+  return mat;
 }
 
 /**
- * Build merged, low-draw-call 3D geometry for Venue V4 authored shell (walls with openings,
- * subtle door/opening jamb frames, ceiling) and authored seating blocks (stepped risers,
- * merged-run seats using Sprint 88 materials & architectural AO, and wheelchair bays).
- * Parented under `venueRoot` so ortho hiding, FOH framing exclusion, and GLB export stay consistent.
+ * Build merged, low-draw-call 3D geometry for Venue V4 authored shell & seating AND
+ * Venue V5 authored stairs, straight ramps, and soft-goods drapes (single render owner
+ * visible in Desktop, WebXR, Standalone XR, and GLB export).
  */
 export function buildAuthoredVenueShellGroup(
   venue: VenueArchitecture,
@@ -108,7 +289,12 @@ export function buildAuthoredVenueShellGroup(
   const walls = shell?.walls ?? [];
   const ceiling = shell?.ceiling;
   const blocks = seating?.blocks ?? [];
-  if (!walls.length && !ceiling && !blocks.length) return null;
+  const stairsInput = venue.stairs ?? [];
+  const rampsInput = venue.ramps ?? [];
+  const drapesInput = venue.drapes ?? [];
+  if (!walls.length && !ceiling && !blocks.length && !stairsInput.length && !rampsInput.length && !drapesInput.length) {
+    return null;
+  }
 
   const group = new THREE.Group();
   group.name = 'Authored Venue Shell';
@@ -437,6 +623,125 @@ export function buildAuthoredVenueShellGroup(
         const mesh = withExportRole(new THREE.Mesh(mergedWc, wcMat), 'stage');
         mesh.name = 'Authored wheelchair spots';
         mesh.userData.venueShellPart = 'seating-wheelchair';
+        group.add(mesh);
+      }
+    }
+  }
+
+  // Venue V5 authored stairs & straight ramps (shared `deckAccessGeometry.ts` emitter, single render owner!)
+  if (options?.rig && (stairsInput.length > 0 || rampsInput.length > 0)) {
+    const access = evaluateVenueAccessAndDrapes(options.rig, {
+      format: 'stageforge-native-stage',
+      version: 1,
+      walls: [],
+      screenEvents: [],
+      venue,
+    });
+    const treadMat = options.mats?.darkSteel ?? new THREE.MeshStandardMaterial({
+      name: 'Authored stair treads',
+      color: 0x22262e,
+      roughness: 0.78,
+      metalness: 0.35,
+    });
+    const railMat = options.mats?.aluminumTruss ?? new THREE.MeshStandardMaterial({
+      name: 'Authored access rails',
+      color: 0xb8c0cc,
+      roughness: 0.38,
+      metalness: 0.82,
+    });
+
+    if (access.stairs.length > 0) {
+      const stairTreads = new Stock();
+      const stairStruct = new Stock();
+      for (const st of access.stairs) {
+        const { edge, transform } = makeWorldAccessFrame(st.topX, st.topZ, st.topY, st.bottomY, st.yawRad);
+        appendStairFlight(stairTreads, stairStruct, {
+          edge,
+          center: 0,
+          width: st.widthM,
+          risers: st.risers,
+          run: st.runM,
+          treadDepth: st.treadDepthM,
+          handrails: st.handrails,
+          topLandingM: st.topLandingM,
+          transform,
+        });
+      }
+      const mTreads = stairTreads.addTo(group, 'Authored stairs (treads)', treadMat, 'stage');
+      if (mTreads) mTreads.userData.venueShellPart = 'stairs';
+      const mStruct = stairStruct.addTo(group, 'Authored stairs (structure)', railMat, 'stage');
+      if (mStruct) mStruct.userData.venueShellPart = 'stairs';
+    }
+
+    if (access.ramps.length > 0) {
+      const rampDecks = new Stock();
+      const rampStruct = new Stock();
+      for (const rm of access.ramps) {
+        appendStraightRamp(rampDecks, rampStruct, {
+          topX: rm.topX,
+          topZ: rm.topZ,
+          topY: rm.topY,
+          bottomY: rm.bottomY,
+          yawRad: rm.yawRad,
+          width: rm.widthM,
+          curbHeightM: rm.curbHeightM,
+          handrails: rm.handrails,
+          segments: rm.segments,
+        });
+      }
+      const mDecks = rampDecks.addTo(group, 'Authored ramps (decks)', treadMat, 'stage');
+      if (mDecks) mDecks.userData.venueShellPart = 'ramps';
+      const mStruct = rampStruct.addTo(group, 'Authored ramps (rails)', railMat, 'stage');
+      if (mStruct) mStruct.userData.venueShellPart = 'ramps';
+    }
+  }
+
+  // Venue V5 authored soft-goods drapes (export-safe pooled materials <= 5 draws, vertex-colored, triangle-capped)
+  if (drapesInput.length > 0) {
+    const resolvedDrapes = resolveVenueDrapes(venue);
+    if (resolvedDrapes.length > 0) {
+      const xr = options?.xr === true;
+      const totalTriCap = xr ? 6_000 : 16_000;
+      const perDrapeTriCap = Math.max(16, Math.floor(totalTriCap / resolvedDrapes.length));
+      const buckets = new Map<DrapeMaterialBucket, THREE.BufferGeometry[]>();
+      let xrTransparentScrims = 0;
+
+      for (const dr of resolvedDrapes) {
+        let bucket: DrapeMaterialBucket;
+        if (dr.fabric === 'velvet') bucket = 'velvet';
+        else if (dr.fabric === 'commando') bucket = 'commando';
+        else if (dr.fabric === 'cyclorama') bucket = 'cyclorama';
+        else if (dr.fabric === 'scrim_silver') {
+          if (xr && xrTransparentScrims >= 2) bucket = 'commando';
+          else {
+            xrTransparentScrims++;
+            bucket = 'scrim_silver';
+          }
+        } else {
+          if (xr && xrTransparentScrims >= 2) bucket = 'commando';
+          else {
+            xrTransparentScrims++;
+            bucket = 'scrim_cotton';
+          }
+        }
+        const list = buckets.get(bucket) ?? [];
+        if (!buckets.has(bucket)) buckets.set(bucket, list);
+        list.push(buildDrapeGeometry(dr, perDrapeTriCap));
+      }
+
+      for (const [bucket, geos] of buckets) {
+        if (!geos.length) continue;
+        const merged = mergeGeometries(geos, false);
+        for (const g of geos) g.dispose();
+        if (!merged) continue;
+        const mat = createDrapeBucketMaterial(bucket, xr);
+        const mesh = withExportRole(new THREE.Mesh(merged, mat), 'stage');
+        mesh.name = mat.name || `Authored drapes (${bucket})`;
+        mesh.userData.venueShellPart = 'drapes';
+        mesh.userData.drapeBucket = bucket;
+        if (bucket === 'scrim_cotton' || bucket === 'scrim_silver') {
+          mesh.renderOrder = 2;
+        }
         group.add(mesh);
       }
     }

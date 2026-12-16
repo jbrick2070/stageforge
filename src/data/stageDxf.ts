@@ -13,6 +13,7 @@ import { dxfBlockName, symbolForHardware } from './equipmentSymbols';
 import type { NativeStage } from './showFile';
 import { authoredWallFrames, resolveStudioGeometry } from './studioGeometry';
 import { resolveSeatingBlock, wallPlanSegments } from './venueArchitecture';
+import { evaluateVenueAccessAndDrapes } from './venueAccessDrapes';
 import { evaluateVenueSightlines } from './venueSightlines';
 
 type Equipment = FixtureType | FloorFxType;
@@ -89,7 +90,7 @@ export function exportStageDxf(sourceRig: RigConfig, stage?: NativeStage, scope?
   drawing.setVariable('$ACADVER', { 1: 'AC1024' });
   drawing.setUnits(Units.Meters);
   drawing.setVariable('$MEASUREMENT', { 70: 1 });
-  for (const [name, color] of [['DECKS',4],['TRUSSES',2],['FIXTURES',1],['PROPS',3],['LABELS',7],['PATCH_TAGS',-7],['VENUE_WALLS',8],['VENUE_SEATING',5],['VENUE_SIGHTLINES',6]] as const) {
+  for (const [name, color] of [['DECKS',4],['TRUSSES',2],['FIXTURES',1],['PROPS',3],['LABELS',7],['PATCH_TAGS',-7],['VENUE_WALLS',8],['VENUE_SEATING',5],['VENUE_SIGHTLINES',6],['VENUE_STAIRS',3],['VENUE_RAMPS',4],['VENUE_DRAPES',6]] as const) {
     drawing.addLayer(name, color, 'Continuous');
   }
   const organization = stageExportOrganization(stage?.organization, scope);
@@ -291,6 +292,29 @@ export function exportStageDxf(sourceRig: RigConfig, stage?: NativeStage, scope?
     }
     if (sl.rays.length) {
       label(sl.planningNote, { x: minX, z: downstage + 2.55 }, 0, 0.2);
+    }
+  }
+  if (stage?.venue?.stairs?.length || stage?.venue?.ramps?.length || stage?.venue?.drapes?.length) {
+    const ad = evaluateVenueAccessAndDrapes(rig, stage);
+    for (const st of ad.stairs) {
+      outline(drawing, [...st.planCorners], st.bottomY, 'VENUE_STAIRS', true);
+      st.planCorners.forEach(include);
+      if (st.topLandingCorners?.length) {
+        outline(drawing, [...st.topLandingCorners], st.topY, 'VENUE_STAIRS', true);
+        st.topLandingCorners.forEach(include);
+      }
+      label(`${st.label} (${st.risers}R ${st.widthM.toFixed(2)}m)`, { x: st.footprint.cx, z: st.footprint.cz }, st.topY);
+    }
+    for (const rm of ad.ramps) {
+      outline(drawing, [...rm.planCorners], rm.bottomY, 'VENUE_RAMPS', true);
+      rm.planCorners.forEach(include);
+      label(`${rm.label} (1:${rm.slopeRatio} ${rm.totalLengthM.toFixed(1)}m)`, { x: rm.footprint.cx, z: rm.footprint.cz }, rm.topY);
+    }
+    for (const dr of ad.drapes) {
+      outline(drawing, [...dr.planPoints], dr.bottomY, 'VENUE_DRAPES', false);
+      dr.planPoints.forEach(include);
+      const mid = dr.planPoints[Math.floor(dr.planPoints.length / 2)];
+      if (mid) label(`${dr.label} (${dr.fabric})`, mid, dr.bottomY + dr.heightM);
     }
   }
   label(stageExportScopeLabel(scope), { x: minX, z: downstage + 1.65 }, 0, 0.22);

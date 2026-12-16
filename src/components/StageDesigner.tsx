@@ -63,7 +63,9 @@ import { GlbImportPreviewCard, StageModelInspector, useGlbImportPreview } from '
 import { VenueShellEditor } from './VenueShellEditor';
 import { VenueSeatingEditor } from './VenueSeatingEditor';
 import { VenueSightlinesEditor } from './VenueSightlinesEditor';
+import { VenueAccessDrapesEditor } from './VenueAccessDrapesEditor';
 import { resolveSeatingBlock, wallPlanSegments } from '../data/venueArchitecture';
+import { evaluateVenueAccessAndDrapes } from '../data/venueAccessDrapes';
 import { evaluateVenueSightlines } from '../data/venueSightlines';
 import { CustomAudienceImport } from './CustomAudienceImport';
 import {
@@ -572,7 +574,7 @@ export function StageDesigner({
   const [tool, setTool] = useState<Tool>('select');
   const [selectedVenueWallId, setSelectedVenueWallId] = useState<string | null>(null);
   const [selectedSeatingBlockId, setSelectedSeatingBlockId] = useState<string | null>(null);
-  const [venueEditorTab, setVenueEditorTab] = useState<'shell' | 'seating' | 'sightlines'>('shell');
+  const [venueEditorTab, setVenueEditorTab] = useState<'shell' | 'seating' | 'sightlines' | 'access'>('shell');
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
   const [applying, setApplying] = useState(false);
   const applyGateRef = useRef<DesignerApplyGate | null>(null);
@@ -817,6 +819,12 @@ export function StageDesigner({
       ? evaluateVenueSightlines(shownRig, shownStage)
       : null),
     [showSightlines, tool, venueEditorTab, replaced, shownRig, shownStage],
+  );
+  const planAccessDrapes = useMemo(
+    () => (!replaced && (shownStage?.venue?.stairs?.length || shownStage?.venue?.ramps?.length || shownStage?.venue?.drapes?.length)
+      ? evaluateVenueAccessAndDrapes(shownRig, shownStage)
+      : null),
+    [replaced, shownRig, shownStage],
   );
   const crowdResult = useMemo(() => {
     if (!shownCrowd) return null;
@@ -2251,6 +2259,63 @@ export function StageDesigner({
                   })}
                 </g>
               ) : null}
+              {planAccessDrapes && (planAccessDrapes.stairs.length > 0 || planAccessDrapes.ramps.length > 0 || planAccessDrapes.drapes.length > 0) && (
+                <g data-testid="plan-venue-access-drapes" aria-label="Venue stairs, ramps, and drapes" pointerEvents="none">
+                  {planAccessDrapes.stairs.map((st) => (
+                    <g key={st.id} className="sd-access-plan-stair">
+                      <polygon
+                        points={st.planCorners.map((p) => `${p.x},${p.z}`).join(' ')}
+                        strokeWidth={1.6 * units}
+                      >
+                        <title>{`${st.label}: ${st.risers} risers, ${st.widthM.toFixed(2)} m wide`}</title>
+                      </polygon>
+                      {st.topLandingCorners && (
+                        <polygon
+                          points={st.topLandingCorners.map((p) => `${p.x},${p.z}`).join(' ')}
+                          strokeWidth={1.4 * units}
+                        />
+                      )}
+                      {Array.from({ length: Math.max(0, st.risers - 1) }, (_, idx) => {
+                        const v = (idx + 1) * st.treadDepthM;
+                        const x0 = st.topX + st.outX * v - st.alongX * (st.widthM * 0.5);
+                        const z0 = st.topZ + st.outZ * v - st.alongZ * (st.widthM * 0.5);
+                        const x1 = st.topX + st.outX * v + st.alongX * (st.widthM * 0.5);
+                        const z1 = st.topZ + st.outZ * v + st.alongZ * (st.widthM * 0.5);
+                        return <line key={idx} x1={x0} y1={z0} x2={x1} y2={z1} strokeWidth={0.9 * units} />;
+                      })}
+                    </g>
+                  ))}
+                  {planAccessDrapes.ramps.map((rm) => (
+                    <g key={rm.id} className="sd-access-plan-ramp">
+                      <polygon
+                        points={rm.planCorners.map((p) => `${p.x},${p.z}`).join(' ')}
+                        strokeWidth={1.6 * units}
+                      >
+                        <title>{`${rm.label}: 1:${rm.slopeRatio} (${rm.totalLengthM.toFixed(2)} m)`}</title>
+                      </polygon>
+                      <line
+                        x1={rm.topX}
+                        y1={rm.topZ}
+                        x2={rm.topX + rm.outX * rm.totalLengthM}
+                        y2={rm.topZ + rm.outZ * rm.totalLengthM}
+                        strokeWidth={1.3 * units}
+                        strokeDasharray={`${5 * units} ${3 * units}`}
+                      />
+                    </g>
+                  ))}
+                  {planAccessDrapes.drapes.map((dr) => (
+                    <polyline
+                      key={dr.id}
+                      className={dr.fabric.startsWith('scrim_') ? 'sd-access-plan-scrim' : 'sd-access-plan-drape'}
+                      points={dr.planPoints.map((p) => `${p.x},${p.z}`).join(' ')}
+                      strokeWidth={2.4 * units}
+                      strokeDasharray={dr.fabric.startsWith('scrim_') ? `${5 * units} ${3 * units}` : undefined}
+                    >
+                      <title>{`${dr.label} (${dr.kind}, ${dr.fabric})`}</title>
+                    </polyline>
+                  ))}
+                </g>
+              )}
               {planSightlines && planSightlines.rays.length > 0 && (
                 <g data-testid="plan-venue-sightlines" aria-label="Venue sightline rays" pointerEvents="none">
                   {planSightlines.rays.map((ray) => {
@@ -2529,6 +2594,14 @@ export function StageDesigner({
                   >
                     Sightlines
                   </button>
+                  <button
+                    type="button"
+                    aria-pressed={venueEditorTab === 'access'}
+                    data-testid="venue-tab-access"
+                    onClick={() => setVenueEditorTab('access')}
+                  >
+                    Access &amp; Drapes
+                  </button>
                 </div>
                 {venueEditorTab === 'shell' ? (
                   <VenueShellEditor
@@ -2550,8 +2623,16 @@ export function StageDesigner({
                     onCommitStage={commitStage}
                     onStatus={setMessage}
                   />
-                ) : (
+                ) : venueEditorTab === 'sightlines' ? (
                   <VenueSightlinesEditor
+                    rig={draft}
+                    stage={stageDraft}
+                    crowd={crowdDraft}
+                    onCommitStage={commitStage}
+                    onStatus={setMessage}
+                  />
+                ) : (
+                  <VenueAccessDrapesEditor
                     rig={draft}
                     stage={stageDraft}
                     crowd={crowdDraft}
@@ -2850,6 +2931,13 @@ export function StageDesigner({
                       onStatus={setMessage}
                     />
                     <VenueSightlinesEditor
+                      rig={draft}
+                      stage={stageDraft}
+                      crowd={crowdDraft}
+                      onCommitStage={commitStage}
+                      onStatus={setMessage}
+                    />
+                    <VenueAccessDrapesEditor
                       rig={draft}
                       stage={stageDraft}
                       crowd={crowdDraft}

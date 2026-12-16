@@ -6,6 +6,7 @@ import { stageExportScopeLabel, type StageExportScope } from './stageExportScope
 import type { NativeStage } from './showFile';
 import type { RigConfig } from '../types/show';
 import { resolveSeatingBlock, wallPlanSegments } from './venueArchitecture';
+import { evaluateVenueAccessAndDrapes } from './venueAccessDrapes';
 import { evaluateVenueSightlines } from './venueSightlines';
 
 const XML_ENTITIES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' };
@@ -152,6 +153,49 @@ export function exportStageSvg(
     }
     if (rayMarkup.length) {
       groups.push(`<g data-object="venue:sightlines"><title>${xml(sl.planningNote)}</title>${rayMarkup.join('')}</g>`);
+    }
+  }
+  if (stage?.venue?.stairs?.length || stage?.venue?.ramps?.length || stage?.venue?.drapes?.length) {
+    const ad = evaluateVenueAccessAndDrapes(rig, stage);
+    if (ad.stairs.length) {
+      const stairMarkup: string[] = [];
+      for (const st of ad.stairs) {
+        const pts = st.planCorners.map((p) => { include(p.x, p.z); return `${p.x.toFixed(3)},${p.z.toFixed(3)}`; }).join(' ');
+        stairMarkup.push(`<polygon points="${pts}" fill="#64748b" fill-opacity="0.22" stroke="#334155" stroke-width="0.06"><title>${xml(`${st.label}: ${st.risers} risers @ ${st.actualRiserM.toFixed(3)} m, ${st.widthM.toFixed(2)} m wide`)}</title></polygon>`);
+        for (let r = 1; r < st.risers; r++) {
+          const v = r * st.treadDepthM;
+          const p0x = st.topX + st.outX * v - st.alongX * (st.widthM * 0.5);
+          const p0z = st.topZ + st.outZ * v - st.alongZ * (st.widthM * 0.5);
+          const p1x = st.topX + st.outX * v + st.alongX * (st.widthM * 0.5);
+          const p1z = st.topZ + st.outZ * v + st.alongZ * (st.widthM * 0.5);
+          stairMarkup.push(`<line x1="${p0x.toFixed(3)}" y1="${p0z.toFixed(3)}" x2="${p1x.toFixed(3)}" y2="${p1z.toFixed(3)}" stroke="#475569" stroke-width="0.03"/>`);
+        }
+        if (st.topLandingCorners?.length) {
+          const lpts = st.topLandingCorners.map((p) => { include(p.x, p.z); return `${p.x.toFixed(3)},${p.z.toFixed(3)}`; }).join(' ');
+          stairMarkup.push(`<polygon points="${lpts}" fill="#94a3b8" fill-opacity="0.18" stroke="#334155" stroke-width="0.05"/>`);
+        }
+      }
+      groups.push(`<g data-object="venue:stairs"><title>${xml(ad.planningNote)}</title>${stairMarkup.join('')}</g>`);
+    }
+    if (ad.ramps.length) {
+      const rampMarkup: string[] = [];
+      for (const rm of ad.ramps) {
+        const pts = rm.planCorners.map((p) => { include(p.x, p.z); return `${p.x.toFixed(3)},${p.z.toFixed(3)}`; }).join(' ');
+        rampMarkup.push(`<polygon points="${pts}" fill="#0ea5e9" fill-opacity="0.16" stroke="#0369a1" stroke-width="0.06"><title>${xml(`${rm.label}: 1:${rm.slopeRatio} (${rm.totalSlopeRunM.toFixed(2)} m slope, ${rm.totalLengthM.toFixed(2)} m total)`)}</title></polygon>`);
+        const endX = rm.topX + rm.outX * rm.totalLengthM;
+        const endZ = rm.topZ + rm.outZ * rm.totalLengthM;
+        rampMarkup.push(`<line x1="${rm.topX.toFixed(3)}" y1="${rm.topZ.toFixed(3)}" x2="${endX.toFixed(3)}" y2="${endZ.toFixed(3)}" stroke="#0284c7" stroke-width="0.04" stroke-dasharray="0.22 0.14"/>`);
+      }
+      groups.push(`<g data-object="venue:ramps"><title>${xml(ad.planningNote)}</title>${rampMarkup.join('')}</g>`);
+    }
+    if (ad.drapes.length) {
+      const drapeMarkup: string[] = [];
+      for (const dr of ad.drapes) {
+        const pts = dr.planPoints.map((p) => { include(p.x, p.z); return `${p.x.toFixed(3)},${p.z.toFixed(3)}`; }).join(' ');
+        const dash = dr.fabric.startsWith('scrim_') ? ' stroke-dasharray="0.24 0.16"' : '';
+        drapeMarkup.push(`<polyline points="${pts}" fill="none" stroke="#7c3aed" stroke-width="0.09"${dash}><title>${xml(`${dr.label} (${dr.kind}, ${dr.fabric})`)}</title></polyline>`);
+      }
+      groups.push(`<g data-object="venue:drapes">${drapeMarkup.join('')}</g>`);
     }
   }
   const width = right - left + 2;

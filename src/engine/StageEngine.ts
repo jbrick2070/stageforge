@@ -5968,7 +5968,11 @@ export class StageEngine {
         const mod = await import('./venueShellMesh');
         this.venueShellMod = mod;
         if (this.venueRoot && !this.venueRoot.children.some(c => c.userData.kind === 'authoredVenueShell')) {
-          const shellGroup = mod.buildAuthoredVenueShellGroup(this.lastRebuildStage.venue);
+          const shellGroup = mod.buildAuthoredVenueShellGroup(this.lastRebuildStage.venue, {
+            xr: Boolean(this.xrShowLighting || this.webXrLease),
+            rig: this.currentRig,
+            mats: this.mats,
+          });
           if (shellGroup) this.venueRoot.add(shellGroup);
         }
       } catch (err) {
@@ -5979,7 +5983,7 @@ export class StageEngine {
     const { exportStageGlb } = await import('./stageGlb');
     if (!this.currentRig || this.disposed) throw new Error('There is no stage to export.');
     const roots = [...this.rigGroup.children, ...Array.from(this.scenicPieces.values(), piece => piece.root)];
-    return exportStageGlb(this.currentRig, roots, this.mats, this.activePsnProp ?? undefined, this.spotlight?.unit);
+    return exportStageGlb(this.currentRig, roots, this.mats, this.activePsnProp ?? undefined, this.spotlight?.unit, this.lastRebuildStage?.venue);
   }
 
   private setStageScreens(walls?: StageScreen[]) {
@@ -6457,7 +6461,7 @@ export class StageEngine {
     if (!this.stageDetail || !this.currentRig || this.xrShowLighting) return;
     const trussChanged = this.stageDetail.updateStageDetail(this.currentRig, this.mats, !this.webXrLease, this.renderTier === 'high',
       this.deckAssembly, this.platformDeck, this.filteredDeckKey ? this.layerAccess.hidden : undefined,
-      this.trussPods, this.venueRoot);
+      this.trussPods, this.venueRoot, this.lastRebuildStage?.venue);
     if (trussChanged && rebuildBatcher) this.batcher?.rebuild(this.rigGroup);
     this.linkedMeshes = undefined;
   }
@@ -6626,7 +6630,11 @@ export class StageEngine {
       const gen = this.rigRebuildCount;
       const attachShell = (mod: typeof import('./venueShellMesh')) => {
         if (this.disposed || this.rigRebuildCount !== gen || this.venueRoot !== venueBuild.group) return;
-        const shellGroup = mod.buildAuthoredVenueShellGroup(venueData);
+        const shellGroup = mod.buildAuthoredVenueShellGroup(venueData, {
+          xr: Boolean(this.xrShowLighting || this.webXrLease),
+          rig,
+          mats: this.mats,
+        });
         if (shellGroup) venueBuild.group.add(shellGroup);
       };
       if (this.venueShellMod) {
@@ -6725,13 +6733,15 @@ export class StageEngine {
       edgeGlow.name = 'Deck edge strip';
       stageGroup.add(edgeGlow);
 
-      for (const side of [-1, 1]) {
-        for (let s = 0; s < 4; s++) {
-          const step = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.35, 0.45), this.mats.darkSteel), 'preview');
-          step.name = `Stair ${side < 0 ? 'audience left' : 'audience right'} ${s + 1}`;
-          step.position.set(side * (rig.stageWidth / 2 + 0.72), 0.18 + s * (rig.stageHeight / 4),
-            rig.stageDepth / 2 - 1.2 - s * 0.45);
-          fallback.add(step);
+      if (!stage?.venue?.replaceAutoAccess) {
+        for (const side of [-1, 1]) {
+          for (let s = 0; s < 4; s++) {
+            const step = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.35, 0.45), this.mats.darkSteel), 'preview');
+            step.name = `Stair ${side < 0 ? 'audience left' : 'audience right'} ${s + 1}`;
+            step.position.set(side * (rig.stageWidth / 2 + 0.72), 0.18 + s * (rig.stageHeight / 4),
+              rig.stageDepth / 2 - 1.2 - s * 0.45);
+            fallback.add(step);
+          }
         }
       }
     }
