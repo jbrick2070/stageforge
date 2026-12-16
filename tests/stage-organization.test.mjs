@@ -387,6 +387,7 @@ test('D4 3D view hides only assigned preview roots and removes locked fixtures f
 
 test('D4 marker batches draw only in the interactive viewport and release on replacement', async () => {
   const { StageEngine } = await load('engine/StageEngine');
+  const { DEMO_BLACKOUT_STEPS } = await load('data/demoLighting');
   const scene = new Scene();
   const engine = Object.assign(Object.create(StageEngine.prototype), {
     scene,
@@ -427,14 +428,24 @@ test('D4 marker batches draw only in the interactive viewport and release on rep
   }
   engine.currentState.blackout = true;
   draw(false);
+  engine.currentState.blackout = false;
+  engine.currentState.autoDirector = true;
+  engine.directedStep = DEMO_BLACKOUT_STEPS;
+  draw(false);
 
   const frames = [];
   engine.renderer.render = () => frames.push(second.points.visible ? 'markers' : 'scene');
   engine.clearStage = () => frames.push('clear');
   engine.runControlTick(16, 'draw');
-  engine.currentState.blackout = false;
+  engine.directedStep = DEMO_BLACKOUT_STEPS + 1;
   engine.runControlTick(32, 'draw');
-  assert.deepEqual(frames, ['clear', 'markers']);
+  engine.currentState.autoDirector = false;
+  engine.currentState.blackout = true;
+  engine.runControlTick(48, 'draw');
+  engine.currentState.blackout = false;
+  engine.directedStep = DEMO_BLACKOUT_STEPS;
+  engine.runControlTick(64, 'draw');
+  assert.deepEqual(frames, ['clear', 'markers', 'clear', 'markers']);
   assert.equal(second.points.visible, false);
 
   engine.renderer.xr.isPresenting = true;
