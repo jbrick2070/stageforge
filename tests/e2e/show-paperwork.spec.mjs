@@ -10,7 +10,7 @@ async function openGearModal(page) {
   return dialog;
 }
 
-test('Paperwork tab supports 4-tab keyboard nav, 5 sub-sheets, CSV exports, and single-sheet + full-book print media', async ({ page }) => {
+test('Paperwork tab supports 5-tab keyboard nav, 5 sub-sheets, CSV exports, and single-sheet + full-book print media', async ({ page }) => {
   const errors = [];
   page.on('pageerror', (err) => errors.push(err.message));
 
@@ -24,15 +24,19 @@ test('Paperwork tab supports 4-tab keyboard nav, 5 sub-sheets, CSV exports, and 
   await page.goto('/?probe=1');
   const dialog = await openGearModal(page);
 
-  // 4-tab keyboard navigation: Inventory -> Rigging & power -> Paperwork -> Cost & crew -> End/Home.
+  // 5-tab keyboard navigation: Inventory -> Rigging & power -> Cable book -> Paperwork -> Cost & crew -> End/ArrowLeft.
   const invTab = dialog.getByRole('tab', { name: /Inventory/ });
   const riggingTab = dialog.getByRole('tab', { name: /Rigging & power/ });
+  const cablesTab = dialog.getByRole('tab', { name: /Cable book/ });
   const paperworkTab = dialog.getByRole('tab', { name: /Paperwork/ });
   const costTab = dialog.getByRole('tab', { name: 'Cost & crew' });
 
   await invTab.focus();
   await page.keyboard.press('ArrowRight');
   await expect(riggingTab).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect(cablesTab).toBeFocused();
+  await expect(cablesTab).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('ArrowRight');
   await expect(paperworkTab).toBeFocused();
   await expect(paperworkTab).toHaveAttribute('aria-selected', 'true');
