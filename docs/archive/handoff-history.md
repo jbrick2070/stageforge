@@ -3455,3 +3455,18 @@ Only if the user asks:
 - The ILDA restoration check measured 2 against 1. `sprint-52-e4b-ilda-focus-68a1c2c.log` passed the focused video and ILDA cases. Both the focused and final wave checks measured 1 with blackout parity 0. All budgets and baselines are unchanged.
 - `gate-wave-20261215-112107.log` resumed at browser after the test-only fix. Passed 533 browser cases with 11 configured skips, all 32 serial cases and 49 built Desktop cases with one configured skip. Mocks and loopback only.
 - Default Studio/XR startup deltas −1,957/−541 B. PowerShell Pages deltas −1,858/−420 B. Default dist restored. Lit guest capture in `%LOCALAPPDATA%/stageforge-overnight/look/sprint-52/`. Physical Quest 3S qualification remains pending.
+
+### 2026-12-15 Sprint 47 - D4 custom fields and drawing exports
+
+- `b5df438..d5eaa1c` adds typed custom fields for scenery and per-unit fixtures, plus layer-parent editing with cycle prevention.
+- Removing the last field-only member restores the minimum show writer. Earlier truss deletions and conversions preserve protected span geometry and IDs.
+- Show Files defaults to Full show. Visible-only CSV, SVG, DXF and MVR honor inherited visibility. Filtered MVR records its scope in scene XML and omits the native payload and opaque passthrough.
+- Sprint 40 confirmed the v20 contract covers the data. No schema bump or advisor needed.
+- Sonnet 5.5 full diff `sprint-47-qa-d5eaa1c.md` returned CLEAN. The two Lows describe intended behavior. DXF labels its scope. MVR places model boxes on authored layers in scene XML while the native payload excludes custom meshes and their memberships.
+- Fixed unused layer and class definitions in filtered drawings, scoped expanded formula guarding to the fields CSV, and rejected lone surrogates in field edits.
+- `475f3e0` rejects non-decimal prefixes while preserving signed fractions and scientific notation. Show Files explains why visible-only MVR needs a separate Show Bundle for recovery.
+- `d5eaa1c` fixes a hidden fixture symbol leak found by Sonnet. The regression failed before the fix. Filtered DXF omits unused symbols and hidden PA and wall layers, keeping shared blocks and the original hang numbers.
+- `gate-fast-20261215-131046.log` passed typecheck, 1,315 units, build, bundle, 305 parallel browser safety tests with seven configured skips, and all 12 serial safety tests.
+- Final `sprint-47-d5eaa1c` checks at `130757` passed eight focused hardware browser cases. Built Desktop passed 22 safety tests with one configured skip and four focused file tests including both new save dialogs.
+- Studio/XR startup deltas were -6,230/-404 B by default and -6,131/-283 B on Pages. The final `/stageforge/` check passed and restored the default build.
+- Wave H integrated review follows Sprint 48 from `b5df438`. No stray StageForge test processes.

@@ -985,21 +985,6 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ## Overnight log
 
-### 2026-12-15 Sprint 47 - D4 custom fields and drawing exports
-
-- `b5df438..d5eaa1c` adds typed custom fields for scenery and per-unit fixtures, plus layer-parent editing with cycle prevention.
-- Removing the last field-only member restores the minimum show writer. Earlier truss deletions and conversions preserve protected span geometry and IDs.
-- Show Files defaults to Full show. Visible-only CSV, SVG, DXF and MVR honor inherited visibility. Filtered MVR records its scope in scene XML and omits the native payload and opaque passthrough.
-- Sprint 40 confirmed the v20 contract covers the data. No schema bump or advisor needed.
-- Sonnet 5.5 full diff `sprint-47-qa-d5eaa1c.md` returned CLEAN. The two Lows describe intended behavior. DXF labels its scope. MVR places model boxes on authored layers in scene XML while the native payload excludes custom meshes and their memberships.
-- Fixed unused layer and class definitions in filtered drawings, scoped expanded formula guarding to the fields CSV, and rejected lone surrogates in field edits.
-- `475f3e0` rejects non-decimal prefixes while preserving signed fractions and scientific notation. Show Files explains why visible-only MVR needs a separate Show Bundle for recovery.
-- `d5eaa1c` fixes a hidden fixture symbol leak found by Sonnet. The regression failed before the fix. Filtered DXF omits unused symbols and hidden PA and wall layers, keeping shared blocks and the original hang numbers.
-- `gate-fast-20261215-131046.log` passed typecheck, 1,315 units, build, bundle, 305 parallel browser safety tests with seven configured skips, and all 12 serial safety tests.
-- Final `sprint-47-d5eaa1c` checks at `130757` passed eight focused hardware browser cases. Built Desktop passed 22 safety tests with one configured skip and four focused file tests including both new save dialogs.
-- Studio/XR startup deltas were -6,230/-404 B by default and -6,131/-283 B on Pages. The final `/stageforge/` check passed and restored the default build.
-- Wave H integrated review follows Sprint 48 from `b5df438`. No stray StageForge test processes.
-
 ### 2026-12-15 Sprint 48 — Read-only colour overlays (Wave H reviewed)
 
 - `f9f52fc..cf64623` colours visible objects by layer, first assigned class or typed custom field in Studio, the linked plan and Stage Designer. The legend allows 12 colours plus Other values and Unknown / unassigned. Five fixture-property modes remain unqueued.
@@ -1052,3 +1037,13 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - `gate-fast-20261216-004421.log` passed typecheck (1.1 s), 1,335/1,335 unit tests (58 serial + 1,277 parallel, including cold v1–v27 schema matrix and `tests/cable-book.test.mjs`), build (1.4 s), bundle (0.3 s), 305 safety browser tests (7 configured skips, 6.4 m), and 12 serial-safety tests (1.6 m), plus `PAGES_BUNDLE_PASS`.
 - Additional verification on `fd95c54`: production Playwright `tests/e2e/cable-book.spec.mjs` + `tests/e2e/production-templates.spec.mjs` (2/2, 45.9 s) and `npm run desktop:prepare` + built Desktop `electron-smoke.spec.mjs` v18/v19/v20/template tests (3/3, 16.2 s; mocks/loopback only).
 - Final Studio/XR startup deltas: −906/+547 B default and −807/+668 B on Pages (+35 B XR vs Sprint 50; +0 B global CSS; default `dist/` restored and verified). Wave J integrated review and full `gate:wave` follow Sprint 54. No stray StageForge processes.
+
+### 2026-12-16 Sprint 54 — Cable book G2 route length & diagnostics (Wave J reviewed)
+
+- `6f86aed..1a8a82a` completes Card G2 (`docs/implementation-plan.md` updated to COMPLETE) with lazy `src/data/cableDiagnostics.ts` (`stageforge.cableDiagnostics.v1`) and upgraded `CableBookPanel.tsx` + lazy `cableBookPanel.css` (zero schema bump — reuses `v27`; zero global CSS added).
+- Route estimation computes metric 3D waypoint polylines, residual automatic vertical drop only where absent (`max(0, Δy − manualDrop)`), slack once, and stock-table rounding with distinct outcomes (`rounded`, `unpositioned`, `empty-stock-table`, `missing-stock-table`, `exceeds-longest-stock`).
+- Advisory diagnostics cover connector/signal/direction compatibility, verified `COMPATIBLE_ADAPTER` bridges, `DUPLICATE_PORT_ATTACHMENT`, opto-splitter-isolated `DMX_CHAIN_LOAD` (>32 units per isolated bus), cycle classification (`VALID_NETWORK_RING` order-independent across shared-edge rings vs `UNMANAGED_NETWORK_LOOP`, `INVALID_POWER_LOOP`, `INVALID_DMX_LOOP`), and conditional electrical loading / installation derating / per-circuit Socapex multicore evaluation / AWG voltage drop (`ELECTRICAL_OVERLOAD`, `ELECTRICAL_CONTINUOUS_CAUTION`, `VOLTAGE_DROP_WARN`, `VOLTAGE_DROP_EXCEEDED`, `UNKNOWN_ELECTRICAL_RATING` including `load watts (partial)` with `≥` UI markers) without mutating `powerReport.ts`.
+- Fresh Sonnet 5.5 diff QA (`sprint-54-qa-5ddb7c0.md`) returned 0 Critical, 0 High, 3 Medium (M1 DMX opto-splitter isolation, M2 partial unknown load warning + `≥`, M3 single-end manual drop residual), and 5 Low (L1 linear post-order DP downstream index, L2 finite stock length filter, L3 `(+N unrounded)` totals marker, L4 `(override + slack)` label, L5 order-independent shared-edge network rings). Fixed in `d777cc6` with 15 unit tests (including a 2,000-run chain running in ~15 ms) and expanded E2E; Sonnet recheck (`sprint-54-fixes-recheck-d777cc6.md`) returned 0 Critical/High/Medium.
+- Cross-family Wave J integrated review (`wave-j-opus-d777cc6.md`, `claude-opus-5-5`, base `451c42d`) returned `VERDICT: NO BLOCKERS` with 4 Medium and 4 Low findings. `6b6de0c` fixed all eight (v27 UI schema guard enforcing 64-table/profile/waypoint caps + control-char sanitization, `legacyFixtureUuids` MVR UUID preservation on cable attach, per-circuit Socapex multicore load evaluation, Rig Builder `ScreenWallsEditor` `reservedWallIds`, Escape-cancel refs, preset input-port watts, rig-replace prompt mentioning cable book, clean `autoVerticalDrop` default) plus Sonnet's ring-ID trim; Sonnet recheck (`wave-j-opus-fixes-recheck-6b6de0c.md`) returned 0 Critical/High/Medium. `1a8a82a` updated `equipment-inventory.spec.mjs` and `show-paperwork.spec.mjs` for the 5-tab Gear modal keyboard order.
+- Full Wave J integrated gate on `1a8a82a`: `gate-wave-20261216-015340.log` passed typecheck (1.3 s), full units (34.5 s, incl. cold v1–v27 schema matrix and 16/16 G1/G2 cable tests), build (1.4 s), bundle (0.4 s), and all 540/540 production hardware browser tests (11 configured skips, 11.1 m); all 32/32 `@serial-perf` checks passed on RTX 5080 P-cores (`29/29` regular + `sprint23-look-output` −0.1 ms + `sprint23-wet-deck` −0.2 ms + `sprint69` positive control 6.7 ms); built Desktop passed all 50/50 tests (1 skip, 3.9 m; mocks/loopback only).
+- Final Studio/XR startup deltas: −528/+547 B default and −429/+668 B on Pages (`/stageforge/` verified in PowerShell; +0 B XR vs Sprint 53; default `dist/` restored and verified). Physical Q24–Q25 witnesses remain pending. Wave K (Sprints 55–56, reusing `v27`) follows. No stray StageForge processes.
