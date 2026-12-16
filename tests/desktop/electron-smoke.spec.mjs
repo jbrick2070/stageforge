@@ -1983,6 +1983,8 @@ test('File menu opens and saves Show v20 organization without local view setting
     expect(exported.options.title).toBe(title);
     expect(await readFile(target, 'utf8')).toContain(expected);
   }
+  await files.getByRole('button', { name: 'Close Show files' }).click();
+  await expect(files).toBeHidden();
   expect(await page.evaluate(() => window.stageforgeDesktop.dmxControl({ type: 'getStatus' }))).toMatchObject({
     enabled: false, state: 'idle',
   });
