@@ -233,9 +233,13 @@ test('G3 dense topology triggers automatic text/table fallback, escapes hostile 
   assert.equal(parseSvgEdges(svg).length, count);
   assert.equal(CABLE_DIAGRAMS_SVG_SUFFIX, 'cable-diagrams.svg');
 
-  // Verify Electron desktop/main.cjs registers `.cable-diagrams.svg`.
+  // Verify Electron desktop/main.cjs registers `.cable-diagrams.svg` BEFORE generic `.svg` so first-match dialog title wins.
   const desktopMain = readFileSync(new URL('../desktop/main.cjs', import.meta.url), 'utf8');
   assert.match(desktopMain, /\['\.cable-diagrams\.svg',\s*'Export cable diagrams'/);
+  assert.ok(
+    desktopMain.indexOf("'.cable-diagrams.svg'") < desktopMain.indexOf("'.svg'"),
+    '.cable-diagrams.svg must precede .svg in exportsBySuffix',
+  );
 });
 
 test('Wave K review regressions: graph-mode hostile port XML escaping, control-char stripping, and A4/Letter chain & fan-out legibility fallback', () => {
