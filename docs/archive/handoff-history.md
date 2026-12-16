@@ -3470,3 +3470,18 @@ Only if the user asks:
 - Final `sprint-47-d5eaa1c` checks at `130757` passed eight focused hardware browser cases. Built Desktop passed 22 safety tests with one configured skip and four focused file tests including both new save dialogs.
 - Studio/XR startup deltas were -6,230/-404 B by default and -6,131/-283 B on Pages. The final `/stageforge/` check passed and restored the default build.
 - Wave H integrated review follows Sprint 48 from `b5df438`. No stray StageForge test processes.
+
+### 2026-12-15 Sprint 48 — Read-only colour overlays (Wave H reviewed)
+
+- `f9f52fc..cf64623` colours visible objects by layer, first assigned class or typed custom field in Studio, the linked plan and Stage Designer. The legend allows 12 colours plus Other values and Unknown / unassigned. Five fixture-property modes remain unqueued.
+- Desk and Pitch Viewer keep separate temporary settings. Opening a show clears the overlay. Cue colours, DMX bytes and the show format stay unchanged.
+- Sonnet 5.5 reviewed the full sprint in `sprint-48-qa-6e1d5f4.md`. `703c535` fixes plan focus and selection, hidden plan-only batches and cue blackout. `3490baf` keeps the demo opening black. Tests cover immutable XR lighting, idle rendering, viewer isolation and palette overflow.
+- Early host stalls and noisy phone samples cleared. `6e1d5f4` waits for each GLB placement before checking worker cancellation. The full wave passed at `165742` and `171934`. No thresholds changed.
+- `look-sprint-48.json` records eight warmed views with AutoDirector off. Each adds one call and one geometry, no triangles, and restores identical pixels and resources. Detroit matched reference 8801. The later guards affect standby and directed demo openings.
+- After the interrupted runner stopped, the owner approved Git recovery. Neon reviewed `b5df438..dbe3c0d` in `wave-h-agy-dbe3c0d.md` and found two Lows. Both regressions failed before `eb5b857` and passed afterward.
+- `eb5b857` keeps true standby clear and intentionally updates the normalized StageEngine digest. Full and visible MVR share legacy layout IDs. A scoped export reads the authored stage without promoting IDs in the saved show. Sonnet checked both fixes. Both export orders passed at `202409`.
+- `200652` and `202419` hit the 20-second PWA teardown timeout. Tracing showed redundant cache probes during worker replacement. Astra recommended suppressing those probes. `cf64623` reduced the observed count from two to zero with the same deadlines and teardown assertions.
+- Sonnet reviewed `cf64623`. Controller changes refresh readiness and the release B test confirms the replacement works offline. The focused upgrade, cold recovery and emergency removal cases all passed.
+- `gate-wave-20261215-203838.log` passed typecheck, 1,318 units, build, bundle, 536 browser cases with 11 configured skips, all 32 serial cases and 49 built Desktop cases with one skip. Signal Tower and Detroit XR checks passed. Physical Quest qualification is separate.
+- Studio/XR startup deltas were −4,306/+422 B by default and −4,207/+543 B on Pages. PowerShell verified `/stageforge/` and restored the default build. The default bundle check passed again.
+- Final reports are in `%LOCALAPPDATA%\stageforge-overnight\verification\sprint-48`. Earlier temporary logs disappeared during cleanup.
