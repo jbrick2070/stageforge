@@ -360,6 +360,11 @@ export class AvLiveCaptureManager {
       const latestMapping = opts.getMapping(mappingId);
       if (!latestMapping) return false;
 
+      // L1: Re-check live track state after async ensureAvHost() so a mid-load unplug never commits a dead track.
+      if (track.readyState !== 'live') {
+        throw new DOMException('Live video track ended before commit', 'OperationError');
+      }
+
       // Exclusivity: if this mapping claims `main-led`, release any legacy main-wall live capture first.
       if (latestMapping.receivers.some((r) => r.wallId === 'main-led')) {
         opts.onClaimMainWall?.();
@@ -368,14 +373,8 @@ export class AvLiveCaptureManager {
       const adoptedStream = stream;
       const adoptedVideo = preparedVideo;
       const adoptedTexture = preparedTexture;
-      stream = undefined;
-      preparedVideo = undefined;
-      preparedTexture = undefined;
 
       const previous = this.sessions.get(mappingId);
-      if (previous) {
-        previous.track.removeEventListener('ended', previous.onTrackEnded);
-      }
 
       const onTrackEnded = () => {
         const cur = this.sessions.get(mappingId);
@@ -391,7 +390,7 @@ export class AvLiveCaptureManager {
         }
       };
 
-      // Commit ready video + texture into AvRuntimeHost FIRST, then stop previous tracks!
+      // L2: Keep ownership in local cleanup variables until commitLiveStream & sessions.set both succeed!
       host.commitLiveStream(mappingId, adoptedStream, adoptedVideo, adoptedTexture, onVideoError);
       this.sessions.set(mappingId, {
         mappingId,
@@ -401,6 +400,12 @@ export class AvLiveCaptureManager {
         camera,
         onTrackEnded,
       });
+      stream = undefined;
+      preparedVideo = undefined;
+      preparedTexture = undefined;
+      if (previous) {
+        previous.track.removeEventListener('ended', previous.onTrackEnded);
+      }
       track.addEventListener('ended', onTrackEnded, { once: true });
 
       if (previous && previous.stream !== adoptedStream) {

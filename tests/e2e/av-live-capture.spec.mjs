@@ -164,12 +164,26 @@ test('Sprint 64 A3: mocked live window & camera capture across multi-surface + p
     sourceKind: window.stageforgeProbe.avMappings()[0]?.sourceKind,
   })), { timeout: 8_000 }).toEqual({ active: 0, sourceKind: 'live-unlinked' });
 
-  // 7. Re-connect live window, then click visible Stop live control -> track stopped & fallback restored.
+  // 7. Re-connect live window, then verify offline export suspend (H1 engine stop callback) stops tracks & clears indicator!
+  await page.getByTestId(`av-live-window-btn-${mappingId}`).click();
+  await expect(page.getByTestId('av-live-capture-indicator')).toBeVisible();
+  await page.evaluate(() => {
+    const offlineHost = window.stageforgeProbe.getOfflineSessionHost();
+    const saved = offlineHost.avHost?.beginOfflineSuspend();
+    offlineHost.avHost?.endOfflineSuspend(saved);
+  });
+  await expect(page.getByTestId('av-live-capture-indicator')).toBeHidden();
+  await expect.poll(async () => page.evaluate(() => ({
+    active: window.stageforgeProbe.avLiveCapture().activeCount,
+    trackState: window.__avLiveMock.trackSummary()[2]?.readyState,
+  }))).toEqual({ active: 0, trackState: 'ended' });
+
+  // 7b. Re-connect live window once more and click visible Stop live control -> track stopped & fallback restored.
   await page.getByTestId(`av-live-window-btn-${mappingId}`).click();
   await expect(page.getByTestId('av-live-capture-indicator')).toBeVisible();
   await page.getByTestId('av-live-capture-stop-all').click();
   await expect(page.getByTestId('av-live-capture-indicator')).toBeHidden();
-  await expect.poll(async () => page.evaluate(() => window.__avLiveMock.trackSummary()[2]?.readyState)).toBe('ended');
+  await expect.poll(async () => page.evaluate(() => window.__avLiveMock.trackSummary()[3]?.readyState)).toBe('ended');
 
   // 8. Save Show JSON -> verify v31, relinkable livePlaceholder saved, ZERO deviceId/OS handle/pixel leakage!
   const files = await openFilesDialog(page);

@@ -622,6 +622,39 @@ test('AvLiveCaptureManager drives multiple surfaces (incl. pitched A1 wall), res
     assert.equal(host.diagnostics()[0].sourceKind, 'live-unlinked');
     assert.equal(host.getLiveSampleSource(mappingId), null, 'unlinked placeholder must return null sample source (dark in Sprint 65)');
 
+    // 11. Sonnet QA L1: Track ending during ensureAvHost await must reject without committing dead session
+    const dyingTrack = makeFakeTrack('dying-1', '');
+    const okDying = await mgr.start(mappingId, 'window', {
+      canEdit: () => true,
+      isDesktop: false,
+      mediaDevices: { ...mediaMock, getDisplayMedia: async () => makeFakeStream(dyingTrack) },
+      ensureAvHost: async () => {
+        dyingTrack.emitEnded();
+        return host;
+      },
+      getMapping: () => stage.av.videoMappings[0],
+    });
+    assert.equal(okDying, false);
+    assert.equal(dyingTrack.stopCalls, 1);
+    assert.equal(mgr.getSnapshot().activeCount, 0);
+
+    // 12. Sonnet QA L2: If commitLiveStream throws, finally stops tracks and cleans up video/texture cleanly
+    const throwTrack = makeFakeTrack('throw-1', '');
+    const throwingHost = {
+      ...host,
+      commitLiveStream: () => { throw new Error('Simulated commit failure'); },
+    };
+    const okThrow = await mgr.start(mappingId, 'window', {
+      canEdit: () => true,
+      isDesktop: false,
+      mediaDevices: { ...mediaMock, getDisplayMedia: async () => makeFakeStream(throwTrack) },
+      ensureAvHost: async () => throwingHost,
+      getMapping: () => stage.av.videoMappings[0],
+    });
+    assert.equal(okThrow, false);
+    assert.equal(throwTrack.stopCalls, 1);
+    assert.equal(mgr.getSnapshot().activeCount, 0);
+
     mgr.dispose();
     host.dispose();
   } finally {

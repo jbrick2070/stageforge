@@ -2649,7 +2649,6 @@ export const App: React.FC = () => {
     return i?.url ? { kind: 'image', url: i.url } : null;
   };
   useEffect(() => { engineRef.current?.setAvMediaResolver(resolveAvMedia); }, [linkedVersion]);
-  useEffect(() => { engineRef.current?.setAvLiveStopCallback(() => stopAllAvLiveRef.current()); }, []);
   useEffect(() => {
     if (studioStage?.av?.videoMappings?.some((m) => m.receivers.some((r) => r.wallId === 'main-led'))) {
       stopLiveWallRef.current();
@@ -3816,6 +3815,7 @@ export const App: React.FC = () => {
     engine.setUserModelBytesResolver(digest => activeBundleAssets.current?.readByDigest('venue-prop-glb', digest));
     engine.setAvMediaResolver(resolveAvMedia);
     engine.setAvProjectorOverlayAllowed(!viewerModeRef.current);
+    engine.setAvLiveStopCallback(() => stopAllAvLiveRef.current());
     engine.setGdtfPersonalities(gdtfBindings, fixtureSpecs);
     if (typeof window.stageforgeDesktop?.artNetInput === 'function') engine.setArtNetPreview(artNetInput.preview);
     engine.setPsnPreview(psnInput.preview);
