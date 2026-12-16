@@ -24,11 +24,12 @@ const {
   resolveVenueDrapes,
 } = await compiler.ssrLoadModule('/src/data/venueAccessDrapes.ts');
 const { buildDeckAccess, layoutDeckAccess, updateDeckDetail } = await compiler.ssrLoadModule('/src/engine/stageDetail.ts');
-const { buildAuthoredVenueShellGroup } = await compiler.ssrLoadModule('/src/engine/venueShellMesh.ts');
+const { buildAuthoredVenueShellGroup, syncAuthoredVenueShellForXr } = await compiler.ssrLoadModule('/src/engine/venueShellMesh.ts');
 const { getSharedVelvetWeaveTexture } = await compiler.ssrLoadModule('/src/engine/scenicFabrics.ts');
 const { exportStageGlb } = await compiler.ssrLoadModule('/src/engine/stageGlb.ts');
 const { exportStageSvg } = await compiler.ssrLoadModule('/src/data/stageDrawing.ts');
 const { exportStageDxf } = await compiler.ssrLoadModule('/src/data/stageDxf.ts');
+const { validateVenueSchema } = await compiler.ssrLoadModule('/src/data/venueArchitecture.ts');
 
 await preloadAllShowSchemas();
 
@@ -457,4 +458,143 @@ test('Sprint 60 Opus Q3 drapes: desktop velvet sheen + shared weave texture vs Q
   assert.ok(dxf.includes('VENUE_STAIRS'), 'DXF must contain VENUE_STAIRS');
   assert.ok(dxf.includes('VENUE_RAMPS'), 'DXF must contain VENUE_RAMPS');
   assert.ok(dxf.includes('VENUE_DRAPES'), 'DXF must contain VENUE_DRAPES');
+});
+
+test('Wave M Opus & Sonnet regressions (M1, M4, L1-L3): XR WebXR shell sync, extreme XR stair/ramp tri cap <= 8k, free ramp SVG centerline bounds, hidden-deck reservations, anchored ramp topLandingM rejection, and desktop velvet GLB export', async () => {
+  const rig = structuredClone(RIG_TEMPLATES.festival_mega);
+  const mats = createSharedMaterials();
+
+  // Opus M1 / Sonnet M1: StageEngine rebuilds authoredVenueShell on WebXR lease enter & exit; builtForXr tracks mode
+  const engineSrc = readFileSync('src/engine/StageEngine.ts', 'utf8');
+  assert.match(engineSrc, /this\.syncAuthoredVenueShellForXr\(\);[\s\S]*this\.syncStageModels\(\);/, 'WebXR acquire must sync authoredVenueShell for XR');
+  assert.match(engineSrc, /this\.syncDetailedHumanPolicy\(\);\s*this\.syncAuthoredVenueShellForXr\(\);\s*this\.modelCache\.gear\?\.setTargets/, 'WebXR restore must sync authoredVenueShell back to desktop');
+  const deskShell = buildAuthoredVenueShellGroup({
+    drapes: [{ id: '77777777-7777-4777-8777-777777779001', label: 'Velvet', kind: 'backdrop', x1: -5, z1: -3, x2: 5, z2: -3, bottomY: 0, heightM: 6, fullness: 1.8, fabric: 'velvet' }],
+  }, { xr: false, rig, mats });
+  assert.equal(deskShell.userData.builtForXr, false);
+  const fakeVenueRoot = new THREE.Group();
+  fakeVenueRoot.add(deskShell);
+  const velvetVenue = {
+    drapes: [{ id: '77777777-7777-4777-8777-777777779001', label: 'Velvet', kind: 'backdrop', x1: -5, z1: -3, x2: 5, z2: -3, bottomY: 0, heightM: 6, fullness: 1.8, fabric: 'velvet' }],
+  };
+  assert.equal(syncAuthoredVenueShellForXr(fakeVenueRoot, velvetVenue, { xr: false, rig, mats }), false, 'no-op when builtForXr matches');
+  assert.equal(syncAuthoredVenueShellForXr(fakeVenueRoot, velvetVenue, { xr: true, rig, mats }), true, 'must rebuild shell on WebXR entry');
+  const xrShell = fakeVenueRoot.children.find((c) => c.userData.kind === 'authoredVenueShell');
+  assert.equal(xrShell.userData.builtForXr, true);
+  assert.equal(xrShell.getObjectByName('Authored drapes (velvet)').material instanceof THREE.MeshPhysicalMaterial, false, 'WebXR swap drops MeshPhysicalMaterial');
+  assert.equal(syncAuthoredVenueShellForXr(fakeVenueRoot, velvetVenue, { xr: false, rig, mats }), true, 'must restore desktop shell on WebXR exit');
+  const restoredShell = fakeVenueRoot.children.find((c) => c.userData.kind === 'authoredVenueShell');
+  assert.equal(restoredShell.userData.builtForXr, false);
+  assert.equal(restoredShell.getObjectByName('Authored drapes (velvet)').material instanceof THREE.MeshPhysicalMaterial, true, 'WebXR exit restores desktop velvet sheen');
+
+  // Sonnet missing test #5: Desktop pleated velvet (MeshPhysicalMaterial + RG8 weave hook) exports cleanly to GLB!
+  const velvetGlb = await withFileReader(() => exportStageGlb(rig, [deskShell], mats));
+  assert.ok(velvetGlb.size > 1000, 'GLB export must succeed with desktop pleated velvet sheen material');
+
+  // Opus L1: Extreme 32 tall stairs (40m rise!) + 16 tall ramps stay strictly <= 8,000 tris in XR!
+  const extremeVenue = {
+    stairs: Array.from({ length: 32 }, (_, i) => ({
+      id: `55555555-5555-4555-8555-5555555590${String(i).padStart(2, '0')}`,
+      label: `Tall Stair ${i}`,
+      origin: { x: -30 + i * 2, y: 0, z: 10 },
+      yawDeg: 0,
+      topY: 40,
+      topLandingM: 1.5,
+      widthM: 1.4,
+    })),
+    ramps: Array.from({ length: 16 }, (_, i) => ({
+      id: `66666666-6666-4666-8666-6666666690${String(i).padStart(2, '0')}`,
+      label: `Tall Ramp ${i}`,
+      origin: { x: -20 + i * 2.5, y: 0, z: 20 },
+      yawDeg: 0,
+      topY: 6,
+      widthM: 1.4,
+      slopeRatio: 12,
+      maxRisePerRunM: 0.75,
+      intermediateLandingM: 1.5,
+    })),
+  };
+  const extremeXr = buildAuthoredVenueShellGroup(extremeVenue, { xr: true, rig, mats });
+  let extremeAccessTris = 0;
+  for (const child of extremeXr.children) {
+    if (child.userData.venueShellPart === 'stairs' || child.userData.venueShellPart === 'ramps') {
+      extremeAccessTris += meshTriangleCount(child);
+    }
+  }
+  assert.ok(extremeAccessTris > 0 && extremeAccessTris <= 8_000, `extreme XR access tris ${extremeAccessTris} must stay <= 8,000`);
+
+  // Sonnet L1: Free-standing ramp with topLandingM=1.5 keeps SVG centerline strictly inside its footprint polygon
+  const freeRampStage = stageWithVenue({
+    ramps: [{
+      id: '66666666-6666-4666-8666-666666668801',
+      label: 'Landing Ramp',
+      origin: { x: 0, y: 0, z: 15 },
+      yawDeg: 0,
+      topY: 1.0,
+      widthM: 1.4,
+      slopeRatio: 10,
+      topLandingM: 1.5,
+      bottomLandingM: 1.2,
+    }],
+  });
+  const freeRampRep = evaluateVenueAccessAndDrapes(rig, freeRampStage);
+  const rm = freeRampRep.ramps[0];
+  assert.equal(rm.vStart, -1.5);
+  assert.equal(rm.vEnd, 11.2);
+  const svgFreeRamp = exportStageSvg(rig, freeRampStage);
+  const lineMatch = svgFreeRamp.match(/data-object="venue:ramps"[\s\S]*?<line x1="([^"]+)" y1="([^"]+)" x2="([^"]+)" y2="([^"]+)"/);
+  assert.ok(lineMatch, 'SVG must contain dashed ramp centerline');
+  const [, , y1Str, , y2Str] = lineMatch;
+  const zs = rm.planCorners.map((p) => p.z);
+  const minFootZ = Math.min(...zs);
+  const maxFootZ = Math.max(...zs);
+  assert.ok(Math.abs(Number(y1Str) - minFootZ) < 0.01, `SVG line start ${y1Str} must match top-landing edge ${minFootZ}`);
+  assert.ok(Math.abs(Number(y2Str) - maxFootZ) < 0.01, `SVG line end ${y2Str} must match bottom edge ${maxFootZ} (no overshoot)`);
+
+  // Sonnet L2: Layer-filtered rig hiding main-deck still keeps authored access reservations from unfiltered authoredRig
+  const clubRig = structuredClone(RIG_TEMPLATES.club_stage);
+  clubRig.platforms = [
+    { id: 'main-deck', name: 'Main deck', x: 0, z: 0, width: 8, depth: 6, height: 1.2 },
+    { id: 'wing-deck', name: 'Wing deck', x: 6, z: 0, width: 4, depth: 6, height: 1.2 },
+  ];
+  const hiddenMainRig = { ...clubRig, platforms: [clubRig.platforms[1]] };
+  const hiddenVenue = {
+    replaceAutoAccess: true,
+    stairs: [{ id: '55555555-5555-4555-8555-555555558801', label: 'Main Stair', deckId: 'main-deck', edge: 'right', widthM: 1.4 }],
+  };
+  const assembly = new THREE.Group();
+  const fb = new THREE.Group();
+  const fascia = new THREE.Mesh(new THREE.BoxGeometry(4, 1.2, 6), mats.stageDeck);
+  fascia.name = 'Deck fascia';
+  fb.add(fascia);
+  assembly.add(fb);
+  updateDeckDetail(assembly, fb, hiddenMainRig, mats, true, true, clubRig, hiddenVenue);
+  assert.equal(assembly.getObjectByName('Deck detail')?.getObjectByName('Stair treads'), undefined, 'hidden deck must not drop replaceAutoAccess / authored reservations');
+
+  // Sonnet L3: validateVenueSchema rejects topLandingM on a deck-anchored ramp
+  const errs = [];
+  validateVenueSchema({
+    rig,
+    stage: stageWithVenue({
+      ramps: [{
+        id: '66666666-6666-4666-8666-666666668899',
+        label: 'Invalid anchored topLanding',
+        deckId: 'main-deck',
+        edge: 'left',
+        widthM: 1.4,
+        slopeRatio: 12,
+        topLandingM: 2.0,
+      }],
+    }),
+  }, (p, m) => errs.push(`${p}: ${m}`));
+  assert.ok(errs.some((e) => e.includes('topLandingM')), `expected topLandingM rejection on anchored ramp, got ${errs.join('; ')}`);
+
+  // Opus M4 + L2: Editor bounds align strictly with frozen v29 schema and display bottomLandingM ?? 0
+  const adEditorSrc = readFileSync('src/components/VenueAccessDrapesEditor.tsx', 'utf8');
+  assert.ok(adEditorSrc.includes('max={0.24}'), 'stair maxRiserM max must be 0.24');
+  assert.ok(adEditorSrc.includes('min={0.22}'), 'stair treadDepthM min must be 0.22');
+  assert.ok(adEditorSrc.includes('max={3}'), 'ramp maxRisePerRunM max must be 3');
+  assert.ok(adEditorSrc.includes('min={0.9} max={6}'), 'ramp intermediateLandingM min must be 0.9');
+  assert.ok(adEditorSrc.includes('rm.bottomLandingM ?? 0'), 'ramp bottomLandingM must display 0 when unset');
+  assert.ok(adEditorSrc.includes('Math.min(10,'), 'drape curveDepthM max must cap at 10');
 });

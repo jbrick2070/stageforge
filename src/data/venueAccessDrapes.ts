@@ -208,6 +208,10 @@ export interface ResolvedVenueRamp {
   readonly totalSlopeRunM: number;
   /** Total horizontal length including intermediate, bottom, and optional top landings. */
   readonly totalLengthM: number;
+  /** Local V start of ramp (`-topLandingM` for free-standing ramps with a top landing, `0` otherwise). */
+  readonly vStart: number;
+  /** Local V end of ramp (downhill tip including bottom landing). */
+  readonly vEnd: number;
   readonly widthM: number;
   readonly curbHeightM: number;
   readonly handrails: VenueHandrails;
@@ -716,6 +720,8 @@ function resolveSingleRamp(
         slopeRatio: ramp.slopeRatio,
         totalSlopeRunM,
         totalLengthM,
+        vStart: 0,
+        vEnd,
         widthM: ramp.widthM,
         curbHeightM,
         handrails,
@@ -792,6 +798,8 @@ function resolveSingleRamp(
       slopeRatio: ramp.slopeRatio,
       totalSlopeRunM,
       totalLengthM,
+      vStart: -topLandingM,
+      vEnd,
       widthM: ramp.widthM,
       curbHeightM,
       handrails,

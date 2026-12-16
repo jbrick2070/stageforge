@@ -1268,6 +1268,9 @@ export function validateVenueSchema(show: Record<string, unknown>, invalid: Sche
       invalid(`${rmp}.slopeRatio`, 'must be between 6 and 20');
     }
     validateAccessAnchor(rm, rmp, 0.05);
+    if (rm.topLandingM !== undefined && rm.deckId !== undefined) {
+      invalid(`${rmp}.topLandingM`, 'is only valid for free-standing ramps');
+    }
   }
 
   const drapes = venue.drapes ?? [];

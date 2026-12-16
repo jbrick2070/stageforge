@@ -530,8 +530,8 @@ export function VenueAccessDrapesEditor({
                 </div>
               )}
               <div className="sd-venue-grid-2">
-                <AdNumInput label={`Stair ${idx + 1} max riser`} value={st.maxRiserM ?? 0.18} min={0.1} max={0.25} onCommit={(maxRiserM) => updateStair(st.id, { maxRiserM })} />
-                <AdNumInput label={`Stair ${idx + 1} tread`} value={st.treadDepthM ?? 0.28} min={0.2} max={0.45} onCommit={(treadDepthM) => updateStair(st.id, { treadDepthM })} />
+                <AdNumInput label={`Stair ${idx + 1} max riser`} value={st.maxRiserM ?? 0.18} min={0.1} max={0.24} onCommit={(maxRiserM) => updateStair(st.id, { maxRiserM })} />
+                <AdNumInput label={`Stair ${idx + 1} tread`} value={st.treadDepthM ?? 0.28} min={0.22} max={0.45} onCommit={(treadDepthM) => updateStair(st.id, { treadDepthM })} />
                 <label className="sd-field">
                   <span>Handrails</span>
                   <select
@@ -621,9 +621,9 @@ export function VenueAccessDrapesEditor({
               )}
               <div className="sd-venue-grid-2">
                 <AdNumInput label={`Ramp ${idx + 1} slope ratio`} value={rm.slopeRatio} min={6} max={20} unit=":1" onCommit={(slopeRatio) => updateRamp(rm.id, { slopeRatio })} />
-                <AdNumInput label={`Ramp ${idx + 1} max rise/run`} value={rm.maxRisePerRunM ?? 0.75} min={0.3} max={4} onCommit={(maxRisePerRunM) => updateRamp(rm.id, { maxRisePerRunM })} />
-                <AdNumInput label={`Ramp ${idx + 1} mid landing`} value={rm.intermediateLandingM ?? 1.5} min={0} max={6} onCommit={(intermediateLandingM) => updateRamp(rm.id, { intermediateLandingM: intermediateLandingM > 0 ? intermediateLandingM : undefined })} />
-                <AdNumInput label={`Ramp ${idx + 1} bottom landing`} value={rm.bottomLandingM ?? 1.5} min={0} max={6} onCommit={(bottomLandingM) => updateRamp(rm.id, { bottomLandingM: bottomLandingM > 0 ? bottomLandingM : undefined })} />
+                <AdNumInput label={`Ramp ${idx + 1} max rise/run`} value={rm.maxRisePerRunM ?? 0.75} min={0.3} max={3} onCommit={(maxRisePerRunM) => updateRamp(rm.id, { maxRisePerRunM })} />
+                <AdNumInput label={`Ramp ${idx + 1} mid landing`} value={rm.intermediateLandingM ?? 1.5} min={0.9} max={6} onCommit={(intermediateLandingM) => updateRamp(rm.id, { intermediateLandingM })} />
+                <AdNumInput label={`Ramp ${idx + 1} bottom landing`} value={rm.bottomLandingM ?? 0} min={0} max={6} onCommit={(bottomLandingM) => updateRamp(rm.id, { bottomLandingM: bottomLandingM > 0 ? bottomLandingM : undefined })} />
                 <label className="sd-field">
                   <span>Handrails</span>
                   <select
@@ -709,7 +709,7 @@ export function VenueAccessDrapesEditor({
                 <AdNumInput label={`Drape ${idx + 1} height`} value={dr.heightM} min={0.5} max={30} onCommit={(heightM) => updateDrape(dr.id, { heightM })} />
                 <AdNumInput label={`Drape ${idx + 1} fullness`} value={dr.fullness ?? 1.5} min={1.0} max={2.5} unit="×" onCommit={(fullness) => updateDrape(dr.id, { fullness })} />
                 {(dr.kind === 'cyclorama' || dr.kind === 'backdrop') && (
-                  <AdNumInput label={`Drape ${idx + 1} curve depth`} value={dr.curveDepthM ?? 0} min={0} max={Math.max(0, maxCurve)} onCommit={(curveDepthM) => updateDrape(dr.id, { curveDepthM: curveDepthM > 0 ? curveDepthM : undefined })} />
+                  <AdNumInput label={`Drape ${idx + 1} curve depth`} value={dr.curveDepthM ?? 0} min={0} max={Math.min(10, Math.max(0, maxCurve))} onCommit={(curveDepthM) => updateDrape(dr.id, { curveDepthM: curveDepthM > 0 ? curveDepthM : undefined })} />
                 )}
                 <label className="sd-field">
                   <span>Color</span>

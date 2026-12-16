@@ -299,6 +299,7 @@ export function buildAuthoredVenueShellGroup(
   const group = new THREE.Group();
   group.name = 'Authored Venue Shell';
   group.userData.kind = 'authoredVenueShell';
+  group.userData.builtForXr = Boolean(options?.xr);
 
   const byMaterial = new Map<VenueWallMaterial, THREE.BufferGeometry[]>();
   const frameGeos: THREE.BufferGeometry[] = [];
@@ -650,22 +651,36 @@ export function buildAuthoredVenueShellGroup(
       metalness: 0.82,
     });
 
+    const xrAccessBudget = options?.xr === true;
+    // Opus L1: cap total authored stair + ramp triangles in XR to <= 8,000 tris even for 32 tall stairs + 16 ramps.
+    const estStairBars = access.stairs.reduce((sum, st) => sum + st.risers * 2 + 12, 0);
+    const estRampBars = access.ramps.reduce((sum, rm) => sum + rm.segments.length * 14, 0);
+    const simplifyAccessForXr = xrAccessBudget && (estStairBars + estRampBars) * 12 > 8_000;
+
     if (access.stairs.length > 0) {
       const stairTreads = new Stock();
       const stairStruct = new Stock();
       for (const st of access.stairs) {
         const { edge, transform } = makeWorldAccessFrame(st.topX, st.topZ, st.topY, st.bottomY, st.yawRad);
-        appendStairFlight(stairTreads, stairStruct, {
-          edge,
-          center: 0,
-          width: st.widthM,
-          risers: st.risers,
-          run: st.runM,
-          treadDepth: st.treadDepthM,
-          handrails: st.handrails,
-          topLandingM: st.topLandingM,
-          transform,
-        });
+        if (simplifyAccessForXr) {
+          // Low-poly XR fallback (<= 24 tris per stair): sloped flight volume + optional top landing.
+          stairTreads.bar(edge, 0, st.topY - 0.08, 0, st.bottomY + 0.04, st.runM, st.widthM, 0.14, transform);
+          if (st.topLandingM > 1e-4) {
+            stairTreads.bar(edge, 0, st.topY - 0.045, -st.topLandingM, st.topY - 0.045, 0, st.widthM, 0.09, transform);
+          }
+        } else {
+          appendStairFlight(stairTreads, stairStruct, {
+            edge,
+            center: 0,
+            width: st.widthM,
+            risers: st.risers,
+            run: st.runM,
+            treadDepth: st.treadDepthM,
+            handrails: st.handrails,
+            topLandingM: st.topLandingM,
+            transform,
+          });
+        }
       }
       const mTreads = stairTreads.addTo(group, 'Authored stairs (treads)', treadMat, 'stage');
       if (mTreads) mTreads.userData.venueShellPart = 'stairs';
@@ -677,17 +692,25 @@ export function buildAuthoredVenueShellGroup(
       const rampDecks = new Stock();
       const rampStruct = new Stock();
       for (const rm of access.ramps) {
-        appendStraightRamp(rampDecks, rampStruct, {
-          topX: rm.topX,
-          topZ: rm.topZ,
-          topY: rm.topY,
-          bottomY: rm.bottomY,
-          yawRad: rm.yawRad,
-          width: rm.widthM,
-          curbHeightM: rm.curbHeightM,
-          handrails: rm.handrails,
-          segments: rm.segments,
-        });
+        if (simplifyAccessForXr) {
+          const { edge, transform } = makeWorldAccessFrame(rm.topX, rm.topZ, rm.topY, rm.bottomY, rm.yawRad);
+          for (const seg of rm.segments) {
+            if (seg.v1 - seg.v0 <= 1e-4) continue;
+            rampDecks.bar(edge, 0, seg.y0 - 0.045, seg.v0, seg.y1 - 0.045, seg.v1, rm.widthM, 0.09, transform);
+          }
+        } else {
+          appendStraightRamp(rampDecks, rampStruct, {
+            topX: rm.topX,
+            topZ: rm.topZ,
+            topY: rm.topY,
+            bottomY: rm.bottomY,
+            yawRad: rm.yawRad,
+            width: rm.widthM,
+            curbHeightM: rm.curbHeightM,
+            handrails: rm.handrails,
+            segments: rm.segments,
+          });
+        }
       }
       const mDecks = rampDecks.addTo(group, 'Authored ramps (decks)', treadMat, 'stage');
       if (mDecks) mDecks.userData.venueShellPart = 'ramps';
@@ -748,4 +771,34 @@ export function buildAuthoredVenueShellGroup(
   }
 
   return group.children.length > 0 ? group : null;
+}
+
+/**
+ * Rebuild `Authored Venue Shell` under `venueRoot` whenever Studio WebXR entry/exit
+ * flips the target XR geometry/material budget (`builtForXr !== wantXr`).
+ */
+export function syncAuthoredVenueShellForXr(
+  venueRoot: THREE.Group | undefined,
+  venue: VenueArchitecture | undefined,
+  options: VenueShellBuildOptions,
+): boolean {
+  if (!venueRoot || !venue || !options.rig) return false;
+  const wantXr = Boolean(options.xr);
+  const existing = venueRoot.children.find((c) => c.userData.kind === 'authoredVenueShell');
+  if (existing && Boolean(existing.userData.builtForXr) === wantXr) return false;
+  if (existing) {
+    existing.removeFromParent();
+    existing.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mats) {
+          if (m && !m.userData?.sharedRigMaterial) m.dispose();
+        }
+      }
+    });
+  }
+  const rebuilt = buildAuthoredVenueShellGroup(venue, options);
+  if (rebuilt) venueRoot.add(rebuilt);
+  return true;
 }

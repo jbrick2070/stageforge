@@ -32,12 +32,15 @@ const {
 } = await compiler.ssrLoadModule('/src/data/venueArchitecture.ts');
 const {
   buildSightlineLineBuffers,
+  createSightlineTargetPreset,
+  defaultSightlineTargets,
   evaluateVenueSightlines,
   formatSightlineDistance,
   SIGHTLINE_PLANNING_NOTE,
   SIGHTLINE_PROXY_DOCUMENTATION,
   sightlinesCsv,
 } = await compiler.ssrLoadModule('/src/data/venueSightlines.ts');
+const { ledPlacement } = await compiler.ssrLoadModule('/src/data/stageEquipment.ts');
 const { buildSceneRaySurfaces, registerVenueRayResolver } = await compiler.ssrLoadModule('/src/data/sceneRays.ts');
 const { evaluateLaserZones, evaluateStaticHeadMeasures } = await compiler.ssrLoadModule('/src/data/measure.ts');
 const { evaluateLaserSafety } = await compiler.ssrLoadModule('/src/data/laserSafety.ts');
@@ -716,4 +719,112 @@ test('Sprint 59 QA regressions (M1, L1, L3): V5-only buildSceneRaySurfaces witho
   assert.ok(editorSrc.includes('Report display units'));
   assert.ok(editorSrc.includes('Max up angle'));
   assert.ok(editorSrc.includes('Max horizontal angle'));
+  assert.ok(editorSrc.includes('min={15}'), 'maxHorizontalAngleDeg min must match frozen v29 schema (15)');
+});
+
+test('Wave M Opus regressions (M2, M3, L4): stock LED wall & side wings, deck-elevated props, yawed off-center GLB models, and procedural venue walls', () => {
+  const rig = structuredClone(RIG_TEMPLATES.festival_mega);
+  rig.ledWall = { ...rig.ledWall, enabled: true, sideWings: true };
+  rig.trussPods = [];
+  rig.audioRig = { ...rig.audioRig, lineArrays: false };
+  delete rig.platforms;
+  const stock = ledPlacement(rig);
+
+  // M2: default targets and led_center preset include unmodified stock main LED wall at ledPlacement()
+  const defTargets = defaultSightlineTargets(rig);
+  const defLed = defTargets.find((t) => t.kind === 'led_center');
+  assert.ok(defLed, 'defaultSightlineTargets must include stock main LED wall');
+  assert.ok(Math.abs(defLed.y - stock.y) < 0.01 && Math.abs(defLed.z - stock.z) < 0.01);
+
+  const presetLed = createSightlineTargetPreset('led_center', rig, undefined, new Set());
+  assert.ok(Math.abs(presetLed.y - stock.y) < 0.01 && Math.abs(presetLed.z - stock.z) < 0.01);
+
+  // M2: ray aiming behind the stock main LED wall is OBSTRUCTED by Main LED wall, while led_center on it is CLEAR
+  const wingOffset = stock.width / 2 + stock.wingGap + stock.wing.width / 2;
+  const ledOccReport = evaluateVenueSightlines(rig, stageWithVenue({
+    shell: { replaceProcedural: true },
+    sightlines: {
+      targets: [
+        { id: TARGET_1_ID, label: 'Behind LED', kind: 'custom', x: 0, y: stock.y, z: stock.z - 2 },
+        { id: TARGET_2_ID, label: 'Behind Right Wing', kind: 'custom', x: stock.x + wingOffset, y: stock.y, z: stock.z - 1 },
+        { id: '33333333-3333-4333-8333-333333333339', label: 'LED Center', kind: 'led_center', x: stock.x, y: stock.y, z: stock.z },
+      ],
+      viewpoints: [
+        { id: VP_1_ID, label: 'Center Elevated', posture: 'standing', position: { x: 0, y: stock.y - 1.6, z: rig.stageDepth / 2 + 5 } },
+        { id: VP_2_ID, label: 'Right Wing Front', posture: 'standing', position: { x: stock.x + wingOffset, y: stock.y - 1.6, z: rig.stageDepth / 2 + 5 } },
+      ],
+    },
+  }));
+  const behindMain = ledOccReport.rays.find((r) => r.viewpointLabel === 'Center Elevated' && r.targetLabel === 'Behind LED');
+  assert.equal(behindMain.status, 'obstructed', 'stock main LED wall must obstruct rays passing through it');
+  assert.match(behindMain.reason, /LED wall/i);
+  const onMain = ledOccReport.rays.find((r) => r.viewpointLabel === 'Center Elevated' && r.targetLabel === 'LED Center');
+  assert.equal(onMain.status, 'clear', 'led_center target on stock main LED wall must not self-block');
+  const behindWing = ledOccReport.rays.find((r) => r.viewpointLabel === 'Right Wing Front' && r.targetLabel === 'Behind Right Wing');
+  assert.equal(behindWing.status, 'obstructed', 'stock IMAG side wing must obstruct rays passing through it');
+  assert.match(behindWing.reason, /Wing/i);
+
+  // M3: Layout prop on top of raised stage deck blocks at deckHeight + propHeight/2 (not y=0..propHeight),
+  // AND yawed 90° off-center 10×1m GLB model blocks along its rotated Z span while leaving unrotated X span clear!
+  const propAndModelStage = {
+    format: 'stageforge-native-stage',
+    version: 1,
+    walls: [],
+    screenEvents: [],
+    layout: {
+      props: [{ id: '88888888-8888-4888-8888-888888880001', type: 'scenic', x: 0, z: 2, height: 1.5 }],
+      models: [{
+        id: '88888888-8888-4888-8888-888888880002',
+        name: 'Wide Banner',
+        assetSha256: 'a'.repeat(64),
+        x: 6,
+        y: 0,
+        z: 18,
+        yaw: 90, // rotates local X (0..8m) onto -Z (z in [10, 18], completely downstage of z=8 stage lip!)
+        pitch: 0,
+        roll: 0,
+        scale: 1,
+        sourceUnit: 'm',
+        autoGround: false,
+        bounds: { min: [0, 0, -0.3], max: [8, 4, 0.3] },
+      }],
+    },
+    venue: {
+      shell: { replaceProcedural: true },
+      sightlines: {
+        targets: [
+          { id: TARGET_1_ID, label: 'Above prop base', kind: 'custom', x: 0, y: rig.stageHeight + 1.0, z: -2 },
+          { id: TARGET_2_ID, label: 'Through rotated model', kind: 'custom', x: 4, y: 2.0, z: 14 },
+          { id: '33333333-3333-4333-8333-333333333338', label: 'Past unrotated X', kind: 'custom', x: 11, y: 2.0, z: 14 },
+        ],
+        viewpoints: [
+          { id: VP_1_ID, label: 'Facing deck prop', posture: 'standing', position: { x: 0, y: rig.stageHeight - 0.6, z: rig.stageDepth / 2 + 4 } },
+          { id: VP_2_ID, label: 'Side of rotated model', posture: 'standing', position: { x: 8, y: 0.4, z: 14 } },
+          { id: VP_3_ID, label: 'Unrotated X check', posture: 'standing', position: { x: 11, y: 0.4, z: 22 } },
+        ],
+      },
+    },
+  };
+  const m3Report = evaluateVenueSightlines(rig, propAndModelStage);
+  const propRay = m3Report.rays.find((r) => r.viewpointLabel === 'Facing deck prop' && r.targetLabel === 'Above prop base');
+  assert.equal(propRay.status, 'obstructed', 'deck-seated prop must block at deckHeight + height, not floor y=0');
+  assert.match(propRay.reason, /Prop/i);
+
+  const rotatedModelHit = m3Report.rays.find((r) => r.viewpointLabel === 'Side of rotated model' && r.targetLabel === 'Through rotated model');
+  assert.equal(rotatedModelHit.status, 'obstructed', '90°-yawed off-center model must block along rotated Z axis');
+  assert.match(rotatedModelHit.reason, /Wide Banner/i);
+
+  const unrotatedMiss = m3Report.rays.find((r) => r.viewpointLabel === 'Unrotated X check' && r.targetLabel === 'Past unrotated X');
+  assert.equal(unrotatedMiss.status, 'clear', 'unrotated X span (x=11) must be clear when 8m model is rotated 90° onto -Z');
+
+  // L4: Procedural venue wall blocks fixed viewpoint placed outside enclosed arena bounds when replaceProcedural is off
+  const arenaRig = structuredClone(RIG_TEMPLATES.arena_mainstage);
+  const procWallReport = evaluateVenueSightlines(arenaRig, stageWithVenue({
+    sightlines: {
+      targets: [{ id: TARGET_1_ID, label: 'Lip', kind: 'stage_lip', x: 0, y: arenaRig.stageHeight, z: arenaRig.stageDepth / 2 }],
+      viewpoints: [{ id: VP_1_ID, label: 'Outside Left Wall', posture: 'standing', position: { x: -45, y: 0, z: 12 } }],
+    },
+  }));
+  assert.equal(procWallReport.rays[0].status, 'obstructed', 'procedural arena wall must block outside viewpoint');
+  assert.match(procWallReport.rays[0].reason, /Venue left wall/i);
 });

@@ -11,8 +11,9 @@ import type {
 import type { NativeStage } from './showFile';
 import { formatCsv, type CsvValue } from './csv';
 import { getPlatforms, stageSurfaceHeight } from './stageDesign';
+import { ledPlacement } from './stageEquipment';
 import { effectiveHangs } from './stagePlan';
-import { authoredWallFrames, resolveStudioGeometry } from './studioGeometry';
+import { isCustomMainWall, planWalls, resolveStudioGeometry, widthAxis } from './studioGeometryCore';
 import { computeVenueBounds, type Vec3Tuple } from './venueBounds';
 import {
   allocateVenueUuid,
@@ -183,7 +184,7 @@ export function defaultSightlineTargets(rig: RigConfig, stage?: NativeStage): Ve
       z: 0,
     },
   ];
-  const mainWall = authoredWallFrames(rig, stage).find((w) => w.id === 'main-led');
+  const mainWall = planWalls(rig, stage).find((w) => w.primary)?.frame;
   if (mainWall) {
     targets.push({
       id: 'default-target:led-center',
@@ -214,7 +215,7 @@ export function createSightlineTargetPreset(
     return { id, label: 'Center performer', kind, x: 0, y: Number((centerY + 1.5).toFixed(3)), z: 0 };
   }
   if (kind === 'led_center') {
-    const mainWall = authoredWallFrames(rig, stage).find((w) => w.id === 'main-led');
+    const mainWall = planWalls(rig, stage).find((w) => w.primary)?.frame;
     if (mainWall) {
       return {
         id,
@@ -225,7 +226,15 @@ export function createSightlineTargetPreset(
         z: Number(mainWall.z.toFixed(3)),
       };
     }
-    return { id, label: 'Main LED center', kind, x: 0, y: Number((centerY + 3.5).toFixed(3)), z: Number((-rig.stageDepth / 2 + 0.5).toFixed(3)) };
+    const stock = ledPlacement(rig);
+    return {
+      id,
+      label: 'Main LED center',
+      kind,
+      x: Number(stock.x.toFixed(3)),
+      y: Number((stock.height > 0 ? stock.y : centerY + 3.5).toFixed(3)),
+      z: Number(stock.z.toFixed(3)),
+    };
   }
   return { id, label: 'Custom target', kind: 'custom', x: 0, y: Number((centerY + 1.5).toFixed(3)), z: 0 };
 }
@@ -610,20 +619,30 @@ function buildSightlineOccluders(
   } else if (!shell?.replaceProcedural) {
     const bounds = computeVenueBounds(rig);
     if (bounds.ceilingY !== null) {
+      const h = bounds.ceilingY;
       aabb.push({
         label: 'Venue ceiling',
         minX: -bounds.halfWidth,
         maxX: bounds.halfWidth,
-        minY: bounds.ceilingY - 0.04,
-        maxY: bounds.ceilingY + 0.04,
+        minY: h - 0.04,
+        maxY: h + 0.04,
         minZ: bounds.backZ,
         maxZ: bounds.rearZ,
       });
+      // Procedural room envelope walls (Opus L4: aligns with SIGHTLINE_PROXY_DOCUMENTATION.walls)
+      aabb.push(
+        { label: 'Venue left wall', minX: -bounds.halfWidth - 0.25, maxX: -bounds.halfWidth, minY: 0, maxY: h, minZ: bounds.backZ, maxZ: bounds.rearZ },
+        { label: 'Venue right wall', minX: bounds.halfWidth, maxX: bounds.halfWidth + 0.25, minY: 0, maxY: h, minZ: bounds.backZ, maxZ: bounds.rearZ },
+        { label: 'Venue back wall', minX: -bounds.halfWidth, maxX: bounds.halfWidth, minY: 0, maxY: h, minZ: bounds.backZ - 0.25, maxZ: bounds.backZ },
+        { label: 'Venue rear wall', minX: -bounds.halfWidth, maxX: bounds.halfWidth, minY: 0, maxY: h, minZ: bounds.rearZ, maxZ: bounds.rearZ + 0.25 },
+      );
     }
   }
 
-  // 3. LED walls (skip matching wall when target.kind === 'led_center')
-  for (const frame of authoredWallFrames(rig, stage)) {
+  // 3. Stock + authored LED walls & side wings (Opus M2: matches sceneRays.ts; skip matching wall for led_center self-hits)
+  const rawMain = (stage?.walls ?? []).find((w) => w.id === 'main-led');
+  const hasCustomMain = isCustomMainWall(rawMain);
+  for (const { frame } of planWalls(rig, stage)) {
     const yawRad = (frame.yaw * Math.PI) / 180;
     const ux = Math.cos(yawRad);
     const uz = -Math.sin(yawRad);
@@ -645,6 +664,35 @@ function buildSightlineOccluders(
       maxW: 0.08,
       ledWallId: frame.id,
     });
+  }
+  if (rig.ledWall.enabled && !hasCustomMain && rig.ledWall.sideWings) {
+    const stock = ledPlacement(rig);
+    if (stock.wing.width > 0 && stock.wing.height > 0) {
+      const wingOffset = stock.width / 2 + stock.wingGap + stock.wing.width / 2;
+      for (const side of [-1, 1] as const) {
+        const yawRad = side * -0.22;
+        const ux = Math.cos(yawRad);
+        const uz = -Math.sin(yawRad);
+        const nx = Math.sin(yawRad);
+        const nz = Math.cos(yawRad);
+        slabs.push({
+          label: side < 0 ? 'LED wall: IMAG Wing L' : 'LED wall: IMAG Wing R',
+          ox: stock.x + side * wingOffset,
+          oz: stock.z + 1.0,
+          ux,
+          uz,
+          nx,
+          nz,
+          minU: -stock.wing.width / 2,
+          maxU: stock.wing.width / 2,
+          minY: stock.y - stock.wing.height / 2,
+          maxY: stock.y + stock.wing.height / 2,
+          minW: -0.08,
+          maxW: 0.08,
+          ledWallId: side < 0 ? 'wing-left' : 'wing-right',
+        });
+      }
+    }
   }
 
   // 4. Solid seating risers from all blocks
@@ -712,16 +760,17 @@ function buildSightlineOccluders(
     });
   }
 
-  // 7. Layout props & custom GLB model bounding proxies
+  // 7. Layout props (seated on stageSurfaceHeight!) & oriented custom GLB model bounding proxies (Opus M3)
   for (const prop of stage?.layout?.props ?? []) {
     const half = prop.type === 'inflatable' ? 0.55 : 0.5;
     const h = prop.height ?? 1.5;
+    const baseY = stageSurfaceHeight(rig, prop.x, prop.z);
     aabb.push({
       label: `Prop: ${prop.type === 'inflatable' ? 'Inflatable' : 'Scenic'}`,
       minX: prop.x - half,
       maxX: prop.x + half,
-      minY: 0,
-      maxY: h,
+      minY: baseY,
+      maxY: baseY + h,
       minZ: prop.z - half,
       maxZ: prop.z + half,
       checkTopGrazing: true,
@@ -730,17 +779,27 @@ function buildSightlineOccluders(
   for (const model of stage?.layout?.models ?? []) {
     const baseY = modelWorldY(rig, model);
     const s = model.scale;
-    const halfW = Math.max(0.15, ((model.bounds.max[0] - model.bounds.min[0]) * s) / 2);
-    const halfD = Math.max(0.15, ((model.bounds.max[2] - model.bounds.min[2]) * s) / 2);
+    const minLx = model.bounds.min[0] * s;
+    const maxLx = model.bounds.max[0] * s;
+    const minLz = model.bounds.min[2] * s;
+    const maxLz = model.bounds.max[2] * s;
     const h = Math.max(0.15, (model.bounds.max[1] - model.bounds.min[1]) * s);
-    aabb.push({
+    const axis = widthAxis(model.yaw);
+    // modelPlanFootprint maps (lx, lz) -> (x + lx*axis.x - lz*axis.z, z + lx*axis.z + lz*axis.x)
+    slabs.push({
       label: `3D model: ${model.name}`,
-      minX: model.x - halfW,
-      maxX: model.x + halfW,
+      ox: model.x,
+      oz: model.z,
+      ux: axis.x,
+      uz: axis.z,
+      nx: -axis.z,
+      nz: axis.x,
+      minU: Math.min(minLx, maxLx) - (maxLx - minLx < 0.3 ? 0.15 : 0),
+      maxU: Math.max(minLx, maxLx) + (maxLx - minLx < 0.3 ? 0.15 : 0),
       minY: baseY,
       maxY: baseY + h,
-      minZ: model.z - halfD,
-      maxZ: model.z + halfD,
+      minW: Math.min(minLz, maxLz) - (maxLz - minLz < 0.3 ? 0.15 : 0),
+      maxW: Math.max(minLz, maxLz) + (maxLz - minLz < 0.3 ? 0.15 : 0),
       checkTopGrazing: true,
     });
   }

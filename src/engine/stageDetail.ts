@@ -434,7 +434,7 @@ const details = new WeakMap<THREE.Group, {
 export function updateDeckDetail(assembly: THREE.Group, fallback: THREE.Object3D, rig: RigConfig,
   mats: SharedMaterials, enabled: boolean, desktop: boolean, authoredRig = rig, venue?: VenueArchitecture) {
   setDeckPanelsEnabled(mats.stageDeck, enabled);
-  const authoredAccess = buildAuthoredAccessReservations(rig, venue);
+  const authoredAccess = buildAuthoredAccessReservations(authoredRig, venue);
   const accessKey = authoredAccess?.accessKey ?? '';
 
   let detail = details.get(assembly);

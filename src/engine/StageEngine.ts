@@ -2348,6 +2348,7 @@ export class StageEngine {
       this.modelCache.gear?.suspend();
       this.framePacing.forceFull(performance.now(), 'inactive');
       this.syncDetailedHumanPolicy();
+      this.syncAuthoredVenueShellForXr();
       this.syncStageModels();
       this.webXrLastLayerTargetPreserved = false;
       this.webXrVisibility = session.visibilityState;
@@ -2535,6 +2536,7 @@ export class StageEngine {
 
     this.camera.position.copy(lease.cameraPosition);
     this.syncDetailedHumanPolicy();
+    this.syncAuthoredVenueShellForXr();
     this.modelCache.gear?.setTargets(this.movingFixtures);
     this.camera.quaternion.copy(lease.cameraQuaternion);
     this.camera.scale.copy(lease.cameraScale);
@@ -6457,6 +6459,16 @@ export class StageEngine {
     }
   }
 
+  private syncAuthoredVenueShellForXr() {
+    if (this.venueShellMod?.syncAuthoredVenueShellForXr(this.venueRoot, this.lastRebuildStage?.venue, {
+      xr: Boolean(this.xrShowLighting || this.webXrLease),
+      rig: this.currentRig,
+      mats: this.mats,
+    })) {
+      this.batcher?.rebuild(this.rigGroup);
+    }
+  }
+
   private syncDeckDetail(rebuildBatcher = true) {
     if (!this.stageDetail || !this.currentRig || this.xrShowLighting) return;
     const trussChanged = this.stageDetail.updateStageDetail(this.currentRig, this.mats, !this.webXrLease, this.renderTier === 'high',
@@ -6734,7 +6746,13 @@ export class StageEngine {
       stageGroup.add(edgeGlow);
 
       if (!stage?.venue?.replaceAutoAccess) {
-        for (const side of [-1, 1]) {
+        const sideTaken = (side: -1 | 1) => {
+          const edge = side < 0 ? 'left' : 'right';
+          return (stage?.venue?.stairs ?? []).some(st => st.deckId === 'main-deck' && st.edge === edge) ||
+            (stage?.venue?.ramps ?? []).some(rm => rm.deckId === 'main-deck' && rm.edge === edge);
+        };
+        for (const side of [-1, 1] as const) {
+          if (sideTaken(side)) continue;
           for (let s = 0; s < 4; s++) {
             const step = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.35, 0.45), this.mats.darkSteel), 'preview');
             step.name = `Stair ${side < 0 ? 'audience left' : 'audience right'} ${s + 1}`;

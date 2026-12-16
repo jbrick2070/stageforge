@@ -462,7 +462,7 @@ export function VenueSightlinesEditor({
           <SlNumInput
             label="Max horizontal angle"
             value={criteria.maxHorizontalAngleDeg ?? DEFAULT_SIGHTLINE_CRITERIA.maxHorizontalAngleDeg}
-            min={10}
+            min={15}
             max={85}
             step={1}
             unit="°"

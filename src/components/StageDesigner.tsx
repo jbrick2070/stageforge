@@ -2294,10 +2294,10 @@ export function StageDesigner({
                         <title>{`${rm.label}: 1:${rm.slopeRatio} (${rm.totalLengthM.toFixed(2)} m)`}</title>
                       </polygon>
                       <line
-                        x1={rm.topX}
-                        y1={rm.topZ}
-                        x2={rm.topX + rm.outX * rm.totalLengthM}
-                        y2={rm.topZ + rm.outZ * rm.totalLengthM}
+                        x1={rm.topX + rm.outX * rm.vStart}
+                        y1={rm.topZ + rm.outZ * rm.vStart}
+                        x2={rm.topX + rm.outX * rm.vEnd}
+                        y2={rm.topZ + rm.outZ * rm.vEnd}
                         strokeWidth={1.3 * units}
                         strokeDasharray={`${5 * units} ${3 * units}`}
                       />

@@ -182,9 +182,11 @@ export function exportStageSvg(
       for (const rm of ad.ramps) {
         const pts = rm.planCorners.map((p) => { include(p.x, p.z); return `${p.x.toFixed(3)},${p.z.toFixed(3)}`; }).join(' ');
         rampMarkup.push(`<polygon points="${pts}" fill="#0ea5e9" fill-opacity="0.16" stroke="#0369a1" stroke-width="0.06"><title>${xml(`${rm.label}: 1:${rm.slopeRatio} (${rm.totalSlopeRunM.toFixed(2)} m slope, ${rm.totalLengthM.toFixed(2)} m total)`)}</title></polygon>`);
-        const endX = rm.topX + rm.outX * rm.totalLengthM;
-        const endZ = rm.topZ + rm.outZ * rm.totalLengthM;
-        rampMarkup.push(`<line x1="${rm.topX.toFixed(3)}" y1="${rm.topZ.toFixed(3)}" x2="${endX.toFixed(3)}" y2="${endZ.toFixed(3)}" stroke="#0284c7" stroke-width="0.04" stroke-dasharray="0.22 0.14"/>`);
+        const startX = rm.topX + rm.outX * rm.vStart;
+        const startZ = rm.topZ + rm.outZ * rm.vStart;
+        const endX = rm.topX + rm.outX * rm.vEnd;
+        const endZ = rm.topZ + rm.outZ * rm.vEnd;
+        rampMarkup.push(`<line x1="${startX.toFixed(3)}" y1="${startZ.toFixed(3)}" x2="${endX.toFixed(3)}" y2="${endZ.toFixed(3)}" stroke="#0284c7" stroke-width="0.04" stroke-dasharray="0.22 0.14"/>`);
       }
       groups.push(`<g data-object="venue:ramps"><title>${xml(ad.planningNote)}</title>${rampMarkup.join('')}</g>`);
     }
