@@ -7,7 +7,7 @@ export type XrShowControlId = `seat:${XrShowViewpointId}` | 'snap:left' | 'snap:
   | 'prev-section' | 'play-pause' | 'next-section' | 'restart' | 'mute' | 'retry-audio'
   | 'prev-look' | 'next-look' | 'seek:-15' | 'seek:+15' | 'crowd-dance'
   | 'prev-act' | 'next-act' | `act:${1 | 2 | 3 | 4 | 5 | 6 | 7}`
-  | 'hide-hud' | 'show-hud' | 'exit';
+  | 'hide-hud' | 'show-hud' | 'exit' | 'seat:next' | 'menu:more' | 'menu:back';
 export type XrShowActionId = XrShowControlId | 'viewpoint:previous' | 'viewpoint:next' | 'hud:toggle' | 'fullscreen';
 
 interface XrShowControl {
@@ -227,4 +227,69 @@ export function pollXrShowGamepads(
   for (let index = 0; index < gamepadActions.length; index++) {
     if (pressed & (1 << index)) activate(gamepadActions[index]);
   }
+}
+
+/** Bits returned by `stepXrShowPad`. */
+export const XR_SHOW_PAD_LEFT = 1;
+export const XR_SHOW_PAD_RIGHT = 2;
+export const XR_SHOW_PAD_MENU = 4;
+export const XR_SHOW_PAD_PLAY = 8;
+const PAD_STICK_ON = 0.65;
+const PAD_STICK_OFF = 0.35;
+
+export interface XrShowPadState {
+  /** One bit per input source: the stick is still held past the release point. */
+  latched: number;
+  /** A (or X) is bit 0, B (or Y) is bit 1. */
+  down: number;
+}
+
+type XrShowPadSource = { gamepad?: Pick<Gamepad, 'axes' | 'buttons' | 'mapping'> | null };
+
+export function createXrShowPadState(): XrShowPadState {
+  return { latched: 0, down: 0 };
+}
+
+/**
+ * Headset controllers. Call once per frame. While `enabled` is false nothing fires, but a held
+ * stick or button is still remembered, so it cannot fire the moment input comes back.
+ * A stick fires once when it passes 0.65 and needs to come back inside 0.35 before it fires again.
+ */
+export function stepXrShowPad(state: XrShowPadState, sources: ArrayLike<XrShowPadSource>, enabled: boolean): number {
+  let latched = 0;
+  let down = 0;
+  let out = 0;
+  for (let index = 0; index < sources.length && index < 8; index++) {
+    const pad = sources[index]?.gamepad;
+    if (!pad || pad.mapping !== 'xr-standard') continue;
+    const raw = pad.axes?.[2];
+    const x = typeof raw === 'number' && raw === raw ? raw : 0;
+    const bit = 1 << index;
+    if (Math.abs(x) >= PAD_STICK_ON || (state.latched & bit && Math.abs(x) > PAD_STICK_OFF)) {
+      latched |= bit;
+      if (!(state.latched & bit)) out |= x < 0 ? XR_SHOW_PAD_LEFT : XR_SHOW_PAD_RIGHT;
+    }
+    if (pad.buttons?.[4]?.pressed) down |= 1;
+    if (pad.buttons?.[5]?.pressed) down |= 2;
+  }
+  const pressed = down & ~state.down;
+  if (pressed & 1) out |= XR_SHOW_PAD_MENU;
+  if (pressed & 2) out |= XR_SHOW_PAD_PLAY;
+  state.latched = latched;
+  state.down = down;
+  if (!enabled) return 0;
+  // Two sticks pushed in opposite directions cancel out.
+  return (out & 3) === 3 ? out & ~3 : out;
+}
+
+const ignoreHapticError = () => {};
+
+/** A short buzz, only when the controller has one. Never throws. */
+export function pulseXrShowHaptic(source: XrShowPadSource | null | undefined, strong: boolean) {
+  try {
+    const actuator = (source?.gamepad as { hapticActuators?: readonly { pulse?: (value: number, ms: number) => unknown }[] } | null | undefined)
+      ?.hapticActuators?.[0];
+    const result = actuator?.pulse?.(strong ? 0.25 : 0.12, strong ? 18 : 12) as Promise<unknown> | undefined;
+    result?.catch?.(ignoreHapticError);
+  } catch { /* a missing or broken motor is not an error */ }
 }

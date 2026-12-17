@@ -12,27 +12,46 @@ import {
   type XrShowPicture,
 } from './audienceExperience';
 import { pickPreservedViewpoint } from '../data/concertSetlist';
-import type { XrShowViewpoint } from './xrShowChoreography';
+import { nextClearXrViewpoint, type XrShowViewpoint } from './xrShowChoreography';
 import { createXrLivePicture } from './xrLivePicture';
 import {
   createGazeDwellState,
   finishGazeDwell,
+  createXrShowPadState,
   hitTestXrShowPointer,
+  pulseXrShowHaptic,
   stepGazeDwell,
+  stepXrShowPad,
   xrRayForward,
   xrRayUp,
   XR_SHOW_CONCERT_ACTS_ROW,
   XR_SHOW_CONTROL_ROWS,
   XR_SHOW_INTERMISSION_FADE_MS,
   XR_SHOW_INTERMISSION_WATCHDOG_MS,
+  XR_SHOW_PAD_LEFT,
+  XR_SHOW_PAD_MENU,
+  XR_SHOW_PAD_PLAY,
+  XR_SHOW_PAD_RIGHT,
   XR_SHOW_RETRY_CONTROL,
   XR_SHOW_SAFETY_LABEL,
   XR_SHOW_SNAP_FADE_MS,
-  XR_SHOW_SHOW_HUD_CONTROL,
   XR_SHOW_SPATIAL_HINT_LABEL,
   type XrShowControlId,
   type XrShowInputTier,
 } from './xrShowInput';
+import {
+  buildQuickControls,
+  quickButtonLabel,
+  XR_SHOW_CLOSED_OFFSET_Y_M,
+  XR_SHOW_CLOSED_SETS,
+  XR_SHOW_HINT_LABEL,
+  XR_SHOW_HINT_RECT,
+  XR_SHOW_HINT_SECONDS,
+  XR_SHOW_LOOK_DOWN_OFF,
+  XR_SHOW_LOOK_DOWN_ON,
+  XR_SHOW_QUICK_PANEL,
+  type XrShowNextId,
+} from './xrShowMenuLayout';
 
 export interface XrShowHudStatus {
   sectionLabel: string;
@@ -64,6 +83,8 @@ interface XrShowSceneConfig {
   eyeMode?: XrEyeMode;
   concertMode?: boolean;
   picture: XrShowPicture;
+  /** A visitor's own stage: the quick menu offers the next look, not the next section. */
+  ownStage?: boolean;
   actions: {
     getStatus: () => Readonly<XrShowHudStatus>;
     playPause: () => void;
@@ -91,7 +112,11 @@ interface XrShowSceneConfig {
 interface XrShowButton extends XrMenuRect {
   id: XrShowControlId;
   label: string;
+  font?: number;
+  quick?: boolean;
 }
+
+type XrShowPage = 'closed' | 'quick' | 'full';
 
 const CANVAS_WIDTH = 1024;
 const CANVAS_HEIGHT = 678;
@@ -103,10 +128,13 @@ const HUD_OFFSET_Y_M = -0.22;
 const COMFORT_PLANE_M = 0.32;
 const RING_SEGMENTS = 64;
 
+// The full menu's last row gets a BACK button in front of HIDE HUD and EXIT SHOW.
+const lastRow = [{ id: 'menu:back', label: 'BACK' }, ...XR_SHOW_CONTROL_ROWS[5]] as const;
+
 function buildControlButtons(concertMode: boolean): readonly XrShowButton[] {
   const rows = concertMode
-    ? [...XR_SHOW_CONTROL_ROWS.slice(0, 5), XR_SHOW_CONCERT_ACTS_ROW, XR_SHOW_CONTROL_ROWS[5]]
-    : XR_SHOW_CONTROL_ROWS;
+    ? [...XR_SHOW_CONTROL_ROWS.slice(0, 5), XR_SHOW_CONCERT_ACTS_ROW, lastRow]
+    : [...XR_SHOW_CONTROL_ROWS.slice(0, 5), lastRow];
   const startY = concertMode ? 150 : 168;
   const rowStep = concertMode ? 62 : 70;
   const rowHeight = concertMode ? 50 : 56;
@@ -125,9 +153,11 @@ const retryControl: XrShowButton = { ...XR_SHOW_RETRY_CONTROL, x: 28, y: 598, wi
 const spatialHintEnableControl: XrShowButton = { id: 'spatial-audio', label: 'TURN ON', x: 656, y: 602, width: 170, height: 48 };
 const spatialHintDismissControl: XrShowButton = { id: 'dismiss-spatial-hint', label: 'DISMISS', x: 838, y: 602, width: 150, height: 48 };
 const crowdBedControl: XrShowButton = { id: 'crowd-bed', label: 'CROWD BED: OFF', x: 28, y: 598, width: 968, height: 56 };
-const showHudControl: XrShowButton = { ...XR_SHOW_SHOW_HUD_CONTROL, x: 400, y: 599, width: 224, height: 54 };
-const hiddenControls = [showHudControl];
 const panelBounds = [{ id: 'hud-panel', x: 0, y: 0, width: CANVAS_WIDTH, height: CANVAS_HEIGHT }];
+const quickBounds = [{ id: 'hud-panel', ...XR_SHOW_QUICK_PANEL }];
+const LOOK_HINT_FONT = 'bold 30px sans-serif';
+// The first-use hint is shown once per visit, not once per headset session.
+let hintSpent = false;
 
 function flatYaw(forward: XrPoint3, fallback: number): number {
   return Math.hypot(forward.x, forward.z) > 0.001 ? Math.atan2(-forward.x, -forward.z) : fallback;
@@ -173,6 +203,7 @@ export class WebXrShowScene {
   private readonly menuRayOrigin = new THREE.Vector3();
   private readonly menuRayEnd = new THREE.Vector3();
   private readonly menuHitScratch: XrMenuHit = { id: '', pixelX: 0, pixelY: 0, distance: 0 };
+  private get menuOpen() { return this.page !== 'closed'; }
   private readonly headOrigin = new THREE.Vector3();
   private readonly headDirection = new THREE.Vector3();
   private readonly headUp = new THREE.Vector3(0, 1, 0);
@@ -192,7 +223,13 @@ export class WebXrShowScene {
   private pendingViewpoint: XrShowViewpoint;
   private eyeMode: XrEyeMode;
   private yawOffset = 0;
-  private menuOpen = true;
+  private page: XrShowPage = 'closed';
+  private readonly quickControls: readonly [readonly XrShowButton[], readonly XrShowButton[]];
+  private readonly pad = createXrShowPadState();
+  private readonly rayHover: (string | null)[] = [null, null];
+  private lookDown = false;
+  private hintStart = NaN;
+  private closedSignature = -1;
   private tabYaw = 0;
   private visible = true;
   private dirty = true;
@@ -240,6 +277,8 @@ export class WebXrShowScene {
     this.openControlsWithRetry = [...this.openControls, retryControl];
     this.openControlsWithSpatialHint = [...this.openControls, spatialHintEnableControl, spatialHintDismissControl];
     this.openControlsWithCrowdBed = [...this.openControls, crowdBedControl];
+    const next: XrShowNextId = config.concertMode ? 'next-act' : config.ownStage ? 'next-look' : 'next-section';
+    this.quickControls = [buildQuickControls(next, false), buildQuickControls(next, true)];
 
     const canvas = document.createElement('canvas');
     canvas.width = CANVAS_WIDTH;
@@ -279,12 +318,12 @@ export class WebXrShowScene {
     session.addEventListener('selectend', this.handleSelectEnd);
   }
 
-  private positionMenu(head: XrPoint3, yaw: number) {
+  private positionMenu(head: XrPoint3, yaw: number, offsetY = HUD_OFFSET_Y_M) {
     const half = yaw / 2;
     this.menu.quaternion.set(0, Math.sin(half), 0, Math.cos(half));
     this.menu.position.set(
       head.x - Math.sin(yaw) * HUD_DISTANCE_M,
-      head.y + HUD_OFFSET_Y_M,
+      head.y + offsetY,
       head.z - Math.cos(yaw) * HUD_DISTANCE_M,
     );
     this.menu.updateMatrixWorld(true);
@@ -297,8 +336,9 @@ export class WebXrShowScene {
   }
 
   private activeButtons(): readonly XrShowButton[] {
-    if (!this.menuOpen) return hiddenControls;
     const status = this.config.actions.getStatus();
+    if (this.page === 'closed') return XR_SHOW_CLOSED_SETS[(status.audioRetryNeeded ? 1 : 0) | (this.lookDown ? 2 : 0)];
+    if (this.page === 'quick') return this.quickControls[status.audioRetryNeeded ? 1 : 0];
     if (status.audioRetryNeeded) return this.openControlsWithRetry;
     if (status.spatialAudioEnabled) return this.openControlsWithCrowdBed;
     if (!status.spatialHintDismissed) return this.openControlsWithSpatialHint;
@@ -316,11 +356,20 @@ export class WebXrShowScene {
     if (!this.inputEnabled || this.claimedFrame === this.frameSerial || this.selectDown.has(source)) return;
     this.selectDown.set(source, null);
     const hit = hitTestXrShowPointer(event.frame, source, this.referenceSpace, this.menuRayHit, this.pointerDirection);
-    if (!hit) return;
+    if (!hit) {
+      // A pull or pinch that touches no button opens the quick menu. With a menu open it does nothing.
+      if (this.page === 'closed' && (source.targetRayMode === 'tracked-pointer' || source.targetRayMode === 'transient-pointer' || source.targetRayMode === 'gaze')) {
+        this.claimedFrame = this.frameSerial;
+        this.inputTier = source.targetRayMode === 'tracked-pointer' ? 'tracked-pointer' : 'transient-pointer';
+        this.openQuick();
+      }
+      return;
+    }
     const nowMs = performance.now();
     if (this.lastGazeActivation === hit.id && nowMs - this.lastGazeActivationMs < 350) return;
     this.claimedFrame = this.frameSerial;
     this.inputTier = source.targetRayMode === 'tracked-pointer' ? 'tracked-pointer' : 'transient-pointer';
+    pulseXrShowHaptic(source, true);
     finishGazeDwell(this.dwell, hit.id, nowMs);
     const id = hit.id as XrShowControlId;
     if (id === 'retry-audio' || id === 'play-pause' || id === 'restart' || id === 'spatial-audio') {
@@ -452,7 +501,44 @@ export class WebXrShowScene {
     this.dirty = true;
   }
 
+  /** The quick menu opens in front of where the wearer is looking, at the height of the full menu. */
+  private openQuick() {
+    hintSpent = true;
+    this.page = 'quick';
+    this.positionMenu(this.headOrigin, flatYaw(this.headDirection, this.tabYaw));
+    this.resetDwell();
+    this.dirty = true;
+  }
+
+  private closeMenu() {
+    this.page = 'closed';
+    this.resetDwell();
+    this.dirty = true;
+  }
+
+  private nextSeat(): XrShowViewpoint | null {
+    return nextClearXrViewpoint(this.viewpoints, this.currentViewpoint.id);
+  }
+
+  private applyPad(bits: number) {
+    if (bits & XR_SHOW_PAD_LEFT) this.activate('snap:left');
+    else if (bits & XR_SHOW_PAD_RIGHT) this.activate('snap:right');
+    if (bits & XR_SHOW_PAD_MENU && this.inputEnabled) {
+      if (this.page === 'closed') this.openQuick();
+      else this.closeMenu();
+    }
+    if (bits & XR_SHOW_PAD_PLAY && this.inputEnabled) this.activate('play-pause');
+  }
+
   private activate(id: XrShowControlId) {
+    if (id === 'seat:next') {
+      const view = this.nextSeat();
+      if (view) {
+        this.yawOffset = 0;
+        this.beginSnap(view);
+      }
+      return;
+    }
     if (id.startsWith('seat:')) {
       const viewpointId = id.slice(5);
       const view = this.viewpoints.find(viewpoint => viewpoint.id === viewpointId && !viewpoint.blocked);
@@ -487,15 +573,23 @@ export class WebXrShowScene {
       case 'next-look': actions.nextLook(); break;
       case 'crowd-dance': actions.cycleCrowdDance(); break;
       case 'prev-act': actions.prevAct?.(); break;
-      case 'next-act': actions.nextAct?.(); break;
+      case 'next-act': {
+        actions.nextAct?.();
+        const status = actions.getStatus();
+        // The intermission card follows, so the menu goes away. On the last act nothing follows.
+        if (status.actNumber === undefined || status.actCount === undefined || status.actNumber < status.actCount) this.closeMenu();
+        break;
+      }
       case 'restart': actions.restart(); break;
       case 'mute': actions.mute(); break;
       case 'retry-audio': actions.retryAudio(); break;
       case 'spatial-audio': actions.toggleSpatialAudio?.(); break;
       case 'crowd-bed': actions.toggleCrowdBed?.(); break;
       case 'dismiss-spatial-hint': actions.dismissSpatialHint?.(); break;
-      case 'hide-hud': this.menuOpen = false; this.resetDwell(); break;
-      case 'show-hud': this.menuOpen = true; this.resetDwell(); break;
+      case 'hide-hud': this.closeMenu(); break;
+      case 'show-hud': this.openQuick(); break;
+      case 'menu:more': this.page = 'full'; this.resetDwell(); break;
+      case 'menu:back': this.page = 'quick'; this.resetDwell(); break;
       case 'exit': actions.requestExit(); break;
     }
     this.dirty = true;
@@ -510,7 +604,8 @@ export class WebXrShowScene {
       || (button.id.startsWith('act:') && status.actNumber !== undefined && button.id === `act:${status.actNumber}`);
     const blocked = this.blockedButtons.has(button.id);
     const retry = button.id === 'retry-audio';
-    const label = button.id === 'play-pause' ? (status.playing ? 'PAUSE' : 'PLAY')
+    const label = button.quick ? quickButtonLabel(button, status, this.seatLabel())
+      : button.id === 'play-pause' ? (status.playing ? 'PAUSE' : 'PLAY')
       : button.id === 'mute' && status.muted ? 'UNMUTE'
       : button.id === 'crowd-dance' ? `CROWD: ${status.crowdDanceLabel.toUpperCase()}`
       : button.id === 'crowd-bed'
@@ -526,13 +621,76 @@ export class WebXrShowScene {
     ctx.fillStyle = blocked ? '#a2aab2' : '#f1faff';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = 'bold 22px sans-serif';
+    ctx.font = `bold ${button.font ?? 22}px sans-serif`;
     ctx.fillText(label, button.x + button.width / 2, button.y + button.height / 2, button.width - 16);
+  }
+
+  private seatLabel(): string {
+    const next = this.nextSeat();
+    return next ? `SEAT: ${next.label.toUpperCase()}` : 'SEAT: NONE';
+  }
+
+  private drawPanelFrame(x: number, y: number, width: number, height: number, inset: number) {
+    const ctx = this.context;
+    ctx.fillStyle = 'rgba(5, 12, 23, 0.94)';
+    ctx.fillRect(x, y, width, height);
+    ctx.strokeStyle = '#448a9c';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x + inset, y + inset, width - inset * 2, height - inset * 2);
+  }
+
+  /** Nothing is drawn while closed, except the first-use hint, TAP FOR SOUND and the look-down MENU button. */
+  private drawClosed(status: Readonly<XrShowHudStatus>, hint: boolean) {
+    const ctx = this.context;
+    const retry = status.audioRetryNeeded;
+    if (hint) {
+      const r = XR_SHOW_HINT_RECT;
+      ctx.fillStyle = 'rgba(5, 12, 23, 0.9)';
+      ctx.fillRect(r.x, r.y, r.width, r.height);
+      ctx.strokeStyle = '#66e4f4';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(r.x, r.y, r.width, r.height);
+      ctx.fillStyle = '#dffbff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = LOOK_HINT_FONT;
+      ctx.fillText(XR_SHOW_HINT_LABEL, r.x + r.width / 2, r.y + r.height / 2, r.width - 24);
+    }
+    const buttons = XR_SHOW_CLOSED_SETS[(retry ? 1 : 0) | (this.lookDown ? 2 : 0)];
+    for (let index = 0; index < buttons.length; index++) this.drawButton(buttons[index], status);
+    this.menu.visible = hint || buttons.length > 0;
+  }
+
+  private drawQuick(status: Readonly<XrShowHudStatus>) {
+    const ctx = this.context;
+    const panel = XR_SHOW_QUICK_PANEL;
+    this.drawPanelFrame(panel.x, panel.y, panel.width, panel.height, 0);
+    ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#f1faff';
+    ctx.font = 'bold 38px sans-serif';
+    const title = status.lookIndex > 0 && status.lookLabel
+      ? status.lookLabel
+      : status.concertActive && status.actNumber && status.actCount
+        ? `Act ${status.actNumber}/${status.actCount} · ${status.actTitle ?? status.sectionLabel}`
+        : status.sectionLabel;
+    ctx.fillText(title, 28, 74, 640);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#a3e7d1';
+    ctx.font = 'bold 22px sans-serif';
+    ctx.fillText(XR_SHOW_SAFETY_LABEL, 996, 68);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#b7cad8';
+    ctx.font = '28px sans-serif';
+    ctx.fillText(status.concertActive && status.venueLabel ? status.venueLabel : this.currentViewpoint.label, 28, 122, 968);
+    const buttons = this.activeButtons();
+    for (let index = 0; index < buttons.length; index++) this.drawButton(buttons[index], status);
   }
 
   private drawMenu(status: Readonly<XrShowHudStatus>, nowMs: number) {
     const ctx = this.context;
     ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+    this.menu.visible = true;
     if (this.intermission !== null) {
       // Reuse the single HUD canvas/plane above the blackout fade during multi-act stage changes.
       const boxW = 760;
@@ -584,12 +742,14 @@ export class WebXrShowScene {
       this.dirty = false;
       return;
     }
-    if (this.menuOpen) {
-      ctx.fillStyle = 'rgba(5, 12, 23, 0.94)';
-      ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
-      ctx.strokeStyle = '#448a9c';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(12, 12, CANVAS_WIDTH - 24, CANVAS_HEIGHT - 24);
+    if (this.page === 'closed') {
+      const hint = this.hintVisible(nowMs / 1000);
+      this.closedSignature = this.closedSig(status, hint);
+      this.drawClosed(status, hint);
+    } else if (this.page === 'quick') {
+      this.drawQuick(status);
+    } else {
+      this.drawPanelFrame(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT, 12);
       ctx.textAlign = 'left';
       ctx.textBaseline = 'alphabetic';
       ctx.fillStyle = '#f1faff';
@@ -635,12 +795,24 @@ export class WebXrShowScene {
         this.drawButton(spatialHintEnableControl, status);
         this.drawButton(spatialHintDismissControl, status);
       }
-    } else {
-      this.drawButton(showHudControl, status);
     }
     this.texture.needsUpdate = true;
     this.lastStatusDrawMs = nowMs;
     this.dirty = false;
+  }
+
+  private hintVisible(timeSeconds: number): boolean {
+    if (hintSpent || this.page !== 'closed' || !Number.isFinite(this.hintStart)) return false;
+    if (timeSeconds - this.hintStart >= XR_SHOW_HINT_SECONDS) {
+      hintSpent = true;
+      return false;
+    }
+    return true;
+  }
+
+  /** What the closed view shows, as a number, so a change is cheap to spot: hint 1, sound button 2, MENU button 4. */
+  private closedSig(status: Readonly<XrShowHudStatus>, hint: boolean): number {
+    return (hint ? 1 : 0) | (status.audioRetryNeeded ? 2 : 0) | (this.lookDown ? 4 : 0);
   }
 
   private updateTrackedRays(frame: XRFrame): boolean {
@@ -659,16 +831,24 @@ export class WebXrShowScene {
         group.quaternion.copy(pose.orientation);
         const hit = this.menuRayHit(pose.position, xrRayForward(pose.orientation, this.pointerDirection));
         reticle.visible = hit !== null;
+        const hitId = hit ? hit.id : null;
+        if (hitId !== this.rayHover[visualIndex - 1]) {
+          this.rayHover[visualIndex - 1] = hitId;
+          if (hitId) pulseXrShowHaptic(source, false);
+        }
         // A controller pointed between buttons still takes precedence over head dwell.
         const hudHit = hit ?? (this.menuOpen ? menuHitTest(this.menuRayOrigin, this.menuRayEnd,
-          CANVAS_WIDTH, CANVAS_HEIGHT, panelBounds, this.menuHitScratch) : null);
+          CANVAS_WIDTH, CANVAS_HEIGHT, this.page === 'quick' ? quickBounds : panelBounds, this.menuHitScratch) : null);
         aiming ||= hudHit !== null;
         ray.visible = this.menuOpen || reticle.visible;
         ray.scale.z = hudHit?.distance ?? 2.5;
         if (hit) reticle.position.z = -hit.distance + 0.009;
       }
     }
-    for (; visualIndex < this.rayVisuals.length; visualIndex++) this.rayVisuals[visualIndex].group.visible = false;
+    for (; visualIndex < this.rayVisuals.length; visualIndex++) {
+      this.rayVisuals[visualIndex].group.visible = false;
+      this.rayHover[visualIndex] = null;
+    }
     return aiming;
   }
 
@@ -736,6 +916,10 @@ export class WebXrShowScene {
       this.fade.material.opacity = 1 - status.orientationFadeProgress;
       this.orientationFadeComplete = status.orientationFadeComplete;
       this.fade.visible = !this.orientationFadeComplete;
+      if (this.orientationFadeComplete) {
+        this.hintStart = timeSeconds;
+        this.dirty = true;
+      }
     } else if (this.intermission) {
       if (!Number.isFinite(this.intermission.startedAt)) this.intermission.startedAt = timeSeconds;
       if (this.intermission.phase === 'out') {
@@ -796,13 +980,19 @@ export class WebXrShowScene {
     }
 
     this.inputEnabled = this.orientationFadeComplete && this.blink === null && this.intermission === null;
+    const lookDown = this.lookDown ? this.headDirection.y < -XR_SHOW_LOOK_DOWN_OFF : this.headDirection.y < -XR_SHOW_LOOK_DOWN_ON;
+    this.lookDown = lookDown;
+    const padBits = stepXrShowPad(this.pad, this.session.inputSources, this.inputEnabled);
+    if (padBits !== 0) this.applyPad(padBits);
+    if (this.page === 'closed' && !this.dirty && this.inputEnabled &&
+      this.closedSig(status, this.hintVisible(timeSeconds)) !== this.closedSignature) this.dirty = true;
     if (this.intermission !== null || (this.blink !== null && this.blinkDestination)) {
       this.menu.renderOrder = 10_005;
       this.positionMenu(this.headOrigin, flatYaw(this.headDirection, this.tabYaw));
     } else if (!this.menuOpen) {
       this.menu.renderOrder = 9_990;
       this.tabYaw = flatYaw(this.headDirection, this.tabYaw);
-      this.positionMenu(this.headOrigin, this.tabYaw);
+      this.positionMenu(this.headOrigin, this.tabYaw, XR_SHOW_CLOSED_OFFSET_Y_M);
     } else {
       this.menu.renderOrder = 9_990;
     }
@@ -813,13 +1003,32 @@ export class WebXrShowScene {
     if (this.dirty || this.menuOpen && nowMs - this.lastStatusDrawMs >= 250) this.drawMenu(status, nowMs);
   }
 
+  /** Test hook only: bring up the page that holds `id`, so a test can press it without clicking through the menu. */
+  private showPageForTest(id: string) {
+    if (this.activeButtons().some(control => control.id === id)) return;
+    hintSpent = true;
+    if (id === 'show-hud') {
+      this.page = 'closed';
+      this.lookDown = true;
+    } else {
+      const status = this.config.actions.getStatus();
+      const quick = this.quickControls[status.audioRetryNeeded ? 1 : 0];
+      const page: XrShowPage = quick.some(control => control.id === id) ? 'quick' : 'full';
+      if (this.page === 'closed') this.positionMenu(this.headOrigin, flatYaw(this.headDirection, this.tabYaw));
+      this.page = page;
+    }
+    this.dirty = true;
+  }
+
   public activateForTest(id: string) {
+    this.showPageForTest(id);
     const button = this.activeButtons().find(control => control.id === id);
     if (!button) throw new Error(`Unknown or unavailable XR Show control ${id}`);
     if (this.inputEnabled) this.activate(button.id);
   }
 
   private testRay(id: XrShowControlId) {
+    this.showPageForTest(id);
     const button = this.activeButtons().find(control => control.id === id);
     if (!button) throw new Error(`Unknown or unavailable XR Show control ${id}`);
     const position = this.menu.localToWorld(new THREE.Vector3(
@@ -855,6 +1064,10 @@ export class WebXrShowScene {
     return {
       currentViewpoint: this.currentViewpoint.id,
       menuOpen: this.menuOpen,
+      menuPage: this.page,
+      menuVisible: this.menu.visible,
+      lookDown: this.lookDown,
+      hintVisible: this.page === 'closed' && Number.isFinite(this.hintStart) && !hintSpent,
       eyeMode: this.eyeMode,
       yawOffsetDeg: Math.round(this.yawOffset * 180 / Math.PI),
       vignette: this.vignette.visible,

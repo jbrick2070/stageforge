@@ -193,9 +193,12 @@ test('XR2 preloads the shipped track and starts immersive VR from one trusted cl
   await tapXrControl(page, 'crowd-dance');
   await expectShow(page, { crowdDanceMode: 'wave-lr', xr: { audience: { ownedTextures: 1 } } });
   await tapXrControl(page, 'hide-hud');
-  await expectShow(page, { hudOpen: false, xr: { audience: { buttons: ['show-hud'] } } });
+  // Closed means no buttons at all until the wearer looks down, and then only MENU.
+  await expectShow(page, { hudOpen: false, xr: { audience: { menuPage: 'closed', buttons: [], menuVisible: false } } });
   await aimWithGaze(page, 'show-hud');
-  await expectShow(page, { hudOpen: true, inputTier: 'gaze-dwell' });
+  await expectShow(page, { hudOpen: true, inputTier: 'gaze-dwell', xr: { audience: { menuPage: 'quick' } } });
+  await tapXrControl(page, 'menu:more');
+  await expectShow(page, { xr: { audience: { menuPage: 'full' } } });
 
   await page.evaluate(() => {
     const { menuRects, menuPose, menuWidth, menuHeight, canvasWidth, canvasHeight } =

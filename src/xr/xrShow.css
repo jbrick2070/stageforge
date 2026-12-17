@@ -358,7 +358,9 @@ button:focus-visible { outline: 2px solid #a7f6ff; outline-offset: 3px; }
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  width: min(100%, 520px);
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 4px;
   padding: 7px 10px;
   border: 1px solid #66e4f4;
   border-radius: 8px;

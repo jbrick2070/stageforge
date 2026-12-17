@@ -43,6 +43,20 @@ The in-scene menu contains only preview actions:
 
 The menu cannot arm physical output, acknowledge real-world pre-flight items, open files, or enable the AI bridge. Mezzanine and balcony can be labelled virtual preview elevations when the venue has no authored tier.
 
+## The show page (`xr-show.html`)
+
+The show page opens on the show with the menu closed. This section is about that page only. The Studio's VR preview above keeps its own menu and controls.
+
+- **On arrival:** nothing is drawn but a short hint, `Trigger or pinch for the menu`, for 8 seconds, the first time you enter after opening the page. It sits low in the view and never covers the stage.
+- **MENU button:** looking down more than 15 degrees shows a small MENU button about 30 degrees below eye level. It goes away when the wearer looks up past 8 degrees. Looking at it for 1.2 seconds opens the quick menu, which is the way in with no controller and no hands.
+- **Open the quick menu:** pull the trigger or pinch with no button under the ray, or press A or X. It opens in front of where the wearer is looking. A pull that misses the panel while a menu is open does nothing. It never opens during the fade in, a seat change or an intermission.
+- **Quick menu:** Next act (Next section on other shows, Next look on a visitor's own stage), Seat (moves to the next free seat and says which), Pause or Play, and Sound off or Sound on. Below them are MORE, CLOSE and EXIT. It stays open after a choice, except Next act, which closes it.
+- **MORE:** the full menu, with every button it had before. BACK returns to the quick menu and HIDE HUD closes it.
+- **TAP FOR SOUND:** while the browser is blocking the sound, this button shows low in the view whether the menu is open or closed. Sound can only start on a completed select, so Play, Restart, Spatial audio and TAP FOR SOUND act when the trigger or pinch is released.
+- **Controllers:** the thumbstick turns 30 degrees, once per push, the same as Snap. It must come back inside 0.35 before it turns again. A or X opens and closes the menu. B or Y plays or pauses, and if the browser refuses to restart the sound from a button, TAP FOR SOUND shows. None of these act during a seat change, an intermission or the fade in, and a button already held on arrival is ignored. Forward and back on the stick do nothing.
+- **Buzz:** a controller that has a motor gives a soft tick when the ray moves onto a button and a firmer one on a press. A missing or failing motor is ignored.
+- **Flat view:** on a desktop or phone, the `Headphones? Turn on Spatial Audio` offer sits inside the controls panel and is hidden with it.
+
 ## Comfort and quality controls
 
 - Movement is viewpoint teleport only, with a 0.12-second fade-to-black/fade-in blink. There is no default smooth locomotion.

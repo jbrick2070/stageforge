@@ -881,6 +881,7 @@ export function XrShowApp() {
               eyeMode,
               concertMode: !isCustom && showId === DETROIT_CONCERT_ID,
               picture,
+              ownStage: isCustom,
               actions: {
                 getStatus: status,
                 playPause: handlePlayPause,
@@ -1173,7 +1174,7 @@ export function XrShowApp() {
       yaw = 0;
       eyeMode = 'standing';
       vignette = false;
-      hudOpen = true;
+      hudOpen = requested !== 'xr';
       fullscreenEntered = false;
       autoAdvancedActIndex = -1;
       visibilityPause.reset();
@@ -1952,44 +1953,6 @@ export function XrShowApp() {
                 {XR_SHOW_RETRY_CONTROL.label}
               </button>
             )}
-            {view.hudOpen && !view.spatialAudioEnabled && !view.spatialHintDismissed && !view.audioRetryNeeded && (
-              <div
-                id={idFor('xr-spatial-hint')}
-                className="xr-spatial-hint"
-                role={isMirrorEye ? undefined : 'status'}
-                data-xr-hud="true"
-                data-testid={tidFor('xr-spatial-hint')}
-              >
-                <span>{XR_SHOW_SPATIAL_HINT_LABEL}</span>
-                <div className="xr-spatial-hint-actions">
-                  <button
-                    id={idFor('xr-spatial-hint-enable')}
-                    type="button"
-                    tabIndex={btnTabIndex}
-                    data-primary="true"
-                    data-testid={tidFor('xr-spatial-hint-enable')}
-                    onClick={(event) => {
-                      if (event.detail > 0) event.currentTarget.blur();
-                      activate.current('spatial-audio');
-                    }}
-                  >
-                    Turn On
-                  </button>
-                  <button
-                    id={idFor('xr-spatial-hint-dismiss')}
-                    type="button"
-                    tabIndex={btnTabIndex}
-                    data-testid={tidFor('xr-spatial-hint-dismiss')}
-                    onClick={(event) => {
-                      if (event.detail > 0) event.currentTarget.blur();
-                      activate.current('dismiss-spatial-hint');
-                    }}
-                  >
-                    Dismiss
-                  </button>
-                </div>
-              </div>
-            )}
             {view.hudOpen && (
               <section id={idFor('xr-hud')} className="xr-hud" aria-label={isMirrorEye ? undefined : 'Show controls'} data-xr-hud="true" data-testid={tidFor('xr-hud')}>
                 <header>
@@ -2094,6 +2057,44 @@ export function XrShowApp() {
                     ))}
                   </div>
                 ))}
+                {!view.spatialAudioEnabled && !view.spatialHintDismissed && !view.audioRetryNeeded && (
+                  <div
+                    id={idFor('xr-spatial-hint')}
+                    className="xr-spatial-hint"
+                    role={isMirrorEye ? undefined : 'status'}
+                    data-xr-hud="true"
+                    data-testid={tidFor('xr-spatial-hint')}
+                  >
+                    <span>{XR_SHOW_SPATIAL_HINT_LABEL}</span>
+                    <div className="xr-spatial-hint-actions">
+                      <button
+                        id={idFor('xr-spatial-hint-enable')}
+                        type="button"
+                        tabIndex={btnTabIndex}
+                        data-primary="true"
+                        data-testid={tidFor('xr-spatial-hint-enable')}
+                        onClick={(event) => {
+                          if (event.detail > 0) event.currentTarget.blur();
+                          activate.current('spatial-audio');
+                        }}
+                      >
+                        Turn On
+                      </button>
+                      <button
+                        id={idFor('xr-spatial-hint-dismiss')}
+                        type="button"
+                        tabIndex={btnTabIndex}
+                        data-testid={tidFor('xr-spatial-hint-dismiss')}
+                        onClick={(event) => {
+                          if (event.detail > 0) event.currentTarget.blur();
+                          activate.current('dismiss-spatial-hint');
+                        }}
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  </div>
+                )}
                 <div className="xr-audio-extras" role="group" aria-label="Cinema 3D and spatial audio options">
                   <button
                     id={idFor('xr-sbs-toggle')}

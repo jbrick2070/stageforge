@@ -1,0 +1,64 @@
+import type { XrMenuRect } from './audienceExperience';
+import type { XrShowControlId } from './xrShowInput';
+
+/** The pieces of the headset menu that are not the full panel: the closed view and the quick menu. */
+export interface XrShowPageButton extends XrMenuRect {
+  id: XrShowControlId;
+  label: string;
+  font?: number;
+  /** Drawn with the quick menu labels (PAUSE, SOUND OFF, SEAT: BALCONY ...). */
+  quick?: boolean;
+}
+
+export type XrShowNextId = 'next-act' | 'next-section' | 'next-look';
+
+export const XR_SHOW_HINT_LABEL = 'Trigger or pinch for the menu';
+export const XR_SHOW_HINT_SECONDS = 8;
+/** The MENU button shows when the wearer looks down past 15 degrees and stays until they look up past 8. */
+export const XR_SHOW_LOOK_DOWN_ON = Math.sin((15 * Math.PI) / 180);
+export const XR_SHOW_LOOK_DOWN_OFF = Math.sin((8 * Math.PI) / 180);
+/** With the menu closed the plane sits lower, so its button lands about 30 degrees below eye level. */
+export const XR_SHOW_CLOSED_OFFSET_Y_M = -0.56;
+
+export const XR_SHOW_QUICK_PANEL = { x: 12, y: 12, width: 1000, height: 590 };
+export const XR_SHOW_HINT_RECT = { x: 272, y: 424, width: 480, height: 56 };
+
+const closedRetry: XrShowPageButton = { id: 'retry-audio', label: 'TAP FOR SOUND', x: 322, y: 498, width: 380, height: 64, font: 30, quick: true };
+const closedTab: XrShowPageButton = { id: 'show-hud', label: 'MENU', x: 382, y: 592, width: 260, height: 64, font: 30, quick: true };
+
+/** Button lists for the closed view, indexed by (sound blocked ? 1 : 0) | (looking down ? 2 : 0). */
+export const XR_SHOW_CLOSED_SETS: readonly (readonly XrShowPageButton[])[] = [
+  [], [closedRetry], [closedTab], [closedRetry, closedTab],
+];
+
+const NEXT_LABELS: Record<XrShowNextId, string> = { 'next-act': 'NEXT ACT', 'next-section': 'NEXT SECTION', 'next-look': 'NEXT LOOK' };
+const MARGIN = 28;
+const GUTTER = 16;
+
+function row(y: number, height: number, font: number, items: readonly [XrShowControlId, string][]): XrShowPageButton[] {
+  const width = (1024 - MARGIN * 2 - GUTTER * (items.length - 1)) / items.length;
+  return items.map(([id, label], index) => ({ id, label, x: MARGIN + index * (width + GUTTER), y, width, height, font, quick: true }));
+}
+
+/** Four big buttons in two rows, then MORE, CLOSE and EXIT. Slot four turns into TAP FOR SOUND while the sound is blocked. */
+export function buildQuickControls(next: XrShowNextId, soundBlocked: boolean): readonly XrShowPageButton[] {
+  return [
+    ...row(214, 122, 34, [[next, NEXT_LABELS[next]], ['seat:next', 'SEAT']]),
+    ...row(352, 122, 34, [['play-pause', 'PLAY'], soundBlocked ? ['retry-audio', 'TAP FOR SOUND'] : ['mute', 'SOUND OFF']]),
+    ...row(494, 84, 28, [['menu:more', 'MORE'], ['hide-hud', 'CLOSE'], ['exit', 'EXIT']]),
+  ];
+}
+
+/** Words on a quick or closed button. `seatLabel` names where SEAT goes. */
+export function quickButtonLabel(
+  button: XrShowPageButton,
+  status: { playing: boolean; muted: boolean },
+  seatLabel: string,
+): string {
+  switch (button.id) {
+    case 'play-pause': return status.playing ? 'PAUSE' : 'PLAY';
+    case 'mute': return status.muted ? 'SOUND ON' : 'SOUND OFF';
+    case 'seat:next': return seatLabel;
+    default: return button.label;
+  }
+}

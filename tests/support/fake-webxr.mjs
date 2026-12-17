@@ -39,6 +39,8 @@ export async function installFakeWebXr(page, options = {}) {
       failReferenceSpaceNext: false,
       offsetTransforms: [],
       inputEvents: [],
+      pulses: [],
+      headPitchDeg: 0,
       reducedMotion,
       // Opt-in: `viewportScaling` lets an eye ask for a smaller picture, `minFrameMs` is the time one frame takes.
       viewportScales: {},
@@ -362,8 +364,13 @@ export async function installFakeWebXr(page, options = {}) {
         0, 0, 2 * far * near * nf, 0,
       ]);
     };
+    // Looking down is a positive angle; it turns the head around its own x axis.
+    const headTilt = () => {
+      const half = -state.headPitchDeg * Math.PI / 360;
+      return { x: Math.sin(half), y: 0, z: 0, w: Math.cos(half) };
+    };
     const eyeView = (eye, x, referenceSpace) => {
-      const base = { position: { x, y: 1.62, z: 0 }, orientation: { x: 0, y: 0, z: 0, w: 1 } };
+      const base = { position: { x, y: 1.62, z: 0 }, orientation: headTilt() };
       const derived = referenceSpace?.offset ? compose(inverse(referenceSpace.offset), base) : base;
       return ({
       eye,
@@ -430,7 +437,7 @@ export async function installFakeWebXr(page, options = {}) {
           const frame = {
             session: this,
             getViewerPose: (referenceSpace) => {
-              const baseHead = { position: { x: 0, y: 1.62, z: 0 }, orientation: { x: 0, y: 0, z: 0, w: 1 } };
+              const baseHead = { position: { x: 0, y: 1.62, z: 0 }, orientation: headTilt() };
               const derived = referenceSpace?.offset ? compose(inverse(referenceSpace.offset), baseHead) : baseHead;
               const pose = {
                 transform: new FakeRigidTransform(derived.position, derived.orientation),
@@ -545,7 +552,7 @@ export async function installFakeWebXr(page, options = {}) {
             const derived = activeReferenceSpace?.offset ? compose(inverse(activeReferenceSpace.offset), base) : base;
             return { transform: new FakeRigidTransform(derived.position, derived.orientation) };
           },
-          getViewerPose: () => ({ transform: new FakeRigidTransform({ x: 0, y: 1.62, z: 0 }), views: [eyeView('left', -0.032, referenceSpace), eyeView('right', 0.032, referenceSpace)] }),
+          getViewerPose: () => ({ transform: new FakeRigidTransform({ x: 0, y: 1.62, z: 0 }, headTilt()), views: [eyeView('left', -0.032, referenceSpace), eyeView('right', 0.032, referenceSpace)] }),
         };
         const event = new Event(type);
         Object.defineProperties(event, { inputSource: { value: inputSource }, frame: { value: frame } });
@@ -676,6 +683,27 @@ export async function installFakeWebXr(page, options = {}) {
       setVisibility(value) { state.activeSession?.setVisibility(value); },
       connectController(index = 0) { return state.activeSession?.connectController(index); },
       dispatchInput(type, index = 0) { state.activeSession?.dispatchInput(type, index); },
+      // Gives a controller a Quest-style gamepad. `pressed` lists button numbers (4 is A or X, 5 is B or Y).
+      // Every pulse the app asks for is recorded; `rejectPulse` makes the motor fail the way a busy one does.
+      setGamepad(index = 0, { axes = [0, 0, 0, 0], pressed = [], haptics = true, rejectPulse = false } = {}) {
+        const session = state.activeSession;
+        if (!session) return;
+        const source = session.inputSources[index] ?? session.connectController(index);
+        source.gamepad = {
+          id: 'fake-xr-controller', index, connected: true, mapping: 'xr-standard', axes: [...axes],
+          buttons: Array.from({ length: 6 }, (_, number) => ({ pressed: pressed.includes(number), touched: pressed.includes(number), value: pressed.includes(number) ? 1 : 0 })),
+          hapticActuators: haptics ? [{
+            pulse: (value, duration) => {
+              state.pulses.push({ index, value, duration });
+              return rejectPulse ? Promise.reject(new Error('Fake motor is busy')) : Promise.resolve(true);
+            },
+          }] : [],
+        };
+      },
+      pulses() { return state.pulses.map((pulse) => ({ ...pulse })); },
+      clearPulses() { state.pulses.length = 0; },
+      // Tilts the head: 40 means 40 degrees down, -20 means 20 degrees up.
+      setHeadPitch(degreesDown) { state.headPitchDeg = Number(degreesDown) || 0; },
       aimControllerAtMenu(menuPose, pixelX = 750, pixelY = 520, index = 0) {
         const session = state.activeSession;
         if (!session) return;

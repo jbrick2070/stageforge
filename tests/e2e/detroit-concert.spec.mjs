@@ -179,10 +179,14 @@ test('Detroit 7-Act WebXR immersive session stays alive across multi-act blackou
     xr: { active: true, lastViews: 2 },
   });
 
-  // Verify VR HUD exposes PREV ACT and NEXT ACT controls in concert mode.
+  // The menu is closed on arrival. The quick menu offers NEXT ACT, and MORE opens the full menu with PREV ACT too.
   const before = await readXrShow(page);
-  expect(before.xr.audience.buttons).toContain('prev-act');
-  expect(before.xr.audience.buttons).toContain('next-act');
+  expect(before.xr.audience).toMatchObject({ menuPage: 'closed', buttons: [] });
+  await expect.poll(async () => (await readXrShow(page)).xr.audience.inputEnabled, pollOptions).toBe(true);
+  await page.evaluate(() => window.stageforgeXrShowProbe.transientPointer('menu:more', 'transient-pointer'));
+  await expect.poll(async () => (await readXrShow(page)).xr.audience, pollOptions).toMatchObject({
+    menuPage: 'full', buttons: expect.arrayContaining(['prev-act', 'next-act']),
+  });
 
   // Trigger NEXT ACT directly from the 3D VR HUD pointer and verify session remains active across the swap!
   await page.evaluate(() => window.stageforgeXrShowProbe.transientPointer('next-act', 'transient-pointer'));

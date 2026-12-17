@@ -20,7 +20,9 @@ const { stageSurfaceHeight } = await loader.ssrLoadModule('/src/data/stageDesign
 const { monitorPositions } = await loader.ssrLoadModule('/src/data/stageEquipment.ts');
 const { prepareXrShowAudio, XR_ORIENTATION_FADE_S } = await loader.ssrLoadModule('/src/xr/xrShowAudio.ts');
 const { createGazeDwellState, stepGazeDwell, finishGazeDwell, hitTestXrShowPointer,
-  createXrShowGamepadState, pollXrShowGamepads, xrShowKeyboardAction } = await loader.ssrLoadModule('/src/xr/xrShowInput.ts');
+  createXrShowGamepadState, pollXrShowGamepads, xrShowKeyboardAction,
+  createXrShowPadState, stepXrShowPad, pulseXrShowHaptic,
+  XR_SHOW_PAD_LEFT, XR_SHOW_PAD_RIGHT, XR_SHOW_PAD_MENU, XR_SHOW_PAD_PLAY } = await loader.ssrLoadModule('/src/xr/xrShowInput.ts');
 const { menuHitTest } = await loader.ssrLoadModule('/src/xr/audienceExperience.ts');
 
 test.after(async () => loader.close());
@@ -536,4 +538,79 @@ test('XR show host shortcuts and standard gamepad buttons dispatch on rising edg
   poll([pad]);
   assert.equal(received.at(-1), 'viewpoint:next');
   assert.equal(received.length, 6);
+});
+
+function xrPad(x = 0, a = false, b = false, extra = {}) {
+  const buttons = Array.from({ length: 6 }, () => ({ pressed: false }));
+  buttons[4].pressed = a;
+  buttons[5].pressed = b;
+  return { gamepad: { mapping: 'xr-standard', axes: [0, 0, x, 0], buttons, ...extra } };
+}
+
+test('headset thumbstick turns once per push and must come back inside 0.35 before it turns again', () => {
+  const state = createXrShowPadState();
+  const step = (x, enabled = true) => stepXrShowPad(state, [xrPad(x)], enabled);
+  assert.equal(step(0.64), 0);
+  assert.equal(step(0.65), XR_SHOW_PAD_RIGHT);
+  assert.equal(step(1), 0);
+  assert.equal(step(0.5), 0);
+  assert.equal(step(0.8), 0);
+  assert.equal(step(0.34), 0);
+  assert.equal(step(0.8), XR_SHOW_PAD_RIGHT);
+  assert.equal(step(0.2), 0);
+  assert.equal(step(-0.9), XR_SHOW_PAD_LEFT);
+  assert.equal(step(-0.9), 0);
+  assert.equal(step(0), 0);
+  assert.equal(step(-0.7), XR_SHOW_PAD_LEFT);
+});
+
+test('headset stick ignores noise, missing axes, other mappings and pads that are not there', () => {
+  const state = createXrShowPadState();
+  assert.equal(stepXrShowPad(state, [xrPad(0.4), xrPad(-0.3)], true), 0);
+  assert.equal(stepXrShowPad(state, [xrPad(Number.NaN)], true), 0);
+  assert.equal(stepXrShowPad(state, [{ gamepad: { mapping: 'xr-standard', axes: [0.9, 0.9], buttons: [] } }], true), 0);
+  assert.equal(stepXrShowPad(state, [{ gamepad: { mapping: 'xr-standard' } }], true), 0);
+  assert.equal(stepXrShowPad(state, [{ gamepad: { ...xrPad(0.9).gamepad, mapping: '' } }, { gamepad: null }, {}], true), 0);
+  assert.equal(stepXrShowPad(state, [], true), 0);
+  assert.equal(stepXrShowPad(state, [xrPad(0.9), xrPad(-0.9)], true), 0, 'opposite pushes cancel');
+  // Each hand has its own latch.
+  const hands = createXrShowPadState();
+  assert.equal(stepXrShowPad(hands, [xrPad(0.9)], true), XR_SHOW_PAD_RIGHT);
+  assert.equal(stepXrShowPad(hands, [xrPad(0.9), xrPad(0.9)], true), XR_SHOW_PAD_RIGHT);
+  assert.equal(stepXrShowPad(hands, [xrPad(0.9), xrPad(0.9)], true), 0);
+});
+
+test('headset buttons fire on the press, A or X opens the menu, B or Y plays or pauses', () => {
+  const state = createXrShowPadState();
+  assert.equal(stepXrShowPad(state, [xrPad(0, true)], true), XR_SHOW_PAD_MENU);
+  assert.equal(stepXrShowPad(state, [xrPad(0, true)], true), 0);
+  assert.equal(stepXrShowPad(state, [xrPad(0, false)], true), 0);
+  assert.equal(stepXrShowPad(state, [xrPad(0, false, true)], true), XR_SHOW_PAD_PLAY);
+  assert.equal(stepXrShowPad(state, [xrPad(0, true, true)], true), XR_SHOW_PAD_MENU);
+  assert.equal(stepXrShowPad(state, [xrPad(0), xrPad(0)], true), 0);
+  assert.equal(stepXrShowPad(state, [xrPad(0, false, false), xrPad(0, true)], true), XR_SHOW_PAD_MENU, 'the other hand');
+});
+
+test('headset input that is held when it is switched on, or pressed while off, does not fire', () => {
+  const state = createXrShowPadState();
+  // A, B and a hard stick push already held while the fade in is running.
+  assert.equal(stepXrShowPad(state, [xrPad(0.9, true, true)], false), 0);
+  assert.equal(stepXrShowPad(state, [xrPad(0.9, true, true)], true), 0);
+  assert.equal(stepXrShowPad(state, [xrPad(0, false, false)], true), 0);
+  assert.equal(stepXrShowPad(state, [xrPad(0.9, true, false)], true), XR_SHOW_PAD_RIGHT | XR_SHOW_PAD_MENU);
+  // Pressed and let go during a blink: nothing comes out afterwards.
+  assert.equal(stepXrShowPad(state, [xrPad(0, false, true)], false), 0);
+  assert.equal(stepXrShowPad(state, [xrPad(0, false, false)], true), 0);
+});
+
+test('controller buzz is soft on aim, stronger on a press, and never throws', () => {
+  const calls = [];
+  const rejected = { gamepad: { hapticActuators: [{ pulse: (value, ms) => { calls.push([value, ms]); return Promise.reject(new Error('no')); } }] } };
+  pulseXrShowHaptic(rejected, false);
+  pulseXrShowHaptic(rejected, true);
+  assert.deepEqual(calls, [[0.12, 12], [0.25, 18]]);
+  pulseXrShowHaptic({ gamepad: { hapticActuators: [{ pulse: () => { throw new Error('broken'); } }] } }, true);
+  for (const source of [null, undefined, {}, { gamepad: null }, { gamepad: {} }, { gamepad: { hapticActuators: [] } }, { gamepad: { hapticActuators: [{}] } }]) {
+    pulseXrShowHaptic(source, false);
+  }
 });
