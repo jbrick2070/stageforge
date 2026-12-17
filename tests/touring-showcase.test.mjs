@@ -304,6 +304,67 @@ describe('B5 Commit 2: Seven-act Detroit touring programs (profile beams, pixel 
     assert.equal(pixelSignatures.size, 7, 'All 7 Detroit acts have distinct pixelFx signatures');
   });
 
+  it('Sprint 102: Acts 2 to 7 give every section exactly one effect entry, alone-sections show only the signature, payoffs show everything, confetti stays in Act 7', async () => {
+    const programs = directorMod.DETROIT_ACT_PROGRAMS;
+    const alone = {
+      'detroit-act-2': 'Laser Tunnel', 'detroit-act-3': 'Bridge Lift', 'detroit-act-4': 'Starlight',
+      'detroit-act-5': 'Laser Sweep', 'detroit-act-6': 'Midnight Blues', 'detroit-act-7': 'Dub Laser Solo',
+    };
+    const payoff = {
+      'detroit-act-2': 'Second Impact', 'detroit-act-3': 'Club Rush', 'detroit-act-4': 'Tower Peak',
+      'detroit-act-5': 'Movement Peak', 'detroit-act-6': 'Arena Finale', 'detroit-act-7': 'Grand Encore',
+    };
+    const active = (e) => Object.keys(e).filter((k) => e[k] !== undefined && e[k] !== false).sort();
+    for (const act of concertSetlistMod.DETROIT_CONCERT_ACTS) {
+      const n = Number(act.id.split('-').pop());
+      const prog = programs[act.id];
+      if (n === 1) {
+        assert.ok(prog.sectionEffects, 'Act 1 keeps its table');
+        assert.ok(!('wristbands' in prog.sectionEffects['Arp Overture']), 'Act 1 table is untouched');
+        continue;
+      }
+      assert.ok(prog.sectionEffects && Object.isFrozen(prog.sectionEffects), `${act.id} has a frozen sectionEffects table`);
+      const labels = new Set(act.sections.map((s) => s.label));
+      assert.deepEqual([...Object.keys(prog.sectionEffects)].sort(), [...labels].sort(), `${act.id} table matches the set list labels exactly`);
+      for (const label of labels) {
+        assert.ok(Object.isFrozen(prog.sectionEffects[label]), `${act.id} ${label} entry is frozen`);
+      }
+      assert.deepEqual(active(prog.sectionEffects[alone[act.id]]).filter((k) => k !== 'pixelFx' && k !== 'wristbands'), alone[act.id] === 'Bridge Lift' ? ['mirrorBall'] : alone[act.id] === 'Midnight Blues' ? ['phones'] : []);
+      assert.ok(!prog.sectionEffects[alone[act.id]].pixelFx, `${alone[act.id]} has no pixel effects`);
+      assert.ok(prog.sectionEffects[alone[act.id]].wristbands === undefined || alone[act.id] === 'Laser Sweep' || alone[act.id] === 'Midnight Blues', `${alone[act.id]} has no wristbands unless it is the signature`);
+      const p = prog.sectionEffects[payoff[act.id]];
+      assert.equal(p.pixelFx, true, `${payoff[act.id]} has pixel effects`);
+      assert.equal(p.wristbands, 'role', `${payoff[act.id]} has wristbands`);
+      assert.equal(p.mirrorBall === true, n === 3, `${payoff[act.id]} mirror ball only in Act 3`);
+      assert.equal(p.phones === true, n === 6 || n === 7, `${payoff[act.id]} phones only in Acts 6 and 7`);
+    }
+    // Act 3's mirror ball and Acts 6/7's phones appear only in the listed sections.
+    const withKey = (actId, key) => Object.entries(programs[actId].sectionEffects).filter(([, e]) => e[key] === true).map(([l]) => l).sort();
+    assert.deepEqual(withKey('detroit-act-3', 'mirrorBall'), ['Bridge Lift', 'Club Rush', 'Last Call']);
+    assert.deepEqual(withKey('detroit-act-6', 'phones'), ['Arena Finale', 'Midnight Blues', 'Warm Resolve']);
+    assert.deepEqual(withKey('detroit-act-7', 'phones'), ['Curtain Call', 'Dub Space', 'Grand Encore', 'Operatic Veil']);
+    assert.deepEqual(withKey('detroit-act-2', 'phones').concat(withKey('detroit-act-4', 'phones'), withKey('detroit-act-5', 'mirrorBall')), []);
+    // The live DJ cameras belong to the drops of Acts 4 to 7.
+    assert.deepEqual(withKey('detroit-act-3', 'sideCameras'), []);
+    assert.deepEqual(withKey('detroit-act-4', 'sideCameras'), ['Afterglow', 'Signal Climax', 'Tower Peak']);
+    assert.deepEqual(withKey('detroit-act-5', 'sideCameras'), ['Mainstage Drive', 'Mega Climax', 'Movement Peak', 'Overdrive']);
+    assert.deepEqual(withKey('detroit-act-6', 'sideCameras'), ['Arena Finale', 'Arena Groove', 'Hits the Floor', 'Soul Surge']);
+    assert.deepEqual(withKey('detroit-act-7', 'sideCameras'), ['Cathedral Wave', 'Encore Surge', 'Grand Encore', 'The Trail']);
+    // Confetti is still pinned to Act 7.
+    for (const id of Object.keys(programs)) assert.equal(programs[id].confetti, id === 'detroit-act-7', `${id} confetti`);
+
+    // Runtime: a signature-only section turns pixel effects off; a payoff turns them back on.
+    const { host } = createMockDirectorHost(presetsMod.RIG_TEMPLATES.signal_tower);
+    const director = new directorMod.ConcertOpticsDirector(host);
+    await director.setDetroitActOpticalScenery('detroit-act-5');
+    director.updateDetroitSectionDynamics('breakdown', 1, 'Laser Sweep');
+    assert.equal(director.getActivePixelFx().effect, 'off', 'Laser Sweep has no pixel effects');
+    director.updateDetroitSectionDynamics('drop', 1, 'Movement Peak');
+    assert.equal(director.getActivePixelFx().effect, programs['detroit-act-5'].pixelFx.effect, 'Movement Peak has pixel effects');
+    director.updateDetroitSectionDynamics('drop', 1);
+    assert.equal(director.getActivePixelFx().effect, programs['detroit-act-5'].pixelFx.effect, 'a role-only call keeps today\'s behaviour');
+  });
+
   it('executes explicit confetti enable/disable transitions across acts & Act 7 sections, blackout dominance, arm curves, and spotless exit restoration', async () => {
     const { host, mats } = createMockDirectorHost(presetsMod.RIG_TEMPLATES.signal_tower);
     const director = new directorMod.ConcertOpticsDirector(host);
@@ -488,11 +549,11 @@ describe('B5 Commit 2: Seven-act Detroit touring programs (profile beams, pixel 
     assert.equal(director.getActivePixelFx().effect, act1Fx);
     assert.ok(director.getConcertPhoneGlowUniform().value > 0);
 
-    // Act 6 has phones and a pixel effect but no sectionEffects: an Act 1 label changes nothing.
+    // Act 6 has no section with an Act 1 label, so that label changes nothing.
     await director.setDetroitActOpticalScenery('detroit-act-6');
     await settle();
     const act6 = directorMod.DETROIT_ACT_PROGRAMS['detroit-act-6'];
-    assert.equal(act6.sectionEffects, undefined);
+    assert.ok(!act6.sectionEffects?.['Arp Overture']);
     assert.equal(act6.balladPhones, true);
     director.updateDetroitSectionDynamics('groove', 1, 'Arp Overture');
     stepFrame();

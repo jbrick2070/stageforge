@@ -115,9 +115,25 @@ export interface DetroitSectionEffects {
   readonly mirrorBall?: boolean;
   readonly phones?: boolean;
   readonly pixelFx?: boolean;
-  /** 'role' follows WRISTBAND_ROLE_MIX, 'wave' rolls a steady wave. Missing means no wristband light. */
-  readonly wristbands?: 'role' | 'wave';
+  /** Crowd wristband mode for the section (read by the wristband system from Sprint 101). */
+  readonly wristbands?: 'role' | 'wave' | 'stars';
+  /** Live DJ close-ups on the side screens. */
+  readonly sideCameras?: boolean;
 }
+
+// Sprint 102: signature moments. Each combination is frozen and shared by the act tables below.
+const SFX_NOTHING: Readonly<DetroitSectionEffects> = Object.freeze({});
+const SFX_X: Readonly<DetroitSectionEffects> = Object.freeze({ pixelFx: true });
+const SFX_XW: Readonly<DetroitSectionEffects> = Object.freeze({ pixelFx: true, wristbands: 'role' as const });
+const SFX_XC: Readonly<DetroitSectionEffects> = Object.freeze({ pixelFx: true, sideCameras: true });
+const SFX_XWC: Readonly<DetroitSectionEffects> = Object.freeze({ pixelFx: true, wristbands: 'role' as const, sideCameras: true });
+const SFX_V: Readonly<DetroitSectionEffects> = Object.freeze({ wristbands: 'wave' as const });
+const SFX_M: Readonly<DetroitSectionEffects> = Object.freeze({ mirrorBall: true });
+const SFX_MXW: Readonly<DetroitSectionEffects> = Object.freeze({ mirrorBall: true, pixelFx: true, wristbands: 'role' as const });
+const SFX_P: Readonly<DetroitSectionEffects> = Object.freeze({ phones: true });
+// The phones alone are a dozen dots from the back of an arena, so the wristbands join in as a steady sea of small lights.
+const SFX_PS: Readonly<DetroitSectionEffects> = Object.freeze({ phones: true, wristbands: 'stars' as const });
+const SFX_PXWC: Readonly<DetroitSectionEffects> = Object.freeze({ phones: true, pixelFx: true, wristbands: 'role' as const, sideCameras: true });
 
 /** Wristband mix by section role (starting values). Order: wave, wash, sparkle, base. */
 export const WRISTBAND_ROLE_MIX: Readonly<Record<string, readonly [number, number, number, number]>> = Object.freeze({
@@ -193,6 +209,10 @@ export const DETROIT_ACT_PROGRAMS: Readonly<Record<string, DetroitActOpticsProgr
     mirrorBallRpm: 1.5,
     balladPhones: false,
     wristbands: true,
+    sectionEffects: Object.freeze({
+      'Steel Floor': SFX_NOTHING, 'Sub Pocket': SFX_NOTHING, 'Laser Tunnel': SFX_NOTHING, 'Reset Pull': SFX_NOTHING, 'Flash Cut': SFX_NOTHING, Blackout: SFX_NOTHING,
+      'Pressure Rise': SFX_XW, 'Warehouse Drop': SFX_XW, 'Machine Pulse': SFX_XW, 'Second Impact': SFX_XW, 'Concrete Drive': SFX_XW, 'Final Climb': SFX_XW, 'Detroit Peak': SFX_XW,
+    }),
     pixelFx: Object.freeze({
       effect: 'chase' as const,
       direction: 'forward' as const,
@@ -220,6 +240,13 @@ export const DETROIT_ACT_PROGRAMS: Readonly<Record<string, DetroitActOpticsProgr
     mirrorBallRpm: 1.8,
     balladPhones: false,
     wristbands: true,
+    sectionEffects: Object.freeze({
+      'Count-In': SFX_NOTHING, 'Guitar Break': SFX_NOTHING,
+      'Mall Floor': SFX_X,
+      'Neon Chorus': SFX_XW, 'Second Chorus': SFX_XW, 'Crowd Climb': SFX_XW,
+      'Bridge Lift': SFX_M,
+      'Club Rush': SFX_MXW, 'Last Call': SFX_MXW,
+    }),
     pixelFx: Object.freeze({
       effect: 'center-out' as const,
       direction: 'radial' as const,
@@ -247,6 +274,11 @@ export const DETROIT_ACT_PROGRAMS: Readonly<Record<string, DetroitActOpticsProgr
     mirrorBallRpm: 1.5,
     balladPhones: false,
     wristbands: true,
+    sectionEffects: Object.freeze({
+      'Signal Open': SFX_NOTHING, Starlight: SFX_NOTHING, 'Midnight Laser': SFX_NOTHING,
+      'Chasing Light': SFX_X, 'Real Time': SFX_X, 'Final Lift': SFX_X,
+      'First Horizon': SFX_XW, Videoland: SFX_XW, 'Tower Peak': SFX_XWC, Afterglow: SFX_XWC, 'Signal Climax': SFX_XWC,
+    }),
     pixelFx: Object.freeze({
       effect: 'audio-meter' as const,
       direction: 'bounce' as const,
@@ -274,6 +306,12 @@ export const DETROIT_ACT_PROGRAMS: Readonly<Record<string, DetroitActOpticsProgr
     mirrorBallRpm: 1.5,
     balladPhones: false,
     wristbands: true,
+    sectionEffects: Object.freeze({
+      'Arp Ignition': SFX_NOTHING, 'Skyline Breath': SFX_NOTHING, 'Dark Horizon': SFX_NOTHING, 'Night Air': SFX_NOTHING,
+      'Hart Plaza': SFX_X, 'Second Surge': SFX_X, 'Festival Climb': SFX_X, 'Final Lift': SFX_X, 'Mainstage Drive': SFX_XC,
+      'Laser Sweep': SFX_V,
+      'Movement Peak': SFX_XWC, Overdrive: SFX_XWC, 'Mega Climax': SFX_XWC,
+    }),
     pixelFx: Object.freeze({
       effect: 'wave' as const,
       direction: 'forward' as const,
@@ -301,6 +339,13 @@ export const DETROIT_ACT_PROGRAMS: Readonly<Record<string, DetroitActOpticsProgr
     mirrorBallRpm: 1.5,
     balladPhones: true,
     wristbands: true,
+    sectionEffects: Object.freeze({
+      'Solo Beam': SFX_NOTHING, 'Final Breath': SFX_NOTHING,
+      'Smoky Brass': SFX_X, 'Slow Burn': SFX_X, 'Velvet Pocket': SFX_X,
+      'Midnight Blues': SFX_PS, 'Warm Resolve': SFX_PS,
+      'Deep Ride': SFX_XW, 'Hits the Floor': SFX_XWC, 'Arena Groove': SFX_XWC, 'Soul Surge': SFX_XWC,
+      'Arena Finale': SFX_PXWC,
+    }),
     pixelFx: Object.freeze({
       effect: 'wave' as const,
       direction: 'bounce' as const,
@@ -328,6 +373,13 @@ export const DETROIT_ACT_PROGRAMS: Readonly<Record<string, DetroitActOpticsProgr
     mirrorBallRpm: 1.5,
     balladPhones: true,
     wristbands: true,
+    sectionEffects: Object.freeze({
+      'Dub Laser Solo': SFX_NOTHING,
+      'Echo Climb': SFX_X,
+      'Encore Rise': SFX_XW, 'Final Ascent': SFX_XW, 'The Trail': SFX_XWC, 'Cathedral Wave': SFX_XWC, 'Encore Surge': SFX_XWC,
+      'Operatic Veil': SFX_P, 'Dub Space': SFX_P, 'Curtain Call': SFX_P,
+      'Grand Encore': SFX_PXWC,
+    }),
     pixelFx: Object.freeze({
       effect: 'rainbow' as const,
       direction: 'radial' as const,
@@ -887,6 +939,12 @@ export class ConcertOpticsDirector {
   /** Drops the current section's effect switches. A pause keeps them. */
   public clearDetroitSectionEffects(): void {
     this.sectionEffects = null;
+    this.wristbands?.setTargetMix(0, 0, 0, 0);
+  }
+
+  /** A listed section shows the side cameras only if its entry names them. */
+  public sideCamerasAllowed(): boolean {
+    return !this.sectionEffects || this.sectionEffects.sideCameras === true;
   }
 
   /**
@@ -1279,6 +1337,7 @@ export class ConcertOpticsDirector {
     const fx = this.sectionEffects;
     if (fx) {
       if (fx.wristbands === 'wave') wb.setTargetMix(0.9, 0, 0, 0.04);
+      else if (fx.wristbands === 'stars') wb.setTargetMix(0, 0, 0.5, 0.4);
       else if (fx.wristbands === 'role') this.setWristbandRoleMix(wb, role);
       else wb.setTargetMix(0, 0, 0, 0);
     } else {

@@ -3048,7 +3048,7 @@ export class StageEngine {
   private sideCamEligible(): boolean {
     return this.renderTier === 'high' && !this.xrShowLighting && !this.webXrLease && !this.offlineSession
       && !this.captureFrameObserver && !this.stillCaptureActive && this.sbsMode === 'off'
-      && !this.prefersReducedMotion && !this.disposed;
+      && !this.prefersReducedMotion && !this.disposed && this.opticsDirector.sideCamerasAllowed();
   }
 
   private updateSideCamera(demo: import('./avCameraPip').SideCameraPosition | undefined, brightness: number) {

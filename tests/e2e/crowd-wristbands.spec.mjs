@@ -96,3 +96,24 @@ test('Sprint 101 crowd wristbands: lit across the whole crowd in a drop in every
   ).toBe(0);
   expect(errors).toEqual([]);
 });
+
+test('Sprint 102 signature moments: wristbands own Laser Sweep, and the mirror ball waits for Bridge Lift @serial-perf', async ({ page }) => {
+  test.setTimeout(180_000);
+  await bootArenaTouringRig(page);
+  const probe = () => page.evaluate(() => window.stageforgeProbe.graphicsProbe());
+
+  // Laser Sweep lasts seven seconds and the crowd may still be loading, so go back to its start until it shows.
+  await expect(async () => {
+    await playActAt(page, 5, 136, 'Laser Sweep');
+    await expect.poll(async () => (await probe()).wristbands.mix.wave, { timeout: 4_000 }).toBeGreaterThan(0.7);
+    // The probe shows the act's own pixel effect even while a section switches it off, so the unit test checks that part.
+    expect((await probe()).wristbands.activeCount).toBeGreaterThan(0);
+  }).toPass({ timeout: 90_000 });
+
+  await expect(async () => {
+    await playActAt(page, 3, 90, 'Bridge Lift');
+    await expect.poll(async () => (await probe()).mirrorBall.activeBeamCount, { timeout: 4_000 }).toBe(1);
+  }).toPass({ timeout: 90_000 });
+  await playActAt(page, 3, 50, 'Neon Chorus');
+  await expect.poll(async () => (await probe()).mirrorBall.activeBeamCount, { timeout: 15_000 }).toBe(0);
+});
