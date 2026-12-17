@@ -19,6 +19,7 @@ import type { ArchTrimTexturePair, ContactShadowSystem } from './venueGrounding'
 import type { BalladPhoneSystem, CrowdWristbandSystem } from './concertCrowdArchetypes';
 import type { ConfettiSystem } from './confettiSystem';
 import type { VenueReflectionSystem } from './venueReflectionSystem';
+import type { MergedSurfaces } from './renderBatcher';
 import type { ResolvedConfettiBurst } from '../data/showClock';
 import { attachHeightHazeHook, createHeightHazeUniforms, detachHeightHazeHook } from './heightHaze';
 import type { RenderTier } from './hardwareMaterials';
@@ -97,6 +98,8 @@ export interface ConcertOpticsHost {
   readonly getVenueRoot?: () => THREE.Object3D | undefined;
   /** True for the standalone headset show engine, where wristbands are never created. */
   readonly isXrShowEngine?: () => boolean;
+  /** The merged walls and gear, so the headset show can light them without splitting them up. */
+  readonly getMergedSurfaces?: () => MergedSurfaces | null;
 }
 
 export interface DetroitArmLiftCurve {
@@ -1566,19 +1569,33 @@ export class ConcertOpticsDirector {
     }
   }
 
-  /** Walls, ceiling, curtains and floor catch the dots on a desktop. Phones and headsets keep the deck and steel. */
+  /**
+   * Walls, ceiling, curtains and floor catch the dots on a desktop and in the headset show. Phones and Studio VR keep
+   * the deck and steel. The headset show lights the merged surfaces: a hook on a merged part would split them up again.
+   */
   private getMirrorBallReceivers(inXr: boolean): THREE.MeshStandardMaterial[] {
     const { stageDeck, darkSteel } = this.host.mats;
-    const found = new Set<THREE.MeshStandardMaterial>([stageDeck, darkSteel]);
-    if (this.host.renderTier === 'high' && !inXr) {
+    const headsetShow = this.host.isXrShowEngine?.() === true && this.host.renderTier === 'high';
+    const merged = headsetShow ? this.host.getMergedSurfaces?.() : null;
+    // Until the stage is merged there is only the deck. The batcher asks again when it is done.
+    if (headsetShow && !merged) return [stageDeck];
+    const found = new Set<THREE.MeshStandardMaterial>(merged ? [stageDeck, ...merged.made] : [stageDeck, darkSteel]);
+    if (this.host.renderTier === 'high' && (!inXr || merged)) {
       this.host.getVenueRoot?.()?.traverse((obj) => {
         const own = (obj as THREE.Mesh).material;
         for (const mat of Array.isArray(own) ? own : [own]) {
-          if (mat instanceof THREE.MeshStandardMaterial && !mat.transparent) found.add(mat);
+          if (!(mat instanceof THREE.MeshStandardMaterial) || mat.transparent) continue;
+          if (merged && (merged.replaced.has(mat) || mat.userData.sharedRigMaterial)) continue;
+          found.add(mat);
         }
       });
     }
     return [...found];
+  }
+
+  /** The headset show's merged surfaces changed, so light the new ones. */
+  public syncMirrorBallReceivers(): void {
+    if (this.mirrorBallEnabled) this.reflectionSystem?.setReceivers(this.getMirrorBallReceivers(true));
   }
 
   private getHeightHazeReceivers(): THREE.MeshStandardMaterial[] {
@@ -2029,7 +2046,7 @@ export class ConcertOpticsDirector {
       }
       // The ball hangs above every rigged head, so it gets a small spotlight of its own.
       const pin = this.mirrorBeamPool[this.mirrorBeamView.length];
-      if (anyLight && pin && !inXr && this.host.renderTier === 'high') {
+      if (anyLight && pin && (!inXr || this.host.isXrShowEngine?.()) && this.host.renderTier === 'high') {
         pin.id = 'mirror-ball-spot';
         pin.originX = this.mirrorBallCenter.x + 3.2;
         pin.originY = this.mirrorBallCenter.y - 0.6;

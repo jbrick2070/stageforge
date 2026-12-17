@@ -1298,6 +1298,8 @@ export class StageEngine {
       framePacingBypass?: () => FramePacingBypass | undefined;
       measureRuntime?: StageMeasureRuntime;
       runtime?: StageEngineRuntime;
+      /** Picks the quality level instead of guessing it from the device. */
+      renderTier?: RenderTier;
     },
   ) {
     this.container = container;
@@ -1333,7 +1335,7 @@ export class StageEngine {
     const height = Math.max(1, container.clientHeight);
 
     try {
-    this.renderTier = detectRenderTier();
+    this.renderTier = options?.renderTier ?? detectRenderTier();
     this.modelCache = new FixtureModelCache(this.renderTier);
 
     // Desktop Studio keeps canvas MSAA off (EffectComposer + FXAA); XR-capable surfaces opt in
@@ -1455,7 +1457,10 @@ export class StageEngine {
     this.scene.matrixAutoUpdate = false;
     this.rigGroup.matrixAutoUpdate = false;
     this.batcher = new RenderBatcher(this.scene);
-    this.batcher.mergeStage = Boolean(this.xrShowLighting);
+    if (this.xrShowLighting) {
+      this.batcher.mergeStage = true;
+      this.batcher.onMerge = () => { this.opticsDirector?.syncMirrorBallReceivers(); };
+    }
     if (!this.xrShowLighting && this.renderTier !== 'low') {
       this.modelCache.gear = this.runtime?.createGearPreview?.(this.batcher, this);
     }
@@ -1572,6 +1577,7 @@ export class StageEngine {
       onPixelFxSystemsLoaded: () => { this.syncCurtainBladeMode(); },
       getVenueRoot: () => this.venueRoot,
       isXrShowEngine: () => Boolean(this.xrShowLighting),
+      getMergedSurfaces: () => this.batcher?.mergedSurfaces() ?? null,
       getReflectionCaptureBaseExclusions: () => {
         const out: THREE.Object3D[] = [this.glareSystem.mesh, this.multiCellFaces.mesh];
         if (this.beamPools) out.push(this.beamPools.group);
@@ -1764,15 +1770,20 @@ export class StageEngine {
     });
   }
 
+  /** The two side lights follow the brightest beams on a desktop and in the headset show, but not in Studio VR. */
   private isFixtureProxiesEffective(): boolean {
     return (
       this.surfaceLightingRuntime !== null &&
       this.qualityPresentation.fixtureProxies &&
       this.renderTier === 'high' &&
-      this.webXrLease === null &&
-      !this.xrShowLighting &&
+      (this.webXrLease === null || Boolean(this.xrShowLighting)) &&
       !this.renderSettings.trueColour
     );
+  }
+
+  /** The front key light comes with the show-coupled fill on a desktop, and with the side lights in the headset show. */
+  private isStageKeyEffective(): boolean {
+    return this.isShowCoupledFillEffective() || (Boolean(this.xrShowLighting) && this.isFixtureProxiesEffective());
   }
 
   private isShowCoupledFillEffective(): boolean {
@@ -2717,6 +2728,7 @@ export class StageEngine {
       rendererPixelRatio: this.renderer.getPixelRatio(),
       rendererSize: rendererSize.toArray(),
       rendererXrEnabled: this.renderer.xr.enabled,
+      renderTier: this.renderTier,
       memory: {
         geometries: this.renderer.info.memory.geometries,
         textures: this.renderer.info.memory.textures,
@@ -10426,10 +10438,11 @@ export class StageEngine {
     this.ledSpillLight.intensity = this.previewHasMainWall && this.ledWallMats.length ? previewLedBright * (16 + previewFlash.beatPulse * 10) : 0;
     const customKeyFloor = amb && !blackoutActive && !darkOpening ? amb.keyFloor * roomGain * previewMaster : 0;
     const isShowDark = blackoutActive || darkOpening || previewMaster <= 0.001;
-    const stageKey = this.isShowCoupledFillEffective() ? this.surfaceLightingRuntime!.stageKey : null;
+    const stageKey = this.isStageKeyEffective() ? this.surfaceLightingRuntime!.stageKey : null;
     this.placeStageKey(stageKey !== null);
     this.scenicKey.intensity = isShowDark ? 0 : stageKey
-      ? Math.min(stageKey.max * previewMaster, activeLightPower * stageKey.gain) + previewBlinder * stageKey.blinder
+      ? Math.max(Math.min(stageKey.max * previewMaster, activeLightPower * stageKey.gain) + previewBlinder * stageKey.blinder,
+        customKeyFloor * stageKey.floorScale)
       : Math.max(activeLightPower * 168 + previewBlinder * 80, customKeyFloor);
 
     // Wave D3 DL19: Show-coupled ambient & IBL fill preserving clear-only true blackouts (no 0.06 floor).

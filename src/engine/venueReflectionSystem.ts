@@ -713,12 +713,19 @@ export class VenueReflectionSystem {
       this.group.add(this.sparkleFan);
     }
 
-    this.detachAllReceivers();
-    if (options?.receivers) {
-      for (const mat of options.receivers) {
-        attachMirrorBallRoomDotsHook(mat, this.roomDotUniforms);
-        this.attachedMaterials.add(mat);
-      }
+    this.setReceivers(options?.receivers ?? []);
+  }
+
+  /** Put the dots on exactly these materials. One that already has them keeps its compiled shader. */
+  setReceivers(receivers: readonly THREE.MeshStandardMaterial[]): void {
+    for (const mat of this.attachedMaterials) {
+      if (receivers.includes(mat)) continue;
+      detachMirrorBallRoomDotsHook(mat);
+      this.attachedMaterials.delete(mat);
+    }
+    for (const mat of receivers) {
+      attachMirrorBallRoomDotsHook(mat, this.roomDotUniforms);
+      this.attachedMaterials.add(mat);
     }
   }
 

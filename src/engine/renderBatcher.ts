@@ -102,6 +102,11 @@ interface Batch {
   localSphere: THREE.Sphere;
 }
 
+export interface MergedSurfaces {
+  readonly made: readonly THREE.MeshStandardMaterial[];
+  readonly replaced: ReadonlySet<THREE.Material>;
+}
+
 interface VenueMergeBatch {
   mesh: THREE.Mesh;
   geometry: THREE.BufferGeometry;
@@ -121,7 +126,8 @@ interface VenueMergeBatch {
 }
 
 const VENUE_SURFACE_HOOK_ID = 'venue-surface-v1';
-const WORLD_SPACE_HOOKS: ReadonlySet<string> = new Set(['height-haze', 'mirror-ball-room-dots']);
+/** Hooks that only read world position and normal, so a merged copy looks the same. */
+const WORLD_SPACE_HOOKS: ReadonlySet<string> = new Set(['height-haze']);
 const VENUE_SURFACE_CACHE_KEY = '|stageforge-venue-surface-v1';
 
 function isIdentityMatrix(m: THREE.Matrix4): boolean {
@@ -405,6 +411,9 @@ export class RenderBatcher {
   private lastSyncUploadBytes = 0;
   /** Headset show only: draw the unmoving stage gear as one mesh instead of one instanced draw per part. */
   mergeStage = false;
+  /** Called after each build, and when a merged surface goes back to its own parts. */
+  onMerge: (() => void) | null = null;
+  private built = false;
 
   constructor(private scene: THREE.Scene, private minGroup = 2) {
     this.group.name = 'Render batches';
@@ -462,6 +471,18 @@ export class RenderBatcher {
       this.clear();
       console.warn('[StageForge] Render batching skipped:', error);
     }
+    this.built = true;
+    this.onMerge?.();
+  }
+
+  /** The materials made for merged surfaces, and the ones they stand in for. Null until the stage is built. */
+  mergedSurfaces(): MergedSurfaces | null {
+    if (!this.built) return null;
+    const merges = this.venueMerges.filter(merge => merge.ownedMaterial && !merge.released);
+    return {
+      made: merges.map(merge => merge.material as THREE.MeshStandardMaterial),
+      replaced: new Set(merges.flatMap(merge => merge.sourceMaterials)),
+    };
   }
 
   private proxyFor(node: THREE.Object3D): { proxy: ShaderProxy; index: number } | null {
@@ -1091,6 +1112,7 @@ export class RenderBatcher {
         for (const s of merge.sources) {
           if (s.layers.mask === HIDDEN_MASK) s.layers.set(0);
         }
+        this.onMerge?.();
       } else {
         merge.mesh.visible = groupShown;
       }
@@ -1099,6 +1121,7 @@ export class RenderBatcher {
 
   /** Return every original to normal rendering and free instance buffers, proxy geometries and material copies. */
   clear() {
+    this.built = false;
     for (const { mesh, sources, compoundPeers, released, lampSettings, proxyState } of this.batches) {
       sources.forEach((source, i) => {
         if (!released[i] && source.layers.mask === HIDDEN_MASK) source.layers.set(0);

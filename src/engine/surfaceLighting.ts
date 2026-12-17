@@ -214,8 +214,11 @@ export function computeFixtureProxySpotParams(
   out.intensity = (clampedPreview * 145 * fluxWeight + Math.max(0, sample.previewBlinder) * 45) * Math.max(0, sample.roomGain);
 }
 
-/** The neutral front light on desktop. It has no distance falloff, so these are light levels on the stage itself. */
-export const STAGE_KEY = Object.freeze({ gain: 16, max: 8, blinder: 1, workLight: 4, penumbra: 0.6 });
+/**
+ * The neutral front light on desktop and in the headset show. It has no distance falloff, so these are light levels
+ * on the stage itself. `floorScale` turns the old fixed lamp's lowest level into the same light at the stage.
+ */
+export const STAGE_KEY = Object.freeze({ gain: 16, max: 8, blinder: 1, workLight: 4, penumbra: 0.6, floorScale: 0.0115 });
 
 export interface StageKeyPose {
   readonly position: readonly [number, number, number];

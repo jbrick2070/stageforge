@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { StageEngine } from '../engine/StageEngine';
+import { surfaceLightingRuntime } from '../engine/surfaceLighting';
 import {
   clampConcertActIndex,
   DETROIT_CONCERT_ACTS,
@@ -32,7 +33,7 @@ import { computeVenueBounds } from '../data/venueBounds';
 import type { CinemaLookInput, CinemaWalkOffset } from './cinemaLookInput';
 import type { SbsStereoMode } from './sbsStereoView';
 import type { SpatialPaGraph } from './spatialPaGraph';
-import { loadXrQualityProfile, snapYaw, viewpointHeadPose, type XrEyeMode } from './audienceExperience';
+import { defaultXrQualityProfile, loadXrQualityProfile, snapYaw, viewpointHeadPose, type XrEyeMode } from './audienceExperience';
 import { requestAudienceSession, WEBXR_REFERENCE_SPACE, webXrErrorMessage, xrSessionQuality } from './webXrAudience';
 import { XrShowAudio, type PreparedTrack } from './xrShowAudio';
 import type { AssetBundleReference } from '../data/bundleAssets';
@@ -1616,12 +1617,18 @@ export function XrShowApp() {
             crowd: walk.crowd,
             concertCrowd,
             xrAntialias,
+            // A headset's browser looks like a small phone to the engine. It gets the full look all the same.
+            renderTier: defaultXrQualityProfile(navigator.userAgent) === 'standalone-low' ? 'high' : undefined,
+            // The front key light and the two side lights that follow the beams. The headset keeps its own room light.
+            runtime: { surfaceLighting: surfaceLightingRuntime },
+            qualityPresentation: { fixtureProxies: true, showCoupledFill: false, ledHdrGain: false, contactGrounding: false },
             // Use the built-in crowd so every viewpoint works with the offline shell.
             // Wave C5 (L20): zero-draw LED angular response + non-standalone crowd lighting.
             renderSettings: {
               detailedHumans: false,
               ledAngularResponse: true,
               crowdLighting: xrProfile !== 'standalone-low',
+              prismPools: true,
             },
             xrShowLighting: (state, pos, signalTower) => evaluateXrLookDeck(
               activeDeck,

@@ -1,6 +1,13 @@
 import { expect, test } from '@playwright/test';
 import { installFakeWebXr } from '../support/fake-webxr.mjs';
 
+// The page must treat this browser as a headset, although it looks like a small phone in every other way.
+test.use({
+  userAgent: 'Mozilla/5.0 (X11; Linux x86_64; Quest 3) AppleWebKit/537.36 (KHTML, like Gecko) OculusBrowser/41.0.0.0 Chrome/144.0.0.0 VR Safari/537.36',
+  hasTouch: true,
+  isMobile: true,
+});
+
 // The balcony sees the whole rig and the whole crowd, so it costs the most of the four seats.
 for (const { name, query, acts } of [
   { name: 'Detroit', query: 'concert=detroit', acts: 7 },
@@ -11,12 +18,18 @@ for (const { name, query, acts } of [
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await installFakeWebXr(page);
+    await page.addInitScript(() => {
+      for (const [key, value] of [['deviceMemory', 4], ['hardwareConcurrency', 6]]) {
+        Object.defineProperty(navigator, key, { configurable: true, get: () => value });
+      }
+    });
     await page.goto(`/xr-show.html?${query}&probe&no-sw`);
     await page.getByRole('button', { name: 'Enter XR Show', exact: true }).click({ timeout: 60_000 });
     await page.waitForFunction(() => {
       const show = window.stageforgeXrShowProbe?.read();
       return show?.mode === 'xr' && show.xr?.lastViews === 2 && show.orientationFadeComplete;
     }, undefined, { timeout: 60_000 });
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.renderTier)).toBe('high');
 
     const rows = [];
     for (let act = 0; act < acts; act++) {
