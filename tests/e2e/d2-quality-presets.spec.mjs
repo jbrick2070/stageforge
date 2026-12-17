@@ -6,7 +6,7 @@ test.describe('Wave D2 — Explicit Graphics Quality Presets & Slim Display Popo
     await page.goto('/?probe&no-sw');
     await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe), { timeout: 25_000 }).toBe('function');
 
-    // Fresh desktop (high tier): Auto -> Balanced (deckSheen + ledAngularResponse + crowdLighting ON; others OFF)
+    // Fresh desktop (high tier): Auto -> Balanced (the good effects are ON; the heavier Cinematic passes stay OFF)
     const initial = await page.evaluate(() => window.stageforgeProbe.graphicsProbe());
     expect(initial.tier).toBe('high');
     expect(initial.quality.preset).toBe('auto');
@@ -15,9 +15,10 @@ test.describe('Wave D2 — Explicit Graphics Quality Presets & Slim Display Popo
     expect(initial.settings.deckSheen).toBe(true);
     expect(initial.settings.ledAngularResponse).toBe(true);
     expect(initial.settings.crowdLighting).toBe(true);
-    expect(initial.settings.prismPools).toBe(false);
-    expect(initial.settings.litPuffs).toBe(false);
-    expect(initial.settings.ildaScanEnergy).toBe(false);
+    expect(initial.settings.prismPools).toBe(true);
+    expect(initial.settings.litPuffs).toBe(true);
+    expect(initial.settings.ildaScanEnergy).toBe(true);
+    expect(initial.settings.fallingCo2).toBe(true);
 
     // Probe setQualityPreset does not write stageforge.quality.v1 to localStorage (persist=false by default).
     await page.evaluate(() => window.stageforgeProbe.setQualityPreset('cinematic'));
@@ -95,22 +96,45 @@ test.describe('Wave D2 — Explicit Graphics Quality Presets & Slim Display Popo
     await page.getByTestId('render-true-colour-checkbox').uncheck();
 
     await page.getByTestId('display-advanced-summary').click();
-    await page.getByTestId('render-prism-pools-checkbox').check();
+    await page.getByTestId('render-prism-pools-checkbox').uncheck();
     await expect(page.getByTestId('quality-preset-custom-badge')).toBeVisible();
     const customProbe = await page.evaluate(() => window.stageforgeProbe.graphicsProbe());
     expect(customProbe.quality.preset).toBe('custom');
-    expect(customProbe.settings.prismPools).toBe(true);
+    expect(customProbe.settings.prismPools).toBe(false);
     expect(customProbe.settings.deckSheen).toBe(true);
     expect(customProbe.settings.crowdLighting).toBe(true);
-    expect(customProbe.settings.litPuffs).toBe(false);
+    expect(customProbe.settings.litPuffs).toBe(true);
 
     // Reload preserves Custom with exact edits.
     await page.reload();
     await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe), { timeout: 25_000 }).toBe('function');
     const customAfterReload = await page.evaluate(() => window.stageforgeProbe.graphicsProbe());
     expect(customAfterReload.quality.preset).toBe('custom');
-    expect(customAfterReload.settings.prismPools).toBe(true);
+    expect(customAfterReload.settings.prismPools).toBe(false);
     expect(customAfterReload.settings.deckSheen).toBe(true);
+  });
+
+  test('S95: unticking Falling CO2 plume while on Auto turns the level into Custom and keeps the other new effects', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/?probe&no-sw');
+    await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe), { timeout: 25_000 }).toBe('function');
+    const fresh = await page.evaluate(() => window.stageforgeProbe.graphicsProbe());
+    expect(fresh.quality.preset).toBe('auto');
+    expect(fresh.settings.fallingCo2).toBe(true);
+
+    await page.getByTestId('display-settings-toggle').click();
+    await expect(page.getByTestId('quality-effective-readout')).toContainText('Auto → Balanced');
+    await page.getByTestId('display-advanced-summary').click();
+    await expect(page.getByTestId('render-falling-co2-checkbox')).toBeChecked();
+    await page.getByTestId('render-falling-co2-checkbox').uncheck();
+    await expect(page.getByTestId('quality-preset-custom-badge')).toBeVisible();
+    await expect(page.getByTestId('quality-effective-readout')).toContainText('Custom');
+    const custom = await page.evaluate(() => window.stageforgeProbe.graphicsProbe());
+    expect(custom.quality.preset).toBe('custom');
+    expect(custom.settings.fallingCo2).toBe(false);
+    expect(custom.settings.prismPools).toBe(true);
+    expect(custom.settings.litPuffs).toBe(true);
+    expect(custom.settings.ildaScanEnergy).toBe(true);
   });
 
   test('legacy render.v1-only install migrates to Custom with zero silent overrides and dismissible/acceptable Try Balanced CTA; mobile boots Auto -> Performance', async ({ page }) => {

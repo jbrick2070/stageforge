@@ -106,9 +106,12 @@ describe('Wave D2: qualityPolicy (DL4-DL6)', () => {
     assert.equal(autoHigh.effectiveSettings.deckSheen, true);
     assert.equal(autoHigh.effectiveSettings.ledAngularResponse, true);
     assert.equal(autoHigh.effectiveSettings.crowdLighting, true);
-    assert.equal(autoHigh.effectiveSettings.prismPools, false);
-    assert.equal(autoHigh.effectiveSettings.litPuffs, false);
-    assert.equal(autoHigh.effectiveSettings.ildaScanEnergy, false);
+    assert.equal(autoHigh.effectiveSettings.prismPools, true);
+    assert.equal(autoHigh.effectiveSettings.litPuffs, true);
+    assert.equal(autoHigh.effectiveSettings.ildaScanEnergy, true);
+    assert.equal(autoHigh.effectiveSettings.fallingCo2, true);
+    // The heavier Cinematic passes stay off in Auto and Balanced.
+    assert.deepEqual(autoHigh.cinematic, { depthFx: false, contactAo: false, heroShadows: false });
     assert.equal(autoHigh.effectiveSettings.bloom, 'auto');
     assert.equal(autoHigh.effectiveSettings.aa, 'auto');
     assert.deepEqual(autoHigh.presentation, {
@@ -132,6 +135,31 @@ describe('Wave D2: qualityPolicy (DL4-DL6)', () => {
     assert.equal(autoLow.effectiveSettings.prismPools, false);
     assert.equal(autoLow.effectiveSettings.litPuffs, false);
     assert.equal(autoLow.effectiveSettings.ildaScanEnergy, false);
+    assert.equal(autoLow.effectiveSettings.fallingCo2, false);
+    assert.deepEqual(autoLow.cinematic, { depthFx: false, contactAo: false, heroShadows: false });
+
+    // Performance picked by hand on a high tier keeps all four effects off.
+    const performanceHigh = qualityPolicy.resolveEffectiveQuality({
+      preset: 'performance',
+      baseSettings: base,
+      tier: 'high',
+      prefersReducedMotion: false,
+    });
+    for (const key of ['prismPools', 'litPuffs', 'ildaScanEnergy', 'fallingCo2']) {
+      assert.equal(performanceHigh.effectiveSettings[key], false, `performance ${key}`);
+    }
+    // Balanced picked by hand matches Auto on high.
+    const balancedHigh = qualityPolicy.resolveEffectiveQuality({
+      preset: 'balanced',
+      baseSettings: base,
+      tier: 'high',
+      prefersReducedMotion: false,
+    });
+    for (const key of ['prismPools', 'litPuffs', 'ildaScanEnergy', 'fallingCo2']) {
+      assert.equal(balancedHigh.effectiveSettings[key], true, `balanced ${key}`);
+    }
+    // The shipped defaults stay off, so old saved settings and the Custom base are unchanged.
+    assert.equal(base.fallingCo2, false);
     assert.equal(autoLow.effectiveSettings.bloom, 'half');
     assert.equal(autoLow.effectiveSettings.aa, 'fxaa');
     assert.deepEqual(autoLow.presentation, {
@@ -155,6 +183,7 @@ describe('Wave D2: qualityPolicy (DL4-DL6)', () => {
     assert.equal(cinematic.effectiveSettings.prismPools, true);
     assert.equal(cinematic.effectiveSettings.litPuffs, true);
     assert.equal(cinematic.effectiveSettings.ildaScanEnergy, true);
+    assert.equal(cinematic.effectiveSettings.fallingCo2, true);
     assert.equal(cinematic.effectiveSettings.bloom, 'auto');
     assert.equal(cinematic.effectiveSettings.aa, 'auto');
     assert.deepEqual(cinematic.presentation, {
@@ -226,7 +255,17 @@ describe('Wave D2: qualityPolicy (DL4-DL6)', () => {
     assert.equal(afterPrism.baseSettings.ledAngularResponse, true);
     assert.equal(afterPrism.baseSettings.crowdLighting, true);
     assert.equal(afterPrism.baseSettings.prismPools, true);
-    assert.equal(afterPrism.baseSettings.litPuffs, false);
+    assert.equal(afterPrism.baseSettings.litPuffs, true);
+    assert.equal(afterPrism.baseSettings.fallingCo2, true);
+
+    // Ticking "Falling CO2 plume" on Auto also turns the level into Custom; it keeps the other three on.
+    const afterCo2 = qualityPolicy.applyQualityRenderEdit(initial, { fallingCo2: false }, 'high');
+    assert.equal(afterCo2.preset, 'custom');
+    assert.equal(afterCo2.baseSettings.fallingCo2, false);
+    assert.equal(afterCo2.baseSettings.prismPools, true);
+    assert.equal(afterCo2.baseSettings.litPuffs, true);
+    assert.equal(afterCo2.baseSettings.ildaScanEnergy, true);
+    assert.ok(qualityPolicy.QUALITY_PRESET_MANAGED_KEYS.includes('fallingCo2'));
   });
 
   it('persists dismiss and preset changes cleanly and rejects hostile quality.v1 payloads (DL4 & DL6)', () => {

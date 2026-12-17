@@ -105,6 +105,7 @@ test('Sprint 20: default-off parity, blackout, crossing coloured beams, overlapp
     };
 
     const probe = window.stageforgeProbe;
+    probe.setRenderSettings({ litPuffs: false }); // on by default
     const initialLit = probe.graphicsProbe().litPuffs;
 
     // 1A. Spatial localization check: aim magenta beams & washes sharply toward stage-left (-X)

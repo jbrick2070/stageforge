@@ -81,6 +81,7 @@ export type QualityPresetManagedKey =
   | 'prismPools'
   | 'litPuffs'
   | 'ildaScanEnergy'
+  | 'fallingCo2'
   | 'depthFx'
   | 'contactAo'
   | 'heroShadows';
@@ -94,6 +95,7 @@ export const QUALITY_PRESET_MANAGED_KEYS: readonly QualityPresetManagedKey[] = O
   'prismPools',
   'litPuffs',
   'ildaScanEnergy',
+  'fallingCo2',
   'depthFx',
   'contactAo',
   'heroShadows',
@@ -117,6 +119,8 @@ interface PresetSettingsPatch {
   prismPools: boolean;
   litPuffs: boolean;
   ildaScanEnergy: boolean;
+  /** Left out of Performance, so a phone keeps its own saved choice. */
+  fallingCo2?: boolean;
 }
 
 /**
@@ -140,9 +144,10 @@ export const QUALITY_PRESET_MATRIX: Readonly<Record<'performance' | 'balanced' |
     deckSheen: true,
     ledAngularResponse: true,
     crowdLighting: true,
-    prismPools: false,
-    litPuffs: false,
-    ildaScanEnergy: false,
+    prismPools: true,
+    litPuffs: true,
+    ildaScanEnergy: true,
+    fallingCo2: true,
   }),
   cinematic: Object.freeze({
     bloom: 'auto',
@@ -153,6 +158,7 @@ export const QUALITY_PRESET_MATRIX: Readonly<Record<'performance' | 'balanced' |
     prismPools: true,
     litPuffs: true,
     ildaScanEnergy: true,
+    fallingCo2: true,
   }),
 });
 

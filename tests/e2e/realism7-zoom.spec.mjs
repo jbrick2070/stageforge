@@ -542,7 +542,7 @@ async function openDimmerPreview(page) {
   await page.evaluate(() => {
     const p = window.stageforgeProbe;
     p.setCameraPose([0, 5.4, 14], [0, 4, 0]);
-    p.setRenderSettings({ bloom: 'off', litPuffs: false });
+    p.setRenderSettings({ bloom: 'off', litPuffs: false, prismPools: false });
     p.setFullRateStrobePreview(true);
   });
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe.beamAxes().filter((beam) => beam.optics.emitted > 0.001).length)).toBe(9);

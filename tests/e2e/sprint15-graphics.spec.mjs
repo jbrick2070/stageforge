@@ -462,15 +462,15 @@ test('Sprint 15: post-bloom rendered luminance rolling 1-second flash limiter, p
   // M4 regression: `?probe` setRenderSettings is in-memory only and must not write localStorage,
   // whereas toggling the real Display UI checkbox persists across reload.
   await page.evaluate(() => localStorage.removeItem('stageforge.render.v1'));
-  await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ fallingCo2: true }));
+  await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ fallingCo2: false }));
   const probeWroteStorage = await page.evaluate(() => localStorage.getItem('stageforge.render.v1'));
   expect(probeWroteStorage).toBeNull();
-  await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ fallingCo2: false }));
+  await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ fallingCo2: true }));
 
   // Toggle fallingCo2 through the real Display popover (inside collapsed Advanced) to verify device persistence across reload.
   await page.getByTestId('display-settings-toggle').click();
   await page.getByTestId('display-advanced-summary').click();
-  await page.getByTestId('render-falling-co2-checkbox').check();
+  await page.getByTestId('render-falling-co2-checkbox').uncheck();
   await page.reload();
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe)).toBe('function');
   await playSynthDemo(page);
@@ -478,7 +478,7 @@ test('Sprint 15: post-bloom rendered luminance rolling 1-second flash limiter, p
   await waitFrames(page, 3);
   const afterReload = await page.evaluate(() => window.stageforgeProbe.graphicsProbe());
   expect(afterReload.fullRateStrobePreview).toBe(false);
-  expect(afterReload.settings.fallingCo2).toBe(true);
+  expect(afterReload.settings.fallingCo2).toBe(false);
 
   // Byte-for-byte physical DMX isolation:
   // 1) Static manual look produces byte-for-byte identical physical DMX with full-rate OFF vs ON.

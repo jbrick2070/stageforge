@@ -126,7 +126,8 @@ test('Sprint 16: default-off parity, localized floor prism projections, prism ro
     };
 
     const probe = window.stageforgeProbe;
-    // Capture default-off (`prismPools: false`) — render full scene first so `stats.calls` measures identical passes
+    // Capture with `prismPools: false` (it is on by default) — render full scene first so `stats.calls` measures identical passes
+    probe.setRenderSettings({ prismPools: false });
     probe.redrawAndCapture();
     const probeOff = probe.graphicsProbe();
     const imgFlagOff = probe.redrawAndCapture({ hideBeams: true });
