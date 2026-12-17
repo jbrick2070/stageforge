@@ -156,6 +156,15 @@ test('StageEngine disposes the performer in dispose() and reports it in the grap
   assert.ok(body.includes('this.djPerformer = null;'));
   assert.ok(body.indexOf('this.djPerformer?.dispose();') < body.indexOf('this.djSilhouette = null;'));
   assert.equal(source.split('djPerformer: this.djPerformer?.diagnostics() ?? null,').length - 1, 1, 'probe line');
-  // The lazy import never runs after dispose: the callback bails when the engine is disposed or the booth was rebuilt.
-  assert.match(source, /void import\('\.\/djPerformer'\)\.then\(\(\{ createDjPerformer \}\) => \{\n\s+if \(this\.disposed \|\| this\.djSilhouette !== dj\.silhouette\) return;/);
+  // Core 2 L1/L2: lazy performer load skips editor VR, restores on VR exit, handles import errors, and bails after dispose/rebuild.
+  assert.match(source, /private loadDj\(\) \{\n[\s\S]*?if \(this\.xrShowLighting \|\| this\.webXrLease \|\| this\.djPerformer \|\| this\.djLoading \|\| !sil\?\.parent \|\| !strip\) return;\n[\s\S]*?void import\('\.\/djPerformer'\)\.then\(\(\{ createDjPerformer \}\) => \{\n\s+this\.djLoading = false;\n\s+if \(this\.disposed \|\| this\.djSilhouette !== sil \|\| this\.webXrLease \|\| !sil\.parent\) return;[\s\S]*?\}\)\.catch\(\(\) => \{\}\);/);
+  const restoreStart = source.indexOf('  private restoreWebXrLease(');
+  assert.ok(restoreStart > 0);
+  const restoreBody = source.slice(restoreStart, source.indexOf('\n  }\n', restoreStart));
+  assert.ok(restoreBody.includes('this.loadDj();'), 'restoreWebXrLease builds deferred DJ performer after VR exit');
+  // Core 2 L1: failed side-camera chunk load does not clear sideCamLoading and retry every frame.
+  const sideStart = source.indexOf('  private updateSideCamera(');
+  const sideBody = source.slice(sideStart, source.indexOf('\n  }\n', sideStart));
+  assert.ok(sideBody.includes("import('./avCameraPip')") && sideBody.includes('.catch(() => {});'));
+  assert.ok(!sideBody.includes('this.sideCamLoading = false;'), 'side camera does not retry every frame after a failed chunk load');
 });

@@ -906,6 +906,7 @@ export class StageEngine {
   private atmosphereDmx: (DmxOutput & { type: 'hazer' | 'smoke' | 'co2' })[] = [];
   private djStripMat: THREE.MeshBasicMaterial | null = null;
   private djPerformer: ReturnType<typeof import('./djPerformer').createDjPerformer> | null = null;
+  private djLoading = false;
   private djSilhouette: THREE.Group | null = null;
   private sideCam: import('./avCameraPip').AvSideScreenCamera | null = null;
   private sideCamLoading = false;
@@ -2652,6 +2653,7 @@ export class StageEngine {
     if (!this.xrShowLighting) {
       this.userModels.clearXrAdmission();
       this.syncStageModels();
+      this.loadDj();
       this.applyOrganizationView();
     }
     this.webXrVisibility = 'visible';
@@ -3060,7 +3062,7 @@ export class StageEngine {
           this.sideCamLoading = true;
           void import('./avCameraPip').then(({ AvSideScreenCamera }) => {
             if (!this.disposed) this.sideCam ??= new AvSideScreenCamera();
-          }).catch(() => {}).finally(() => { this.sideCamLoading = false; });
+          }).catch(() => {});
         }
         return;
       }
@@ -3077,6 +3079,19 @@ export class StageEngine {
       this.sideCamLive = false;
       this.bindScreenTexture();
     }
+  }
+
+  private loadDj() {
+    const sil = this.djSilhouette;
+    const strip = this.djStripMat;
+    if (this.xrShowLighting || this.webXrLease || this.djPerformer || this.djLoading || !sil?.parent || !strip) return;
+    this.djLoading = true;
+    void import('./djPerformer').then(({ createDjPerformer }) => {
+      this.djLoading = false;
+      if (this.disposed || this.djSilhouette !== sil || this.webXrLease || !sil.parent) return;
+      this.djPerformer = createDjPerformer(strip);
+      sil.parent.add(this.djPerformer.group);
+    }).catch(() => {});
   }
 
   private getLinkedObjects() {
@@ -6922,6 +6937,7 @@ export class StageEngine {
     this.djStripMat = null;
     this.djPerformer?.dispose();
     this.djPerformer = null;
+    this.djLoading = false;
     this.djSilhouette = null;
     this.sideCamWing = null;
     this.sideCamBaseY = null;
@@ -7083,13 +7099,7 @@ export class StageEngine {
       this.djStripMat = dj.stripMat;
       this.djSilhouette = dj.silhouette;
       this.sideCamBaseY = stageSurfaceHeight(rig, 0, DJ_BOOTH_Z);
-      if (!this.xrShowLighting) {
-        void import('./djPerformer').then(({ createDjPerformer }) => {
-          if (this.disposed || this.djSilhouette !== dj.silhouette) return;
-          this.djPerformer = createDjPerformer(dj.stripMat);
-          dj.group.add(this.djPerformer.group);
-        });
-      }
+      this.loadDj();
     }
 
     // Hanging L-Acoustics Style Curved Line Arrays
@@ -10701,6 +10711,7 @@ export class StageEngine {
     this.spectacle?.dispose();
     this.djPerformer?.dispose();
     this.djPerformer = null;
+    this.djLoading = false;
     this.djSilhouette = null;
     this.setLuxOverlayEnabled(false);
     this.luxListener = undefined;

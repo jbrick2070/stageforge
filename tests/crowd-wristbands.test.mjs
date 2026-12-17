@@ -272,6 +272,53 @@ describe('Sprint 101 crowd wristbands', () => {
       assert.equal(director.getDiagnostics().wristbands.activeCount, 0);
       director.dispose();
     });
+
+    it('Core 2 M1: keeps wristbands alive and creates deferred ones when onWebXrExit runs while isPresenting is still true', async () => {
+      let hasLease = false;
+      const renderer = { xr: { isPresenting: false }, getContext: () => ({}) };
+      const { director } = makeDirector({ renderer, hasWebXrLease: () => hasLease });
+      await director.setWristbandsEnabled(true);
+      director.activeDetroitActId = 'detroit-act-2';
+      director.updateDetroitSectionDynamics('drop', 3, 'Second Impact');
+      for (let i = 0; i < 12; i++) emit(director);
+      assert.equal(director.getDiagnostics().wristbands.activeCount, 300);
+
+      // Enter VR: wristbands hide during presenting.
+      hasLease = true;
+      renderer.xr.isPresenting = true;
+      emit(director);
+      assert.equal(director.getDiagnostics().wristbands.activeCount, 0);
+
+      // Browser system-exit order: lease clears and onWebXrExit() runs before three.js clears isPresenting.
+      hasLease = false;
+      director.onWebXrExit();
+      await Promise.resolve();
+      // Once three.js clears isPresenting, wristbands return without reloading the act.
+      renderer.xr.isPresenting = false;
+      emit(director);
+      assert.equal(director.getDiagnostics().wristbands.activeCount, 300);
+      director.dispose();
+
+      // Act started inside VR: never created in VR, then created lazily on the first desktop frame after isPresenting clears.
+      hasLease = true;
+      renderer.xr.isPresenting = true;
+      const { director: vrDir, scene: vrScene } = makeDirector({ renderer, hasWebXrLease: () => hasLease });
+      await vrDir.setWristbandsEnabled(true);
+      assert.equal(vrScene.getObjectByName('Crowd wristbands'), undefined);
+      vrDir.activeDetroitActId = 'detroit-act-2';
+      vrDir.updateDetroitSectionDynamics('drop', 3, 'Second Impact');
+      hasLease = false;
+      vrDir.onWebXrExit();
+      await Promise.resolve();
+      assert.equal(vrScene.getObjectByName('Crowd wristbands'), undefined);
+      renderer.xr.isPresenting = false;
+      emit(vrDir);
+      await new Promise((r) => setTimeout(r, 20));
+      vrDir.updateDetroitSectionDynamics('drop', 3, 'Second Impact');
+      for (let i = 0; i < 12; i++) emit(vrDir);
+      assert.equal(vrDir.getDiagnostics().wristbands.activeCount, 300);
+      vrDir.dispose();
+    });
   });
 });
 

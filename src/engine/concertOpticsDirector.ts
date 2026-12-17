@@ -560,6 +560,7 @@ export class ConcertOpticsDirector {
   private balladPhonesEnabled = false;
   private wristbands: CrowdWristbandSystem | null = null;
   private wristbandsEnabled = false;
+  private wbLoading = false;
   private wristbandGen = 0;
   private lastArmLift = 0;
   private readonly concertPhoneGlowUniform = { value: 0 };
@@ -1681,12 +1682,16 @@ export class ConcertOpticsDirector {
   public async setWristbandsEnabled(enabled: boolean): Promise<void> {
     const gen = ++this.wristbandGen;
     this.wristbandsEnabled = Boolean(enabled);
-    if (!this.wristbandsEnabled || !this.wristbandsAllowed()) {
+    if (!this.wristbandsEnabled) {
+      this.wbLoading = false;
       this.wristbands?.setEnabled(false);
       return;
     }
+    if (!this.wristbandsAllowed()) return;
+    this.wbLoading = true;
     const mod = await this.preloadConcertCrowd();
-    if (!mod || this.host.isDisposed() || gen !== this.wristbandGen || !this.wristbandsEnabled) return;
+    if (mod && gen === this.wristbandGen) this.wbLoading = false;
+    if (!mod || this.host.isDisposed() || gen !== this.wristbandGen || !this.wristbandsEnabled || !this.wristbandsAllowed()) return;
     if (!this.wristbands) this.wristbands = new mod.CrowdWristbandSystem(this.host.scene);
     this.wristbands.setEnabled(true);
     this.wristbands.rebuildFromCrowd(this.host.getCrowdBaseTransforms());
@@ -1973,12 +1978,16 @@ export class ConcertOpticsDirector {
     const legacyPhonesAllowed =
       phonesOn && legacyPhonesAllowedByBudget && (this.phoneOwnerMode === 'legacy' || this.phoneOwnerMode === 'hybrid');
     this.balladPhones?.update(input.timeSec, input.previewMaster, input.blackout, legacyPhonesAllowed);
+    const wbOk = this.wristbandsAllowed();
+    if (wbOk && this.wristbandsEnabled && !this.wristbands && !this.wbLoading) {
+      void this.setWristbandsEnabled(true);
+    }
     this.wristbands?.update({
       timeSec: input.timeSec,
       dt: input.dt,
       previewMaster: input.previewMaster,
       blackout: input.blackout,
-      allowed: this.wristbandsAllowed(),
+      allowed: wbOk,
       beat: input.beat ?? input.timeSec * 2,
       armLift: this.lastArmLift,
       primaryR: input.primaryR ?? 1,
@@ -2192,6 +2201,7 @@ export class ConcertOpticsDirector {
     this.balladPhones?.dispose();
     this.balladPhones = null;
     this.wristbandGen++;
+    this.wbLoading = false;
     this.wristbands?.dispose();
     this.wristbands = null;
     this.phoneReconcileGen++;
