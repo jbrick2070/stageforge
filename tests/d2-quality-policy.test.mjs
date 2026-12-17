@@ -306,4 +306,42 @@ describe('Wave D2: qualityPolicy (DL4-DL6)', () => {
       'Auto → Balanced · High tier',
     );
   });
+
+  it('Auto steps up to Cinematic only on the high tier with autoLevel, and Custom materialises it (Sprint 97)', () => {
+    const base = renderSettings.DEFAULT_RENDER_SETTINGS;
+    const common = { baseSettings: base, prefersReducedMotion: false };
+    const plain = qualityPolicy.resolveEffectiveQuality({ ...common, preset: 'auto', tier: 'high' });
+    assert.equal(plain.effectivePreset, 'balanced');
+    const up = qualityPolicy.resolveEffectiveQuality({ ...common, preset: 'auto', tier: 'high', autoLevel: 'cinematic' });
+    assert.equal(up.effectivePreset, 'cinematic');
+    assert.equal(up.preset, 'auto');
+    const low = qualityPolicy.resolveEffectiveQuality({ ...common, preset: 'auto', tier: 'low', autoLevel: 'cinematic' });
+    assert.equal(low.effectivePreset, 'performance');
+    const picked = qualityPolicy.resolveEffectiveQuality({ ...common, preset: 'balanced', tier: 'high', autoLevel: 'cinematic' });
+    assert.equal(picked.effectivePreset, 'balanced');
+    assert.equal(qualityPolicy.resolveConcretePreset('auto', 'high', 'cinematic'), 'cinematic');
+    assert.equal(qualityPolicy.resolveConcretePreset('auto', 'high'), 'balanced');
+    assert.equal(qualityPolicy.formatQualityReadout({ preset: 'auto', effectivePreset: up.effectivePreset, tier: 'high' }), 'Auto → Cinematic · High tier');
+
+    const state = { preset: 'auto', migratedFromLegacy: false, dismissedBalancedOffer: true, presentationBase: 'balanced', baseSettings: base, autoLevel: 'cinematic' };
+    const custom = qualityPolicy.selectQualityPreset(state, 'custom', 'high');
+    assert.equal(custom.preset, 'custom');
+    assert.equal(custom.cinematicFlags.heroShadows, true);
+    assert.equal(custom.autoLevel, undefined);
+    const edited = qualityPolicy.applyQualityRenderEdit(state, { prismPools: false }, 'high');
+    assert.equal(edited.preset, 'custom');
+    assert.equal(edited.baseSettings.prismPools, false);
+    assert.equal(edited.cinematicFlags.heroShadows, true);
+
+    assert.equal(qualityPolicy.isAutoQuietNotice('Cinematic dropped MSAA (VRAM cap)'), true);
+    assert.equal(qualityPolicy.isAutoQuietNotice('Preparing cinematic look'), true);
+    assert.equal(qualityPolicy.isAutoQuietNotice('Saved'), false);
+    const g = { preset: 'auto', tier: 'high', coarsePointer: false, automated: false, optIn: false };
+    assert.equal(qualityPolicy.shouldRunAutoStepUp(g), true);
+    assert.equal(qualityPolicy.shouldRunAutoStepUp({ ...g, automated: true }), false);
+    assert.equal(qualityPolicy.shouldRunAutoStepUp({ ...g, automated: true, optIn: true }), true);
+    assert.equal(qualityPolicy.shouldRunAutoStepUp({ ...g, coarsePointer: true }), false);
+    assert.equal(qualityPolicy.shouldRunAutoStepUp({ ...g, tier: 'low' }), false);
+    assert.equal(qualityPolicy.shouldRunAutoStepUp({ ...g, preset: 'balanced' }), false);
+  });
 });

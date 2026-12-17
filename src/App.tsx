@@ -18,11 +18,13 @@ import {
 import {
   applyQualityRenderEdit,
   dismissBalancedUpgradeOffer,
+  isAutoQuietNotice,
   loadInitialQualityState,
   resolveEffectiveQuality,
   saveQualityRecord,
   selectQualityPreset,
   shouldOfferBalancedUpgrade,
+  shouldRunAutoStepUp,
   type QualityPolicyState,
   type QualityPreset,
 } from './engine/qualityPolicy';
@@ -720,6 +722,7 @@ export const App: React.FC = () => {
       xrSurface: false,
       presentationBase: qualityState.presentationBase,
       cinematicFlags: qualityState.cinematicFlags,
+      autoLevel: qualityState.autoLevel,
     }),
     [qualityState, renderTier, prefersReducedMotion],
   );
@@ -795,6 +798,7 @@ export const App: React.FC = () => {
       xrSurface: false,
       presentationBase: qualityStateRef.current.presentationBase,
       cinematicFlags: qualityStateRef.current.cinematicFlags,
+      autoLevel: qualityStateRef.current.autoLevel,
     });
     resolvedQualityRef.current = nextResolved;
     renderSettingsRef.current = nextResolved.effectiveSettings;
@@ -869,7 +873,7 @@ export const App: React.FC = () => {
   }, [renderSettings.webxrAudience, viewerMode]);
 
   const updateRenderSettings = useCallback((patch: Partial<RenderSettings>, persist = true) => {
-    const nextState = applyQualityRenderEdit(qualityStateRef.current, patch, renderTier);
+    const nextState = { ...applyQualityRenderEdit(qualityStateRef.current, patch, renderTier), autoLevel: qualityStateRef.current.autoLevel };
     const nextResolved = resolveEffectiveQuality({
       preset: nextState.preset,
       baseSettings: nextState.baseSettings,
@@ -878,6 +882,7 @@ export const App: React.FC = () => {
       xrSurface: false,
       presentationBase: nextState.presentationBase,
       cinematicFlags: nextState.cinematicFlags,
+      autoLevel: nextState.autoLevel,
     });
     qualityStateRef.current = nextState;
     resolvedQualityRef.current = nextResolved;
@@ -892,8 +897,7 @@ export const App: React.FC = () => {
     setQualityState(nextState);
   }, [renderTier]);
 
-  const handleSelectQualityPreset = useCallback((preset: QualityPreset, persist = true) => {
-    const nextState = selectQualityPreset(qualityStateRef.current, preset, renderTier);
+  const commitQualityState = useCallback((nextState: QualityPolicyState, persist: boolean) => {
     const nextResolved = resolveEffectiveQuality({
       preset: nextState.preset,
       baseSettings: nextState.baseSettings,
@@ -902,6 +906,7 @@ export const App: React.FC = () => {
       xrSurface: false,
       presentationBase: nextState.presentationBase,
       cinematicFlags: nextState.cinematicFlags,
+      autoLevel: nextState.autoLevel,
     });
     qualityStateRef.current = nextState;
     resolvedQualityRef.current = nextResolved;
@@ -914,6 +919,15 @@ export const App: React.FC = () => {
     engineRef.current?.setQualityPresentation(nextResolved.presentation, nextResolved.cinematic);
     setQualityState(nextState);
   }, [renderTier]);
+
+  const handleSelectQualityPreset = useCallback((preset: QualityPreset, persist = true) => {
+    const nextState = { ...selectQualityPreset(qualityStateRef.current, preset, renderTier), autoLevel: qualityStateRef.current.autoLevel };
+    commitQualityState(nextState, persist);
+  }, [renderTier, commitQualityState]);
+
+  const applyAutoLevel = useCallback((level: 'cinematic' | 'balanced') => {
+    commitQualityState({ ...qualityStateRef.current, autoLevel: level === 'cinematic' ? 'cinematic' : undefined }, false);
+  }, [commitQualityState]);
 
   const handleDismissBalancedOffer = useCallback(() => {
     const nextState = dismissBalancedUpgradeOffer(qualityStateRef.current);
@@ -3687,7 +3701,10 @@ export const App: React.FC = () => {
             }
           }
         },
-        showToast,
+        (m) => {
+          if (qualityStateRef.current.autoLevel === 'cinematic' && qualityStateRef.current.preset === 'auto' && isAutoQuietNotice(m)) return;
+          showToast(m);
+        },
         {
           renderSettings: renderSettingsRef.current,
           qualityPresentation: resolvedQualityRef.current.presentation,
@@ -3779,7 +3796,13 @@ export const App: React.FC = () => {
             if (lost) {
               clearAllBumps();
               void liveDmxRef.current.emergencyStopOnFault('Output stopped: graphics context lost');
+              const quality = qualityStateRef.current;
+              if (quality.autoLevel === 'cinematic') {
+                autoQualityLostRef.current?.(quality.preset === 'auto' && document.visibilityState === 'visible');
+              }
             } else {
+              // Never go straight back to the level that may have caused it.
+              if (qualityStateRef.current.autoLevel === 'cinematic') applyAutoLevel('balanced');
               showToast('Graphics context restored');
             }
           },
@@ -4228,6 +4251,51 @@ export const App: React.FC = () => {
     const urlConcert = parseConcertUrlParams(window.location.search);
     if (urlConcert.showId !== DETROIT_CONCERT_ID) return;
     void startConcertActRef.current(urlConcert.actIndex, false, true, true);
+  }, []);
+
+  const autoQualityLostRef = useRef<((block: boolean) => void) | null>(null);
+  // Sprint 97: on a capable desktop Auto steps up to Cinematic, and back to Balanced once if it cannot keep up.
+  useEffect(() => {
+    const query = new URLSearchParams(window.location.search);
+    const coarsePointer = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+    if (!shouldRunAutoStepUp({
+      preset: qualityStateRef.current.preset,
+      tier: renderTier,
+      coarsePointer,
+      automated: Boolean(navigator.webdriver) || query.has('probe'),
+      optIn: query.has('autoq'),
+    })) return;
+    let stop: (() => void) | null = null;
+    let cancelled = false;
+    void import('./engine/autoQualityGovernor').then(async ({ startAutoQualityGovernor, createAutoQualityGuard }) => {
+      // This small file can arrive before the stage engine exists.
+      while (!cancelled && !engineRef.current) await new Promise((resolve) => { setTimeout(resolve, 500); });
+      const engine = engineRef.current;
+      if (cancelled || !engine) return;
+      const guard = createAutoQualityGuard();
+      if (guard.blocked()) return;
+      const unwatch = guard.watch();
+      const stopGovernor = startAutoQualityGovernor({
+        engine,
+        gpuName: engine.getRenderDiagnostics().debugRenderer ?? '',
+        eligible: () => qualityStateRef.current.preset === 'auto'
+          && document.visibilityState === 'visible'
+          && !engine.getControlLoopHealth().standby
+          && !captureInterlockRef.current
+          && !captureRecordingActiveRef.current
+          && !engine.isWebXrSessionActive()
+          && !webXrBlocksPhysicalOutput(webXrPhaseRef.current),
+        isPlaying: () => Boolean(audioEngineRef.current?.getStatus().playing),
+        cinematicReady: () => Boolean(studioPostRef.current?.getCinematicDiagnostics?.().active),
+        applyLevel: applyAutoLevel,
+        onTrying: guard.trying,
+        onSettled: guard.settled,
+      });
+      autoQualityLostRef.current = (block) => { stopGovernor(); if (block) guard.lost(); else guard.settled(); };
+      stop = () => { stopGovernor(); guard.settled(); unwatch(); };
+    }).catch(() => { /* lazy chunk failed: stay on Balanced */ });
+    return () => { cancelled = true; stop?.(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {

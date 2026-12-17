@@ -71,6 +71,7 @@ The device-local **Cinematic** display preset (`src/engine/cinematicPipeline.ts`
 - **Depth-Only ½-Res Contact AO (`contactAo`):** Screen-space horizon/contact occlusion with Interleaved Gradient Noise (IGN) dither and separable bilateral blur composited strictly **before** additive FX (`0.00` luminance lift on blackout/dark frames).
 - **Hero Shadows (`heroShadows`):** `THREE.PCFShadowMap` (`2048×2048`) on the two hero side-fill spotlights (`sideFills[0..1]`), with post-batch caster tagging, analytic contact-shadow dimming, dark-frame/blackout shadow-update skipping, and synchronous pre-entry downgrade + `compileAsync` when entering WebXR from Studio (`<= 165` calls / `<= 420k` tris per eye on frame 0).
 - **Deterministic VRAM Cap (`<= 256 MiB`):** Automatically steps down in locked order (since Sprint 96: `MSAA → FXAA → Hero Shadows → Bloom half → Contact AO → Depth-Aware FX → Bloom off`, so soft beams and contact shadows survive on 1440p and larger screens) with explicit diagnostics notices.
+- **Auto steps up (Sprint 97):** on a capable desktop (high tier, fine pointer, not a software or integrated GPU) Auto starts on Balanced and moves to Cinematic once, from `autoQualityGovernor`; if frame timing shows the machine cannot keep up it returns to Balanced and stays there. The reached level is runtime-only (never saved) and the Display menu shows it. Automated pages (`?probe` or webdriver) skip it unless `?autoq` is set.
 
 ### Real Hardware GPU Matrix (`docs/receipts/wave-e-gpu-matrix.json`, Arena World Tour Rig / Arena Rock)
 

@@ -60,6 +60,8 @@ export interface QualityPolicyState {
   presentationBase: QualityPresentationBase;
   baseSettings: RenderSettings;
   cinematicFlags?: CinematicDepthFlags;
+  /** Runtime-only level the Auto governor reached; never saved. */
+  autoLevel?: 'cinematic';
 }
 
 export interface EffectiveQualityResolution {
@@ -185,9 +187,24 @@ export function resolveAutoQualityPreset(tier: RenderTier): 'performance' | 'bal
   return tier === 'high' ? 'balanced' : 'performance';
 }
 
-export function resolveConcretePreset(preset: QualityPreset, tier: RenderTier): ConcreteQualityPreset {
-  if (preset === 'auto') return resolveAutoQualityPreset(tier);
+export function resolveConcretePreset(preset: QualityPreset, tier: RenderTier, autoLevel?: 'cinematic'): ConcreteQualityPreset {
+  if (preset === 'auto') return tier === 'high' && autoLevel === 'cinematic' ? 'cinematic' : resolveAutoQualityPreset(tier);
   return preset;
+}
+
+/** Toasts the Auto governor hides once Auto has stepped up (memory and cinematic-prep notices). */
+export function isAutoQuietNotice(m: string): boolean {
+  return /VRAM cap\)|^Preparing cinematic/.test(m);
+}
+
+export function shouldRunAutoStepUp(input: {
+  preset: QualityPreset;
+  tier: RenderTier;
+  coarsePointer: boolean;
+  automated: boolean;
+  optIn: boolean;
+}): boolean {
+  return input.preset === 'auto' && input.tier === 'high' && !input.coarsePointer && (input.optIn || !input.automated);
 }
 
 export function isPresetManagedRenderPatch(patch: Partial<RenderSettings>): boolean {
@@ -369,9 +386,10 @@ export function resolveEffectiveQuality(input: {
   xrSurface?: boolean;
   presentationBase?: QualityPresentationBase;
   cinematicFlags?: CinematicDepthFlags;
+  autoLevel?: 'cinematic';
 }): EffectiveQualityResolution {
   const { preset, baseSettings, tier, prefersReducedMotion, xrSurface = false } = input;
-  const effectivePreset = resolveConcretePreset(preset, tier);
+  const effectivePreset = resolveConcretePreset(preset, tier, input.autoLevel);
 
   const presetMerged: RenderSettings = effectivePreset === 'custom'
     ? parseRenderSettings(baseSettings)
@@ -459,6 +477,7 @@ export function applyQualityRenderEdit(
       xrSurface: false,
       presentationBase: state.presentationBase,
       cinematicFlags: state.cinematicFlags,
+      autoLevel: state.autoLevel,
     });
     const nextBase = parseRenderSettings({
       ...resolved.effectiveSettings,
@@ -501,6 +520,7 @@ export function selectQualityPreset(
       xrSurface: false,
       presentationBase: state.presentationBase,
       cinematicFlags: state.cinematicFlags,
+      autoLevel: state.autoLevel,
     });
     return {
       preset: 'custom',

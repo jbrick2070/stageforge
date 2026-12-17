@@ -63,6 +63,7 @@ const E_FORBIDDEN_MARKERS = [
   { label: 'Wave E Offline Audio analyzer sentinel', pattern: /stageforge\.offlineAudio\.v1/ },
   { label: 'Wave E Offline Session sentinel', pattern: /stageforge\.offlineSession\.v1/ },
   { label: 'Wave E Vendored Muxer sentinel', pattern: /stageforge\.vendor\.(?:mp4|webm)Muxer/ },
+  { label: 'Auto quality governor sentinel', pattern: /stageforge\.autoQuality\.v1/ },
 ];
 
 // FL2/FL13: Wave F spectacle core, authoring API, importers and the Spectacle builder UI are lazy: 0 B of their code
