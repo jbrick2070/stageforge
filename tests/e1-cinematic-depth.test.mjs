@@ -499,7 +499,7 @@ describe('Wave E1: XR Diet, Cinematic Depth Core & Guards (EL1-EL5, EL8)', () =>
       3840 * 2160 * 29,
     );
 
-    // 4K with MSAA 2 + AO + DepthFX exceeds 256 MiB -> downgrades strictly in order: Contact AO -> Depth FX -> MSAA
+    // 4K with MSAA 2 + AO + DepthFX exceeds 256 MiB -> MSAA goes first, so Contact AO and Depth FX both stay
     const plan = cinematicPipeline.resolveCinematicMemoryPlan(3840, 2160, {
       samples: 2,
       depthFx: true,
@@ -509,13 +509,11 @@ describe('Wave E1: XR Diet, Cinematic Depth Core & Guards (EL1-EL5, EL8)', () =>
       bloomAllocated: false,
     });
     assert.ok(plan.estimatedBytes <= CAP, `Resolved plan ${plan.estimatedBytes} B must fit under ${CAP} B`);
-    assert.equal(plan.contactAo, false);
-    assert.equal(plan.depthFx, false);
+    assert.equal(plan.contactAo, true);
+    assert.equal(plan.depthFx, true);
     assert.equal(plan.samples, 0);
-    assert.equal(plan.downgradeNotices.length, 3);
-    assert.match(plan.downgradeNotices[0], /Contact AO/i);
-    assert.match(plan.downgradeNotices[1], /Depth-Aware FX/i);
-    assert.match(plan.downgradeNotices[2], /MSAA/i);
+    assert.equal(plan.downgradeNotices.length, 1);
+    assert.match(plan.downgradeNotices[0], /MSAA/i);
 
     // 4K still accounting for 2D outCanvas (~33.18 MB) stays under 256 MiB via deterministic downgrade
     const stillPlan = cinematicPipeline.resolveCinematicMemoryPlan(3840, 2160, {

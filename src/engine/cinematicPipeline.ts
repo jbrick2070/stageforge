@@ -151,8 +151,9 @@ export function cinematicTargetBytes(
 
 /**
  * Deterministic EL8 memory-cap resolver.
- * Strictly follows locked downgrade order: Contact AO -> Depth FX -> MSAA (falling back to FXAA) -> bloom,
- * producing explicit user-visible downgrade notices whenever a feature is stepped down.
+ * Strictly follows the locked downgrade order: MSAA (falling back to FXAA) -> Hero Shadows -> bloom to half
+ * resolution -> Contact AO -> Depth FX -> bloom off. The cheap-to-lose items go first so Contact AO and soft beams
+ * survive on 1440p and larger screens. It produces explicit user-visible downgrade notices whenever a feature is stepped down.
  */
 export function resolveCinematicMemoryPlan(
   width: number,
@@ -182,6 +183,19 @@ export function resolveCinematicMemoryPlan(
     extraBytes: requested.extraBytes,
   });
 
+  if (measure() > capBytes && samples > 0) {
+    samples = 0;
+    fxaaActive = true;
+    notices.push('Stepped MSAA down to FXAA (256 MiB VRAM cap)');
+  }
+  if (measure() > capBytes && heroShadows) {
+    heroShadows = false;
+    notices.push('Rendered without Hero Shadows (256 MiB VRAM cap)');
+  }
+  if (measure() > capBytes && bloomScale === 1) {
+    bloomScale = 0.5;
+    notices.push('Stepped bloom down to half resolution (256 MiB VRAM cap)');
+  }
   if (measure() > capBytes && contactAo) {
     contactAo = false;
     notices.push('Rendered without Contact AO (256 MiB VRAM cap)');
@@ -190,22 +204,9 @@ export function resolveCinematicMemoryPlan(
     depthFx = false;
     notices.push('Rendered without Depth-Aware FX (256 MiB VRAM cap)');
   }
-  if (measure() > capBytes && samples > 0) {
-    samples = 0;
-    fxaaActive = true;
-    notices.push('Stepped MSAA down to FXAA (256 MiB VRAM cap)');
-  }
-  if (measure() > capBytes && bloomScale === 1) {
-    bloomScale = 0.5;
-    notices.push('Stepped bloom down to half resolution (256 MiB VRAM cap)');
-  }
   if (measure() > capBytes && bloomScale > 0) {
     bloomScale = 0;
     notices.push('Rendered without bloom (256 MiB VRAM cap)');
-  }
-  if (measure() > capBytes && heroShadows) {
-    heroShadows = false;
-    notices.push('Rendered without Hero Shadows (256 MiB VRAM cap)');
   }
 
   return {
@@ -913,6 +914,7 @@ export class CinematicPostPipeline {
       this.passTimer.clearPass('shadows');
     }
 
+    const bloomRadius = look.enabled && !look.reducedEffects && !look.trueColour ? Math.max(look.bloomRadius, 0.55) : look.bloomRadius;
     if (plan.bloomScale === 0) {
       if (this.bloomPass) {
         this.bloomPass.dispose();
@@ -923,7 +925,7 @@ export class CinematicPostPipeline {
         this.bloomPass = new ScaledBloomPass(
           new THREE.Vector2(drawW, drawH),
           effectiveBloomStrength,
-          look.bloomRadius,
+          bloomRadius,
           look.bloomThreshold,
           plan.bloomScale,
         );
@@ -931,7 +933,7 @@ export class CinematicPostPipeline {
         this.bloomPass.setScaleFactor(plan.bloomScale, drawW, drawH);
       }
       this.bloomPass.strength = effectiveBloomStrength;
-      this.bloomPass.radius = look.bloomRadius;
+      this.bloomPass.radius = bloomRadius;
       this.bloomPass.threshold = look.bloomThreshold;
       this.bloomPass.enabled = effectiveBloomStrength > 0.001;
     }

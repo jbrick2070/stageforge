@@ -459,14 +459,15 @@ test.describe('Sprint E5 — Wave E Hardening: Golden Frames, XR Hitch & 4K RT L
     expect(live4k.cinematic.active).toBe(true);
     expect(live4k.cinematic.estimatedRtBytes).toBeLessThanOrEqual(256 * 1024 * 1024);
     const liveNotices = live4k.cinematic.downgradeNotices;
-    const idxAo = liveNotices.findIndex((n) => /Contact AO/i.test(n));
-    const idxDepth = liveNotices.findIndex((n) => /Depth-Aware FX/i.test(n));
+    // Locked order (Sprint 96): MSAA, then Hero Shadows, then bloom to half. Contact AO and Depth-Aware FX stay on.
     const idxMsaa = liveNotices.findIndex((n) => /MSAA/i.test(n));
+    const idxHero = liveNotices.findIndex((n) => /Hero Shadows/i.test(n));
     const idxBloom = liveNotices.findIndex((n) => /bloom/i.test(n));
-    expect(idxAo).toBeGreaterThanOrEqual(0);
-    expect(idxDepth).toBeGreaterThan(idxAo);
-    expect(idxMsaa).toBeGreaterThan(idxDepth);
-    expect(idxBloom).toBeGreaterThan(idxMsaa);
+    expect(idxMsaa).toBeGreaterThanOrEqual(0);
+    expect(idxHero).toBeGreaterThan(idxMsaa);
+    expect(idxBloom).toBeGreaterThan(idxHero);
+    expect(liveNotices.findIndex((n) => /Contact AO/i.test(n))).toBe(-1);
+    expect(liveNotices.findIndex((n) => /Depth-Aware FX/i.test(n))).toBe(-1);
 
     // Restore standard viewport before running seeded offline ledger fuzz.
     await page.setViewportSize({ width: 1280, height: 720 });

@@ -65,4 +65,12 @@ float sfUniformBeamScatter(float density, float metres) {
   float meanTransmission = tau < 0.02 ? 1.0 - tau * (0.5 - tau / 6.0) : (1.0 - exp(-tau)) / tau;
   return density * metres * meanTransmission;
 }
+
+float sfSegmentedBeamScatter(vec3 density, float segment) {
+  vec3 tau = 0.18 * density * segment;
+  vec3 thin = 1.0 - tau * (0.5 - tau / 6.0);
+  vec3 thick = (1.0 - exp(-tau)) / max(tau, vec3(1e-6));
+  vec3 seg = density * segment * mix(thick, thin, vec3(lessThan(tau, vec3(0.02))));
+  return seg.x + seg.y * exp(-tau.x) + seg.z * exp(-(tau.x + tau.y));
+}
 `;

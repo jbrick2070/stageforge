@@ -64,6 +64,56 @@ export function sampleShader(cases) {
   }
 }
 
+/** Runs sfUniformBeamScatter(d, L) and sfSegmentedBeamScatter(vec3(d), L / 3) on the GPU for each { density, length } case. */
+export function sampleSegmented(cases) {
+  const canvas = document.createElement('canvas');
+  const gl = canvas.getContext('webgl2');
+  if (!gl?.getExtension('EXT_color_buffer_float')) throw new Error('Floating point WebGL2 target required');
+  const compile = (type, source) => {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
+    return shader;
+  };
+  const program = gl.createProgram();
+  gl.attachShader(program, compile(gl.VERTEX_SHADER, `#version 300 es
+  void main() { gl_Position = vec4(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0, 0.0, 1.0); }`));
+  gl.attachShader(program, compile(gl.FRAGMENT_SHADER, `#version 300 es
+  precision highp float;
+  uniform vec2 hazeAndLength;
+  out vec4 result;
+  ${BEAM_INTERVAL_GLSL}
+  void main() {
+    float uniformValue = sfUniformBeamScatter(hazeAndLength.x, hazeAndLength.y);
+    float segmented = sfSegmentedBeamScatter(vec3(hazeAndLength.x), hazeAndLength.y / 3.0);
+    result = vec4(uniformValue, segmented, 0.0, 1.0);
+  }`));
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+  gl.useProgram(program);
+  const location = gl.getUniformLocation(program, 'hazeAndLength');
+  const target = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, target);
+  const buffer = gl.createRenderbuffer();
+  gl.bindRenderbuffer(gl.RENDERBUFFER, buffer);
+  gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA32F, 1, 1);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, buffer);
+  gl.viewport(0, 0, 1, 1);
+  const results = new Float32Array(4);
+  try {
+    return cases.map(({ density, length }) => {
+      gl.uniform2f(location, density, length);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.FLOAT, results);
+      if (gl.getError() !== gl.NO_ERROR) throw new Error('WebGL2 segmented scatter sample failed');
+      return [results[0], results[1]];
+    });
+  } finally {
+    gl.getExtension('WEBGL_lose_context').loseContext();
+  }
+}
+
 const SIZE = 96;
 const lens = 0.25;
 

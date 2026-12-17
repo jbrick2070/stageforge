@@ -39,6 +39,8 @@ vec2 sfFindBeamInterval(float viewRate, float worldDistance, float opaqueZ) {
   vec2 visibleRange = sfClipBeamInterval(cameraRange, vec2(0.0, opaqueZ / viewRate));
   return sfTaperedBeamInterval(sfBeamEye, ray, shape, visibleRange);
 }
+
+float sfSmokeWisp(vec3 p) { return 1.0 + 0.9 * (airNoise(p.xy * 2.1 + vec2(p.z * 0.7) + vec2(0.23, -0.19) * uTime) - 0.5); }
 `;
 
 const VERTEX_POSITION = 'vec4 world = m * vec4(local, 1.0);';
@@ -48,7 +50,7 @@ const FRAGMENT_OUTPUT = 'gl_FragColor = vec4(uColor, clamp((body + lens) * uInte
 
 const INTERVAL_HOOK: ShaderHookDescriptor = {
   id: BEAM_VOLUME_HOOK_ID,
-  cacheKey: '|sf.beamInterval4',
+  cacheKey: '|sf.beamInterval5',
   order: 60,
   patch(shader) {
     applyAtomicShaderPatch(shader, BEAM_VOLUME_HOOK_ID, {
@@ -124,8 +126,11 @@ const INTERVAL_HOOK: ShaderHookDescriptor = {
         float radiusSpan = (sfBeamFarRadius.x - uSfBeamShape.x) * axialSpan * (radius / footprint);
         vec4 goboSpan = vec4(-rayBack * halfLength, radiusSpan);
         float shape = beamProfile(signedAcross, fieldRadius, axial, wash, point, vRadial, worldRadius, true, goboSpan);
-        float density = uHaze * airDensityVariation(point, uTime);
-        float integrated = sfUniformBeamScatter(density, sfInterval.y - sfInterval.x);
+        float third = (sfInterval.y - sfInterval.x) / 3.0;
+        vec3 p0 = vWorld + rayBack * (worldDistance - sfInterval.x - 0.5 * third);
+        vec3 p2 = vWorld + rayBack * (worldDistance - sfInterval.y + 0.5 * third);
+        vec3 smoke = vec3(airDensityVariation(p0, uTime) * sfSmokeWisp(p0), airDensityVariation(point, uTime) * sfSmokeWisp(point), airDensityVariation(p2, uTime) * sfSmokeWisp(p2));
+        float integrated = sfSegmentedBeamScatter(uHaze * smoke, third);
         float rayScatter = isOrthographic ? 0.80 * beamHazeScatter(clamp(dot(rayBack, vAxis), -1.0, 1.0)) : scatter;
         air = mix(0.25, 0.13, wash) * integrated * beamAttenuation(axial, wash) * shape * rayScatter
           * beamClipFade(point) * smoothstep(BEAM_NEAR_FADE_START_M, BEAM_NEAR_FADE_END_M, t);

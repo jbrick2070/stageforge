@@ -6,9 +6,9 @@ import type { ContactAoStageLike } from './cinematicPipeline';
 export const CONTACT_AO_SENTINEL = 'stageforge.contactAo.v1';
 
 /** Locked EL6 Contact AO tuning parameters. */
-export const CONTACT_AO_RADIUS_M = 0.60;
-export const CONTACT_AO_MAX_STRENGTH = 0.45;
-export const CONTACT_AO_DEFAULT_STRENGTH = 0.42;
+export const CONTACT_AO_RADIUS_M = 1.10;
+export const CONTACT_AO_MAX_STRENGTH = 0.60;
+export const CONTACT_AO_DEFAULT_STRENGTH = 0.55;
 export const CONTACT_AO_BIAS = 0.025;
 export const CONTACT_AO_MAX_DISTANCE_M = 60.0;
 export const CONTACT_AO_TAPS = 8;
@@ -95,7 +95,7 @@ export const CONTACT_AO_FRAG = /* glsl */ `
         radius / max(0.25, centerZ * uProjInfo.y)
       ) * 0.5;
     }
-    radiusUv = clamp(radiusUv, uInvRes * 1.5, vec2(0.075));
+    radiusUv = clamp(radiusUv, uInvRes * 1.5, vec2(0.11));
 
     float occ = 0.0;
     float validTaps = 0.0;
@@ -156,7 +156,7 @@ export const CONTACT_AO_BLUR_FRAG = /* glsl */ `
       weightSum += w;
     }
 
-    float blurred = clamp(sum / max(1e-4, weightSum), 0.55, 1.0);
+    float blurred = clamp(sum / max(1e-4, weightSum), ${(1 - CONTACT_AO_MAX_STRENGTH).toFixed(2)}, 1.0);
     gl_FragColor = vec4(blurred, blurred, blurred, 1.0);
   }
 `;

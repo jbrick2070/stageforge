@@ -75,8 +75,8 @@ function createMockShadowRenderer() {
 describe('Wave E2: Contact AO, Hero Shadows, XR Pre-Entry & Diagnostics (EL6-EL8, EL11-EL13)', () => {
   it('EL6: ContactAoPass constants, IGN dither match, R8 target format, and blackout-safe multiplicative blend', () => {
     assert.equal(contactAoPass.CONTACT_AO_SENTINEL, 'stageforge.contactAo.v1');
-    assert.equal(contactAoPass.CONTACT_AO_RADIUS_M, 0.6);
-    assert.ok(contactAoPass.CONTACT_AO_MAX_STRENGTH <= 0.45);
+    assert.equal(contactAoPass.CONTACT_AO_RADIUS_M, 1.1);
+    assert.ok(contactAoPass.CONTACT_AO_MAX_STRENGTH <= 0.60);
     assert.ok(contactAoPass.CONTACT_AO_DEFAULT_STRENGTH <= contactAoPass.CONTACT_AO_MAX_STRENGTH);
     assert.equal(contactAoPass.CONTACT_AO_TAPS, 8);
 
@@ -352,8 +352,12 @@ describe('Wave E2: Contact AO, Hero Shadows, XR Pre-Entry & Diagnostics (EL6-EL8
     });
     assert.ok(plan1440.estimatedBytes <= CAP, `1440p full Cinematic ${plan1440.estimatedBytes} > ${CAP}`);
     assert.equal(plan1440.heroShadows, true);
+    assert.equal(plan1440.contactAo, true);
+    assert.equal(plan1440.depthFx, true);
+    assert.equal(plan1440.samples, 0);
+    assert.equal(plan1440.downgradeNotices.length, 1);
 
-    // 4K full Cinematic downgrades strictly in order (Contact AO -> Depth FX -> MSAA -> bloom -> Hero Shadows)
+    // 4K full Cinematic downgrades strictly in order (MSAA -> Hero Shadows -> bloom), keeping Contact AO and Depth FX
     // so real VRAM (accounting for 64 MiB r187 shadow maps) NEVER breaches 256 MiB!
     const plan4k = cinematicPipeline.resolveCinematicMemoryPlan(3840, 2160, {
       samples: 2,
@@ -365,15 +369,14 @@ describe('Wave E2: Contact AO, Hero Shadows, XR Pre-Entry & Diagnostics (EL6-EL8
       bloomAllocated: true,
     });
     assert.ok(plan4k.estimatedBytes <= CAP, `4K plan ${plan4k.estimatedBytes} > ${CAP}`);
-    assert.equal(plan4k.contactAo, false);
-    assert.equal(plan4k.depthFx, false);
+    assert.equal(plan4k.contactAo, true);
+    assert.equal(plan4k.depthFx, true);
     assert.equal(plan4k.samples, 0);
-    assert.equal(plan4k.bloomScale, 0);
+    assert.equal(plan4k.bloomScale, 0.5);
     assert.equal(plan4k.heroShadows, false);
-    assert.match(plan4k.downgradeNotices[0], /Contact AO/i);
-    assert.match(plan4k.downgradeNotices[1], /Depth-Aware FX/i);
-    assert.match(plan4k.downgradeNotices[2], /MSAA/i);
-    assert.ok(plan4k.downgradeNotices.some((n) => /Hero Shadows/i.test(n)));
+    assert.match(plan4k.downgradeNotices[0], /MSAA/i);
+    assert.match(plan4k.downgradeNotices[1], /Hero Shadows/i);
+    assert.match(plan4k.downgradeNotices[2], /bloom/i);
   });
 
   it('M1 & L1: queued compileAsync reruns when depth-FX hooks arrive mid-compile, and GpuTimerRing holds context lock across pending queries', async () => {
