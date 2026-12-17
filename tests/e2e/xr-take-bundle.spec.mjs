@@ -164,7 +164,7 @@ test('standalone .stageforge.zip upload on xr-show.html landing card plays autho
   expect(bundlePath).toBeTruthy();
 
   // 2. Wipe all origin IndexedDB stores to prove standalone upload works with ZERO prior Studio handoff
-  await page.goto('/xr-show.html?probe&no-sw');
+  await page.goto('/xr-show.html?probe&no-sw&show=signal-tower');
   await page.evaluate(async () => {
     for (const name of ['stageforge-asset-cache', 'stageforge-media-cache', 'stageforge-take-recovery']) {
       await new Promise((resolve) => {

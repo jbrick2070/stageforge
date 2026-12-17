@@ -658,6 +658,12 @@ export class StageEngine {
   private directedStep?: number;
   private manualFadeStart?: number;
   private houseAmbient = withExportRole(new THREE.HemisphereLight(0x929faf, 0x302723, 0.36), 'preview');
+  /** Warm house lights for the Detroit theatre opening (0 = the normal room light). Set by the headset page. */
+  private houseLightsWanted = 0;
+  private houseLightsEased = 0;
+  private houseLightsApplied = 0;
+  private readonly houseLightsUp = new THREE.HemisphereLight(0xffe2c0, 0x8a6a48, 10);
+  private readonly houseLightsDown = this.houseAmbient.clone();
   private houseColors: { color: THREE.Color; full: THREE.Color }[] = [];
   private backgroundColor = new THREE.Color(0x030408);
   private fogColor = new THREE.Color(0x04060c);
@@ -6867,6 +6873,13 @@ export class StageEngine {
     this.xrCustomAmbience = ambience;
   }
 
+  /** Warm theatre house lights, 0 to 1. Only the XR show page uses it; blackout and the master level still win. */
+  public setHouseLights(level: number) {
+    this.houseLightsWanted = this.xrShowLighting && level > 0 ? Math.min(1, level) : 0;
+  }
+
+  public getHouseLightsApplied(): number { return this.houseLightsApplied; }
+
   public rebuildRig(sourceRig: RigConfig, stage?: NativeStage, crowd?: CrowdLayout) {
     // Validate authored crowds before recording rebuild state or changing Three resources.
     const hideProceduralSeating = stage?.venue?.seating?.replaceProcedural === true;
@@ -10482,6 +10495,19 @@ export class StageEngine {
       const legacyScale = isShowDark && !amb ? 0 : roomGain * ambientGain;
       this.houseAmbient.intensity = 0.36 * legacyScale;
       this.scene.environmentIntensity = 0.55 * legacyScale;
+    }
+
+    // House lights up: a brighter, warmer room, down to the normal room light. Blackout and master win at once.
+    // Coming up takes at least a second, so Restart or a jump back in the music can't flash the room.
+    this.houseLightsEased = blackoutActive ? 0
+      : this.houseLightsEased + Math.max(-2 * dt, Math.min(dt, this.houseLightsWanted - this.houseLightsEased));
+    const houseLevel = this.houseLightsEased * Math.min(1, master);
+    if (houseLevel > 0 || this.houseLightsApplied > 0) {
+      this.houseLightsApplied = houseLevel;
+      const ambient = this.houseAmbient;
+      ambient.intensity += (this.houseLightsUp.intensity - ambient.intensity) * houseLevel;
+      ambient.color.lerpColors(this.houseLightsDown.color, this.houseLightsUp.color, houseLevel);
+      ambient.groundColor.lerpColors(this.houseLightsDown.groundColor, this.houseLightsUp.groundColor, houseLevel);
     }
 
     // Steer the two existing non-shadowing side fills with the brightest preview fixtures.

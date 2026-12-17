@@ -5,7 +5,7 @@ const pollOpts = { timeout: 20_000 };
 
 async function bootCinemaShow(page) {
   await installFakeWebXr(page, { supported: false });
-  await page.goto('/xr-show.html?probe&no-sw');
+  await page.goto('/xr-show.html?probe&no-sw&show=signal-tower');
   await expect.poll(
     () => page.evaluate(() => window.stageforgeXrShowProbe?.read()?.ready === true),
     pollOpts,

@@ -365,7 +365,7 @@ test('the packaged XR show opens from the splash with no native bridge or file c
   try {
     await page.goto('stageforge://app/?ldi');
     await page.getByRole('link', { name: 'Launch One-Tap XR Show' }).click();
-    await expect(page).toHaveURL('stageforge://app/xr-show.html');
+    await expect(page).toHaveURL('stageforge://app/xr-show.html?show=signal-tower');
     await expect(page.getByRole('heading', { name: 'Signal Tower' })).toBeVisible();
     await expect(page.getByRole('button', { name: /Enter (XR|360° Cinema) Show/ })).toBeEnabled({ timeout: 20_000 });
     expect(await page.evaluate(() => typeof window.stageforgeDesktop)).toBe('undefined');

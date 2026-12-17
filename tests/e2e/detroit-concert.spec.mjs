@@ -16,17 +16,23 @@ function readXrShow(page) {
   return page.evaluate(() => window.stageforgeXrShowProbe?.read());
 }
 
-test('Signal Tower remains the default XR show and fetches zero Detroit audio on boot', async ({ page }) => {
+test('A plain address opens Detroit Act 1, and a named Signal Tower fetches zero Detroit audio on boot', async ({ page }) => {
   const errors = collectErrors(page);
   const detroitRequests = [];
   page.on('request', (req) => {
-    if (new URL(req.url()).pathname.includes('/demo/detroit/')) detroitRequests.push(req.url());
+    if (new URL(req.url()).pathname.includes('/demo/detroit/')) detroitRequests.push(new URL(req.url()).pathname.split('/').pop());
   });
 
-  await page.goto('/xr-show.html?probe&no-sw');
+  await page.goto('/xr-show.html?probe&no-sw'); // front-door: default
+  await expect(page.getByRole('heading', { name: 'Detroit', exact: true })).toBeVisible(pollOptions);
+  await expect(page.getByRole('button', { name: 'Enter 360° Cinema Show', exact: true })).toBeEnabled(pollOptions);
+  expect(await readXrShow(page)).toMatchObject({ showId: 'detroit-concert', concertActive: true, actIndex: 0, rigVenue: 'theatre', notice: '' });
+  expect(detroitRequests).toEqual(['01-intro.mp3']);
+
+  detroitRequests.length = 0;
+  await page.goto('/xr-show.html?probe&no-sw&show=signal-tower');
   await expect(page.getByRole('heading', { name: 'Signal Tower' })).toBeVisible(pollOptions);
   await expect(page.getByRole('button', { name: 'Enter 360° Cinema Show', exact: true })).toBeEnabled(pollOptions);
-
   const state = await readXrShow(page);
   expect(state.showId).toBe('signal-tower');
   expect(state.concertActive).toBe(false);
@@ -84,7 +90,7 @@ test('Detroit 7-Act Cinema concert transforms venues, shows blackout intermissio
     if (pathname.includes('/demo/detroit/')) requestedTracks.push(pathname.split('/').pop());
   });
 
-  await page.goto('/xr-show.html?probe&no-sw');
+  await page.goto('/xr-show.html?probe&no-sw&show=signal-tower');
   await expect(page.getByRole('button', { name: 'Enter 360° Cinema Show', exact: true })).toBeEnabled(pollOptions);
 
   // Switch to Detroit 7-Act Concert on the landing screen — only Act 1 should load lazily.

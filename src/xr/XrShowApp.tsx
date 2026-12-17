@@ -1,6 +1,8 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { StageEngine } from '../engine/StageEngine';
 import { surfaceLightingRuntime } from '../engine/surfaceLighting';
+import { houseLightLevel } from './houseLights';
+import { hasHouseLights, isDetroitAct1Saved, needsOfflineFallback, OFFLINE_SIGNAL_TOWER_NOTICE, resolveFrontDoor } from './xrFrontDoor';
 import {
   clampConcertActIndex,
   DETROIT_CONCERT_ACTS,
@@ -11,7 +13,6 @@ import {
   formatConcertActBadge,
   formatConcertDuration,
   getConcertAct,
-  parseConcertUrlParams,
   pickPreservedViewpoint,
   resolveConcertActStage,
   type ConcertActSpec,
@@ -167,7 +168,6 @@ export function XrShowApp() {
     let unmounted = false;
     const gamepads = createXrShowGamepadState();
     const prefersReducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const urlConcert = parseConcertUrlParams(location.search);
     let engine: StageEngine | undefined;
     let walkSpectacleAssets: AssetBundleReference | null = null;
     const releaseSpectacle = () => { walkSpectacleAssets?.release(); walkSpectacleAssets = null; };
@@ -1309,6 +1309,7 @@ export function XrShowApp() {
     }
 
     function onFrame() {
+      engine?.setHouseLights(hasHouseLights(isCustom, showId, actIndex) ? houseLightLevel(audio?.playbackSeconds ?? 0) : 0);
       if (mode === 'landing') {
         // Measure after the new venue has rendered with the selected track's opening look.
         if (ready && !actLoading && !pendingScenery && !xrAdmissionDecision) {
@@ -1469,9 +1470,13 @@ export function XrShowApp() {
         walkSpectacleAssets = walk.spectacleAssets ?? null;
         isCustom = walk.isCustom;
         hasTake = Boolean(walk.isCustom && walk.timeline && (walk.timeline.events.length > 0 || walk.timeline.durationMs > 0));
-        const bootDetroit = !walk.isCustom && urlConcert.showId === DETROIT_CONCERT_ID;
+        const door = resolveFrontDoor(location.search, walk.isCustom);
+        const offlineFallback = needsOfflineFallback(door.plain, navigator.onLine,
+          navigator.onLine || await isDetroitAct1Saved(import.meta.env.BASE_URL, location.href));
+        if (abort.signal.aborted) return;
+        const bootDetroit = !walk.isCustom && door.showId === DETROIT_CONCERT_ID && !offlineFallback;
         showId = bootDetroit ? DETROIT_CONCERT_ID : 'signal-tower';
-        actIndex = bootDetroit ? urlConcert.actIndex : 0;
+        actIndex = bootDetroit ? door.actIndex : 0;
         const initialAct = bootDetroit ? getConcertAct(actIndex) : null;
         const initialStageBundle = initialAct ? resolveConcertActStage(initialAct) : null;
         activeRig = initialStageBundle ? initialStageBundle.rig : walk.rig;
@@ -1479,6 +1484,7 @@ export function XrShowApp() {
         activeStage = initialStage;
         title = bootDetroit ? DETROIT_CONCERT_TITLE : walk.title;
         if (walk.fallbackNotice) notice = walk.fallbackNotice;
+        else if (offlineFallback) notice = OFFLINE_SIGNAL_TOWER_NOTICE;
         lookDeck = createXrLookDeckState(walk.isCustom, walk.showState, walk.cues, hasTake);
         publish();
         const activeDeck = lookDeck;
@@ -1771,6 +1777,7 @@ export function XrShowApp() {
           nextViewpointLabel: nextClearXrViewpoint(viewpoints, currentViewpoint?.id)?.label ?? null,
           destinationLabel: hud?.destinationLabel ?? blink?.destinationLabel ?? null,
           safetyLimiterLocked: engine?.getFullRateStrobePreview() === false,
+          houseLights: engine?.getHouseLightsApplied() ?? 0,
           physicalOutputInterlocked: engine?.isWebXrPhysicalOutputInterlocked() ?? false,
           inputTier: mode === 'cinema' ? 'host' : hud?.inputTier ?? null,
           gazeDwellProgress: hud?.gazeDwellProgress ?? 0,
@@ -1807,6 +1814,7 @@ export function XrShowApp() {
         if (isTakeModeActive() && takePlayer) takePlayer.seekMs(seconds * 1000);
         else audio?.seekToSeconds(seconds);
       },
+      setBlackoutForTest: (on: boolean) => engine?.setOperatorBlackout(on),
       selectViewpoint: (id: string) => selectViewpoint(id),
       opticsDiagnostics: () => engine?.getRenderDiagnostics() ?? null,
       xrBudgetPeak: () => engine?.webXrDiagnostics().budgetPeak ?? null,

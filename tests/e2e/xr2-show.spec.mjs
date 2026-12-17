@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 import { installFakeWebXr } from '../support/fake-webxr.mjs';
 
 // Keep the XR gesture and network-mocking cases independent of the PWA lifecycle spec.
-const showUrl = '/xr-show.html?probe&no-sw';
+const showUrl = '/xr-show.html?probe&no-sw&show=signal-tower';
 const trackBytes = statSync(new URL('../../public/demo/track.mp3', import.meta.url)).size;
 const pollOptions = { timeout: 12_000 };
 
@@ -431,12 +431,12 @@ test('LDI splash Launch One-Tap XR Show opens the dedicated entry at mobile widt
   const splash = page.getByRole('dialog', { name: 'STAGEFORGE 3D', exact: true });
   await expect(splash.getByText('LDI HEADLINER · LIVE NOW', { exact: true })).toBeVisible({ timeout: 15_000 });
   const launch = splash.getByRole('link', { name: 'Launch One-Tap XR Show', exact: true });
-  await expect(launch).toHaveAttribute('href', /(?:^|\/)xr-show\.html$/);
+  await expect(launch).toHaveAttribute('href', /(?:^|\/)xr-show\.html\?show=signal-tower$/);
   expect(await splash.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
   await launch.focus();
   await expect(launch).toBeFocused();
   await page.keyboard.press('Enter');
-  await expect(page).toHaveURL(/\/xr-show\.html$/);
+  await expect(page).toHaveURL(/\/xr-show\.html\?show=signal-tower$/);
   await expect(page.getByRole('button', { name: 'Enter 360° Cinema Show', exact: true })).toBeEnabled({ timeout: 15_000 });
   expect(await page.evaluate(() => window.stageforgeXrShowProbe)).toBeUndefined();
 });

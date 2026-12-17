@@ -156,7 +156,7 @@ test('production template saves, instantiates twice with disjoint IDs and indepe
   }
 
   // Standalone XR MUST reject a production template bundle (even renamed to `.stageforge.zip`).
-  await page.goto('/xr-show.html');
+  await page.goto('/xr-show.html?show=signal-tower');
   const xrInput = page.getByTestId('xr-open-bundle-input');
   await expect(xrInput).toBeAttached({ timeout: 15_000 });
   await xrInput.setInputFiles({

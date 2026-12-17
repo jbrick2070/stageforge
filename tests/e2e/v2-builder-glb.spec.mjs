@@ -571,7 +571,7 @@ test('content-addressed GLB relink preserves both placements and reopens from a 
   const xr = await browser.newContext({ baseURL });
   try {
     const standalone = await xr.newPage();
-    await standalone.goto('/xr-show.html?probe&no-sw');
+    await standalone.goto('/xr-show.html?probe&no-sw&show=signal-tower');
     await standalone.getByTestId('xr-open-bundle-input').setInputFiles(bundle(restored));
     await expect(standalone).toHaveURL(/xr-show\.html\?walk=/);
     await expect.poll(() => standalone.evaluate(() => window.stageforgeXrShowProbe?.read()), { timeout: 20_000 }).toMatchObject({
@@ -1152,7 +1152,7 @@ test('performer GLB validates, round-trips in a cold bundle and stays out of Sta
     await studio.close();
 
     const xr = await cold.newPage();
-    await xr.goto('/xr-show.html?probe&no-sw');
+    await xr.goto('/xr-show.html?probe&no-sw&show=signal-tower');
     await xr.getByTestId('xr-open-bundle-input').setInputFiles(bundle);
     await expect(xr).toHaveURL(/xr-show\.html\?walk=/);
     await expect.poll(() => xr.evaluate(() => window.stageforgeXrShowProbe?.read()), { timeout: 20_000 })

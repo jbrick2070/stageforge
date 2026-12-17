@@ -20,7 +20,7 @@ test('C5 headset visibility pause/resume, zero-draw HUD controls (ownedTextures=
   await page.setViewportSize({ width: 1280, height: 800 });
 
   // 1. Signal Tower stereo WebXR: test PREV/NEXT SECTION, -15s/+15s, ownedTextures === 1, and XR visibility pause/resume
-  await page.goto('/xr-show.html?probe&no-sw');
+  await page.goto('/xr-show.html?probe&no-sw&show=signal-tower');
   const enterXr = page.getByRole('button', { name: 'Enter XR Show', exact: true });
   await expect(enterXr).toBeEnabled({ timeout: 15_000 });
   await enterXr.click();

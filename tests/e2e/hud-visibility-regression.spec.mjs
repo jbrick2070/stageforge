@@ -118,7 +118,7 @@ for (const vp of [
     const errors = collectErrors(page);
     await stubXrShowLanding(page);
     await page.setViewportSize({ width: vp.width, height: vp.height });
-    await page.goto('/xr-show.html?probe');
+    await page.goto('/xr-show.html?probe&show=signal-tower');
     await enter360Cinema(page);
 
     const eyeToggle = page.locator('[data-hud-toggle="true"]');

@@ -528,13 +528,13 @@ export const TopBar: React.FC<TopBarProps> = ({
                 Signal Tower · Synth Timeline
               </button>
               <a
-                href={xrHref}
+                href={`${xrHref}?show=signal-tower`}
                 className="transport-btn shows-vr-link"
                 onClick={(e) => {
                   if (onNavigateVrLink && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
                     e.preventDefault();
                     closeShowsMenu(false);
-                    onNavigateVrLink(xrHref);
+                    onNavigateVrLink(`${xrHref}?show=signal-tower`);
                   }
                 }}
               >

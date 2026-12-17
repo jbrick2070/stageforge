@@ -11,7 +11,7 @@ import { buildCompressedUserGlb, observeBasisWorker } from '../support/compresse
 import { openDesk, openDesigner } from '../support/stage-designer.mjs';
 
 const mount = '/stageforge/';
-const xrUrl = 'xr-show.html?probe';
+const xrUrl = 'xr-show.html?probe&show=signal-tower';
 const trackBytes = statSync(new URL('../../public/demo/track.mp3', import.meta.url)).size;
 const pollOptions = { timeout: 20_000 };
 const firstInstallTimeout = 60_000; // a cold install downloads the whole precache
@@ -1061,6 +1061,28 @@ siteTest('Detroit only publishes offline readiness for the seven shipped MP3s @s
   await page.reload();
   await expect(ready).toBeVisible(pollOptions);
   await expectShow(page, { ready: true, pwaStatus: 'offline-cached', audioSource: 'file' });
+});
+
+siteTest('A plain address offline opens Signal Tower with a notice, unless Detroit Act 1 is saved @serial-perf', async ({ context, page, site }) => {
+  test.setTimeout(120_000);
+  await installFakeWebXr(page, { supported: false });
+  await page.goto(site.url + xrUrl);
+  await expectOnlineShowReady(page);
+  await context.setOffline(true);
+  const plain = `${site.url}xr-show.html?probe`; // front-door: default
+  await page.goto(plain);
+  await expectShow(page, {
+    ready: true, showId: 'signal-tower',
+    notice: "You're offline, so here is Signal Tower. Detroit needs a connection the first time.",
+  });
+  await context.setOffline(false);
+  await page.evaluate(async () => {
+    const cache = await caches.open('stageforge-concert-media-v1');
+    await cache.put('demo/detroit/01-intro.mp3', new Response('x', { headers: { 'Content-Type': 'audio/mpeg' } }));
+  });
+  await context.setOffline(true);
+  await page.goto(plain);
+  await expectShow(page, { showId: 'detroit-concert', notice: '' });
 });
 
 siteTest('XR keeps the concert available when the optional offline controls chunk fails @serial-perf', async ({ page, site }) => {

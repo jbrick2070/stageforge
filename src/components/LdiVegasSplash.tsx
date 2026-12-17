@@ -135,7 +135,7 @@ export const LdiVegasSplash: React.FC<LdiVegasSplashProps> = ({
               </div>
               <h3 className="ldi-xr-headliner-title">{XR_HEADLINER_TEASER.title}</h3>
               <p className="ldi-xr-headliner-copy">{XR_HEADLINER_TEASER.summary}</p>
-              <a className="ldi-xr-launch" href={`${import.meta.env.BASE_URL}xr-show.html`}>
+              <a className="ldi-xr-launch" href={`${import.meta.env.BASE_URL}xr-show.html?show=signal-tower`}>
                 <Play size={14} aria-hidden="true" />
                 Launch One-Tap XR Show
               </a>
