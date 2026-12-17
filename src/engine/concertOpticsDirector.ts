@@ -818,6 +818,9 @@ export class ConcertOpticsDirector {
   public onWebXrEnter(): void {
     this.resetXrBudgetLadder();
     this.reflectionSystem?.releaseStaticProbe();
+    if (this.reflectionSystem && this.mirrorBallEnabled && !this.host.isDisposed() && !this.host.isContextLost?.()) {
+      this.configureMirrorBallForCurrentRig();
+    }
     this.refreshContactShadows();
   }
 

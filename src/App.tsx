@@ -4256,6 +4256,7 @@ export const App: React.FC = () => {
   const autoQualityLostRef = useRef<((block: boolean) => void) | null>(null);
   // Sprint 97: on a capable desktop Auto steps up to Cinematic, and back to Balanced once if it cannot keep up.
   useEffect(() => {
+    if (viewerModeRef.current || !capabilitiesRef.current.edit) return;
     const query = new URLSearchParams(window.location.search);
     const coarsePointer = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
     if (!shouldRunAutoStepUp({
@@ -4279,10 +4280,15 @@ export const App: React.FC = () => {
         engine,
         gpuName: engine.getRenderDiagnostics().debugRenderer ?? '',
         eligible: () => qualityStateRef.current.preset === 'auto'
+          && !viewerModeRef.current
           && document.visibilityState === 'visible'
           && !engine.getControlLoopHealth().standby
           && !captureInterlockRef.current
           && !captureRecordingActiveRef.current
+          && !liveDmxRef.current.armed
+          && !liveDmxRef.current.isLive
+          && !liveDmxRef.current.hasOutputActivity()
+          && !timelineRef.current.isRecording()
           && !engine.isWebXrSessionActive()
           && !webXrBlocksPhysicalOutput(webXrPhaseRef.current),
         isPlaying: () => Boolean(audioEngineRef.current?.getStatus().playing),

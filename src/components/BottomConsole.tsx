@@ -38,6 +38,7 @@ import {
 import type { LiveStore } from '../state/liveTelemetry';
 import type { AudioModulationTelemetry } from '../engine/audioModulation';
 import { deferredComponent } from './deferred';
+import { ErrorBoundary } from './ErrorBoundary';
 import { headLook } from '../data/movingGroups';
 import { COLOR_PALETTES } from '../data/showSeed';
 import { FOCUS_NUDGE_RANGE, focusMarks } from '../engine/focusAim';
@@ -919,17 +920,26 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
 
                 {/* Audio-Reactive Mappings Section (Show tab) */}
                 <div className="md:col-span-2">
-                  <AudioMappingSection
-                    rig={rig}
-                    audioReactive={state.audioReactive}
-                    audioMap={state.audioMap}
-                    audioStore={audioStore}
-                    audioModStore={audioModStore}
-                    onToggleAudioReactive={onToggleAudioReactive}
-                    onChangeAudioMap={onChangeAudioMap}
-                    onUploadAudio={onUploadAudio}
-                    onToggleMic={onToggleMic}
-                  />
+                  <ErrorBoundary
+                    label="Audio-Reactive Mappings"
+                    fallback={
+                      <div className="rounded border border-white/10 bg-black/30 px-2.5 py-2 text-[11px] text-zinc-400" data-testid="audio-mappings-fallback">
+                        Audio-Reactive Mappings failed to load. Reload to retry.
+                      </div>
+                    }
+                  >
+                    <AudioMappingSection
+                      rig={rig}
+                      audioReactive={state.audioReactive}
+                      audioMap={state.audioMap}
+                      audioStore={audioStore}
+                      audioModStore={audioModStore}
+                      onToggleAudioReactive={onToggleAudioReactive}
+                      onChangeAudioMap={onChangeAudioMap}
+                      onUploadAudio={onUploadAudio}
+                      onToggleMic={onToggleMic}
+                    />
+                  </ErrorBoundary>
                 </div>
               </div>
             )}

@@ -491,3 +491,12 @@ test('phone-like 4x CPU throttle with 16 audio mappings vs 0 on Arena Rock @seri
   }
   expect((deltas[0] + deltas[1]) / 2).toBeLessThan(8);
 });
+
+test('failed AudioMappingSection lazy chunk stays isolated in a local ErrorBoundary without crashing the desk', async ({ page }) => {
+  await page.route('**/assets/AudioMappingSection-*.js', (route) => route.abort());
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/?probe&no-sw');
+  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe), { timeout: 25_000 }).toBe('function');
+  await expect(page.getByTestId('audio-mappings-fallback')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('button', { name: /Blackout/i }).first()).toBeVisible();
+});

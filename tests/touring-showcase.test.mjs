@@ -509,6 +509,37 @@ describe('B5 Commit 2: Seven-act Detroit touring programs (profile beams, pixel 
     for (const m of Object.values(mats)) m.dispose();
   });
 
+  it('Core 1 L3: onWebXrEnter strips venue room-dot hooks from mirror-ball receivers and onWebXrExit restores them', async () => {
+    const shaderHooksMod = await vite.ssrLoadModule('/src/engine/shaderHookRegistry.ts');
+    const { host, mats } = createMockDirectorHost(presetsMod.RIG_TEMPLATES.small_theatre);
+    const venueWallMat = new THREE.MeshStandardMaterial({ color: 0x222222 });
+    const venueRoot = new THREE.Group();
+    venueRoot.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), venueWallMat));
+    let lease = false;
+    const xrHost = {
+      ...host,
+      hasWebXrLease: () => lease,
+      getVenueRoot: () => venueRoot,
+    };
+    const director = new directorMod.ConcertOpticsDirector(xrHost);
+    await director.setMirrorBallEnabled(true, { staticProbe: false, aerialSparkleFan: false });
+    assert.equal(shaderHooksMod.hasShaderHook(venueWallMat, 'mirror-ball-room-dots'), true, 'desktop high tier attaches room dots to venue walls');
+    assert.equal(shaderHooksMod.hasShaderHook(mats.stageDeck, 'mirror-ball-room-dots'), true);
+
+    lease = true;
+    director.onWebXrEnter();
+    assert.equal(shaderHooksMod.hasShaderHook(venueWallMat, 'mirror-ball-room-dots'), false, 'XR entry detaches room dots from venue walls');
+    assert.equal(shaderHooksMod.hasShaderHook(mats.stageDeck, 'mirror-ball-room-dots'), true, 'XR keeps deck receiver');
+
+    lease = false;
+    director.onWebXrExit();
+    assert.equal(shaderHooksMod.hasShaderHook(venueWallMat, 'mirror-ball-room-dots'), true, 'XR exit restores room dots on venue walls');
+
+    director.dispose();
+    venueWallMat.dispose();
+    for (const m of Object.values(mats)) m.dispose();
+  });
+
   it('invalidates an in-flight concert crowd preload when exiting Detroit before preload settles (no stale crowd flip or rebuild)', async () => {
     const stageEngineMod = await vite.ssrLoadModule('/src/engine/StageEngine.ts');
     let resolvePreload;

@@ -233,4 +233,40 @@ describe('Sprint 97 auto quality governor', () => {
     assert.equal(broken.blocked(), false);
     assert.equal(gov.createAutoQualityGuard().blocked(), false, 'no page storage at all is not an error');
   });
+
+  it('rechecks eligibility right before stepping up (never switches mid-live-output) and preserves another tab\'s crash block', async () => {
+    // Recheck eligibility right before applyLevel('cinematic'): if eligible flips false as measurement finishes, wait.
+    let flips = 0;
+    const w = world(() => GOOD);
+    const origEligible = w.opts.eligible;
+    w.opts.eligible = () => {
+      flips++;
+      if (flips === 4) { w.eligible = false; } // flips false right after first measure completes
+      return origEligible();
+    };
+    const stop = gov.startAutoQualityGovernor(w.opts);
+    await settle(w, 60);
+    assert.deepEqual(w.applied, [], 'must not step up while live output or recording became active');
+    w.eligible = true;
+    await settle(w, 200);
+    assert.deepEqual(w.applied, ['cinematic']);
+    stop();
+
+    // Cross-tab crash block ownership: Tab B settling/pausing/resuming must never clear Tab A's active trial or lost block.
+    const data = new Map();
+    const storage = { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => data.set(k, v), removeItem: (k) => data.delete(k) };
+    let t = 1_800_000_000_000;
+    const tabA = gov.createAutoQualityGuard(storage, () => t);
+    const tabB = gov.createAutoQualityGuard(storage, () => t);
+    tabA.trying();
+    tabB.pause();
+    tabB.settled();
+    assert.equal(tabA.blocked(), true, 'Tab B cannot clear Tab A active trial');
+    tabB.trying();
+    tabA.lost();
+    tabB.pause();
+    tabB.settled();
+    tabB.resume();
+    assert.equal(tabA.blocked(), true, 'Tab B cannot clear or overwrite Tab A lost-context block');
+  });
 });

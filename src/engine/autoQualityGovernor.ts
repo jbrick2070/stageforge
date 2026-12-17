@@ -40,20 +40,43 @@ export function createAutoQualityGuard(
   storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> = pageStorage,
   now: () => number = Date.now,
 ) {
+  const owner = `${now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   let pending = false;
   let locked = false;
-  const write = (days: number) => { try { storage.setItem(BLOCK_KEY, String(now() + days * DAY_MS)); } catch { /* storage blocked */ } };
-  const clear = () => { if (!locked) try { storage.removeItem(BLOCK_KEY); } catch { /* storage blocked */ } };
+  const write = (days: number, tag: string) => {
+    try {
+      if (tag !== 'lost') {
+        const existing = storage.getItem(BLOCK_KEY);
+        if (existing?.endsWith(':lost')) {
+          const until = Number(existing.split(':')[0]);
+          if (Number.isFinite(until) && now() < until) return;
+        }
+      }
+      storage.setItem(BLOCK_KEY, `${now() + days * DAY_MS}:${tag}`);
+    } catch { /* storage blocked */ }
+  };
+  const clear = () => {
+    if (locked) return;
+    try {
+      const current = storage.getItem(BLOCK_KEY);
+      if (current && current.endsWith(`:${owner}`)) storage.removeItem(BLOCK_KEY);
+    } catch { /* storage blocked */ }
+  };
   const pause = () => { if (pending) clear(); };
-  const resume = () => { if (pending) write(7); };
+  const resume = () => { if (pending) write(7, owner); };
   const onVisibility = () => { if (document.visibilityState === 'hidden') pause(); else resume(); };
   return {
     blocked: (): boolean => {
-      try { return now() < Number(storage.getItem(BLOCK_KEY) ?? 0); } catch { return false; }
+      try {
+        const raw = storage.getItem(BLOCK_KEY);
+        if (!raw) return false;
+        const until = Number(raw.split(':')[0]);
+        return Number.isFinite(until) && now() < until;
+      } catch { return false; }
     },
-    trying: () => { pending = true; write(7); },
+    trying: () => { pending = true; write(7, owner); },
     settled: () => { if (pending) clear(); pending = false; },
-    lost: () => { write(pending ? 7 : 1); pending = false; locked = true; },
+    lost: () => { write(pending ? 7 : 1, 'lost'); pending = false; locked = true; },
     pause,
     resume,
     /** Follows the page being hidden, closed and brought back. Returns the clean-up. */
@@ -147,6 +170,8 @@ export function startAutoQualityGovernor(opts: AutoGovernorOptions): () => void 
       if (w !== 'slow' && fastEnough(w)) { ready = true; break; }
     }
     if (!ready || stopped) return;
+    while (!stopped && !opts.eligible()) await sleep(2000);
+    if (stopped) return;
 
     opts.onTrying?.();
     opts.applyLevel('cinematic');
