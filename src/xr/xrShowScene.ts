@@ -9,9 +9,11 @@ import {
   type XrMenuHit,
   type XrMenuRect,
   type XrPoint3,
+  type XrShowPicture,
 } from './audienceExperience';
 import { pickPreservedViewpoint } from '../data/concertSetlist';
 import type { XrShowViewpoint } from './xrShowChoreography';
+import { createXrLivePicture } from './xrLivePicture';
 import {
   createGazeDwellState,
   finishGazeDwell,
@@ -61,6 +63,7 @@ interface XrShowSceneConfig {
   viewpoints: readonly XrShowViewpoint[];
   eyeMode?: XrEyeMode;
   concertMode?: boolean;
+  picture: XrShowPicture;
   actions: {
     getStatus: () => Readonly<XrShowHudStatus>;
     playPause: () => void;
@@ -215,6 +218,7 @@ export class WebXrShowScene {
   private inputEnabled = false;
   private inputTier: XrShowInputTier = 'gaze-dwell';
   private trackedPointerAiming = false;
+  public readonly pacing: ReturnType<typeof createXrLivePicture>;
 
   constructor(
     private readonly renderer: THREE.WebGLRenderer,
@@ -223,6 +227,7 @@ export class WebXrShowScene {
     private readonly baseReferenceSpace: XRReferenceSpace,
     private readonly config: XrShowSceneConfig,
   ) {
+    this.pacing = createXrLivePicture(renderer, session, config.picture, () => this.inputEnabled);
     this.allControls = config.concertMode ? concertControls : defaultControls;
     this.viewpoints = config.viewpoints;
     const initial = pickPreservedViewpoint(config.viewpoints, 'foh');
@@ -693,6 +698,7 @@ export class WebXrShowScene {
       this.inputEnabled = false;
       this.selectDown = new WeakMap();
       this.resetDwell();
+      this.pacing.pause();
     }
   }
 

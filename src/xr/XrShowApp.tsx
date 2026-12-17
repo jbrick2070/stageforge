@@ -33,8 +33,10 @@ import { computeVenueBounds } from '../data/venueBounds';
 import type { CinemaLookInput, CinemaWalkOffset } from './cinemaLookInput';
 import type { SbsStereoMode } from './sbsStereoView';
 import type { SpatialPaGraph } from './spatialPaGraph';
-import { defaultXrQualityProfile, loadXrQualityProfile, snapYaw, viewpointHeadPose, type XrEyeMode } from './audienceExperience';
-import { requestAudienceSession, WEBXR_REFERENCE_SPACE, webXrErrorMessage, xrSessionQuality } from './webXrAudience';
+import {
+  canResizeXrPicture, defaultXrQualityProfile, loadXrQualityProfile, snapYaw, viewpointHeadPose, xrShowPicture, type XrEyeMode,
+} from './audienceExperience';
+import { requestAudienceSession, WEBXR_REFERENCE_SPACE, webXrErrorMessage } from './webXrAudience';
 import { XrShowAudio, type PreparedTrack } from './xrShowAudio';
 import type { AssetBundleReference } from '../data/bundleAssets';
 import type { XrTakePlayer } from './xrTakePlayer';
@@ -178,6 +180,7 @@ export function XrShowApp() {
     let bundleLoading = false;
     const visibilityPause = new XrVisibilityPauseController();
     let scene: WebXrShowScene | null = null;
+    let resizeIgnored = false;
     let viewpoints: XrShowViewpoint[] = [];
     let currentViewpoint: XrShowViewpoint | undefined;
     let activeRig: RigConfig = SIGNAL_TOWER;
@@ -762,6 +765,8 @@ export function XrShowApp() {
         takeAutoElapsedSec = 0;
       }
       audio?.reset();
+      // This browser drew every pixel of the reserved size. The next visit reserves only what it needs.
+      if (scene?.pacing.diagnostics().liveScale === 'unsupported') resizeIgnored = true;
       scene = null;
       mode = 'landing';
       phase = ready ? 'ready' : 'unavailable';
@@ -851,9 +856,14 @@ export function XrShowApp() {
           if (!abort.signal.aborted) resetLanding('The 3D renderer is restoring. Try again when it is ready.');
           return;
         }
+        const picture = xrShowPicture(
+          loadXrQualityProfile(navigator.userAgent),
+          !resizeIgnored && canResizeXrPicture(navigator.userAgent),
+        );
         await engine!.enterWebXrSession(session, {
           referenceSpaceType: WEBXR_REFERENCE_SPACE,
-          ...xrSessionQuality(loadXrQualityProfile(navigator.userAgent)),
+          framebufferScale: picture.framebufferScale,
+          foveation: picture.foveation,
           onXrVisibility(state) {
             if (unmounted) return;
             applyVisibilityBlock('xr', state !== 'visible');
@@ -870,6 +880,7 @@ export function XrShowApp() {
               viewpoints,
               eyeMode,
               concertMode: !isCustom && showId === DETROIT_CONCERT_ID,
+              picture,
               actions: {
                 getStatus: status,
                 playPause: handlePlayPause,
@@ -1576,7 +1587,6 @@ export function XrShowApp() {
             : null,
         ]);
         if (abort.signal.aborted) return;
-        const xrProfile = loadXrQualityProfile(navigator.userAgent);
         engine = new StageEngine(canvasHost, activeRig, walk.showState,
           (dt) => {
             const metrics = audio?.getMetrics(dt) ?? SILENT;
@@ -1623,11 +1633,11 @@ export function XrShowApp() {
             runtime: { surfaceLighting: surfaceLightingRuntime },
             qualityPresentation: { fixtureProxies: true, showCoupledFill: false, ledHdrGain: false, contactGrounding: false },
             // Use the built-in crowd so every viewpoint works with the offline shell.
-            // Wave C5 (L20): zero-draw LED angular response + non-standalone crowd lighting.
+            // Wave C5 (L20): zero-draw LED angular response and crowd lighting.
             renderSettings: {
               detailedHumans: false,
               ledAngularResponse: true,
-              crowdLighting: xrProfile !== 'standalone-low',
+              crowdLighting: true,
               prismPools: true,
             },
             xrShowLighting: (state, pos, signalTower) => evaluateXrLookDeck(

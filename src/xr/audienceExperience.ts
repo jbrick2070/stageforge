@@ -374,6 +374,35 @@ export function defaultXrQualityProfile(userAgent = ''): XrQualityProfile {
   return /OculusBrowser/i.test(userAgent) ? 'standalone-low' : 'pc-link-high';
 }
 
+export interface XrShowPicture {
+  /** Size reserved when the visit starts, as a share of the headset's full size. */
+  readonly framebufferScale: number;
+  readonly foveation: number;
+  /** Size used first, and the largest one worth trying. */
+  readonly start: number;
+  readonly top: number;
+  /** What may change during the visit: the size, only how soft the edges of the view are, or nothing. */
+  readonly adapts: 'size' | 'edges' | 'nothing';
+}
+
+/** Older Quest browsers have the function but don't list it in their release notes before version 36. */
+export function canResizeXrPicture(userAgent = ''): boolean {
+  if (typeof XRView === 'undefined' || !('requestViewportScale' in XRView.prototype)) return false;
+  const quest = /OculusBrowser\/(\d+)/i.exec(userAgent);
+  return !quest || Number(quest[1]) >= 36;
+}
+
+/**
+ * The headset show's picture. Where the browser can resize it during the visit, the full size is reserved and the visit
+ * starts at the size it always had.
+ */
+export function xrShowPicture(profile: XrQualityProfile, canResize: boolean): XrShowPicture {
+  const { framebufferScale: start, foveation } = xrSessionQuality(profile);
+  return canResize
+    ? { framebufferScale: 1, foveation, start, top: 1, adapts: 'size' }
+    : { framebufferScale: start, foveation, start, top: start, adapts: 'edges' };
+}
+
 export function loadXrQualityProfile(userAgent = typeof navigator === 'undefined' ? '' : navigator.userAgent): XrQualityProfile {
   try {
     const value = localStorage.getItem(XR_PROFILE_STORAGE_KEY);

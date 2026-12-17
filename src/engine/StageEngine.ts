@@ -221,6 +221,7 @@ function isStageMeasureActive(opts: MeasureOverlayOptions): boolean {
 }
 import { fitAuthoredFoh, fitAuthoredOverhead, fitTheatreConcertFoh, LED_DISPLAY_MATERIAL_NAME } from './fohFraming';
 import type { WebXrAudienceScene, XrAudienceSceneConfig } from '../xr/audienceScene';
+import type { XrPacing } from './xrPacing';
 import type { XrPose } from '../xr/audienceExperience';
 import { buildScenicPiece, joinScenicParts, ScenicPiece } from './scenicProps';
 import { UserModelManager, type ModelBytesResolver, type UserModelLoadStatus } from './userModels';
@@ -512,6 +513,8 @@ export interface LaserUnitInstance {
 
 type WebXrPreviewScene = Pick<WebXrAudienceScene, 'setVisible' | 'update' | 'activateForTest' | 'dispose'> & {
   diagnostics(): object;
+  /** Trades sharpness for speed during the visit. Without it the picture keeps its size. */
+  readonly pacing?: XrPacing;
 };
 
 export type WebXrSessionConfig = {
@@ -2470,6 +2473,9 @@ export class StageEngine {
           this.clearStage(true);
           return;
         }
+        const pacing = lease.audience?.pacing;
+        const workStart = pacing ? performance.now() : 0;
+        pacing?.begin(time, frame, xrCamera);
         lease.audience?.update(frame, time / 1000, xrCamera);
         const layerTarget = this.renderer.getRenderTarget();
         this.webXrFrameLeftCalls = 0;
@@ -2533,6 +2539,7 @@ export class StageEngine {
             );
           }
         }
+        pacing?.end(performance.now() - workStart);
       });
       await this.renderer.xr.setSession(session);
       if (this.webXrLease !== lease || lease.restored) throw new Error('VR session ended during startup.');
@@ -2735,6 +2742,7 @@ export class StageEngine {
         programs: this.renderer.info.programs?.length ?? 0,
       },
       audience: lease?.audience?.diagnostics() ?? null,
+      pacing: lease?.audience?.pacing?.diagnostics() ?? null,
       camera: {
         position: this.camera.position.toArray(),
         quaternion: this.camera.quaternion.toArray(),

@@ -40,6 +40,10 @@ export async function installFakeWebXr(page, options = {}) {
       offsetTransforms: [],
       inputEvents: [],
       reducedMotion,
+      // Opt-in: `viewportScaling` lets an eye ask for a smaller picture, `minFrameMs` is the time one frame takes.
+      viewportScales: {},
+      viewportRequests: [],
+      minFrameMs: initial.minFrameMs ?? 0,
     };
 
 
@@ -365,6 +369,12 @@ export async function installFakeWebXr(page, options = {}) {
       eye,
       projectionMatrix: perspective(),
       transform: new FakeRigidTransform(derived.position, derived.orientation),
+      ...(initial.viewportScaling ? {
+        requestViewportScale(scale) {
+          state.viewportRequests.push(scale);
+          state.viewportScales[eye] = Math.min(1, Math.max(0.125, scale));
+        },
+      } : {}),
     });
     };
 
@@ -380,6 +390,7 @@ export async function installFakeWebXr(page, options = {}) {
         this.ending = false;
         this.endPromise = null;
         this.rafIds = new Set();
+        this.lastFrameTime = -Infinity;
         this.listenerBalance = 0;
       }
       addEventListener(type, listener, opts) {
@@ -402,9 +413,16 @@ export async function installFakeWebXr(page, options = {}) {
         return Promise.resolve(new FakeReferenceSpace(type));
       }
       requestAnimationFrame(callback) {
-        const id = window.requestAnimationFrame((time) => {
+        let id = 0;
+        const run = (time) => {
           this.rafIds.delete(id);
           if (this.ended) return;
+          if (time - this.lastFrameTime < state.minFrameMs) {
+            id = window.requestAnimationFrame(run);
+            this.rafIds.add(id);
+            return;
+          }
+          this.lastFrameTime = time;
           const request = pendingEyes;
           const capture = request && !request.encoding && request.session === this
             ? { request, poses: new WeakMap(), viewports: [], blackClears: 0, framesBefore: window.stageforgeProbe?.webXr().frames }
@@ -451,7 +469,8 @@ export async function installFakeWebXr(page, options = {}) {
           } catch (error) {
             request.finish(error);
           }
-        });
+        };
+        id = window.requestAnimationFrame(run);
         this.rafIds.add(id);
         return id;
       }
@@ -549,8 +568,12 @@ export async function installFakeWebXr(page, options = {}) {
         state.scaleFactor = init.framebufferScaleFactor ?? 1;
       }
       getViewport(view) {
-        const width = this.framebufferWidth / 2;
-        const rect = { x: view.eye === 'left' ? 0 : width, y: 0, width, height: this.framebufferHeight };
+        const half = this.framebufferWidth / 2;
+        const scale = state.viewportScales[view.eye] ?? 1;
+        const rect = {
+          x: view.eye === 'left' ? 0 : half, y: 0,
+          width: Math.floor(half * scale), height: Math.floor(this.framebufferHeight * scale),
+        };
         if (collectingEyes?.request.layer === this) {
           collectingEyes.viewports.push({ view, rect: { ...rect }, pose: collectingEyes.poses.get(view) });
         }
@@ -692,6 +715,8 @@ export async function installFakeWebXr(page, options = {}) {
           active: Boolean(state.activeSession),
           scaleFactor: state.scaleFactor,
           foveation: state.foveation,
+          viewportScales: { ...state.viewportScales },
+          viewportRequests: [...state.viewportRequests],
           referenceSpaces: [...state.referenceSpaces],
           offsetTransforms: state.offsetTransforms.map((value) => ({ position: { ...value.position }, orientation: { ...value.orientation } })),
           inputEvents: state.inputEvents.map((value) => ({ ...value })),

@@ -1,0 +1,70 @@
+import { expect, test } from '@playwright/test';
+import { installFakeWebXr } from '../support/fake-webxr.mjs';
+
+test.use({
+  userAgent: 'Mozilla/5.0 (X11; Linux x86_64; Quest 3) AppleWebKit/537.36 (KHTML, like Gecko) OculusBrowser/41.0.0.0 Chrome/144.0.0.0 VR Safari/537.36',
+  hasTouch: true,
+  isMobile: true,
+});
+
+const pacing = page => page.evaluate(() => window.stageforgeXrShowProbe.read().xr.pacing);
+const headset = page => page.evaluate(() => window.__fakeWebXr.snapshot());
+
+async function enter(page) {
+  await page.getByRole('button', { name: 'Enter XR Show', exact: true }).click({ timeout: 60_000 });
+  await page.waitForFunction(() => {
+    const show = window.stageforgeXrShowProbe?.read();
+    return show?.mode === 'xr' && show.xr?.lastViews === 2 && show.xr.audience?.inputEnabled;
+  }, undefined, { timeout: 60_000 });
+}
+
+test('the picture starts at three quarters and gets smaller when frames come late @serial-perf', async ({ page }) => {
+  test.setTimeout(120_000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await installFakeWebXr(page, { viewportScaling: true, minFrameMs: 13 });
+  await page.addInitScript(() => {
+    window.__viewports = new Set();
+    const set = WebGL2RenderingContext.prototype.viewport;
+    WebGL2RenderingContext.prototype.viewport = function (x, y, width, height) {
+      if (window.__watchViewports) window.__viewports.add(`${x},${y},${width},${height}`);
+      return set.call(this, x, y, width, height);
+    };
+  });
+  await page.goto('/xr-show.html?show=signal-tower&probe&no-sw');
+  await enter(page);
+  expect(await pacing(page)).toMatchObject({ liveScale: 'on', scale: 0.75, foveation: 0.65 });
+  expect(await headset(page)).toMatchObject({ scaleFactor: 1, viewportScales: { left: 0.75, right: 0.75 } });
+
+  // Both eyes are really drawn smaller, each in its own half of the full-size picture.
+  const drawn = await page.evaluate(() => new Promise(resolve => {
+    window.__watchViewports = true;
+    setTimeout(() => { window.__watchViewports = false; resolve([...window.__viewports]); }, 300);
+  }));
+  expect(drawn).toEqual(expect.arrayContaining(['0,0,384,384', '512,0,384,384']));
+  expect(drawn).not.toContain('0,0,512,512');
+
+  await page.evaluate(() => { window.__fakeWebXr.state.minFrameMs = 40; });
+  await expect.poll(async () => (await pacing(page)).scale, { timeout: 15_000 }).toBeLessThan(0.75);
+  const slow = await pacing(page);
+  expect(slow.late).toBeGreaterThan(2);
+  expect(slow.worstMs).toBeGreaterThan(30);
+  const { viewportRequests } = await headset(page);
+  expect(viewportRequests.length, 'one request per eye and change, not one per frame').toBeLessThanOrEqual(8);
+  expect(errors).toEqual([]);
+});
+
+test('a browser that ignores the request gets softer edges, and the next visit reserves less @serial-perf', async ({ page }) => {
+  test.setTimeout(120_000);
+  await installFakeWebXr(page);
+  await page.goto('/xr-show.html?show=signal-tower&probe&no-sw');
+  await enter(page);
+  expect(await pacing(page)).toMatchObject({ liveScale: 'unsupported', scale: 1 });
+  expect((await pacing(page)).foveation).toBeGreaterThan(0.65);
+  expect((await headset(page)).scaleFactor).toBe(1);
+  await page.evaluate(() => window.__fakeWebXr.systemExit());
+  await expect(page.getByRole('button', { name: 'Enter XR Show', exact: true })).toBeEnabled({ timeout: 15_000 });
+  await enter(page);
+  expect(await pacing(page)).toMatchObject({ liveScale: 'off', scale: 0.75 });
+  expect((await headset(page)).scaleFactor).toBe(0.75);
+});
