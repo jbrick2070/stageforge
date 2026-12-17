@@ -832,3 +832,279 @@ export class BalladPhoneSystem {
     this.mesh.material.dispose();
   }
 }
+
+export const WRISTBAND_MAX_INSTANCES = 680;
+
+/** Fastest rates of the wristband patterns, in Hz per beat-per-second (beats/s = bpm / 60). */
+export const WRISTBAND_WAVE_CYCLES_PER_BEAT = 0.25;
+export const WRISTBAND_WASH_PULSES_PER_BEAT = 1;
+export const WRISTBAND_SPARKLE_STEPS_PER_BEAT = 0.5;
+export const WRISTBAND_INTENSITY = 1.8;
+
+export interface WristbandAnchor {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly scaleY?: number;
+  readonly pose?: 'standing' | 'seated';
+}
+
+export interface WristbandMix {
+  wave: number;
+  wash: number;
+  sparkle: number;
+  base: number;
+}
+
+export interface WristbandFrameInput {
+  timeSec: number;
+  dt: number;
+  previewMaster: number;
+  blackout: boolean;
+  /** False in a headset session or the standalone headset show. */
+  allowed: boolean;
+  /** Music position in beats. */
+  beat: number;
+  armLift: number;
+  primaryR: number;
+  primaryG: number;
+  primaryB: number;
+  accentR: number;
+  accentG: number;
+  accentB: number;
+  frontZ: number;
+  reducedMotion?: boolean;
+}
+
+const WRISTBAND_VERT = /* glsl */ `
+  #include <clipping_planes_pars_vertex>
+  attribute vec3 wbAnchor;
+  attribute vec4 wbParams; // scaleY, seated (0/1), random 0..1, raise amount 0.4..1
+  uniform float uArmLift;
+  varying vec2 vLocal;
+  varying vec3 vWorld;
+  varying vec3 vPerson; // person x, z and random
+  void main() {
+    vLocal = position.xy * 2.0;
+    float seated = wbParams.y;
+    float lo = mix(1.30, 0.95, seated);
+    float hi = mix(2.05, 1.50, seated);
+    float wristY = wbParams.x * mix(lo, hi, clamp(uArmLift * wbParams.w, 0.0, 1.0));
+    vec3 worldCenter = wbAnchor + vec3((wbParams.z < 0.5 ? -0.24 : 0.24) + (wbParams.z - 0.5) * 0.16, wristY, 0.0);
+    vPerson = vec3(wbAnchor.x, wbAnchor.z, wbParams.z);
+    float dist = length(cameraPosition - worldCenter);
+    float qh = max(0.07, dist * 0.0042);
+    vec3 camRight = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+    vec3 camUp = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+    vec3 worldPos = worldCenter + (camRight * position.x + camUp * position.y) * (2.0 * qh);
+    vWorld = worldPos;
+    vec4 mvPosition = viewMatrix * vec4(worldPos, 1.0);
+    gl_Position = projectionMatrix * mvPosition;
+    #include <clipping_planes_vertex>
+  }
+`;
+
+const WRISTBAND_FRAG = /* glsl */ `
+  #include <clipping_planes_pars_fragment>
+  uniform float uIntensity;
+  uniform vec4 uMix; // wave, wash, sparkle, base
+  uniform float uBeat;
+  uniform float uFrontZ;
+  uniform float uReduced;
+  uniform vec3 uPrimary;
+  uniform vec3 uAccent;
+  varying vec2 vLocal;
+  varying vec3 vWorld;
+  varying vec3 vPerson;
+  void main() {
+    #include <clipping_planes_fragment>
+    if (uIntensity <= 0.001) discard;
+    float r = length(vLocal);
+    if (r >= 1.0) discard;
+    float x = vPerson.x;
+    float z = vPerson.y;
+    float rnd = vPerson.z;
+    float beat = uBeat;
+    float wave = 0.0;
+    float washCol = 0.5;
+    float washB = 0.5;
+    float spark = 0.0;
+    if (uReduced < 0.5) {
+      wave = smoothstep(0.55, 1.0, 0.5 + 0.5 * sin(6.2831853 * ((z - uFrontZ) * 0.07 - beat * 0.25)));
+      washCol = 0.5 + 0.5 * sin(6.2831853 * (x * 0.035 + beat * 0.0625));
+      washB = 0.5 + 0.3 * exp(-3.0 * fract(beat));
+      float pick = fract(sin((rnd * 91.7 + floor(beat * 0.5)) * 127.1) * 43758.5453);
+      spark = pick > 0.82 ? exp(-5.0 * fract(beat * 0.5)) : 0.0;
+    }
+    float waveT = wave * uMix.x;
+    float washT = washB * uMix.y;
+    float sparkT = spark * uMix.z;
+    float sum = waveT + washT + sparkT + uMix.w;
+    float bright = min(sum, 1.0);
+    vec3 col = mix(uPrimary, uAccent, washCol);
+    col = mix(col, vec3(1.0), 0.6 * clamp(sparkT / max(sum, 0.0001), 0.0, 1.0));
+    float core = exp(-14.0 * r * r);
+    vec3 vColor = mix(col, vec3(1.0), 0.45 * core) * bright * uIntensity;
+    float power = max(vColor.r, max(vColor.g, vColor.b));
+    if (power <= 0.001) discard;
+    float halo = 0.28 * (1.0 - smoothstep(0.15, 1.0, r));
+    float nearEye = smoothstep(0.45, 1.25, length(cameraPosition - vWorld));
+    float alpha = clamp((core + halo) * nearEye, 0.0, 1.0);
+    gl_FragColor = vec4(vColor, alpha);
+    ${DIRECT_OUTPUT_ADDITIVE_TAIL_GLSL}
+  }
+`;
+
+/**
+ * One glowing wristband per crowd member (<= 680 quads, 1,360 tris, 1 draw per view).
+ * Pattern timing is a pure function of the music beat; brightness eases towards the target mix at
+ * `min(1, dt * 3)` and is gated by blackout, master level, reduced motion and headset sessions.
+ */
+export class CrowdWristbandSystem {
+  readonly mesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
+  readonly capacity = WRISTBAND_MAX_INSTANCES;
+  private readonly anchorAttr: THREE.InstancedBufferAttribute;
+  private readonly paramsAttr: THREE.InstancedBufferAttribute;
+  private placedCount = 0;
+  private enabled = false;
+  private readonly mix: WristbandMix = { wave: 0, wash: 0, sparkle: 0, base: 0 };
+  private readonly target: WristbandMix = { wave: 0, wash: 0, sparkle: 0, base: 0 };
+  private lastBeat = Number.NaN;
+  private drift = 0;
+  private jumpHold = 0;
+
+  constructor(scene: THREE.Scene) {
+    const geo = new THREE.InstancedBufferGeometry();
+    geo.setAttribute(
+      'position',
+      new THREE.Float32BufferAttribute([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0], 3),
+    );
+    geo.setIndex([0, 1, 2, 0, 2, 3]);
+    geo.instanceCount = 0;
+    this.anchorAttr = new THREE.InstancedBufferAttribute(new Float32Array(this.capacity * 3), 3);
+    this.paramsAttr = new THREE.InstancedBufferAttribute(new Float32Array(this.capacity * 4), 4);
+    geo.setAttribute('wbAnchor', this.anchorAttr);
+    geo.setAttribute('wbParams', this.paramsAttr);
+
+    const mat = new THREE.ShaderMaterial({
+      clipping: true,
+      vertexShader: WRISTBAND_VERT,
+      fragmentShader: WRISTBAND_FRAG,
+      uniforms: {
+        uIntensity: { value: 0 },
+        uArmLift: { value: 0 },
+        uMix: { value: new THREE.Vector4() },
+        uBeat: { value: 0 },
+        uFrontZ: { value: 0 },
+        uReduced: { value: 0 },
+        uPrimary: { value: new THREE.Color(1, 1, 1) },
+        uAccent: { value: new THREE.Color(1, 1, 1) },
+      },
+      transparent: true,
+      depthTest: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      toneMapped: true,
+    });
+    this.mesh = withExportRole(new THREE.Mesh(geo, mat), 'preview');
+    this.mesh.name = 'Crowd wristbands';
+    this.mesh.frustumCulled = false;
+    this.mesh.visible = false;
+    scene.add(this.mesh);
+  }
+
+  /** One wristband per person in crowd order (at most 680). Returns how many were placed. */
+  rebuildFromCrowd(anchors: readonly WristbandAnchor[]): number {
+    const rand = mulberry32(0x57a1b4d);
+    const count = Math.min(anchors.length, this.capacity);
+    for (let i = 0; i < count; i++) {
+      const a = anchors[i];
+      const rnd = rand();
+      const raise = 0.4 + 0.6 * rand();
+      this.anchorAttr.setXYZ(i, a.x, a.y, a.z);
+      this.paramsAttr.setXYZW(i, a.scaleY ?? 1, a.pose === 'seated' ? 1 : 0, rnd, raise);
+    }
+    this.placedCount = count;
+    this.anchorAttr.needsUpdate = true;
+    this.paramsAttr.needsUpdate = true;
+    this.mesh.geometry.instanceCount = 0;
+    this.mesh.visible = false;
+    return count;
+  }
+
+  setEnabled(on: boolean): void {
+    this.enabled = Boolean(on);
+    if (!this.enabled) this.hide();
+  }
+
+  setTargetMix(wave: number, wash: number, sparkle: number, base: number): void {
+    this.target.wave = wave;
+    this.target.wash = wash;
+    this.target.sparkle = sparkle;
+    this.target.base = base;
+  }
+
+  update(input: WristbandFrameInput): void {
+    const dt = Math.max(0, input.dt);
+    const k = Math.min(1, dt * 3);
+    const m = this.mix;
+    const t = this.target;
+    // Moving the track slider makes the beat jump many times a second. After a jump, hold the patterns dark and
+    // the colours still for half a second, so nothing can flicker. Normal play never passes three beats a second,
+    // so anything above that adds up in `drift`, which also catches many small steps (a held arrow key).
+    const step = Math.abs(input.beat - this.lastBeat);
+    this.lastBeat = input.beat;
+    if (Number.isFinite(step)) this.drift = Math.max(0, this.drift + step - dt * 3);
+    if (this.drift > 0.15) {
+      this.drift = 0;
+      this.jumpHold = 0.5;
+      m.wave = m.wash = m.sparkle = 0;
+    } else {
+      this.jumpHold = Math.max(0, this.jumpHold - dt);
+    }
+    const on = this.jumpHold > 0 ? 0 : 1;
+    m.wave += (t.wave * on - m.wave) * k;
+    m.wash += (t.wash * on - m.wash) * k;
+    m.sparkle += (t.sparkle * on - m.sparkle) * k;
+    m.base += (t.base - m.base) * k;
+    const active =
+      this.enabled && input.allowed && !input.blackout && input.previewMaster > 0.001 && this.placedCount > 0;
+    if (!active) {
+      this.hide();
+      return;
+    }
+    const lit = m.wave + m.wash + m.sparkle + m.base > 0.002;
+    const u = this.mesh.material.uniforms;
+    u.uIntensity.value = lit ? input.previewMaster * WRISTBAND_INTENSITY : 0;
+    u.uArmLift.value = input.armLift;
+    u.uMix.value.set(m.wave, m.wash, m.sparkle, m.base);
+    if (on) u.uBeat.value = input.beat;
+    u.uFrontZ.value = input.frontZ;
+    u.uReduced.value = input.reducedMotion ? 1 : 0;
+    u.uPrimary.value.setRGB(input.primaryR, input.primaryG, input.primaryB);
+    u.uAccent.value.setRGB(input.accentR, input.accentG, input.accentB);
+    this.mesh.geometry.instanceCount = lit ? this.placedCount : 0;
+    this.mesh.visible = lit;
+  }
+
+  private hide(): void {
+    this.mesh.visible = false;
+    this.mesh.geometry.instanceCount = 0;
+    this.mesh.material.uniforms.uIntensity.value = 0;
+  }
+
+  getActiveCount(): number {
+    return this.mesh.visible ? this.mesh.geometry.instanceCount : 0;
+  }
+
+  getMix(): Readonly<WristbandMix> {
+    return this.mix;
+  }
+
+  dispose(): void {
+    this.mesh.removeFromParent();
+    this.mesh.geometry.dispose();
+    this.mesh.material.dispose();
+  }
+}

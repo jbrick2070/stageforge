@@ -1569,6 +1569,7 @@ export class StageEngine {
       rebuildBeamPools: () => { this.rebuildBeamPools(true); },
       onPixelFxSystemsLoaded: () => { this.syncCurtainBladeMode(); },
       getVenueRoot: () => this.venueRoot,
+      isXrShowEngine: () => Boolean(this.xrShowLighting),
       getReflectionCaptureBaseExclusions: () => {
         const out: THREE.Object3D[] = [this.glareSystem.mesh, this.multiCellFaces.mesh];
         if (this.beamPools) out.push(this.beamPools.group);
@@ -10558,6 +10559,7 @@ export class StageEngine {
       accentB: previewAccentColor.b,
       ambientGain: roomGain * previewMaster,
       reducedMotion: this.prefersReducedMotion || this.renderSettings.reducedEffects,
+      beat: audio.playing ? audio.musicClock?.beat : undefined,
     });
     // `FL6`: the spectacle runs on the AUTHORITATIVE show clock (take playhead live, media time offline), never wall-clock.
     this.spectacle?.evaluate(offline ? nowMs : this.spectacleShowClock?.current.playhead() ?? 0, dt, blackoutActive || darkOpening);

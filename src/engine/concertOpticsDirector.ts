@@ -16,7 +16,7 @@ import type { PixelFxEngine, PixelFxEvalInput, PixelFxEvalOutput } from './pixel
 import type { GoboTextureHandle } from './goboAtlas';
 import type { OpticalSceneryPresetId, OpticalScenerySystem } from './opticalScenerySystem';
 import type { ArchTrimTexturePair, ContactShadowSystem } from './venueGrounding';
-import type { BalladPhoneSystem } from './concertCrowdArchetypes';
+import type { BalladPhoneSystem, CrowdWristbandSystem } from './concertCrowdArchetypes';
 import type { ConfettiSystem } from './confettiSystem';
 import type { VenueReflectionSystem } from './venueReflectionSystem';
 import type { ResolvedConfettiBurst } from '../data/showClock';
@@ -70,6 +70,9 @@ export interface OpticsCrowdAnchor {
   readonly legacyPhoneEligible?: true;
   readonly embeddedPhone?: true;
   readonly packedNonPhone?: true;
+  readonly scaleY?: number;
+  readonly pose?: 'standing' | 'seated';
+  readonly phase?: number;
 }
 
 export interface ConcertOpticsHost {
@@ -92,6 +95,8 @@ export interface ConcertOpticsHost {
   readonly onPixelFxSystemsLoaded?: () => void;
   readonly getReflectionCaptureBaseExclusions: () => THREE.Object3D[];
   readonly getVenueRoot?: () => THREE.Object3D | undefined;
+  /** True for the standalone headset show engine, where wristbands are never created. */
+  readonly isXrShowEngine?: () => boolean;
 }
 
 export interface DetroitArmLiftCurve {
@@ -110,7 +115,21 @@ export interface DetroitSectionEffects {
   readonly mirrorBall?: boolean;
   readonly phones?: boolean;
   readonly pixelFx?: boolean;
+  /** 'role' follows WRISTBAND_ROLE_MIX, 'wave' rolls a steady wave. Missing means no wristband light. */
+  readonly wristbands?: 'role' | 'wave';
 }
+
+/** Wristband mix by section role (starting values). Order: wave, wash, sparkle, base. */
+export const WRISTBAND_ROLE_MIX: Readonly<Record<string, readonly [number, number, number, number]>> = Object.freeze({
+  intro: Object.freeze([0, 0, 0.35, 0.05] as const),
+  groove: Object.freeze([0, 0.45, 0.2, 0.1] as const),
+  build: Object.freeze([0.45, 0.35, 0.15, 0.12] as const),
+  rebuild: Object.freeze([0.45, 0.35, 0.15, 0.12] as const),
+  drop: Object.freeze([0.85, 0.55, 0.45, 0.18] as const),
+  finale: Object.freeze([0.85, 0.55, 0.45, 0.18] as const),
+  breakdown: Object.freeze([0, 0, 0.55, 0.04] as const),
+  outro: Object.freeze([0, 0.25, 0.1, 0.06] as const),
+});
 
 export interface DetroitActOpticsProgram {
   readonly actId: string;
@@ -118,6 +137,7 @@ export interface DetroitActOpticsProgram {
   readonly mirrorBall: boolean;
   readonly mirrorBallRpm: number;
   readonly balladPhones: boolean;
+  readonly wristbands: boolean;
   readonly pixelFx: Readonly<ConcertOpticsPixelFx>;
   readonly confetti: boolean;
   readonly confettiSectionRoles: readonly string[];
@@ -137,13 +157,14 @@ export const DETROIT_ACT_PROGRAMS: Readonly<Record<string, DetroitActOpticsProgr
     mirrorBall: true,
     mirrorBallRpm: 1.2,
     balladPhones: true,
+    wristbands: true,
     sectionEffects: Object.freeze({
       'Arp Overture': {}, 'First Pulse': {}, 'Moving Patterns': {}, Marquee: {}, 'Horizon Swell': {}, 'Held Breath': {},
       'Mirror Ball': { mirrorBall: true },
       'Phone Stars': { phones: true }, Breath: { phones: true }, 'Fade to Dark': { phones: true },
-      Sparkle: { pixelFx: true }, 'Layer Up': { pixelFx: true }, 'Second Wave': { pixelFx: true },
-      'Soaring Lead': { mirrorBall: true, pixelFx: true },
-      'Curtain Rise': { mirrorBall: true, phones: true, pixelFx: true },
+      Sparkle: { pixelFx: true }, 'Layer Up': { pixelFx: true }, 'Second Wave': { pixelFx: true, wristbands: 'role' as const },
+      'Soaring Lead': { mirrorBall: true, pixelFx: true, wristbands: 'role' as const },
+      'Curtain Rise': { mirrorBall: true, phones: true, pixelFx: true, wristbands: 'role' as const },
     }),
     pixelFx: Object.freeze({
       effect: 'sparkle' as const,
@@ -171,6 +192,7 @@ export const DETROIT_ACT_PROGRAMS: Readonly<Record<string, DetroitActOpticsProgr
     mirrorBall: false,
     mirrorBallRpm: 1.5,
     balladPhones: false,
+    wristbands: true,
     pixelFx: Object.freeze({
       effect: 'chase' as const,
       direction: 'forward' as const,
@@ -197,6 +219,7 @@ export const DETROIT_ACT_PROGRAMS: Readonly<Record<string, DetroitActOpticsProgr
     mirrorBall: true,
     mirrorBallRpm: 1.8,
     balladPhones: false,
+    wristbands: true,
     pixelFx: Object.freeze({
       effect: 'center-out' as const,
       direction: 'radial' as const,
@@ -223,6 +246,7 @@ export const DETROIT_ACT_PROGRAMS: Readonly<Record<string, DetroitActOpticsProgr
     mirrorBall: false,
     mirrorBallRpm: 1.5,
     balladPhones: false,
+    wristbands: true,
     pixelFx: Object.freeze({
       effect: 'audio-meter' as const,
       direction: 'bounce' as const,
@@ -249,6 +273,7 @@ export const DETROIT_ACT_PROGRAMS: Readonly<Record<string, DetroitActOpticsProgr
     mirrorBall: false,
     mirrorBallRpm: 1.5,
     balladPhones: false,
+    wristbands: true,
     pixelFx: Object.freeze({
       effect: 'wave' as const,
       direction: 'forward' as const,
@@ -275,6 +300,7 @@ export const DETROIT_ACT_PROGRAMS: Readonly<Record<string, DetroitActOpticsProgr
     mirrorBall: false,
     mirrorBallRpm: 1.5,
     balladPhones: true,
+    wristbands: true,
     pixelFx: Object.freeze({
       effect: 'wave' as const,
       direction: 'bounce' as const,
@@ -301,6 +327,7 @@ export const DETROIT_ACT_PROGRAMS: Readonly<Record<string, DetroitActOpticsProgr
     mirrorBall: false,
     mirrorBallRpm: 1.5,
     balladPhones: true,
+    wristbands: true,
     pixelFx: Object.freeze({
       effect: 'rainbow' as const,
       direction: 'radial' as const,
@@ -372,6 +399,8 @@ export interface EnvironmentEmittersFrameInput {
   accentB?: number;
   ambientGain?: number;
   reducedMotion?: boolean;
+  /** Music position in beats; the wristbands fall back to `timeSec * 2`. */
+  beat?: number;
 }
 
 /**
@@ -477,6 +506,10 @@ export class ConcertOpticsDirector {
   private crowdArchetypesModule: typeof import('./concertCrowdArchetypes') | null;
   private balladPhones: BalladPhoneSystem | null = null;
   private balladPhonesEnabled = false;
+  private wristbands: CrowdWristbandSystem | null = null;
+  private wristbandsEnabled = false;
+  private wristbandGen = 0;
+  private lastArmLift = 0;
   private readonly concertPhoneGlowUniform = { value: 0 };
   private phoneOwnerMode: 'none' | 'embedded' | 'legacy' | 'hybrid' = 'none';
   private embeddedPhoneCount = 0;
@@ -830,6 +863,8 @@ export class ConcertOpticsDirector {
    */
   public onWebXrExit(): void {
     this.resetXrBudgetLadder();
+    // An act that started inside the headset never created its wristbands.
+    if (this.wristbandsEnabled && !this.host.isDisposed()) void this.setWristbandsEnabled(true);
     if (!this.host.isDisposed() && !this.host.hasWebXrLease()) {
       if (this.contactShadows) this.refreshContactShadows();
       else if (this.isEffectiveVenueGroundingEnabled()) void this.syncVenueGrounding();
@@ -866,6 +901,7 @@ export class ConcertOpticsDirector {
     this.activeDetroitActId = null;
     this.detroitConfettiSectionAge = null;
     this.sectionEffects = null;
+    void this.setWristbandsEnabled(false);
     this.lastAuthoredRef = undefined;
     if (reapplyAuthored) {
       this.forceAuthoredReapply = false;
@@ -1136,6 +1172,7 @@ export class ConcertOpticsDirector {
     this.sectionEffects = null;
     if (!actId) {
       this.activeDetroitActId = null;
+      void this.setWristbandsEnabled(false);
       await this.apply(this.lastAuthoredOptics);
       if (this.host.isDisposed() || gen !== this.detroitOpticsGen) return null;
       return {
@@ -1159,6 +1196,7 @@ export class ConcertOpticsDirector {
     const wantsMirrorBall = program?.mirrorBall ?? false;
     const mirrorBallRpm = program?.mirrorBallRpm ?? 1.5;
     const wantsPhones = program?.balladPhones ?? false;
+    const wantsWristbands = program?.wristbands ?? false;
     const targetPixelFx: ConcertOpticsPixelFx = program
       ? { ...program.pixelFx }
       : { ...DEFAULT_CONCERT_OPTICS.pixelFx };
@@ -1186,6 +1224,8 @@ export class ConcertOpticsDirector {
     if (this.host.isDisposed() || gen !== this.detroitOpticsGen) return null;
     this.setHeightHazeEnabled(true);
     await this.setBalladPhonesEnabled(wantsPhones);
+    if (this.host.isDisposed() || gen !== this.detroitOpticsGen) return null;
+    await this.setWristbandsEnabled(wantsWristbands);
     if (this.host.isDisposed() || gen !== this.detroitOpticsGen) return null;
     await this.setMirrorBallEnabled(wantsMirrorBall, {
       rpm: mirrorBallRpm,
@@ -1218,6 +1258,7 @@ export class ConcertOpticsDirector {
     const program = DETROIT_ACT_PROGRAMS[this.activeDetroitActId];
     if (!program) return;
     this.sectionEffects = (sectionLabel ? program.sectionEffects?.[sectionLabel] : undefined) ?? null;
+    this.applyWristbandTargetMix(sectionId);
     const wantConfetti = program.confetti && program.confettiSectionRoles.includes(sectionId);
     if (wantConfetti !== this.confettiEnabled) {
       const prev = this.confettiEnabled;
@@ -1229,6 +1270,25 @@ export class ConcertOpticsDirector {
     } else if (!wantConfetti) {
       this.detroitConfettiSectionAge = null;
     }
+  }
+
+  /** Runs every frame: the wristbands load late, so a change-only update would leave the first section dark. */
+  private applyWristbandTargetMix(role: string): void {
+    const wb = this.wristbands;
+    if (!wb) return;
+    const fx = this.sectionEffects;
+    if (fx) {
+      if (fx.wristbands === 'wave') wb.setTargetMix(0.9, 0, 0, 0.04);
+      else if (fx.wristbands === 'role') this.setWristbandRoleMix(wb, role);
+      else wb.setTargetMix(0, 0, 0, 0);
+    } else {
+      this.setWristbandRoleMix(wb, role);
+    }
+  }
+
+  private setWristbandRoleMix(wb: CrowdWristbandSystem, role: string): void {
+    const m = WRISTBAND_ROLE_MIX[role] ?? WRISTBAND_ROLE_MIX.groove;
+    wb.setTargetMix(m[0], m[1], m[2], m[3]);
   }
 
   /**
@@ -1250,6 +1310,7 @@ export class ConcertOpticsDirector {
     if (!audioPlaying) {
       out.lift = Math.max(0, Math.min(1, curve.base * 0.5));
       out.wave = Math.max(0, Math.min(1, curve.waveBase * 0.6));
+      this.lastArmLift = out.lift;
       return true;
     }
     let scale = 1.0;
@@ -1271,6 +1332,7 @@ export class ConcertOpticsDirector {
     const rawWave = (curve.waveBase + energy * curve.waveEnergyGain) * (sectionId === 'intro' || sectionId === 'outro' ? 0.65 : 1.0) + (drop || sectionId === 'finale' ? 0.14 : 0);
     out.lift = Math.max(0, Math.min(1, rawLift));
     out.wave = Math.max(0, Math.min(1, rawWave));
+    this.lastArmLift = out.lift;
     return true;
   }
 
@@ -1553,10 +1615,35 @@ export class ConcertOpticsDirector {
     await this.reconcileBalladPhoneOwnership();
   }
 
+  /**
+   * Crowd wristbands: high tier on the desktop only, never in a headset session or the headset show.
+   * Created lazily after the crowd module loads, then anchored to every person in `getCrowdBaseTransforms()`.
+   */
+  public async setWristbandsEnabled(enabled: boolean): Promise<void> {
+    const gen = ++this.wristbandGen;
+    this.wristbandsEnabled = Boolean(enabled);
+    if (!this.wristbandsEnabled || !this.wristbandsAllowed()) {
+      this.wristbands?.setEnabled(false);
+      return;
+    }
+    const mod = await this.preloadConcertCrowd();
+    if (!mod || this.host.isDisposed() || gen !== this.wristbandGen || !this.wristbandsEnabled) return;
+    if (!this.wristbands) this.wristbands = new mod.CrowdWristbandSystem(this.host.scene);
+    this.wristbands.setEnabled(true);
+    this.wristbands.rebuildFromCrowd(this.host.getCrowdBaseTransforms());
+  }
+
+  private wristbandsAllowed(): boolean {
+    if (this.host.renderTier !== 'high') return false;
+    if (this.host.isXrShowEngine?.()) return false;
+    return !(this.host.hasWebXrLease() || this.host.renderer.xr.isPresenting);
+  }
+
   private reflectionCaptureExclusions(): THREE.Object3D[] {
     const out = this.host.getReflectionCaptureBaseExclusions();
     if (this.opticalScenery) out.push(this.opticalScenery.group);
     if (this.balladPhones) out.push(this.balladPhones.mesh);
+    if (this.wristbands) out.push(this.wristbands.mesh);
     if (this.curtainBladeBatch) out.push(this.curtainBladeBatch.mesh);
     if (this.confettiSystem) out.push(this.confettiSystem.mesh);
     return out;
@@ -1666,6 +1753,9 @@ export class ConcertOpticsDirector {
     this.refreshContactShadows(rig);
     if (this.balladPhonesEnabled || this.balladPhones) {
       void this.reconcileBalladPhoneOwnership();
+    }
+    if (this.wristbands && this.wristbandsEnabled) {
+      this.wristbands.rebuildFromCrowd(this.host.getCrowdBaseTransforms());
     }
     this.heightHazeUniforms.uHeightHazeCeilY.value = Math.max(8, roofY);
     if (this.reflectionSystem && this.mirrorBallEnabled) {
@@ -1824,6 +1914,23 @@ export class ConcertOpticsDirector {
     const legacyPhonesAllowed =
       phonesOn && legacyPhonesAllowedByBudget && (this.phoneOwnerMode === 'legacy' || this.phoneOwnerMode === 'hybrid');
     this.balladPhones?.update(input.timeSec, input.previewMaster, input.blackout, legacyPhonesAllowed);
+    this.wristbands?.update({
+      timeSec: input.timeSec,
+      dt: input.dt,
+      previewMaster: input.previewMaster,
+      blackout: input.blackout,
+      allowed: this.wristbandsAllowed(),
+      beat: input.beat ?? input.timeSec * 2,
+      armLift: this.lastArmLift,
+      primaryR: input.primaryR ?? 1,
+      primaryG: input.primaryG ?? 1,
+      primaryB: input.primaryB ?? 1,
+      accentR: input.accentR ?? 1,
+      accentG: input.accentG ?? 1,
+      accentB: input.accentB ?? 1,
+      frontZ: (this.host.getCurrentRig()?.stageDepth ?? 10) / 2,
+      reducedMotion: input.reducedMotion,
+    });
     if (this.reflectionSystem && this.mirrorBallEnabled) {
       this.mirrorBeamView.length = 0;
       const ballOn = !this.sectionEffects || this.sectionEffects.mirrorBall === true;
@@ -1962,6 +2069,11 @@ export class ConcertOpticsDirector {
         activeCount: this.balladPhones?.getActiveCount() ?? 0,
         embeddedCount: this.concertPhoneGlowUniform.value > 0.001 ? this.embeddedPhoneCount : 0,
       },
+      wristbands: {
+        enabled: this.wristbandsEnabled,
+        activeCount: this.wristbands?.getActiveCount() ?? 0,
+        mix: { ...(this.wristbands?.getMix() ?? { wave: 0, wash: 0, sparkle: 0, base: 0 }) },
+      },
       mirrorBall: this.reflectionSystem?.getStats() ?? {
         active: false,
         facetCount: 0,
@@ -2020,6 +2132,9 @@ export class ConcertOpticsDirector {
     }
     this.balladPhones?.dispose();
     this.balladPhones = null;
+    this.wristbandGen++;
+    this.wristbands?.dispose();
+    this.wristbands = null;
     this.phoneReconcileGen++;
     this.reflectionSystem?.dispose();
     this.reflectionSystem = null;
