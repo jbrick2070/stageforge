@@ -27,6 +27,8 @@ const { values } = parseArgs({
     'procedural-crowd': { type: 'boolean' },
     'bloom-off': { type: 'boolean' },
     views: { type: 'string' },
+    shots: { type: 'string' },
+    before: { type: 'boolean' },
     'artifacts-only': { type: 'boolean' },
   },
 });
@@ -45,7 +47,7 @@ const seed = 0x23d0cafe;
 const showTimeMs = 24_000;
 const detroitAct = Number(values['detroit-act']);
 const lookRoot = join(process.env.LOCALAPPDATA, 'stageforge-overnight', 'look');
-const directory = join(lookRoot, `sprint-${values.sprint}`, values.neon === 'on' ? 'neon-on' : '');
+const directory = join(lookRoot, `sprint-${values.sprint}${values.before ? '-before' : ''}`, values.neon === 'on' ? 'neon-on' : '');
 const captureFile = id => `${id}.png`;
 const particleFreeFile = id => `${id}-particle-free.png`;
 const asDataUrl = bytes => `data:image/png;base64,${bytes.toString('base64')}`;
@@ -80,23 +82,33 @@ if (values.decks) allViews.push(
   { id: 'legacy-crowd', label: 'Arena World Tour Rig · z-crowd', pose: [[2, 1.9, 16], [0, 1.6, 10]], scene: 'legacy' },
   { id: 'legacy-access', label: 'Arena World Tour Rig · Corner stairs', pose: [[15, 3.3, 8.2], [11.9, 1, 4.6]], scene: 'legacy', dry: true },
 );
+const shotViews = (values.shots?.split(',') ?? []).map(shot => {
+  const match = /^([1-7]):(\d+)$/.exec(shot);
+  if (!match) throw new Error(`--shots needs act:second, got ${shot}`);
+  const act = Number(match[1]);
+  const second = Number(match[2]);
+  return { id: `act${act}-${second}s`, label: `Detroit Act ${act} · ${second} s`, scene: 'detroit', act, timeMs: second * 1000 };
+});
+allViews.push(...shotViews);
 const requestedViews = values.views?.split(',');
 const views = requestedViews ? requestedViews.map(id => {
   const view = allViews.find(view => view.id === id);
   if (!view) throw new Error(`Unknown view ${id}`);
   return view;
-}) : allViews;
+}).concat(shotViews) : shotViews.length ? shotViews : allViews;
 
 async function prepareView(page, view) {
   if (view.scene === 'detroit') {
-    await page.evaluate(act => window.stageforgeProbe.startConcertAct(act - 1), detroitAct);
+    const act = view.act ?? detroitAct;
+    const timeMs = view.timeMs ?? showTimeMs;
+    await page.evaluate(act => window.stageforgeProbe.startConcertAct(act - 1), act);
     await expect.poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().detroitActId))
-      .toBe(`detroit-act-${detroitAct}`);
+      .toBe(`detroit-act-${act}`);
     const pause = page.getByRole('button', { name: 'Pause', exact: true });
     if (await pause.isVisible()) await pause.click();
-    await page.evaluate(ms => window.stageforgeProbe.seekConcertTrack(ms / 1000), showTimeMs);
+    await page.evaluate(ms => window.stageforgeProbe.seekConcertTrack(ms / 1000), timeMs);
     await expect.poll(() => page.evaluate(() => window.stageforgeProbe.audioPlaybackTime()))
-      .toBe(showTimeMs / 1000);
+      .toBe(timeMs / 1000);
   } else if (view.scene !== 'first') {
     if (view.scene === 'legacy') {
       await openLegacyArena(page);
@@ -154,7 +166,7 @@ async function prepareCrowd(page) {
   }
 }
 
-async function capture(page) {
+async function capture(page, timeMs) {
   return page.evaluate(({ seed, showTimeMs }) => {
     const probe = window.stageforgeProbe;
     probe.setPreviewFramesPaused(true);
@@ -162,13 +174,16 @@ async function capture(page) {
       probe.resetParticles(seed);
       // Settle history-dependent motors and lighting before the final fixed-time frame.
       const tickMs = 250;
-      for (let i = 48; i >= 0; i--) probe.stepAndReadLuminance(tickMs, undefined, showTimeMs - i * tickMs);
+      let last;
+      for (let i = Math.min(48, Math.floor(showTimeMs / tickMs)); i >= 0; i--) last = probe.stepAndReadLuminance(tickMs, undefined, showTimeMs - i * tickMs);
+      const cell = ({ y, r, g, b }) => ({ y: +y.toFixed(4), r: +r.toFixed(4), g: +g.toFixed(4), b: +b.toFixed(4) });
+      const grid = { whole: cell(last.grid.whole), cells: last.grid.cells.map(cell) };
       const image = probe.redrawAndCapture();
       const diagnostics = probe.graphicsProbe();
       const particleFree = probe.redrawAndCapture({ hideParticles: true });
       const { wallMode, wallBrightness } = probe.showcaseVisuals();
       return {
-        image, particleFree,
+        image, particleFree, grid,
         camera: { ...probe.cameraPose(), fov: probe.getOfflineSessionHost().camera.fov },
         counts: {
           calls: diagnostics.stats.calls,
@@ -195,7 +210,7 @@ async function capture(page) {
     } finally {
       probe.setPreviewFramesPaused(false);
     }
-  }, { seed, showTimeMs });
+  }, { seed, showTimeMs: timeMs });
 }
 
 async function compose(browser, rows, comparison) {
@@ -361,7 +376,7 @@ async function main() {
           await page.evaluate(() => window.stageforgeProbe.setPreviewFramesPaused(true));
         }
         await prepareCrowd(page);
-        const { image, particleFree, ...snapshot } = await capture(page);
+        const { image, particleFree, ...snapshot } = await capture(page, view.timeMs ?? showTimeMs);
         const expectedQuality = values['bloom-off'] ? 'custom' : quality;
         if (snapshot.quality !== expectedQuality) throw new Error(`Expected ${expectedQuality} for ${view.id}`);
         if (process.platform === 'win32' && !snapshot.renderer.includes('Vulkan')) {
@@ -408,7 +423,7 @@ async function main() {
       drawingBufferSize: size, seed, showTimeMs, warmupFrames: 60, measuredFrames: 240,
       views: results,
     };
-    const output = values.neon === 'on' || values.dev || values['artifacts-only'] || values.views || values['bloom-off']
+    const output = values.neon === 'on' || values.dev || values['artifacts-only'] || values.views || values.before || values['bloom-off']
       ? join(directory, 'receipt.json') : `docs/receipts/look-sprint-${values.sprint}.json`;
     await writeFile(output, `${JSON.stringify(receipt, null, 2)}\n`);
     console.log(sheet);
