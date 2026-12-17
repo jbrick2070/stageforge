@@ -28,6 +28,28 @@ import {
   type ScalarGovernorState,
 } from './flashGovernor';
 
+export interface AudioModulationTelemetry {
+  active: boolean;
+  flashLimited: boolean;
+  entries: Array<{
+    id: string;
+    name: string;
+    enabled: boolean;
+    group: AudioTargetGroup;
+    param: AudioTargetParam;
+    projectorKey?: string;
+    raw: number;
+    envelope: number;
+    modulatedValue: number;
+  }>;
+}
+
+export const EMPTY_AUDIO_MOD_TELEMETRY: AudioModulationTelemetry = {
+  active: false,
+  flashLimited: false,
+  entries: [],
+};
+
 export const MAX_AUDIO_MAPPINGS = 16;
 export const HAZE_MIN_ATTACK_MS = 1000;
 export const HAZE_MIN_RELEASE_MS = 2000;

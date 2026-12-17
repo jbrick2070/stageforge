@@ -21,30 +21,9 @@ import {
   HAZE_MIN_ATTACK_MS,
   HAZE_MIN_RELEASE_MS,
   MAX_AUDIO_MAPPINGS,
+  type AudioModulationTelemetry,
 } from '../engine/audioModulation';
 import { laserProjectors } from '../data/laserProjectors';
-
-export interface AudioModulationTelemetry {
-  active: boolean;
-  flashLimited: boolean;
-  entries: Array<{
-    id: string;
-    name: string;
-    enabled: boolean;
-    group: AudioTargetGroup;
-    param: AudioTargetParam;
-    projectorKey?: string;
-    raw: number;
-    envelope: number;
-    modulatedValue: number;
-  }>;
-}
-
-export const EMPTY_AUDIO_MOD_TELEMETRY: AudioModulationTelemetry = {
-  active: false,
-  flashLimited: false,
-  entries: [],
-};
 
 interface AudioMappingSectionProps {
   rig: RigConfig;

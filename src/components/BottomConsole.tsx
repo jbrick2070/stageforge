@@ -36,7 +36,8 @@ import {
   ShowState,
 } from '../types/show';
 import type { LiveStore } from '../state/liveTelemetry';
-import { AudioMappingSection, type AudioModulationTelemetry } from './AudioMappingSection';
+import type { AudioModulationTelemetry } from '../engine/audioModulation';
+import { deferredComponent } from './deferred';
 import { headLook } from '../data/movingGroups';
 import { COLOR_PALETTES } from '../data/showSeed';
 import { FOCUS_NUDGE_RANGE, focusMarks } from '../engine/focusAim';
@@ -70,6 +71,7 @@ import {
 
 // ONE lazy chunk for the Camera Track and Spectacle tabs (its default export picks the panel from its props).
 const LazyConsolePanel = React.lazy(() => import('./consolePanels'));
+const AudioMappingSection = deferredComponent(() => import('./AudioMappingSection').then((m) => m.AudioMappingSection));
 
 type ConsoleTab = 'show' | 'dmx' | 'laser' | 'motors_fx' | 'cameras' | 'spectacle';
 

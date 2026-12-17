@@ -169,8 +169,7 @@ import {
   type DirectorCameraBindings,
   type DirectorViewStatus,
 } from './engine/cameraDirector';
-import { EMPTY_AUDIO_MOD_TELEMETRY, type AudioModulationTelemetry } from './components/AudioMappingSection';
-import { allowsNegativeAmount } from './engine/audioModulation';
+import { allowsNegativeAmount, EMPTY_AUDIO_MOD_TELEMETRY, type AudioModulationTelemetry } from './engine/audioModulation';
 import type { DmxSnapshot } from './components/DmxMonitorDrawer';
 import { LiveDmxBadge } from './components/LiveDmxBadge';
 import { LevelSourceControl } from './components/LevelSourceControl';
