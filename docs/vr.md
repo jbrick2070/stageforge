@@ -56,6 +56,36 @@ The show page opens on the show with the menu closed. This section is about that
 - **Controllers:** the thumbstick turns 30 degrees, once per push, the same as Snap. It must come back inside 0.35 before it turns again. A or X opens and closes the menu. B or Y plays or pauses, and if the browser refuses to restart the sound from a button, TAP FOR SOUND shows. None of these act during a seat change, an intermission or the fade in, and a button already held on arrival is ignored. Forward and back on the stick do nothing.
 - **Buzz:** a controller that has a motor gives a soft tick when the ray moves onto a button and a firmer one on a press. A missing or failing motor is ignored.
 - **Flat view:** on a desktop or phone, the `Headphones? Turn on Spatial Audio` offer sits inside the controls panel and is hidden with it.
+- **Picture size:** on a Quest the show starts at three quarters of full size. It grows while frames arrive in time and shrinks when they come late. If the browser ignores that, the edges of the picture get softer instead.
+
+### First visit on a headset
+
+No real headset has tried this show yet, so one short visit tells us more than any test on a computer. Use the plain address, `https://jbrick2070.github.io/stageforge/xr-show.html`, in the headset's own browser. No developer tools are needed.
+
+**By eye, about 10 minutes.** Write down anything that looks or feels wrong.
+
+1. Press Enter XR Show. Are you in the theatre, and is there sound?
+2. Do the theatre lights start up and then go down?
+3. Is the picture sharp enough from the mixing desk seat?
+4. Does the hint go away, and does the trigger open the small menu?
+5. Does the thumbstick turn you, one step for each push?
+6. Try all four seats. Is any of them wrong or uncomfortable?
+7. Go to Act 4. Do the wristbands in the crowd light up?
+8. Watch Act 5 and Act 7 past their peaks. Do they stay smooth?
+9. Leave VR. Under the Enter button, press Copy report and send it to yourself.
+
+**Comparing.** Pick one act, such as Act 5. Visit it once for each line below and copy the report each time.
+
+| Add to the address | What it does | What to look for |
+| --- | --- | --- |
+| `?vrscale=0.65` | A smaller picture that never changes size | Is it smoother? Can you still read the menu? |
+| `?vrscale=1` | A full-size picture that never changes size | Is it sharper? How many frames came late? |
+| `?vrhz=90` | Asks the headset for 90 pictures a second | Does it stay smooth? |
+| `?vrlook=light` | The simpler look | Does that fix a slow act? |
+
+A setting lasts for that visit only, and nothing is saved. Use `&` instead of `?` if the address already has a question mark.
+
+**Reading the report.** 95% of frames on time or more is Smooth, 85% or more is Mostly smooth, less is Choppy. If most late frames were caused by the page's own work, a smaller picture won't help and the code needs trimming. If not, the graphics chip is the limit. The [longer checklist](./quest-prep-checklist.md) needs developer tools, so use it only if a report shows a problem.
 
 ## Comfort and quality controls
 
@@ -87,6 +117,8 @@ The canonical Arena Rock emulator sample in the final B5 receipt ([xr-budget-B5.
 No real headset has been tested, and no iOS Safari spatial-audio run or physical OLED 3D glasses device has been certified yet. Automated `npm run gate:wave` verifies desktop/browser/emulator hardware behavior and does not certify physical Quest, Safari, or glasses hardware. All experimental VR/XR presence modes (Editor-VR opt-in, Spatial PA Audio, Direct SBS 3D) remain default-off; Promotion requires both the completed real-headset checklist and an explicit promotion decision.
 
 ## Owner on-headset checklist
+
+This list is for the Studio's VR preview. For the show page, start with [First visit on a headset](#first-visit-on-a-headset).
 
 Record headset model, OS/browser version, connection mode (standalone or PC link), selected quality, exact StageForge revision, and venue before starting.
 

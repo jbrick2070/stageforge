@@ -194,4 +194,10 @@ export const XR_LAZY_PRECACHE_MODULES = Object.freeze([
     chunkPattern: /(?:^|\/)venueShellMesh-[^/]+\.js$/,
     requireDeferredSchema: false,
   }),
+  Object.freeze({
+    id: 'VisitReport',
+    facadeSuffix: '/src/xr/VisitReport.tsx',
+    chunkPattern: /(?:^|\/)VisitReport-[^/]+\.js$/,
+    requireDeferredSchema: false,
+  }),
 ]);

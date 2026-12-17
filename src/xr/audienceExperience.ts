@@ -394,10 +394,11 @@ export function canResizeXrPicture(userAgent = ''): boolean {
 
 /**
  * The headset show's picture. Where the browser can resize it during the visit, the full size is reserved and the visit
- * starts at the size it always had.
+ * starts at the size it always had. A fixed size from a tester's link never changes.
  */
-export function xrShowPicture(profile: XrQualityProfile, canResize: boolean): XrShowPicture {
+export function xrShowPicture(profile: XrQualityProfile, canResize: boolean, fixedSize?: number): XrShowPicture {
   const { framebufferScale: start, foveation } = xrSessionQuality(profile);
+  if (fixedSize) return { framebufferScale: fixedSize, foveation, start: fixedSize, top: fixedSize, adapts: 'nothing' };
   return canResize
     ? { framebufferScale: 1, foveation, start, top: 1, adapts: 'size' }
     : { framebufferScale: start, foveation, start, top: start, adapts: 'edges' };

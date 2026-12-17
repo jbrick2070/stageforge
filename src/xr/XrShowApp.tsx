@@ -38,6 +38,8 @@ import {
   canResizeXrPicture, defaultXrQualityProfile, loadXrQualityProfile, snapYaw, viewpointHeadPose, xrShowPicture, type XrEyeMode,
 } from './audienceExperience';
 import { requestAudienceSession, WEBXR_REFERENCE_SPACE, webXrErrorMessage } from './webXrAudience';
+import { parseXrLinkSettings, requestXrFrameRate } from './xrLinkSettings';
+import type { VisitData, VisitRecorder } from './xrVisitReport';
 import { XrShowAudio, type PreparedTrack } from './xrShowAudio';
 import type { AssetBundleReference } from '../data/bundleAssets';
 import type { XrTakePlayer } from './xrTakePlayer';
@@ -69,6 +71,9 @@ import {
 } from './xrShowInput';
 import type { WebXrShowScene } from './xrShowScene';
 
+const XR_LINK = parseXrLinkSettings(typeof location === 'undefined' ? '' : location.search);
+const loadVisitReport = () => import('./VisitReport');
+const VisitReportBlock = lazy(() => loadVisitReport().then((m) => ({ default: m.VisitReport })));
 const DetroitOfflineAudio = lazy(() => import('./DetroitOfflineAudio').catch((error) => {
   console.warn('Could not load Detroit offline audio controls', error);
   return { default: () => <p className="xr-notice">Offline audio controls unavailable.</p> };
@@ -143,6 +148,7 @@ export function XrShowApp() {
   const continueWithPlaceholders = useRef<() => void>(() => {});
   const openBundleFile = useRef<(file: File | null) => void>(() => {});
   const bundleInputRef = useRef<HTMLInputElement>(null);
+  const [visit, setVisit] = useState<VisitData | null>(null);
   const [view, setView] = useState({
     mode: 'landing' as ShowMode, phase: 'loading' as ShowPhase, immersive: false, xrCapable: false, notice: '',
     isCustom: false, hasTake: false, title: 'Signal Tower',
@@ -257,6 +263,7 @@ export function XrShowApp() {
       onBlackout: (() => void) | null;
     } | null = null;
     let actTrackSwapPending = false;
+    let visitRec: VisitRecorder | null = null;
     let lastUpdate = 0;
     let updateQueued = false;
     let animationFrame = 0;
@@ -715,6 +722,17 @@ export function XrShowApp() {
       });
     }
 
+    /** Four times a second while the headset draws. `publish` hardly runs in a headset, so it can't feed the report. */
+    function recordVisit() {
+      const now = performance.now();
+      if (!visitRec || !engine || now - lastUpdate < 250) return;
+      lastUpdate = now;
+      const { concertActive, actNumber, sectionLabel, audioRetryNeeded, muted } = status();
+      visitRec.sample(engine.webXrDiagnostics(), engine.xrFallbackStep(),
+        concertActive ? `Act ${actNumber}` : isCustom ? 'own stage' : 'Signal Tower', isCustom ? '' : sectionLabel,
+        audioRetryNeeded ? 'needs a tap' : muted ? 'muted' : 'on');
+    }
+
     function setCinemaPose() {
       if (currentViewpoint) {
         const pitch = lookPitch === 0
@@ -739,6 +757,9 @@ export function XrShowApp() {
     }
 
     function resetLanding(message = '') {
+      const finished = visitRec?.finish() ?? null;
+      visitRec = null;
+      if (finished) setVisit(finished);
       transitionGen++;
       abortActFetches();
       prefetchFailedAt.clear();
@@ -860,6 +881,7 @@ export function XrShowApp() {
         const picture = xrShowPicture(
           loadXrQualityProfile(navigator.userAgent),
           !resizeIgnored && canResizeXrPicture(navigator.userAgent),
+          XR_LINK.pictureScale,
         );
         await engine!.enterWebXrSession(session, {
           referenceSpaceType: WEBXR_REFERENCE_SPACE,
@@ -919,6 +941,7 @@ export function XrShowApp() {
             resetLanding(reason === 'context-loss' ? 'The 3D renderer is restoring.' : '');
           },
         });
+        if (XR_LINK.frameRate) requestXrFrameRate(session, XR_LINK.frameRate);
       } catch (error) {
         if (abort.signal.aborted) return;
         if (engine?.isWebXrSessionActive()) {
@@ -1192,6 +1215,7 @@ export function XrShowApp() {
           sbsMode = 'off';
           void engine.setSbsMode('off').catch(() => {});
         }
+        void loadVisitReport().then((m) => { if (mode === 'xr' && !visitRec) visitRec = m.createVisitRecorder(navigator.userAgent, XR_LINK.label); }).catch(() => {});
         try {
           void attachSession(requestAudienceSession());
         } catch (error) {
@@ -1343,6 +1367,7 @@ export function XrShowApp() {
           publish();
         }
         if (phase === 'orienting' && audio.orientationFadeComplete) publish();
+        recordVisit();
         return;
       }
       const now = performance.now();
@@ -1636,7 +1661,7 @@ export function XrShowApp() {
             concertCrowd,
             xrAntialias,
             // A headset's browser looks like a small phone to the engine. It gets the full look all the same.
-            renderTier: defaultXrQualityProfile(navigator.userAgent) === 'standalone-low' ? 'high' : undefined,
+            renderTier: XR_LINK.renderTier ?? (defaultXrQualityProfile(navigator.userAgent) === 'standalone-low' ? 'high' : undefined),
             // The front key light and the two side lights that follow the beams. The headset keeps its own room light.
             runtime: { surfaceLighting: surfaceLightingRuntime },
             qualityPresentation: { fixtureProxies: true, showCoupledFill: false, ledHdrGain: false, contactGrounding: false },
@@ -2241,6 +2266,9 @@ export function XrShowApp() {
                   >
                     360° Cinema Mode
                   </button>
+                )}
+                {visit && (
+                  <Suspense fallback={null}><VisitReportBlock data={visit} /></Suspense>
                 )}
                 {!view.xrCapable && !view.isCustom && (
                   <Suspense fallback={null}><OpenOnQuest showId={view.showId} actIndex={view.actIndex} /></Suspense>

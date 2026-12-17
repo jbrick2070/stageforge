@@ -2708,6 +2708,11 @@ export class StageEngine {
     this.webXrPeakMaxEyeTriangles = 0;
   }
 
+  /** How many steps of XR_BUDGET_FALLBACK_ORDER are switched off. Cheap, for the visit report. */
+  public xrFallbackStep(): number {
+    return this.opticsDirector.getXrBudgetFallbackStep();
+  }
+
   public webXrDiagnostics() {
     const lease = this.webXrLease;
     const rendererSize = this.renderer.getSize(new THREE.Vector2());

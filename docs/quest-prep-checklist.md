@@ -1,5 +1,7 @@
 # Meta Quest On-Device Verification Checklist (Wave E Prep)
 
+> Start with [First visit on a headset](./vr.md#first-visit-on-a-headset). Use this list only if the headset report shows a problem.
+
 > **Scope note:** This document prepares StageForge 3D for physical on-headset Meta Quest verification over HTTPS (`https://jbrick2070.github.io/stageforge/xr-show.html` and Studio Enter-XR). **Meta Quest Store `.apk` / TWA packaging remains explicitly deferred** until every item below is completed and signed off on real Quest hardware.
 
 ## Pre-Test Setup & Build Metadata

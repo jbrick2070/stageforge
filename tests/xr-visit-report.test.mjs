@@ -1,0 +1,117 @@
+// Sprint 110: the report after a headset visit, and the settings a tester can add to the address.
+import assert from 'node:assert/strict';
+import { after, test } from 'node:test';
+import { createServer } from 'vite';
+
+const server = await createServer({
+  configFile: false,
+  server: { middlewareMode: true, hmr: false, ws: false },
+  appType: 'custom',
+  logLevel: 'error',
+  optimizeDeps: { noDiscovery: true },
+});
+after(() => server.close());
+const { buildReportText, createVisitRecorder, describeHeadset, reportSummary } = await server.ssrLoadModule('/src/xr/xrVisitReport.ts');
+const { parseXrLinkSettings, requestXrFrameRate } = await server.ssrLoadModule('/src/xr/xrLinkSettings.ts');
+const { xrShowPicture } = await server.ssrLoadModule('/src/xr/audienceExperience.ts');
+const { XR_BUDGET_FALLBACK_ORDER } = await server.ssrLoadModule('/src/engine/concertOpticsDirector.ts');
+
+const QUEST = 'Mozilla/5.0 (X11; Linux x86_64; Quest 3) AppleWebKit/537.36 (KHTML, like Gecko) OculusBrowser/41.0.0.0 Chrome/144.0.0.0 VR Safari/537.36';
+const pacing = (frames, late, over = {}) => ({
+  targetHz: 72, frames, late, lateByWork: 0, worstMs: 20, workMs: 6.14, scale: 0.85, lowestScale: 0.7, liveScale: 'on', foveation: 0.65, ...over,
+});
+const diagnostics = (pace, maxEyeCalls = 138, maxEyeTriangles = 298_000) => ({ active: true, budgetPeak: { maxEyeCalls, maxEyeTriangles }, pacing: pace });
+
+function visit(samples, link = '') {
+  const recorder = createVisitRecorder(QUEST, link);
+  samples.forEach(([pace, step, place, section, draw = [], sound = 'on'], i) =>
+    recorder.sample(diagnostics(pace, ...draw), step, place, section, sound, 1000 + i * 250));
+  return recorder.finish(1000 + 252_000);
+}
+
+test('a smooth visit gives the full report', () => {
+  const data = visit([
+    [pacing(100, 2), 0, 'Act 1', 'Intro'],
+    [pacing(300, 8), 0, 'Act 2', 'Verse'],
+    [pacing(1000, 20, { worstMs: 48 }), 0, 'Act 4', 'Chorus'],
+  ]);
+  assert.deepEqual(reportSummary(data), ['How long: 4 min 12 s', 'How smooth: Smooth, 98% of frames on time', 'How sharp: 85% of full size']);
+  assert.equal(buildReportText(data), [
+    'StageForge headset report',
+    'Headset: Quest 3 or 3S, browser 41',
+    'Visit: 4 min 12 s, Act 1, Act 2, Act 4',
+    'Speed: 72 pictures a second asked, 98% on time, longest wait 48 ms',
+    "Page's own work: 6.1 of 13.9 ms a frame, cause of 0% of the late frames",
+    'Sharpness: 85% now, 70% lowest, changes by itself: yes',
+    'Edge softening: 65%',
+    'Drawing, most per eye: 138 draws of 165, 298,000 triangles of 420,000',
+    'Looks held back to keep up: none',
+    'Hardest moment: Act 2, Verse, 97% on time',
+    'Sound: on',
+    'Link settings: none',
+  ].join('\n'));
+});
+
+test('a choppy visit says so, and names the cause, the looks switched off and the hardest section', () => {
+  const text = buildReportText(visit([
+    [pacing(200, 4), 0, 'Act 5', 'Warm Up'],
+    [pacing(700, 330, { lateByWork: 165, liveScale: 'unsupported' }), 4, 'Act 5', 'Movement Peak', [165, 420_000], 'muted'],
+  ], 'vrhz 90'));
+  assert.match(text, /52% on time/);
+  assert.match(text, /cause of 50% of the late frames/);
+  assert.match(text, /changes by itself: no, this browser ignores it/);
+  assert.match(text, /Looks held back to keep up: wristbands, phone lights, mirror ball\n/);
+  assert.match(text, /Hardest moment: Act 5, Movement Peak, 34% on time/);
+  assert.match(text, /Sound: muted\nLink settings: vrhz 90$/);
+  assert.equal(XR_BUDGET_FALLBACK_ORDER.length, 7, 'the report names every step of the ladder');
+});
+
+test("a visitor's own stage is only called that", () => {
+  const text = buildReportText(visit([[pacing(100, 2), 0, 'own stage', ''], [pacing(300, 90), 0, 'own stage', '']]));
+  assert.match(text, /\nVisit: 4 min 12 s, own stage\n/);
+  assert.match(text, /\nHardest moment: own stage, 70% on time\n/);
+});
+
+test('nothing is reported before the headset shows a frame, and samples come at most five times a second', () => {
+  const recorder = createVisitRecorder(QUEST);
+  recorder.sample(diagnostics(null), 0, 'Act 1', 'Intro', 'on', 1000);
+  recorder.sample({ ...diagnostics(pacing(5, 0)), active: false }, 0, 'Act 1', 'Intro', 'on', 2000);
+  assert.equal(recorder.finish(9000), null);
+  recorder.sample(diagnostics(pacing(100, 0)), 0, 'Act 1', 'Intro', 'on', 3000);
+  recorder.sample(diagnostics(pacing(200, 50)), 0, 'Act 1', 'Intro', 'on', 3050);
+  assert.equal(recorder.finish(9000).pacing.frames, 100);
+});
+
+test('the headset line holds the model and browser version, nothing else from the browser', () => {
+  assert.equal(describeHeadset(QUEST), 'Quest 3 or 3S, browser 41');
+  assert.equal(describeHeadset('Mozilla/5.0 (Linux; Quest 2) OculusBrowser/30.0.0 Chrome/110'), 'Quest 2, browser 30');
+  assert.equal(describeHeadset('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0 Safari/537.36'), 'Chrome 131');
+  assert.equal(describeHeadset('Mozilla/5.0 (Windows NT 10.0) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.2903.51'), 'Edge 131');
+  assert.equal(describeHeadset('something else'), 'unknown browser');
+});
+
+test('link settings are read from the address, and anything odd is ignored', () => {
+  const none = { pictureScale: undefined, frameRate: undefined, renderTier: undefined, label: '' };
+  for (const search of ['', '?probe&concert=detroit&act=3', '?vrscale=0.49&vrhz=60&vrlook=medium', '?vrscale=1.01', '?vrscale=0.7x&vrhz=1e2', '?vrscale=', '?vrscale=.']) {
+    assert.deepEqual(parseXrLinkSettings(search), none, search);
+  }
+  assert.deepEqual(parseXrLinkSettings('?vrscale=0.65&vrhz=90&vrlook=LIGHT'), {
+    pictureScale: 0.65, frameRate: 90, renderTier: 'low', label: 'vrscale 0.65, vrhz 90, vrlook light',
+  });
+  assert.equal(parseXrLinkSettings('?vrscale=1').pictureScale, 1);
+  assert.equal(parseXrLinkSettings('?vrlook=full').renderTier, 'high');
+});
+
+test('a size from the address is used as it is and never changes', () => {
+  assert.deepEqual(xrShowPicture('standalone-low', true, 0.65), { framebufferScale: 0.65, foveation: 0.65, start: 0.65, top: 0.65, adapts: 'nothing' });
+});
+
+test('a frame rate is only asked for when the headset lists it', () => {
+  const asked = [];
+  const updateTargetFrameRate = async hz => { asked.push(hz); throw new Error('refused'); };
+  requestXrFrameRate({ supportedFrameRates: [72, 90], updateTargetFrameRate }, 90);
+  requestXrFrameRate({ supportedFrameRates: [72, 90], updateTargetFrameRate }, 120);
+  requestXrFrameRate({ updateTargetFrameRate }, 90);
+  requestXrFrameRate({ supportedFrameRates: [90] }, 90);
+  assert.deepEqual(asked, [90]);
+});
