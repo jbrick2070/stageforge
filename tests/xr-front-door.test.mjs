@@ -66,14 +66,37 @@ test('isDetroitAct1Saved checks the requested act when ?act= picks another act',
   }
 });
 
-test('fetchFrontDoorAudioResponse returns live audio or null on timeout, network error, or HTML captive portal', async () => {
+test('fetchFrontDoorAudioResponse returns live audio or null on timeout, network error, non-OK, abort, or HTML captive portal', async () => {
   const prevFetch = globalThis.fetch;
   try {
-    globalThis.fetch = async () => new Response('audio', { status: 200, headers: { 'Content-Type': 'audio/mpeg' } });
-    const ok = await fetchFrontDoorAudioResponse('/stageforge/', 'https://example.org/stageforge/xr-show.html', 0, undefined, 50);
-    assert.ok(ok instanceof Response);
+    let fetchCalls = 0;
+    const outer = new AbortController();
+    let capturedSignal = null;
+    globalThis.fetch = async (_url, init) => {
+      fetchCalls++;
+      capturedSignal = init?.signal ?? null;
+      return new Response('audio', { status: 200, headers: { 'Content-Type': 'audio/mpeg' } });
+    };
+    const ok = await fetchFrontDoorAudioResponse('/stageforge/', 'https://example.org/stageforge/xr-show.html', 0, outer.signal, 50);
+    assert.ok(ok && ok.response instanceof Response);
+    assert.equal(capturedSignal?.aborted, false);
+    // Abort forwarding remains active while the body is still being consumed, until release().
+    outer.abort();
+    assert.equal(capturedSignal?.aborted, true);
+    ok.release();
+
+    // Already-aborted outer signal returns null without calling fetch.
+    const callsBeforeAborted = fetchCalls;
+    assert.equal(await fetchFrontDoorAudioResponse('/stageforge/', 'https://example.org/stageforge/xr-show.html', 0, outer.signal, 50), null);
+    assert.equal(fetchCalls, callsBeforeAborted);
+
+    globalThis.fetch = async () => new Response('missing', { status: 404, headers: { 'Content-Type': 'audio/mpeg' } });
+    assert.equal(await fetchFrontDoorAudioResponse('/stageforge/', 'https://example.org/stageforge/xr-show.html', 0, undefined, 50), null);
 
     globalThis.fetch = async () => new Response('<html>Portal</html>', { status: 200, headers: { 'Content-Type': 'text/html' } });
+    assert.equal(await fetchFrontDoorAudioResponse('/stageforge/', 'https://example.org/stageforge/xr-show.html', 0, undefined, 50), null);
+
+    globalThis.fetch = async () => new Response('<html/>', { status: 200, headers: { 'Content-Type': 'application/xhtml+xml' } });
     assert.equal(await fetchFrontDoorAudioResponse('/stageforge/', 'https://example.org/stageforge/xr-show.html', 0, undefined, 50), null);
 
     globalThis.fetch = async () => { throw new TypeError('offline'); };

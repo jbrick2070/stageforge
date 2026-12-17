@@ -3,6 +3,7 @@ import type { ParsedConcertParams } from '../data/concertSetlist';
 import { CONCERT_MEDIA_CACHE_NAME } from '../pwa/swLogic';
 
 export const OFFLINE_SIGNAL_TOWER_NOTICE = "You're offline, so here is Signal Tower. Detroit needs a connection the first time.";
+export const UNREACHABLE_SIGNAL_TOWER_NOTICE = "Couldn't reach Detroit's music, so here is Signal Tower. Detroit needs a connection the first time.";
 /** Limit waiting for the first response headers on an uncached plain front-door load (dead Wi-Fi / captive portal). */
 export const FRONT_DOOR_RESPONSE_TIMEOUT_MS = 4000;
 
@@ -46,10 +47,16 @@ export async function isDetroitAct1Saved(baseUrl: string, baseHref: string, actI
   }
 }
 
+export interface FrontDoorAudioFetch {
+  readonly response: Response;
+  /** Detach the abort forwarder once the response body has been consumed or cancelled. */
+  readonly release: () => void;
+}
+
 /**
  * Starts the plain front-door audio fetch with a bounded wait for the first response headers.
- * Returns the live Response when reachable audio headers arrive in time (so the body streams once
- * with no duplicate request), or null on timeout, network failure, or captive-portal HTML.
+ * Returns the live Response (keeping outer abort forwarding active for body reads until `release()`)
+ * when reachable audio headers arrive in time, or null on timeout, network failure, or captive-portal HTML.
  */
 export async function fetchFrontDoorAudioResponse(
   baseUrl: string,
@@ -57,11 +64,12 @@ export async function fetchFrontDoorAudioResponse(
   actIndex: number,
   signal?: AbortSignal,
   timeoutMs = FRONT_DOOR_RESPONSE_TIMEOUT_MS,
-): Promise<Response | null> {
+): Promise<FrontDoorAudioFetch | null> {
   if (signal?.aborted) return null;
   const ctrl = new AbortController();
   const forwardAbort = () => ctrl.abort();
   signal?.addEventListener('abort', forwardAbort, { once: true });
+  const release = () => { signal?.removeEventListener('abort', forwardAbort); };
   const timer = globalThis.setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     const url = detroitActAudioUrl(baseUrl, baseHref, actIndex);
@@ -69,14 +77,15 @@ export async function fetchFrontDoorAudioResponse(
     const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
     if (!res.ok || contentType.includes('text/html') || contentType.includes('application/xhtml+xml')) {
       void res.body?.cancel().catch(() => {});
+      release();
       return null;
     }
-    return res;
+    return { response: res, release };
   } catch {
+    release();
     return null;
   } finally {
     globalThis.clearTimeout(timer);
-    signal?.removeEventListener('abort', forwardAbort);
   }
 }
 

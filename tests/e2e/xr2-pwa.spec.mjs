@@ -86,6 +86,7 @@ const siteTest = test.extend({
     let precacheFault;
     let cacheWriteFault;
     let audioFault;
+    const stalledAudioSockets = new Set();
     let stallSecondTrack = false;
     const workerRequests = [];
     const offlineBlockedRequests = [];
@@ -156,6 +157,8 @@ const siteTest = test.extend({
         }
         if (audioFault && file === 'demo/detroit/01-intro.mp3') {
           if (audioFault === 'stall') {
+            stalledAudioSockets.add(request.socket);
+            request.socket.once('close', () => stalledAudioSockets.delete(request.socket));
             return; // Leave socket open without sending headers (simulates dead Wi-Fi / captive portal stall).
           } else if (audioFault === 'html') {
             body = Buffer.from('<!DOCTYPE html><title>Missing audio</title>');
@@ -199,7 +202,13 @@ const siteTest = test.extend({
         failWorkerScripts: count => { failedWorkerScripts = count; },
         failPrecache: (path, remaining) => { precacheFault = { path, remaining }; },
         failCacheWrite: (path, remaining) => { cacheWriteFault = { path, remaining }; },
-        failDetroitAudio: fault => { audioFault = fault; },
+        failDetroitAudio: fault => {
+          audioFault = fault;
+          if (!fault) {
+            for (const socket of stalledAudioSockets) socket.destroy();
+            stalledAudioSockets.clear();
+          }
+        },
         stallSecondTrack: value => { stallSecondTrack = value; },
         watchContext,
         lifecycle: () => [...lifecycle],
@@ -1095,13 +1104,13 @@ siteTest('A plain address offline opens Signal Tower with a notice, unless Detro
     await page.goto(plain);
     await expectShow(page, {
       ready: true, showId: 'signal-tower', audioSource: 'file',
-      notice: "You're offline, so here is Signal Tower. Detroit needs a connection the first time.",
+      notice: "Couldn't reach Detroit's music, so here is Signal Tower. Detroit needs a connection the first time.",
     });
     site.failDetroitAudio('stall');
     await page.goto(plain);
     await expectShow(page, {
       ready: true, showId: 'signal-tower', audioSource: 'file',
-      notice: "You're offline, so here is Signal Tower. Detroit needs a connection the first time.",
+      notice: "Couldn't reach Detroit's music, so here is Signal Tower. Detroit needs a connection the first time.",
     });
   } finally {
     site.failDetroitAudio(null);

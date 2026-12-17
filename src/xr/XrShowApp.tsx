@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { StageEngine } from '../engine/StageEngine';
 import { surfaceLightingRuntime } from '../engine/surfaceLighting';
 import { houseLightLevel } from './houseLights';
-import { fetchFrontDoorAudioResponse, hasHouseLights, isDetroitAct1Saved, needsOfflineFallback, OFFLINE_SIGNAL_TOWER_NOTICE, resolveFrontDoor } from './xrFrontDoor';
+import { fetchFrontDoorAudioResponse, hasHouseLights, isDetroitAct1Saved, needsOfflineFallback, OFFLINE_SIGNAL_TOWER_NOTICE, resolveFrontDoor, UNREACHABLE_SIGNAL_TOWER_NOTICE, type FrontDoorAudioFetch } from './xrFrontDoor';
 import {
   clampConcertActIndex,
   DETROIT_CONCERT_ACTS,
@@ -1486,6 +1486,14 @@ export function XrShowApp() {
 
     async function prepare() {
       const vrReady = supportsImmersiveVr();
+      let frontDoorAudio: FrontDoorAudioFetch | null = null;
+      const disposeFrontDoorAudio = (cancelBody: boolean) => {
+        if (!frontDoorAudio) return;
+        const handle = frontDoorAudio;
+        frontDoorAudio = null;
+        if (cancelBody) void handle.response.body?.cancel().catch(() => {});
+        handle.release();
+      };
       try {
         const { attachWalkSpectacle, loadCustomStageForXrWalk } = await import('./xrHandoff');
         if (abort.signal.aborted) return;
@@ -1499,22 +1507,26 @@ export function XrShowApp() {
         hasTake = Boolean(walk.isCustom && walk.timeline && (walk.timeline.events.length > 0 || walk.timeline.durationMs > 0));
         const door = resolveFrontDoor(location.search, walk.isCustom);
         const actSaved = door.plain ? await isDetroitAct1Saved(import.meta.env.BASE_URL, location.href, door.actIndex) : false;
-        let frontDoorAudioResponse: Response | undefined;
         let offlineFallback = needsOfflineFallback(door.plain, navigator.onLine, actSaved);
+        let unreachableFallback = false;
         if (door.plain && !offlineFallback && !actSaved) {
-          const res = await fetchFrontDoorAudioResponse(import.meta.env.BASE_URL, location.href, door.actIndex, abort.signal);
+          const fetched = await fetchFrontDoorAudioResponse(import.meta.env.BASE_URL, location.href, door.actIndex, abort.signal);
           if (abort.signal.aborted) {
-            void res?.body?.cancel().catch(() => {});
+            if (fetched) {
+              void fetched.response.body?.cancel().catch(() => {});
+              fetched.release();
+            }
             return;
           }
-          if (res) frontDoorAudioResponse = res;
-          else offlineFallback = true;
+          if (fetched) frontDoorAudio = fetched;
+          else unreachableFallback = true;
         }
         if (abort.signal.aborted) {
-          void frontDoorAudioResponse?.body?.cancel().catch(() => {});
+          disposeFrontDoorAudio(true);
           return;
         }
-        const bootDetroit = !walk.isCustom && door.showId === DETROIT_CONCERT_ID && !offlineFallback;
+        const bootDetroit = !walk.isCustom && door.showId === DETROIT_CONCERT_ID && !offlineFallback && !unreachableFallback;
+        if (!bootDetroit) disposeFrontDoorAudio(true);
         showId = bootDetroit ? DETROIT_CONCERT_ID : 'signal-tower';
         actIndex = bootDetroit ? door.actIndex : 0;
         const initialAct = bootDetroit ? getConcertAct(actIndex) : null;
@@ -1525,6 +1537,7 @@ export function XrShowApp() {
         title = bootDetroit ? DETROIT_CONCERT_TITLE : walk.title;
         if (walk.fallbackNotice) notice = walk.fallbackNotice;
         else if (offlineFallback) notice = OFFLINE_SIGNAL_TOWER_NOTICE;
+        else if (unreachableFallback) notice = UNREACHABLE_SIGNAL_TOWER_NOTICE;
         lookDeck = createXrLookDeckState(walk.isCustom, walk.showState, walk.cues, hasTake);
         publish();
         const activeDeck = lookDeck;
@@ -1578,12 +1591,18 @@ export function XrShowApp() {
           : bootDetroit && initialAct
             ? (async () => {
               try {
-                const prepared = await fetchConcertActAudio(
-                  import.meta.env.BASE_URL, location.href, initialAct, abort.signal, undefined, frontDoorAudioResponse,
-                );
-                abort.signal.throwIfAborted();
-                putActCache(initialAct.id, prepared);
-                return new XrShowAudio(prepared);
+                const prefetched = frontDoorAudio;
+                frontDoorAudio = null;
+                try {
+                  const prepared = await fetchConcertActAudio(
+                    import.meta.env.BASE_URL, location.href, initialAct, abort.signal, undefined, prefetched?.response,
+                  );
+                  abort.signal.throwIfAborted();
+                  putActCache(initialAct.id, prepared);
+                  return new XrShowAudio(prepared);
+                } finally {
+                  prefetched?.release();
+                }
               } catch (error) {
                 if (abort.signal.aborted) throw error;
                 notice = `Audio unavailable for Act ${initialAct.actNumber} — playing visual lighting score.`;
@@ -1781,6 +1800,7 @@ export function XrShowApp() {
         phase = 'ready';
         publish();
       } catch {
+        disposeFrontDoorAudio(true);
         if (unmounted) return;
         abort.abort();
         takePlayer?.dispose();
