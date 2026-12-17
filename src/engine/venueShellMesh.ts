@@ -15,7 +15,8 @@ import {
   Stock,
 } from './deckAccessGeometry';
 import { withExportRole } from './exportRole';
-import type { SharedMaterials } from './geometryBuilders';
+import { attachVenuePbrAsync, scaleBoxUvs, type SharedMaterials } from './geometryBuilders';
+import type { VenuePbrMaterialId } from './venuePbrTextures';
 import {
   buildPleatedVelvetGeometry,
   createPleatedVelvetMaterial,
@@ -61,14 +62,38 @@ const SPRINT_88_SEAT_SPECS: Readonly<Record<VenueSeatingMaterialStyle, {
   },
 };
 
-function createMaterial(kind: VenueWallMaterial): THREE.MeshStandardMaterial {
+const WALL_PBR_BINDINGS: Readonly<Record<VenueWallMaterial, {
+  readonly id: VenuePbrMaterialId;
+  readonly tileMeters: number;
+  readonly colorHex: number;
+  readonly normalScale: number;
+}>> = {
+  plaster: { id: 'fox-plaster', tileMeters: 3.2, colorHex: 0xd8cec2, normalScale: 0.72 },
+  concrete: { id: 'industrial-concrete', tileMeters: 4.0, colorHex: 0x9aa2ae, normalScale: 0.58 },
+  acoustic: { id: 'acoustic-panel', tileMeters: 2.0, colorHex: 0xa0a8b8, normalScale: 0.78 },
+  dark: { id: 'russell-brick', tileMeters: 2.6, colorHex: 0x525660, normalScale: 0.70 },
+  wood: { id: 'club-wood', tileMeters: 2.4, colorHex: 0xd4c2b2, normalScale: 0.50 },
+};
+
+function createMaterial(kind: VenueWallMaterial, xr: boolean, skipPbr: boolean): THREE.MeshStandardMaterial {
   const spec = WALL_MATERIAL_SPECS[kind] ?? WALL_MATERIAL_SPECS.plaster;
-  return new THREE.MeshStandardMaterial({
+  const mat = new THREE.MeshStandardMaterial({
     name: `Venue shell ${kind}`,
     color: spec.color,
     roughness: spec.roughness,
     metalness: spec.metalness,
   });
+  const pbr = WALL_PBR_BINDINGS[kind];
+  if (!skipPbr && pbr) {
+    attachVenuePbrAsync(
+      mat,
+      pbr.id,
+      xr
+        ? { colorHex: pbr.colorHex, albedoOnly: true, anisotropy: 1 }
+        : { colorHex: pbr.colorHex, normalScale: pbr.normalScale, aoMapIntensity: 0.55, roughness: 1.0 },
+    );
+  }
+  return mat;
 }
 
 function addOrientedBox(
@@ -80,9 +105,10 @@ function addOrientedBox(
   cy: number,
   cz: number,
   yawRad: number,
+  tileSizeM = 0,
 ): THREE.BufferGeometry | null {
   if (width <= 1e-4 || height <= 1e-4 || depth <= 1e-4) return null;
-  const box = new THREE.BoxGeometry(width, height, depth);
+  const box = scaleBoxUvs(new THREE.BoxGeometry(width, height, depth), tileSizeM);
   if (Math.abs(yawRad) > 1e-6) box.rotateY(yawRad);
   box.translate(cx, cy, cz);
   target.push(box);
@@ -200,7 +226,7 @@ function buildDrapeGeometry(drape: ResolvedVenueDrape, maxTrisForDrape: number):
   return geo;
 }
 
-function createDrapeBucketMaterial(bucket: DrapeMaterialBucket, xr: boolean): THREE.Material {
+function createDrapeBucketMaterial(bucket: DrapeMaterialBucket, xr: boolean, skipPbr: boolean): THREE.Material {
   if (bucket === 'velvet') {
     if (!xr) {
       const mat = createPleatedVelvetMaterial(0xffffff, 0x3b3a3c, getSharedVelvetWeaveTexture());
@@ -230,6 +256,9 @@ function createDrapeBucketMaterial(bucket: DrapeMaterialBucket, xr: boolean): TH
       vertexColors: true,
     });
     mat.userData.staticVenueColors = true;
+    if (!xr && !skipPbr) {
+      attachVenuePbrAsync(mat, 'fox-velvet', { detailOnly: true, normalScale: 0.36, aoMapIntensity: 0.45, roughness: 1.0 });
+    }
     return mat;
   }
   if (bucket === 'cyclorama') {
@@ -242,6 +271,9 @@ function createDrapeBucketMaterial(bucket: DrapeMaterialBucket, xr: boolean): TH
       vertexColors: true,
     });
     mat.userData.staticVenueColors = true;
+    if (!xr && !skipPbr) {
+      attachVenuePbrAsync(mat, 'stage-muslin', { detailOnly: true, normalScale: 0.28, aoMapIntensity: 0.32, roughness: 1.0 });
+    }
     return mat;
   }
   if (bucket === 'scrim_silver') {
@@ -311,12 +343,13 @@ export function buildAuthoredVenueShellGroup(
     if (!byMaterial.has(resolved.material)) byMaterial.set(resolved.material, list);
     const yawRad = Math.atan2(-resolved.uz, resolved.ux);
 
+    const wallTileM = WALL_PBR_BINDINGS[resolved.material]?.tileMeters ?? 0;
     for (const box of resolved.solidBoxes) {
       const sMid = (box.s0 + box.s1) * 0.5;
       const cx = resolved.x1 + resolved.ux * sMid;
       const cz = resolved.z1 + resolved.uz * sMid;
       const cy = (box.y0 + box.y1) * 0.5;
-      addOrientedBox(list, box.s1 - box.s0, box.y1 - box.y0, resolved.thickness, cx, cy, cz, yawRad);
+      addOrientedBox(list, box.s1 - box.s0, box.y1 - box.y0, resolved.thickness, cx, cy, cz, yawRad, wallTileM);
     }
 
     const frameDepth = resolved.thickness + 0.03;
@@ -364,11 +397,15 @@ export function buildAuthoredVenueShellGroup(
     }
   }
 
+  const shellXr = Boolean(options?.xr || (globalThis as { __sfWebXrActive?: number }).__sfWebXrActive);
+  const skipPbr = !shellXr && (options?.mats
+    ? options.mats.stageDeck?.userData?.renderTier === 'low'
+    : (typeof window !== 'undefined' && window.innerWidth <= 640));
   const materialCache = new Map<VenueWallMaterial, THREE.MeshStandardMaterial>();
   const materialFor = (kind: VenueWallMaterial) => {
     let mat = materialCache.get(kind);
     if (!mat) {
-      mat = createMaterial(kind);
+      mat = createMaterial(kind, shellXr, skipPbr);
       materialCache.set(kind, mat);
     }
     return mat;
@@ -509,7 +546,7 @@ export function buildAuthoredVenueShellGroup(
         const midX = (tier.minX + tier.maxX) * 0.5;
         const midZ = (tier.minZ + tier.maxZ) * 0.5;
         const wp = toWorld(midX, tier.topY * 0.5, midZ);
-        addOrientedBox(riserList, tier.maxX - tier.minX, tier.topY, tier.maxZ - tier.minZ, wp.x, wp.y, wp.z, yawRad);
+        addOrientedBox(riserList, tier.maxX - tier.minX, tier.topY, tier.maxZ - tier.minZ, wp.x, wp.y, wp.z, yawRad, 2.4);
       }
 
       // 2. Merged contiguous seat runs with Sprint 88 vertex AO, bounded by `maxSeatTris`.
@@ -757,7 +794,7 @@ export function buildAuthoredVenueShellGroup(
         const merged = mergeGeometries(geos, false);
         for (const g of geos) g.dispose();
         if (!merged) continue;
-        const mat = createDrapeBucketMaterial(bucket, xr);
+        const mat = createDrapeBucketMaterial(bucket, xr, skipPbr);
         const mesh = withExportRole(new THREE.Mesh(merged, mat), 'stage');
         mesh.name = mat.name || `Authored drapes (${bucket})`;
         mesh.userData.venueShellPart = 'drapes';

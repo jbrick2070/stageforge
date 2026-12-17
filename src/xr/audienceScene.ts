@@ -99,6 +99,13 @@ export class WebXrAudienceScene {
   private readonly root = new THREE.Group();
   private readonly canvas: HTMLCanvasElement;
   private readonly context: CanvasRenderingContext2D;
+  private webXrFlagActive = false;
+  private readonly strippedVenuePbr = new Map<THREE.MeshStandardMaterial, {
+    normalMap: THREE.Texture | null;
+    roughnessMap: THREE.Texture | null;
+    aoMap: THREE.Texture | null;
+    roughness: number;
+  }>();
   private readonly texture: THREE.CanvasTexture;
   private readonly menuMaterial: THREE.MeshBasicMaterial;
   private readonly menu: THREE.Mesh;
@@ -183,6 +190,29 @@ export class WebXrAudienceScene {
     this.scene.add(this.root);
     this.placeMenu();
     this.drawMenu();
+
+    const g = globalThis as { __sfWebXrActive?: number };
+    g.__sfWebXrActive = (g.__sfWebXrActive ?? 0) + 1;
+    this.webXrFlagActive = true;
+    // Enforce the Quest 3S albedo-only venue PBR gate during in-page WebXR sessions (`webXrLease`).
+    this.scene.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh) || obj.layers.mask !== 1) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        if (!(m instanceof THREE.MeshStandardMaterial) || !m.userData?.venuePbr || this.strippedVenuePbr.has(m)) continue;
+        if (!m.normalMap && !m.roughnessMap && !m.aoMap) continue;
+        this.strippedVenuePbr.set(m, { normalMap: m.normalMap, roughnessMap: m.roughnessMap, aoMap: m.aoMap, roughness: m.roughness });
+        if (m.normalMap?.userData?.sharedVenueTexture) m.normalMap = null;
+        if (m.roughnessMap?.userData?.sharedVenueTexture) {
+          m.roughnessMap = null;
+          // Restore pre-ORM specular response (e.g. Arena floor 0.67; VenueConsolidatedSurface defaults to 1.0 so scale by ~0.65).
+          const baseR = m.name === 'VenueConsolidatedSurface' ? undefined : (m.userData.__venuePbrBase?.r as number | undefined);
+          m.roughness = baseR !== undefined ? baseR : Math.min(m.roughness, 0.65);
+        }
+        if (m.aoMap?.userData?.sharedVenueTexture) m.aoMap = null;
+        m.needsUpdate = true;
+      }
+    });
   }
 
   private addController(index: number) {
@@ -467,6 +497,47 @@ export class WebXrAudienceScene {
   }
 
   public dispose() {
+    if (this.webXrFlagActive) {
+      this.webXrFlagActive = false;
+      const g = globalThis as { __sfWebXrActive?: number };
+      if (g.__sfWebXrActive) g.__sfWebXrActive = Math.max(0, g.__sfWebXrActive - 1);
+    }
+    if (!(globalThis as { __sfWebXrActive?: number }).__sfWebXrActive) {
+      for (const [m, saved] of this.strippedVenuePbr) {
+        const deferred = m.userData?.__venuePbrXrDetail as {
+          normalMap: THREE.Texture;
+          normalScale: number;
+          roughnessMap: THREE.Texture;
+          roughness: number;
+          aoMap: THREE.Texture;
+          aoMapIntensity: number;
+        } | undefined;
+        if (deferred) {
+          if (!m.normalMap) {
+            m.normalMap = deferred.normalMap;
+            m.normalScale.set(deferred.normalScale, deferred.normalScale);
+          }
+          if (!m.roughnessMap) {
+            m.roughnessMap = deferred.roughnessMap;
+            m.roughness = deferred.roughness;
+          }
+          if (!m.aoMap) {
+            m.aoMap = deferred.aoMap;
+            m.aoMapIntensity = deferred.aoMapIntensity;
+          }
+          delete m.userData.__venuePbrXrDetail;
+        } else {
+          if (!m.normalMap) m.normalMap = saved.normalMap;
+          if (!m.roughnessMap) {
+            m.roughnessMap = saved.roughnessMap;
+            m.roughness = saved.roughness;
+          }
+          if (!m.aoMap) m.aoMap = saved.aoMap;
+        }
+        m.needsUpdate = true;
+      }
+    }
+    this.strippedVenuePbr.clear();
     for (const controller of this.controllers) {
       controller.cleanups.forEach((cleanup) => cleanup());
       controller.group.remove(controller.ray, controller.reticle);

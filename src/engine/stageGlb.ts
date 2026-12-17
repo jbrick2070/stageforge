@@ -2,7 +2,16 @@ import * as THREE from 'three';
 import { exportRoleOf, requiresExportRole } from './exportRole';
 import { orderGlbImages } from './orderGlbImages';
 import { buildPlatformDeck, buildVenueArchitecture, type SharedMaterials } from './geometryBuilders';
-import { STAGE_DECK_BASE_ROUGHNESS } from './hardwareMaterials';
+import {
+  atlasSizeForTier,
+  generateDeckPixels,
+  pixelsToCanvasTexture,
+  STAGE_DECK_BASE_ROUGHNESS,
+  STAGE_DECK_REPEAT_X,
+  STAGE_DECK_REPEAT_Y,
+  STAGE_DECK_SEED,
+  type RenderTier,
+} from './hardwareMaterials';
 import { buildScenicPiece } from './scenicProps';
 import { LED_DISPLAY_MATERIAL_NAME } from './fohFraming';
 import { authoredTrussGeometry, buildDeckAccess, layoutDeckAccess } from './stageDetail';
@@ -44,6 +53,7 @@ function buildStageSnapshot(rig: RigConfig, roots: THREE.Object3D[], mats: Share
   });
   let cabinetBackNodes = 0;
   let deck: THREE.Object3D | undefined;
+  const tempTextures: THREE.Texture[] = [];
 
   function geometryFor(source: THREE.BufferGeometry) {
     let geometry = geometries.get(source);
@@ -68,10 +78,44 @@ function buildStageSnapshot(rig: RigConfig, roots: THREE.Object3D[], mats: Share
       const copy = source.clone();
       copy.name = source.name || names.get(source) || source.type;
       if (copy instanceof THREE.MeshStandardMaterial) {
+        // Restore canonical pre-PBR fallback so runtime-async venue WebPs never cause timing/tier GLB diffs.
+        const pbrBase = source.userData?.__venuePbrBase as { c: number; r: number } | undefined;
+        if (pbrBase) {
+          if (copy.map?.userData?.sharedVenueTexture) copy.map = null;
+          if (!source.userData?.staticVenueColors) copy.color.setHex(pbrBase.c);
+          copy.roughness = pbrBase.r;
+          copy.roughnessMap = null;
+          copy.aoMap = null;
+          copy.aoMapIntensity = 1;
+          copy.normalScale.set(1, 1);
+        } else {
+          if (copy.map?.userData?.sharedVenueTexture) copy.map = null;
+          if (copy.roughnessMap?.userData?.sharedVenueTexture) copy.roughnessMap = null;
+          if (copy.aoMap?.userData?.sharedVenueTexture) copy.aoMap = null;
+        }
         // Keep albedo + roughness/metalness atlas in GLB while stripping normal maps to keep files compact.
         copy.normalMap = null;
+        if (copy.userData) {
+          delete copy.userData.venuePbr;
+          delete copy.userData.__venuePbrBase;
+          delete copy.userData.renderTier;
+        }
         if (source === mats.stageDeck) {
           // Device-local experimental deckSheen must not alter production GLB exports.
+          if (!copy.map && typeof document !== 'undefined') {
+            const tier = (source.userData?.renderTier as RenderTier | undefined) ?? 'high';
+            const size = atlasSizeForTier(tier);
+            const deckTex = pixelsToCanvasTexture(generateDeckPixels(size, STAGE_DECK_SEED), size, size, THREE.SRGBColorSpace, 1);
+            if (deckTex) {
+              deckTex.name = 'stage-deck-marley';
+              deckTex.wrapS = THREE.RepeatWrapping;
+              deckTex.wrapT = THREE.RepeatWrapping;
+              deckTex.repeat.set(STAGE_DECK_REPEAT_X, STAGE_DECK_REPEAT_Y);
+              copy.map = deckTex;
+              copy.color.setHex(0xffffff);
+              tempTextures.push(deckTex);
+            }
+          }
           copy.roughnessMap = null;
           copy.roughness = STAGE_DECK_BASE_ROUGHNESS;
           copy.normalScale.set(1, 1);
@@ -186,7 +230,7 @@ function buildStageSnapshot(rig: RigConfig, roots: THREE.Object3D[], mats: Share
     const copy = copyNode(root, i);
     if (copy) scene.add(copy);
   });
-  return { scene, copyNode, deck };
+  return { scene, copyNode, deck, tempTextures };
 }
 
 export function stageSnapshot(rig: RigConfig, roots: THREE.Object3D[], mats: SharedMaterials,
@@ -196,14 +240,18 @@ export function stageSnapshot(rig: RigConfig, roots: THREE.Object3D[], mats: Sha
 
 export async function exportStageGlb(rig: RigConfig, roots: THREE.Object3D[], mats: SharedMaterials,
   authoredProp?: AuthoredPropTransform, focusedFixture?: AuthoredFixturePose, venue?: VenueArchitecture): Promise<Blob> {
-  const { scene, copyNode, deck } = buildStageSnapshot(rig, roots, mats, authoredProp, focusedFixture);
-  const { GLTFExporter } = await import('three/examples/jsm/exporters/GLTFExporter.js');
-  if (deck) {
-    const accessRes = buildAuthoredAccessReservations(rig, venue);
-    const access = copyNode(buildDeckAccess(rig, mats, layoutDeckAccess(rig, rig, accessRes)), deck.children.length);
-    if (access) deck.add(access);
+  const { scene, copyNode, deck, tempTextures } = buildStageSnapshot(rig, roots, mats, authoredProp, focusedFixture);
+  try {
+    const { GLTFExporter } = await import('three/examples/jsm/exporters/GLTFExporter.js');
+    if (deck) {
+      const accessRes = buildAuthoredAccessReservations(rig, venue);
+      const access = copyNode(buildDeckAccess(rig, mats, layoutDeckAccess(rig, rig, accessRes)), deck.children.length);
+      if (access) deck.add(access);
+    }
+    const binary = await new GLTFExporter().parseAsync(scene, { binary: true, maxTextureSize: 512 });
+    if (!(binary instanceof ArrayBuffer)) throw new Error('The stage could not be encoded as a binary glTF.');
+    return new Blob(orderGlbImages(binary), { type: 'model/gltf-binary' });
+  } finally {
+    for (const tex of tempTextures) tex.dispose();
   }
-  const binary = await new GLTFExporter().parseAsync(scene, { binary: true, maxTextureSize: 512 });
-  if (!(binary instanceof ArrayBuffer)) throw new Error('The stage could not be encoded as a binary glTF.');
-  return new Blob(orderGlbImages(binary), { type: 'model/gltf-binary' });
 }

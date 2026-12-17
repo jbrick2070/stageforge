@@ -15,7 +15,7 @@ import type { RigConfig } from '../types/show';
 import type { VenueArchitecture } from '../types/venueTypes';
 import { appendStairFlight, DEFAULT_GOING, Stock, type AccessEdge as Edge } from './deckAccessGeometry';
 import { withExportRole } from './exportRole';
-import { ARENA_SEAT_RISERS, buildTrussGeometry, buildVenueArchitecture, type SharedMaterials,
+import { ARENA_SEAT_RISERS, attachVenuePbrAsync, buildTrussGeometry, buildVenueArchitecture, type SharedMaterials,
   type TrussDetail } from './geometryBuilders';
 import { HARDWARE_ATLAS_BAND_COUNT, HardwareAtlasBand } from './hardwareMaterials';
 import { createPleatedVelvetMaterial } from './scenicFabrics';
@@ -336,7 +336,7 @@ function buildSkirt(edges: Edge[], material: THREE.Material) {
     .map(edge => ({ edge, columns: Math.min(180, Math.max(1, Math.round((edge.end - edge.start) / 0.18))) * 4 }));
   const columnsTotal = runs.reduce((sum, run) => sum + run.columns, 0);
   const count = (columnsTotal + runs.length) * 3;
-  const positions = new Float32Array(count * 3), normals = new Float32Array(count * 3);
+  const positions = new Float32Array(count * 3), normals = new Float32Array(count * 3), uvs = new Float32Array(count * 2);
   const IndexArray = count > 65535 ? Uint32Array : Uint16Array;
   const indices = new IndexArray(columnsTotal * 12);
   const depths = [0, 0.0165, 0.033, 0.0165], slopes = [0, 0.0165, 0, -0.0165];
@@ -351,7 +351,8 @@ function buildSkirt(edges: Edge[], material: THREE.Material) {
     for (let i = 0; i <= columns; i++) {
       const along = edge.start + step * i, phase = i % 4;
       for (let row = 0; row < 3; row++) {
-        const p = (base + i * 3 + row) * 3;
+        const vi = base + i * 3 + row;
+        const p = vi * 3;
         const out = edge.fixed + edge.side * (0.014 + drape[row] * depths[phase]);
         const tilt = -drape[row] * slopes[phase] / step;
         positions[p] = edge.alongX ? along : out;
@@ -359,6 +360,8 @@ function buildSkirt(edges: Edge[], material: THREE.Material) {
         positions[p + 2] = edge.alongX ? out : along;
         normals[p] = edge.alongX ? tilt : edge.side;
         normals[p + 2] = edge.alongX ? edge.side : tilt;
+        uvs[vi * 2] = (along - edge.start) / 1.4;
+        uvs[vi * 2 + 1] = (rows[row] - edge.bottom) / 1.4;
       }
       if (i === 0) continue;
       for (let j = 0; j < 2; j++) {
@@ -376,6 +379,7 @@ function buildSkirt(edges: Edge[], material: THREE.Material) {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geometry.setIndex(new THREE.BufferAttribute(indices, 1));
   const mesh = withExportRole(new THREE.Mesh(geometry, material), 'preview');
   mesh.name = 'Pleated deck skirt';
@@ -463,6 +467,9 @@ export function updateDeckDetail(assembly: THREE.Group, fallback: THREE.Object3D
     frame.addTo(root, 'Aluminium deck frame', mats.aluminumTruss, 'preview');
     const velvet = desktop ? createPleatedVelvetMaterial(0x131318, 0x3b3a3c)
       : new THREE.MeshStandardMaterial({ color: 0x141419, roughness: 0.93 });
+    if (!desktop && typeof window !== 'undefined' && window.location?.pathname?.includes('xr-show')) {
+      attachVenuePbrAsync(velvet, 'fox-velvet', { colorHex: 0x26222c, albedoOnly: true, anisotropy: 1 });
+    }
     velvet.side = THREE.FrontSide;
     root.add(buildSkirt(layout.edges, velvet), buildDeckAccess(rig, mats, layout));
 
@@ -858,7 +865,9 @@ export function updateVenueLook(venue: THREE.Group, rig: RigConfig, enabled: boo
         color.copy(seatTints[row]).multiplyScalar(ao);
       } else {
         const fold = (z - min.z) / (max.z - min.z);
-        color.copy(material.color).multiplyScalar(0.38 + 0.62 * fold);
+        const baseHex = material.userData?.__venuePbrBase?.c as number | undefined;
+        if (baseHex !== undefined) color.setHex(baseHex).multiplyScalar(0.38 + 0.62 * fold);
+        else color.copy(material.color).multiplyScalar(0.38 + 0.62 * fold);
       }
       color.toArray(colors, i * 3);
     }

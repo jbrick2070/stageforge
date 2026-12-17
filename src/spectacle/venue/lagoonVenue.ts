@@ -98,8 +98,8 @@ void main() {
 }
 `;
 
-/** Merge an array of static BufferGeometries into one indexed BufferGeometry (position + normal) and dispose inputs. */
-function mergeStaticGeometries(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+/** Merge an array of static BufferGeometries into one indexed BufferGeometry and dispose inputs. */
+function mergeStaticGeometries(parts: THREE.BufferGeometry[], includeUv = false): THREE.BufferGeometry {
   let totalVerts = 0;
   let totalIndices = 0;
   for (const g of parts) {
@@ -109,6 +109,7 @@ function mergeStaticGeometries(parts: THREE.BufferGeometry[]): THREE.BufferGeome
   }
   const positions = new Float32Array(totalVerts * 3);
   const normals = new Float32Array(totalVerts * 3);
+  const uvs = includeUv ? new Float32Array(totalVerts * 2) : null;
   const indices = totalVerts > 65535 ? new Uint32Array(totalIndices) : new Uint16Array(totalIndices);
 
   let vOff = 0;
@@ -116,6 +117,7 @@ function mergeStaticGeometries(parts: THREE.BufferGeometry[]): THREE.BufferGeome
   for (const g of parts) {
     const pos = g.getAttribute('position');
     const norm = g.getAttribute('normal');
+    const uv = includeUv ? g.getAttribute('uv') : undefined;
     for (let i = 0; i < pos.count; i++) {
       const k = (vOff + i) * 3;
       positions[k] = pos.getX(i);
@@ -127,6 +129,11 @@ function mergeStaticGeometries(parts: THREE.BufferGeometry[]): THREE.BufferGeome
         normals[k + 2] = norm.getZ(i);
       } else {
         normals[k + 1] = 1;
+      }
+      if (uvs && uv) {
+        const uk = (vOff + i) * 2;
+        uvs[uk] = uv.getX(i);
+        uvs[uk + 1] = uv.getY(i);
       }
     }
     if (g.index) {
@@ -141,6 +148,7 @@ function mergeStaticGeometries(parts: THREE.BufferGeometry[]): THREE.BufferGeome
   const merged = new THREE.BufferGeometry();
   merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  if (uvs) merged.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   merged.setIndex(new THREE.BufferAttribute(indices, 1));
   merged.computeBoundingSphere();
   return merged;
@@ -148,6 +156,19 @@ function mergeStaticGeometries(parts: THREE.BufferGeometry[]): THREE.BufferGeome
 
 function boxPart(w: number, h: number, d: number, x: number, y: number, z: number, ry = 0): THREE.BufferGeometry {
   const g = new THREE.BoxGeometry(w, h, d);
+  const uv = g.getAttribute('uv');
+  const tile = 3.5;
+  if (uv && uv.count >= 24) {
+    const scales: readonly [number, number][] = [
+      [d / tile, h / tile], [d / tile, h / tile],
+      [w / tile, d / tile], [w / tile, d / tile],
+      [w / tile, h / tile], [w / tile, h / tile],
+    ];
+    for (let f = 0; f < 6; f++) {
+      const [su, sv] = scales[f];
+      for (let k = 0; k < 4; k++) uv.setXY(f * 4 + k, uv.getX(f * 4 + k) * su, uv.getY(f * 4 + k) * sv);
+    }
+  }
   if (ry !== 0) g.rotateY(ry);
   g.translate(x, y, z);
   return g;
@@ -155,6 +176,12 @@ function boxPart(w: number, h: number, d: number, x: number, y: number, z: numbe
 
 function cylPart(rt: number, rb: number, h: number, segs: number, x: number, y: number, z: number): THREE.BufferGeometry {
   const g = new THREE.CylinderGeometry(rt, rb, h, segs, 1);
+  const uv = g.getAttribute('uv');
+  if (uv) {
+    const su = (Math.PI * (rt + rb)) / 3.5;
+    const sv = h / 3.5;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * su, uv.getY(i) * sv);
+  }
   g.translate(x, y, z);
   return g;
 }
@@ -174,6 +201,7 @@ export interface LagoonVenueSubsystem extends SpectacleSubsystem {
   readonly waterLevelM: number;
   readonly starCount: number;
   readonly geometryBytes: number;
+  whenMaterialsReady(): Promise<void>;
   setXrGeometry(xr: boolean): boolean;
   getVenueBreakdown(): {
     water: SpectacleCost;
@@ -191,6 +219,7 @@ export function createLagoonVenueSystem(scene: THREE.Scene): LagoonVenueSubsyste
   let disposed = false;
   let builtKey = '';
   let waterLevelM = LAGOON_DEFAULT_WATER_LEVEL_M;
+  let materialsReady: Promise<void> = Promise.resolve();
   let waterMat: THREE.ShaderMaterial | null = null;
   let waterMeshRef: THREE.Mesh | null = null;
   let waterGeoDesktop: THREE.BufferGeometry | null = null;
@@ -366,7 +395,7 @@ export function createLagoonVenueSystem(scene: THREE.Scene): LagoonVenueSubsyste
       boxPart(6, 1.2, 6, 24, waterLevelM + 0.4, -74),
       boxPart(6, 1.2, 6, 48, waterLevelM + 0.4, -74),
     ];
-    const shoreGeo = trackGeo(mergeStaticGeometries(shoreParts));
+    const shoreGeo = trackGeo(mergeStaticGeometries(shoreParts, true));
     const shoreMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x1e2430, roughness: 0.86, metalness: 0.06 }));
     const shoreMesh = withExportRole(new THREE.Mesh(shoreGeo, shoreMat), 'stage');
     shoreMesh.name = 'lagoon-shoreline-berm';
@@ -423,8 +452,32 @@ export function createLagoonVenueSystem(scene: THREE.Scene): LagoonVenueSubsyste
       boxPart(10.0, 7.5, 3.8, 36.5, castleBaseY + 3.75, castleZ + 4.0, -0.16),
     ];
     const wingStart = castleStoneParts.reduce((total, part) => total + countTriangles(part) * 3, 0);
-    const castleStoneGeo = trackGeo(mergeStaticGeometries([...castleStoneParts, ...castleWingParts]));
+    const castleStoneGeo = trackGeo(mergeStaticGeometries([...castleStoneParts, ...castleWingParts], true));
     const castleStoneMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x353c4d, roughness: 0.78, metalness: 0.10 }));
+    materialsReady = import('../../engine/venuePbrTextures')
+      .then(async (mod) => {
+        if (disposed) return;
+        const pbrAniso = isXr ? 1 : 4;
+        await Promise.all([
+          mod.applyVenuePbrMaterial(castleStoneMat, 'lagoon-stone', {
+            colorHex: 0xa8b4cc,
+            normalScale: 0.75,
+            aoMapIntensity: 0.60,
+            roughness: 1.0,
+            albedoOnly: isXr,
+            anisotropy: pbrAniso,
+          }),
+          mod.applyVenuePbrMaterial(shoreMat, 'lagoon-stone', {
+            colorHex: 0x6c768a,
+            normalScale: 0.65,
+            aoMapIntensity: 0.60,
+            roughness: 1.0,
+            albedoOnly: isXr,
+            anisotropy: pbrAniso,
+          }),
+        ]);
+      })
+      .catch(() => { /* keep clean solid stone fallback */ });
     const castleStoneMesh = withExportRole(new THREE.Mesh(castleStoneGeo, castleStoneMat), 'stage');
     castleStoneMesh.name = 'lagoon-castle-arch';
     castleStoneMesh.userData.wingStart = wingStart;
@@ -608,22 +661,25 @@ export function createLagoonVenueSystem(scene: THREE.Scene): LagoonVenueSubsyste
       };
     },
     prepare(doc: SpectacleDocument, _assets: AssetBundleReference | null, options?: { xr?: boolean }) {
-      if (disposed) return;
+      if (disposed) return Promise.resolve();
       const env = doc.environment;
       if (!env || env.kind !== 'lagoon-night') {
         clearGeometry();
         restoreFestivalVenue();
         builtKey = '';
-        return;
+        materialsReady = Promise.resolve();
+        return materialsReady;
       }
-      const key = `${env.seed ?? doc.seed}:${env.widthM}:${env.depthM}:${env.waterLevelM}`;
+      const xr = Boolean(options?.xr);
+      const key = `${env.seed ?? doc.seed}:${env.widthM}:${env.depthM}:${env.waterLevelM}:${xr ? 1 : 0}`;
       if (key !== builtKey) {
-        buildVenue(env, doc.seed, Boolean(options?.xr));
+        buildVenue(env, doc.seed, xr);
         builtKey = key;
       } else {
-        setXrGeometry(Boolean(options?.xr));
+        setXrGeometry(xr);
       }
       syncFestivalVenueMask();
+      return materialsReady;
     },
     evaluate(frame: SpectacleFrame, out: SpectacleFlashRequest) {
       if (disposed || !builtKey) return;
@@ -704,6 +760,9 @@ export function createLagoonVenueSystem(scene: THREE.Scene): LagoonVenueSubsyste
     },
     getCost(_level: SpectacleXrLevel): SpectacleCost {
       return { ...breakdown.total };
+    },
+    whenMaterialsReady() {
+      return materialsReady;
     },
     dispose() {
       if (disposed) return;

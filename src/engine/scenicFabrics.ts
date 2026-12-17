@@ -588,6 +588,11 @@ export function createMatteCyclorama(
     metalness: 0.0,
     side: THREE.DoubleSide,
   });
+  if (typeof window !== 'undefined' && typeof document !== 'undefined' && window.innerWidth > 640 && !(globalThis as { __sfWebXrActive?: number }).__sfWebXrActive && !window.location?.pathname?.includes('xr-show')) {
+    void import('./venuePbrTextures').then((m) => m.applyVenuePbrPreset(mat, 'mc', false, {
+      repeat: [Math.max(1, Math.round(width / 2)), Math.max(1, Math.round(height / 2))],
+    })).catch(() => {});
+  }
 
   registerShaderHook(mat, {
     id: CYC_WASH_HOOK_ID,

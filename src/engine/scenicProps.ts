@@ -171,6 +171,9 @@ export function buildScenicPiece(prop: StageProp, hardware: THREE.Material, tier
     metalness: prop.kind === 'star' ? 0.72 : 0.18,
     roughness: prop.kind === 'star' ? 0.24 : 0.39,
   });
+  if (tier === 'high' && prop.kind !== 'star' && typeof window !== 'undefined' && typeof document !== 'undefined' && !(globalThis as { __sfWebXrActive?: number }).__sfWebXrActive && !window.location?.pathname?.includes('xr-show')) {
+    void import('./venuePbrTextures').then((m) => m.applyVenuePbrPreset(fabric, 'sf')).catch(() => {});
+  }
   if (prop.kind === 'tentacle') {
     const curve = new THREE.CatmullRomCurve3([
       point(0, -0.06, 0), point(-0.27, 1.5, 0.05), point(0.04, 2.9, 0.18),

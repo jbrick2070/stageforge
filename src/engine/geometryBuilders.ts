@@ -13,6 +13,83 @@ import {
 import { packCrowdGeometry, setPackedCrowdMaterial } from './packedCrowdGeometry';
 import { registerShaderHook } from './shaderHookRegistry';
 import { mulberry32 } from './prng';
+import type { ApplyVenuePbrOptions, VenuePbrMaterialId, VenuePbrPresetKey } from './venuePbrTextures';
+
+let venuePbrModPromise: Promise<typeof import('./venuePbrTextures')> | null = null;
+const loadPbrMod = () => (venuePbrModPromise ??= import('./venuePbrTextures').catch((e) => { venuePbrModPromise = null; throw e; }));
+const hasDom = () => typeof window !== 'undefined' && typeof document !== 'undefined';
+const isXrPage = () => hasDom() && Boolean((globalThis as { __sfWebXrActive?: number }).__sfWebXrActive || window.location?.pathname?.includes('xr-show'));
+
+let pbrStubs: readonly [THREE.DataTexture, THREE.DataTexture] | null = null;
+function bindPbrStubs(m: THREE.MeshStandardMaterial, albedoOnly = false, detailOnly = false): void {
+  if (!hasDom() || (albedoOnly && detailOnly)) return;
+  m.userData.__venuePbrBase ??= { c: m.color.getHex(), r: m.roughness };
+  if (!pbrStubs) {
+    const s = (v: number) => Object.assign(new THREE.DataTexture(new Uint8Array([v, v, 255, 255]), 1, 1), {
+      colorSpace: THREE.NoColorSpace, channel: 0, needsUpdate: true, userData: { sharedVenueTexture: true },
+    });
+    pbrStubs = [s(255), s(128)];
+  }
+  if (!detailOnly) m.map ??= pbrStubs[0];
+  if (!albedoOnly) { m.normalMap ??= pbrStubs[1]; m.roughnessMap ??= pbrStubs[0]; m.aoMap ??= pbrStubs[0]; }
+}
+
+/** Lazily attach Comfy Tatami venue PBR maps in browser runtimes (0 B in startup closure, safe no-op in Node). */
+export function attachVenuePbrAsync(
+  material: THREE.MeshStandardMaterial,
+  id: VenuePbrMaterialId,
+  options?: ApplyVenuePbrOptions,
+): void {
+  if (!hasDom() || (options?.albedoOnly && options?.detailOnly)) return;
+  bindPbrStubs(material, Boolean(options?.albedoOnly), Boolean(options?.detailOnly));
+  material.userData.venuePbr = { id, options };
+  void loadPbrMod().then((m) => m.applyVenuePbrMaterial(material, id, options)).catch(() => {});
+}
+
+// pbrMode: 0 = Desktop full 4-map PBR, 1 = Quest 3S XR albedo-only, 2 = low-tier phone skip.
+function attachPbrPreset(
+  material: THREE.MeshStandardMaterial,
+  preset: VenuePbrPresetKey,
+  mode: 0 | 1 | 2 = 0,
+  groupKey?: string,
+  colorHex?: number,
+  roughness = 1,
+  overrides?: Partial<ApplyVenuePbrOptions>,
+): void {
+  if (mode === 2 || !hasDom()) return;
+  const albedoOnly = mode === 1 || preset === 'dk';
+  const detailOnly = preset === 'fs' || preset === 'ad';
+  if (albedoOnly && detailOnly) return;
+  bindPbrStubs(material, albedoOnly, detailOnly);
+  material.userData.venuePbr = groupKey
+    ? { p: preset, k: groupKey, c: colorHex, r: roughness, l: albedoOnly }
+    : { p: preset, l: albedoOnly };
+  void loadPbrMod().then((m) => m.applyVenuePbrPreset(material, preset, albedoOnly, overrides)).catch(() => {});
+}
+
+/** Scale BoxGeometry UVs to physical world metres so tileable PBR textures never stretch across walls. */
+export function scaleBoxUvs(geo: THREE.BoxGeometry, tile: number): THREE.BoxGeometry {
+  const uv = tile > 0 ? geo.getAttribute('uv') : null;
+  if (!uv || uv.count < 24) return geo;
+  const { width: w, height: h, depth: d } = geo.parameters;
+  const s = [d, h, d, h, w, d, w, d, w, h, w, h];
+  for (let f = 0; f < 6; f++) {
+    const su = s[f * 2] / tile, sv = s[f * 2 + 1] / tile;
+    for (let k = 0; k < 4; k++) uv.setXY(f * 4 + k, uv.getX(f * 4 + k) * su, uv.getY(f * 4 + k) * sv);
+  }
+  uv.needsUpdate = true;
+  return geo;
+}
+
+/** Scale PlaneGeometry UVs to physical world metres for seamless floors, ceilings, and drapes. */
+export function scalePlaneUvs(geo: THREE.PlaneGeometry, tile: number): THREE.PlaneGeometry {
+  const uv = tile > 0 ? geo.getAttribute('uv') : null;
+  if (!uv) return geo;
+  const { width: w, height: h } = geo.parameters;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) * w) / tile, (uv.getY(i) * h) / tile);
+  uv.needsUpdate = true;
+  return geo;
+}
 import { isSteamboatModelId } from '../data/crowdFilmCast';
 import { steamboatCrowdGeometry } from './steamboatCrowdGeometry';
 import type { PlanPoint, RigConfig, TrussShape, VenueType } from '../types/show';
@@ -198,6 +275,15 @@ export function createSharedMaterials(options: SharedMaterialOptions = {}): Shar
       mat.dithering = true;
     }
   }
+  shared.stageDeck.userData.renderTier = tier;
+  const xr = isXrPage();
+  const pbrAniso = tier === 'high' && !xr ? Math.min(4, maxAnisotropy) : 1;
+  if (tier === 'high' || xr) {
+    attachPbrPreset(shared.stageDeck, 'dk', 1, undefined, undefined, 1, { anisotropy: pbrAniso });
+  }
+  if (tier === 'high') {
+    attachPbrPreset(shared.speakerCabinet, 'sp', xr ? 1 : 0, undefined, undefined, 1, { anisotropy: pbrAniso });
+  }
   return shared;
 }
 
@@ -208,7 +294,7 @@ export function disposeSharedMaterials(mats: SharedMaterials | undefined) {
   for (const material of Object.values(mats) as THREE.MeshStandardMaterial[]) {
     if (!material) continue;
     for (const value of Object.values(material)) {
-      if (value instanceof THREE.Texture) textures.add(value);
+      if (value instanceof THREE.Texture && !value.userData?.sharedVenueTexture) textures.add(value);
     }
     material.dispose();
   }
@@ -247,8 +333,9 @@ function batchHardware(group: THREE.Group) {
 }
 
 function addBox(group: THREE.Group, material: THREE.Material, x: number, y: number, z: number,
-                width: number, height: number, depth: number) {
-  const mesh = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), material), 'stage');
+                width: number, height: number, depth: number, tileSizeM = 0) {
+  const geo = scaleBoxUvs(new THREE.BoxGeometry(width, height, depth), tileSizeM);
+  const mesh = withExportRole(new THREE.Mesh(geo, material), 'stage');
   mesh.position.set(x, y, z);
   group.add(mesh);
   return mesh;
@@ -1456,8 +1543,11 @@ function detailPositions(start: number, end: number, pitch: number, budget: numb
 }
 
 /** Velour hung in soft pleats; faces the audience (+Z). */
-function pleatedDrape(width: number, height: number, material: THREE.Material, depth = 0.1) {
-  const geometry = new THREE.PlaneGeometry(width, height, THREE.MathUtils.clamp(Math.round(width * 6), 8, 384), 1);
+function pleatedDrape(width: number, height: number, material: THREE.Material, depth = 0.1, tileSizeM = 0) {
+  const geometry = scalePlaneUvs(
+    new THREE.PlaneGeometry(width, height, THREE.MathUtils.clamp(Math.round(width * 6), 8, 384), 1),
+    tileSizeM,
+  );
   const folds = geometry.getAttribute('position');
   for (let i = 0; i < folds.count; i++) {
     const x = folds.getX(i);
@@ -1488,6 +1578,7 @@ function buildTheatreHouse(
   mainScreenOn = false,
   hideProceduralShell = false,
   hideProceduralSeating = false,
+  pbrMode: 0 | 1 | 2 = 0,
 ): { room: VenueRoom | null; seats: TheatreSeatAnchor[] } {
   const front = stageDepth / 2;
   const prosZ = front - 1.5; // 1.5 m apron (forestage) in front of the proscenium line
@@ -1506,33 +1597,41 @@ function buildTheatreHouse(
   const seatMat = new THREE.MeshStandardMaterial({ color: 0x4b1a21, roughness: 0.9 });
   const tierMat = new THREE.MeshStandardMaterial({ color: 0x241c1e, roughness: 0.95 });
 
+  attachPbrPreset(plaster, 'fp', pbrMode, 'fp', 0xd8cec2);
+  attachPbrPreset(trim, 'fg', pbrMode, 'fg', 0xb09464);
+  attachPbrPreset(houseRed, 'fr', pbrMode, 'fv', 0xf0dce0);
+  attachPbrPreset(velour, 'fd', pbrMode, 'fv', 0x2c2228);
+  attachPbrPreset(cyclorama, 'cm', pbrMode, 'sm', 0xe6e8ee);
+  attachPbrPreset(seatMat, 'fs', pbrMode);
+  attachPbrPreset(tierMat, 'ft', pbrMode, 'fc', 0xc8b8be);
+
   if (!hideProceduralShell) {
     // Proscenium wall, gilded arch trim, and the fly tower above the house ceiling.
     const sideW = (houseW - openW) / 2;
     for (const s of [-1, 1]) {
-      addBox(group, plaster, s * (openW / 2 + sideW / 2), houseCeiling / 2, prosZ, sideW, houseCeiling, 0.8);
-      addBox(group, trim, s * (openW / 2 + 0.14), openH / 2, prosZ + 0.43, 0.28, openH, 0.08);
+      addBox(group, plaster, s * (openW / 2 + sideW / 2), houseCeiling / 2, prosZ, sideW, houseCeiling, 0.8, 3.2);
+      addBox(group, trim, s * (openW / 2 + 0.14), openH / 2, prosZ + 0.43, 0.28, openH, 0.08, 1.2);
     }
-    addBox(group, plaster, 0, (openH + houseCeiling) / 2, prosZ, openW, houseCeiling - openH, 0.8);
-    addBox(group, trim, 0, openH + 0.14, prosZ + 0.43, openW + 0.56, 0.28, 0.08);
-    addBox(group, plaster, 0, (houseCeiling + roofY + 1) / 2, prosZ, stageHouseW, roofY + 1 - houseCeiling, 0.8);
+    addBox(group, plaster, 0, (openH + houseCeiling) / 2, prosZ, openW, houseCeiling - openH, 0.8, 3.2);
+    addBox(group, trim, 0, openH + 0.14, prosZ + 0.43, openW + 0.56, 0.28, 0.08, 1.2);
+    addBox(group, plaster, 0, (houseCeiling + roofY + 1) / 2, prosZ, stageHouseW, roofY + 1 - houseCeiling, 0.8, 3.2);
 
     // House tabs flown out and gathered at the sides, under a matching valance.
     for (const s of [-1, 1]) {
-      const tab = pleatedDrape(1.4, openH, houseRed, 0.12);
+      const tab = pleatedDrape(1.4, openH, houseRed, 0.12, 1.4);
       tab.position.set(s * (openW / 2 - 0.7), openH / 2, prosZ - 0.5);
       group.add(tab);
     }
-    const valance = pleatedDrape(openW, 1.0, houseRed, 0.06);
+    const valance = pleatedDrape(openW, 1.0, houseRed, 0.06, 1.4);
     valance.position.set(0, openH - 0.5, prosZ - 0.42);
     group.add(valance);
 
     // Stage house walls and the fly grid the electrics hang from.
     const towerH = roofY + 1;
     for (const s of [-1, 1]) {
-      addBox(group, plaster, s * (stageHouseW / 2), towerH / 2, (prosZ + backZ) / 2, 0.6, towerH, prosZ - backZ);
+      addBox(group, plaster, s * (stageHouseW / 2), towerH / 2, (prosZ + backZ) / 2, 0.6, towerH, prosZ - backZ, 3.2);
     }
-    addBox(group, plaster, 0, towerH / 2, backZ, stageHouseW, towerH, 0.6);
+    addBox(group, plaster, 0, towerH / 2, backZ, stageHouseW, towerH, 0.6, 3.2);
     for (const z of detailPositions(backZ + 0.6, prosZ - 0.4, 0.6, 128)) {
       addBox(group, mats.darkSteel, 0, roofY, z, stageHouseW - 0.8, 0.1, 0.1);
     }
@@ -1541,11 +1640,11 @@ function buildTheatreHouse(
     for (const offset of detailPositions(2.2, prosZ + stageDepth / 2 - 1.2, 2.6, 20)) {
       const z = prosZ - offset;
       for (const s of [-1, 1]) {
-        const leg = pleatedDrape(1.8, openH + 1.4, velour, 0.08);
+        const leg = pleatedDrape(1.8, openH + 1.4, velour, 0.08, 1.4);
         leg.position.set(s * (openW / 2 + 0.6), (openH + 1.4) / 2, z);
         group.add(leg);
       }
-      const border = pleatedDrape(openW + 3, 1.6, velour, 0.05);
+      const border = pleatedDrape(openW + 3, 1.6, velour, 0.05, 1.4);
       border.position.set(0, openH + 1.2, z - 0.25);
       group.add(border);
     }
@@ -1553,7 +1652,10 @@ function buildTheatreHouse(
     // Cyclorama with a black ground row along its base. When the optional main LED screen is on,
     // recess both behind the deck's upstage edge so FOH and Overhead rays hit the LED wall cleanly.
     const cycZ = mainScreenOn ? backZ + 0.35 : -stageDepth / 2 + 0.45;
-    const cyc = withExportRole(new THREE.Mesh(new THREE.PlaneGeometry(openW + 3, 9.5), cyclorama), 'stage');
+    const cyc = withExportRole(
+      new THREE.Mesh(scalePlaneUvs(new THREE.PlaneGeometry(openW + 3, 9.5), 2.0), cyclorama),
+      'stage',
+    );
     cyc.position.set(0, stageHeight + 4.75, cycZ);
     group.add(cyc);
     addBox(group, velour, 0, stageHeight + 0.25, cycZ + 0.6, openW + 3, 0.5, 0.1);
@@ -1565,7 +1667,7 @@ function buildTheatreHouse(
   let seats: TheatreSeatAnchor[] = [];
   if (!hideProceduralSeating) {
     const rail = AUDIENCE_FRONT_RAILS.theatre;
-    addBox(group, plaster, 0, rail.height / 2, front + rail.offset, houseW - 2, rail.height, rail.depth);
+    addBox(group, plaster, 0, rail.height / 2, front + rail.offset, houseW - 2, rail.height, rail.depth, 3.2);
     const rise = 0.17,
       seatW = 0.52;
     const halfUsable = houseW / 2 - 1.3; // side aisles along the walls
@@ -1574,7 +1676,7 @@ function buildTheatreHouse(
     for (let r = 0; r < rows; r++) {
       const y = r * rise,
         z = firstZ + r * pitch;
-      if (y > 0) addBox(group, tierMat, 0, y / 2, z, houseW - 0.6, y, pitch);
+      if (y > 0) addBox(group, tierMat, 0, y / 2, z, houseW - 0.6, y, pitch, 2.4);
       for (const seat of seats) {
         if (seat.row !== r) continue;
         const x = seat.x;
@@ -1592,18 +1694,21 @@ function buildTheatreHouse(
   if (!hideProceduralShell) {
     // House shell: side walls with sconces, rear wall with the control-booth window, ceiling.
     for (const s of [-1, 1]) {
-      addBox(group, plaster, s * (houseW / 2), houseCeiling / 2, (prosZ + rearZ) / 2, VENUE_WALL_THICKNESS.theatre, houseCeiling, rearZ - prosZ);
+      addBox(group, plaster, s * (houseW / 2), houseCeiling / 2, (prosZ + rearZ) / 2, VENUE_WALL_THICKNESS.theatre, houseCeiling, rearZ - prosZ, 3.2);
       for (const z of detailPositions(prosZ + 3, rearZ - 1.5, 3.5, 12)) {
         addBox(group, houseLamp, s * (houseW / 2 - 0.32), 3.4, z, 0.06, 0.35, 0.22);
       }
       // FOH box-boom pipes on the side walls.
       addBox(group, mats.darkSteel, s * (houseW / 2 - 0.6), 4.2, prosZ + 2.6, 0.06, 5.5, 0.06);
     }
-    addBox(group, plaster, 0, houseCeiling / 2, rearZ, houseW, houseCeiling, VENUE_WALL_THICKNESS.theatre);
+    addBox(group, plaster, 0, houseCeiling / 2, rearZ, houseW, houseCeiling, VENUE_WALL_THICKNESS.theatre, 3.2);
     const boothGlass = new THREE.MeshBasicMaterial({ color: 0x1d3550 });
     practicals.push(boothGlass);
     addBox(group, boothGlass, 0, 4.6, rearZ - 0.32, 4, 0.9, 0.04);
-    const ceiling = withExportRole(new THREE.Mesh(new THREE.PlaneGeometry(houseW, rearZ - prosZ), plaster), 'stage');
+    const ceiling = withExportRole(
+      new THREE.Mesh(scalePlaneUvs(new THREE.PlaneGeometry(houseW, rearZ - prosZ), 3.2), plaster),
+      'stage',
+    );
     ceiling.rotation.x = Math.PI / 2;
     ceiling.position.set(0, houseCeiling, (prosZ + rearZ) / 2);
     group.add(ceiling);
@@ -1631,6 +1736,7 @@ function buildClubRoom(
   stageDepth: number,
   roofY: number,
   hideProceduralShell = false,
+  pbrMode: 0 | 1 | 2 = 0,
 ): { room: VenueRoom | null; floor: { minX: number; maxX: number; minZ: number; maxZ: number } } {
   const front = stageDepth / 2;
   const halfW = stageBayWidth('club', stageWidth) / 2;
@@ -1646,10 +1752,18 @@ function buildClubRoom(
   const barWood = new THREE.MeshStandardMaterial({ color: 0x2e211a, roughness: 0.7 });
   const barTop = new THREE.MeshStandardMaterial({ color: 0x0f0f11, roughness: 0.3 });
 
-  for (const s of [-1, 1]) addBox(group, paint, s * halfW, wallH / 2, (backZ + rearZ) / 2, VENUE_WALL_THICKNESS.club, wallH, rearZ - backZ);
-  addBox(group, paint, 0, wallH / 2, backZ, 2 * halfW, wallH, VENUE_WALL_THICKNESS.club);
-  addBox(group, paint, 0, wallH / 2, rearZ, 2 * halfW, wallH, VENUE_WALL_THICKNESS.club);
-  const soffit = withExportRole(new THREE.Mesh(new THREE.PlaneGeometry(2 * halfW, rearZ - backZ), paint), 'stage');
+  attachPbrPreset(paint, 'cb', pbrMode, 'rb', 0x484b54);
+  attachPbrPreset(velour, 'cv', pbrMode, 'fv', 0x28222a);
+  attachPbrPreset(barWood, 'cw', pbrMode, 'cw', 0xd4c2b2);
+  attachPbrPreset(barTop, 'cs', pbrMode, 'bs', 0x70747c);
+
+  for (const s of [-1, 1]) addBox(group, paint, s * halfW, wallH / 2, (backZ + rearZ) / 2, VENUE_WALL_THICKNESS.club, wallH, rearZ - backZ, 2.4);
+  addBox(group, paint, 0, wallH / 2, backZ, 2 * halfW, wallH, VENUE_WALL_THICKNESS.club, 2.4);
+  addBox(group, paint, 0, wallH / 2, rearZ, 2 * halfW, wallH, VENUE_WALL_THICKNESS.club, 2.4);
+  const soffit = withExportRole(
+    new THREE.Mesh(scalePlaneUvs(new THREE.PlaneGeometry(2 * halfW, rearZ - backZ), 2.4), paint),
+    'stage',
+  );
   soffit.rotation.x = Math.PI / 2;
   soffit.position.set(0, roofY + 0.35, (backZ + rearZ) / 2);
   group.add(soffit);
@@ -1669,15 +1783,15 @@ function buildClubRoom(
   }
 
   // Black velour upstage of the deck.
-  const drape = pleatedDrape(2 * halfW - 0.8, roofY, velour, 0.1);
+  const drape = pleatedDrape(2 * halfW - 0.8, roofY, velour, 0.1, 1.4);
   drape.position.set(0, roofY / 2, backZ + 0.35);
   group.add(drape);
 
   // Back bar along the house-right wall: counter with LED lip, backlit shelves, neon.
   const barX = -halfW + 1.35,
     barZ = front + 10;
-  addBox(group, barWood, barX, 0.55, barZ, 0.7, 1.1, 8);
-  addBox(group, barTop, barX, 1.12, barZ, 0.8, 0.05, 8.1);
+  addBox(group, barWood, barX, 0.55, barZ, 0.7, 1.1, 8, 1.8);
+  addBox(group, barTop, barX, 1.12, barZ, 0.8, 0.05, 8.1, 1.6);
   const barGlow = new THREE.MeshBasicMaterial({ color: 0xff8a3d });
   const bottleGlow = new THREE.MeshBasicMaterial({ color: 0x7fb6c4 });
   practicals.push(barGlow, bottleGlow);
@@ -1696,14 +1810,14 @@ function buildClubRoom(
 
   // Front-of-house mix position on a low riser with a rail.
   const fohZ = front + 13.6;
-  addBox(group, paint, 0, 0.2, fohZ + 0.4, 3.2, 0.4, 2.2);
-  addBox(group, barWood, 0, 0.85, fohZ, 2.2, 0.9, 0.8);
+  addBox(group, paint, 0, 0.2, fohZ + 0.4, 3.2, 0.4, 2.2, 2.4);
+  addBox(group, barWood, 0, 0.85, fohZ, 2.2, 0.9, 0.8, 1.8);
   const consoleGlow = new THREE.MeshBasicMaterial({ color: 0x3d7bd9 });
   practicals.push(consoleGlow);
   addBox(group, consoleGlow, 0, 1.31, fohZ, 1.9, 0.02, 0.5);
   addBox(group, mats.darkSteel, 0, 1.2, fohZ - 0.75, 3.2, 0.05, 0.05);
 
-  for (const { x, z } of columns) addBox(group, paint, x, roofY / 2, z, columnSize, roofY, columnSize);
+  for (const { x, z } of columns) addBox(group, paint, x, roofY / 2, z, columnSize, roofY, columnSize, 2.4);
   const exitSign = new THREE.MeshBasicMaterial({ color: 0x2bd46b });
   for (const s of [-1, 1]) addBox(group, exitSign, s * (halfW - 1.4), 2.4, rearZ - 0.23, 0.6, 0.22, 0.04);
 
@@ -1776,12 +1890,22 @@ export function buildVenueArchitecture(
   let standingFloor: { minX: number; maxX: number; minZ: number; maxZ: number } | null = null;
 
   // Vast dark arena / festival floor with subtle specular bounce for stage lights & lasers!
+  // Desktop Studio: full 4-map PBR (0); Quest 3S XR: albedo-only budget (1); low-tier phone Studio: skip (2).
+  const pbrMode: 0 | 1 | 2 = isXrPage() ? 1 : crowdTier === 'low' ? 2 : crowdPresentation === 'posed' ? 1 : 0;
   const floorMat = new THREE.MeshStandardMaterial({
     color: venue === 'festival' ? 0x292a25 : venue === 'theatre' ? 0x2a2124 : venue === 'club' ? 0x2a2b2e : 0x33363c,
     roughness: venue === 'warehouse' ? 0.46 : venue === 'club' ? 0.32 : venue === 'theatre' ? 0.95 : 0.67,
     metalness: 0.08,
   });
-  const floor = withExportRole(new THREE.Mesh(new THREE.PlaneGeometry(140, 140), floorMat), 'stage');
+  const floorTileM = venue === 'theatre' || venue === 'club' ? 2.4 : 4.0;
+  if (venue === 'theatre') attachPbrPreset(floorMat, 'fc', pbrMode, 'fc', 0xe0d2d6);
+  else if (venue === 'club') attachPbrPreset(floorMat, 'cf', pbrMode, 'cw', 0xc8bfb8, 0.82);
+  else if (venue === 'festival') attachPbrPreset(floorMat, 'xf', pbrMode, 'ic', 0x9c9e92);
+  else attachPbrPreset(floorMat, venue === 'warehouse' ? 'xw' : 'af', pbrMode, 'ic', venue === 'warehouse' ? 0xb0b6be : 0xc2c8d2, venue === 'warehouse' ? 0.85 : 0.95);
+  const floor = withExportRole(
+    new THREE.Mesh(scalePlaneUvs(new THREE.PlaneGeometry(140, 140), floorTileM), floorMat),
+    'stage',
+  );
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = 0;
   group.add(floor);
@@ -1802,10 +1926,10 @@ export function buildVenueArchitecture(
   if (venue === 'theatre') {
     const supportedSeats = new Set(Array.from(supportedPeople, theatreSeatLocation));
     ({ room, seats } = buildTheatreHouse(group, mats, practicals as THREE.MeshBasicMaterial[], houseLamp,
-      stageWidth, stageDepth, stageHeight, roofY, supportedSeats, mainScreenOn, hideProceduralShell, hideProceduralSeating));
+      stageWidth, stageDepth, stageHeight, roofY, supportedSeats, mainScreenOn, hideProceduralShell, hideProceduralSeating, pbrMode));
   } else if (venue === 'club') {
     ({ room, floor: standingFloor } = buildClubRoom(group, mats, practicals as THREE.MeshBasicMaterial[],
-      stageWidth, stageDepth, roofY, hideProceduralShell));
+      stageWidth, stageDepth, roofY, hideProceduralShell, pbrMode));
   } else if ((venue === 'arena' || venue === 'warehouse') && !hideProceduralShell) {
     const hallW = stageBayWidth(venue, stageWidth);
     const hallD = venue === 'warehouse' ? 46 : 78;
@@ -1824,21 +1948,29 @@ export function buildVenueArchitecture(
     }
 
     // Dark ceiling shell
+    const ceilingMat = new THREE.MeshStandardMaterial({ color: 0x242831, roughness: 0.9 });
+    attachPbrPreset(ceilingMat, 'ac', pbrMode, 'ic', 0x848b98);
     const ceiling = withExportRole(new THREE.Mesh(
-      new THREE.PlaneGeometry(hallW + 6, hallD),
-      new THREE.MeshStandardMaterial({ color: 0x242831, roughness: 0.9 })
+      scalePlaneUvs(new THREE.PlaneGeometry(hallW + 6, hallD), 4.0),
+      ceilingMat,
     ), 'stage');
     ceiling.rotation.x = Math.PI / 2;
     ceiling.position.set(0, roofY + 1.2, 12);
     group.add(ceiling);
 
     // Side structural columns & dark walls
+    const wallTileM = venue === 'warehouse' ? 2.6 : 3.8;
     const wallMat = new THREE.MeshStandardMaterial({ color: 0x242932, roughness: 0.87 });
+    if (venue === 'warehouse') attachPbrPreset(wallMat, 'wb', pbrMode, 'rb', 0x8c8d92);
+    else attachPbrPreset(wallMat, 'aw', pbrMode, 'ic', 0x9ea6b4);
     const seatMat = new THREE.MeshStandardMaterial({ name: 'Arena seats', color: 0x36404c, roughness: 0.85 });
     const warehouseGlass = new THREE.MeshBasicMaterial({ color: 0x182b39 });
     practicals.push(warehouseGlass);
     for (const side of [-1, 1]) {
-      const wall = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(VENUE_WALL_THICKNESS[venue], roofY + 2, hallD), wallMat), 'stage');
+      const wall = withExportRole(
+        new THREE.Mesh(scaleBoxUvs(new THREE.BoxGeometry(VENUE_WALL_THICKNESS[venue], roofY + 2, hallD), wallTileM), wallMat),
+        'stage',
+      );
       wall.position.set(side * (hallW / 2), (roofY + 2) / 2, 12);
       group.add(wall);
 
@@ -1852,7 +1984,7 @@ export function buildVenueArchitecture(
           for (let pane = 0; pane < 5; pane++) {
             addBox(group, warehouseGlass, x, roofY * 0.68, z + (pane - 2) * 1.05, 0.05, 1.2, 0.96);
           }
-          addBox(group, wallMat, x - side * 0.05, roofY * 0.68, z, 0.07, 0.07, 5.2);
+          addBox(group, wallMat, x - side * 0.05, roofY * 0.68, z, 0.07, 0.07, 5.2, wallTileM);
         }
       }
 
@@ -1861,7 +1993,7 @@ export function buildVenueArchitecture(
         for (let tier = 0; tier < 5; tier++) {
           const edgeX = side * (hallW / 2 - 1.5 - (4 - tier) * 1.4);
           const top = ARENA_SEAT_RISERS.firstTop + tier * ARENA_SEAT_RISERS.rise;
-          addBox(group, wallMat, edgeX, top / 2, 22, 1.46, top, 44);
+          addBox(group, wallMat, edgeX, top / 2, 22, 1.46, top, 44, wallTileM);
           // Step lights follow the risers in the clear aisles between seat banks.
           for (let bank = 0; bank < 4; bank++) {
             const z = 5.5 + bank * 11;
@@ -1881,20 +2013,25 @@ export function buildVenueArchitecture(
     }
 
     // Back arena wall behind stage & far rear FOH wall
-    const backStageWall = withExportRole(new THREE.Mesh(new THREE.BoxGeometry(hallW, roofY + 2, 0.6), wallMat), 'stage');
+    const backStageWall = withExportRole(
+      new THREE.Mesh(scaleBoxUvs(new THREE.BoxGeometry(hallW, roofY + 2, 0.6), wallTileM), wallMat),
+      'stage',
+    );
     backStageWall.position.set(0, (roofY + 2) / 2, -16);
     group.add(backStageWall);
     // Pleated velour behind the show catches spill across the folds as the desk changes color.
-    const curtainGeo = new THREE.PlaneGeometry(hallW - 3.0, roofY - 1.0, Math.round(hallW * 6), 1);
+    const curtainGeo = scalePlaneUvs(new THREE.PlaneGeometry(hallW - 3.0, roofY - 1.0, Math.round(hallW * 6), 1), 1.6);
     const folds = curtainGeo.getAttribute('position');
     for (let i = 0; i < folds.count; i++) {
       const x = folds.getX(i);
       folds.setZ(i, Math.cos(x * 5.0 + 0.2 * Math.sin(x * 1.4)) * 0.14);
     }
     curtainGeo.computeVertexNormals();
-    const drape = withExportRole(new THREE.Mesh(curtainGeo, new THREE.MeshStandardMaterial({
+    const drapeMat = new THREE.MeshStandardMaterial({
       name: 'Pleated curtain', color: 0x302b32, roughness: 0.97,
-    })), 'stage');
+    });
+    attachPbrPreset(drapeMat, 'ad', pbrMode);
+    const drape = withExportRole(new THREE.Mesh(curtainGeo, drapeMat), 'stage');
     drape.position.set(0, (roofY - 1.0) / 2, -14.9);
     group.add(drape);
   } else {

@@ -4,6 +4,24 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import {
   applyAtomicShaderPatch, copyShaderHooks, getShaderHookSignature, hasAnyShaderHooks, listShaderHooks, registerShaderHook,
 } from './shaderHookRegistry';
+import type { VenuePbrPresetKey } from './venuePbrTextures';
+
+interface VenuePbrTag {
+  readonly p: VenuePbrPresetKey;
+  readonly k: string;
+  readonly c?: number;
+  readonly r?: number;
+  readonly l?: boolean;
+}
+
+const venuePbrTagOf = (m: THREE.MeshStandardMaterial, stage: boolean): VenuePbrTag | null =>
+  !stage && m.userData?.venuePbr?.k ? (m.userData.venuePbr as VenuePbrTag) : null;
+
+const eqSurface4 = (a: Float32Array, o: number, sm: THREE.MeshStandardMaterial) =>
+  Math.fround(sm.color.r) === a[o] && Math.fround(sm.color.g) === a[o + 1] &&
+  Math.fround(sm.color.b) === a[o + 2] && Math.fround(sm.roughness) === a[o + 3];
+
+const isSharedTex = (t: THREE.Texture | null) => t === null || Boolean(t.userData?.sharedVenueTexture);
 
 /**
  * Draws repeated opaque parts (moving-head yokes and housings, truss clamps, chain hoists, subwoofers,
@@ -117,6 +135,8 @@ interface VenueMergeBatch {
   sourceMaterials: THREE.Material[];
   /** Baked linear color, roughness, metalness and vertex-color flag per source. */
   sourceSurfaceSnapshots: Float32Array | null;
+  /** Expected post-PBR linear color + roughness per source so async PBR arrival never triggers false invalidation. */
+  pbrTargets?: Float32Array | null;
   /** Snapshot of each source's world matrix at merge time; any live transform releases the batch. */
   matrices: Float32Array[];
   ownerGroup: THREE.Object3D;
@@ -176,9 +196,13 @@ function isSafeVenueSurfaceMaterial(material: THREE.Material, stage = false): ma
   if (material.type !== 'MeshStandardMaterial') return false;
   const m = material as THREE.MeshStandardMaterial;
   if (!stage && m.userData?.sharedRigMaterial) return false;
+  if (stage && m.userData?.venuePbr) return false;
+  const pbrTag = venuePbrTagOf(m, stage);
   if (
-    m.map || m.normalMap || m.roughnessMap || m.metalnessMap || m.aoMap ||
-    m.emissiveMap || m.alphaMap || m.bumpMap || m.displacementMap || m.lightMap || m.envMap
+    m.metalnessMap || m.emissiveMap || m.alphaMap || m.bumpMap || m.displacementMap || m.lightMap || m.envMap ||
+    (pbrTag
+      ? !isSharedTex(m.map) || !isSharedTex(m.normalMap) || !isSharedTex(m.roughnessMap) || !isSharedTex(m.aoMap)
+      : m.map || m.normalMap || m.roughnessMap || m.aoMap)
   ) {
     return false;
   }
@@ -776,7 +800,12 @@ export class RenderBatcher {
    * unmapped Standard surfaces, so a whole group draws once. `stage` also takes the shared rig materials.
    */
   private mergeSurfaces(ownerGroup: THREE.Object3D, stage = false) {
-    const surfaceBuckets = new Map<string, { template: THREE.MeshStandardMaterial; sources: THREE.Mesh[]; matSet: Set<THREE.Material> }>();
+    const surfaceBuckets = new Map<string, {
+      template: THREE.MeshStandardMaterial;
+      pbrTag: VenuePbrTag | null;
+      sources: THREE.Mesh[];
+      matSet: Set<THREE.Material>;
+    }>();
     ownerGroup.traverse((node) => {
       if (!isBatchable(node)) return;
       const mesh = node as THREE.Mesh;
@@ -784,6 +813,7 @@ export class RenderBatcher {
       if (mesh.matrixWorld.determinant() <= 0) return;
       const mat = mesh.material as THREE.Material;
       if (!isSafeVenueSurfaceMaterial(mat, stage)) return;
+      const pbrTag = venuePbrTagOf(mat, stage);
       const geo = mesh.geometry;
       const pos = geo.getAttribute('position');
       const norm = geo.getAttribute('normal');
@@ -794,30 +824,33 @@ export class RenderBatcher {
       ) {
         return;
       }
+      const uv = pbrTag ? geo.getAttribute('uv') : undefined;
+      if (pbrTag && (!uv || uv.itemSize !== 2 || uv.count !== pos.count || (uv as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute)) return;
       const colors = geo.getAttribute('color');
       if (mat.vertexColors && (colors?.itemSize !== 3 || colors.count !== pos.count)) return;
-      if (geo.drawRange.start !== 0 || (geo.drawRange.count !== Infinity && geo.drawRange.count < (geo.index ? geo.index.count : pos.count))) {
-        return;
-      }
-      const compatKey = `${mat.fog ? 1 : 0}|${mat.envMapIntensity}|${mat.toneMapped ? 1 : 0}|${mat.dithering ? 1 : 0}|${getShaderHookSignature(mat)}`;
+      if (geo.drawRange.start !== 0 || (geo.drawRange.count !== Infinity && geo.drawRange.count < (geo.index ? geo.index.count : pos.count))) return;
+      const compatKey = `${mat.fog ? 1 : 0}|${mat.envMapIntensity}|${mat.toneMapped ? 1 : 0}|${mat.dithering ? 1 : 0}|${getShaderHookSignature(mat)}|${pbrTag ? `${pbrTag.k}:${pbrTag.l ? 1 : 0}` : ''}`;
       let bucket = surfaceBuckets.get(compatKey);
       if (!bucket) {
-        bucket = { template: mat, sources: [], matSet: new Set() };
+        bucket = { template: mat, pbrTag, sources: [], matSet: new Set() };
         surfaceBuckets.set(compatKey, bucket);
       }
       bucket.sources.push(mesh);
       bucket.matSet.add(mat);
     });
 
+    const scratchColor = new THREE.Color();
     for (const bucket of surfaceBuckets.values()) {
       if (bucket.sources.length < 2 || (!stage && bucket.matSet.size < 2)) continue;
       const hasIndexed = bucket.sources.some((s) => Boolean(s.geometry.index));
       const hasNonIndexed = bucket.sources.some((s) => !s.geometry.index);
       const forceNonIndexed = hasIndexed && hasNonIndexed;
       const baked: THREE.BufferGeometry[] = [];
+      const pbrTag = bucket.pbrTag;
       try {
         for (const source of bucket.sources) {
           const smat = source.material as THREE.MeshStandardMaterial;
+          const srcPbr = venuePbrTagOf(smat, stage);
           let clone = source.geometry.clone();
           if (forceNonIndexed && clone.index) {
             const expanded = clone.toNonIndexed();
@@ -825,9 +858,9 @@ export class RenderBatcher {
             clone = expanded;
           }
           clone.clearGroups();
-          // Strip extraneous attributes so every venue surface shares the exact minimal layout.
+          // Strip extraneous attributes so every venue surface shares the exact minimal layout (keep uv for PBR buckets).
           for (const attrName of Object.keys(clone.attributes)) {
-            if (attrName !== 'position' && attrName !== 'normal' && attrName !== 'color') {
+            if (attrName !== 'position' && attrName !== 'normal' && attrName !== 'color' && !(pbrTag && attrName === 'uv')) {
               clone.deleteAttribute(attrName);
             }
           }
@@ -836,8 +869,10 @@ export class RenderBatcher {
           const colors = new Float32Array(vCount * 3);
           const tint = smat.vertexColors ? clone.getAttribute('color') : undefined;
           const surface = new Float32Array(vCount * 2);
-          const cr = smat.color.r, cg = smat.color.g, cb = smat.color.b;
-          const rough = smat.roughness, metal = smat.metalness;
+          const targetColor = srcPbr?.c !== undefined ? scratchColor.setHex(srcPbr.c) : smat.color;
+          const cr = targetColor.r, cg = targetColor.g, cb = targetColor.b;
+          const rough = srcPbr && !srcPbr.l && srcPbr.r !== undefined ? srcPbr.r : smat.roughness;
+          const metal = smat.metalness;
           for (let v = 0; v < vCount; v++) {
             colors[v * 3] = cr * (tint ? tint.getX(v) : 1);
             colors[v * 3 + 1] = cg * (tint ? tint.getY(v) : 1);
@@ -854,6 +889,16 @@ export class RenderBatcher {
         merged.computeBoundingSphere();
         const mergedMat = createVenueSurfaceMaterial(bucket.template);
         copyShaderHooks(bucket.template, mergedMat);
+        if (pbrTag && typeof window !== 'undefined' && typeof document !== 'undefined') {
+          const t = bucket.template;
+          Object.assign(mergedMat, { map: t.map, normalMap: t.normalMap, roughnessMap: t.roughnessMap, aoMap: t.aoMap });
+          mergedMat.userData.venuePbr = pbrTag;
+          mergedMat.color.setHex(0x38383c);
+          void import('./venuePbrTextures')
+            .then((m) => m.applyVenuePbrPreset(mergedMat, pbrTag.p, Boolean(pbrTag.l), { colorHex: 0xffffff, roughness: 1 }))
+            .then((ok) => { if (!ok) mergedMat.userData.__pbrFailed = true; })
+            .catch(() => { mergedMat.userData.__pbrFailed = true; });
+        }
         const mergedMesh = withExportRole(new THREE.Mesh(merged, mergedMat), 'preview');
         mergedMesh.name = `Batch: ${stage ? 'Stage' : 'Venue'} ConsolidatedSurface`;
         mergedMesh.renderOrder = 0;
@@ -862,11 +907,18 @@ export class RenderBatcher {
         const matrices = bucket.sources.map((s) => new Float32Array(s.matrixWorld.elements));
         const sourceMaterials = bucket.sources.map((s) => s.material as THREE.Material);
         const sourceSurfaceSnapshots = new Float32Array(bucket.sources.length * 6);
+        const pbrTargets = pbrTag ? new Float32Array(bucket.sources.length * 4) : null;
         for (let si = 0; si < bucket.sources.length; si++) {
           const sm = sourceMaterials[si] as THREE.MeshStandardMaterial;
           const offset = si * 6;
           sourceSurfaceSnapshots.set([sm.color.r, sm.color.g, sm.color.b,
             sm.roughness, sm.metalness, Number(sm.vertexColors)], offset);
+          if (pbrTargets) {
+            const sp = venuePbrTagOf(sm, stage);
+            const tc = sp?.c !== undefined ? scratchColor.setHex(sp.c) : sm.color;
+            const tr = sp && !sp.l && sp.r !== undefined ? sp.r : sm.roughness;
+            pbrTargets.set([tc.r, tc.g, tc.b, tr], si * 4);
+          }
         }
         for (const source of bucket.sources) source.layers.set(BATCH_HIDDEN_LAYER);
         this.venueMerges.push({
@@ -877,6 +929,7 @@ export class RenderBatcher {
           sources: bucket.sources,
           sourceMaterials,
           sourceSurfaceSnapshots,
+          pbrTargets,
           matrices,
           ownerGroup,
           stageHooks: stage ? sourceMaterials.map(m => m.customProgramCacheKey) : undefined,
@@ -1047,9 +1100,9 @@ export class RenderBatcher {
         ancestor = ancestor.parent;
       }
       if (ancestor !== root) groupShown = false;
-      let invalidated = false;
+      let invalidated = Boolean(merge.material.userData?.__pbrFailed);
       let rehooked = false;
-      for (let i = 0; i < merge.sources.length; i++) {
+      for (let i = 0; !invalidated && i < merge.sources.length; i++) {
         const s = merge.sources[i];
         const expectedMat = merge.sourceMaterials[i];
         if (
@@ -1065,14 +1118,10 @@ export class RenderBatcher {
         if (merge.sourceSurfaceSnapshots) {
           const sm = expectedMat as THREE.MeshStandardMaterial;
           const off = i * 6;
-          if (
-            Math.fround(sm.color.r) !== merge.sourceSurfaceSnapshots[off] ||
-            Math.fround(sm.color.g) !== merge.sourceSurfaceSnapshots[off + 1] ||
-            Math.fround(sm.color.b) !== merge.sourceSurfaceSnapshots[off + 2] ||
-            Math.fround(sm.roughness) !== merge.sourceSurfaceSnapshots[off + 3] ||
-            Math.fround(sm.metalness) !== merge.sourceSurfaceSnapshots[off + 4] ||
-            Number(sm.vertexColors) !== merge.sourceSurfaceSnapshots[off + 5]
-          ) {
+          const snap = merge.sourceSurfaceSnapshots;
+          const pt = merge.pbrTargets;
+          if ((!eqSurface4(snap, off, sm) && (!pt || !eqSurface4(pt, i * 4, sm))) ||
+              Math.fround(sm.metalness) !== snap[off + 4] || Number(sm.vertexColors) !== snap[off + 5]) {
             invalidated = true;
             break;
           }

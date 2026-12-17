@@ -154,16 +154,24 @@ export function stageForgePwa(htmlAssetReferences) {
           if (/\.(?:woff2?|ttf|otf)$/i.test(file)) xrPaths.add(file);
         }
         for (const file of publicPaths(config.publicDir, 'icons')) xrPaths.add(file);
+        const venueEditorTextures = [];
+        for (const file of publicPaths(config.publicDir, 'textures/venue')) {
+          if (/-albedo\.webp$/i.test(file)) xrPaths.add(file);
+          else if (/\.webp$/i.test(file)) venueEditorTextures.push(file);
+        }
 
         const xrPrecache = [...xrPaths].sort();
         // The complete editor chunk graph remains available when a running desk goes offline mid-update.
-        const editorPrecache = [...shellPaths(
-          bundle,
-          config.base,
-          'index.html',
-          htmlAssetReferences,
-          { includeDynamic: true },
-        )]
+        const editorPrecache = [
+          ...shellPaths(
+            bundle,
+            config.base,
+            'index.html',
+            htmlAssetReferences,
+            { includeDynamic: true },
+          ),
+          ...venueEditorTextures,
+        ]
           .filter((file) => !xrPaths.has(file)).sort();
         const code = await compileWorker();
         const hash = createHash('sha256').update(code).update('\0');

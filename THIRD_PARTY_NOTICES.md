@@ -11,6 +11,10 @@ Every bundled dependency and vendored file must satisfy StageForge's permissive 
 - KTX-Parse and zstddec from Three.js `examples/jsm/libs/`. Copyright (c) 2020 Don McCurdy. Both use the MIT License. The Zstandard binary embedded in zstddec is distributed under BSD-3-Clause. [KTX-Parse license](https://github.com/donmccurdy/KTX-Parse/blob/main/LICENSE) · [zstddec license](https://github.com/donmccurdy/zstddec-wasm/blob/v0.0.2/LICENSE)
 - Three.js `KTX2Loader` and `GLTFLoader`. Copyright Three.js Authors. Distributed under the [MIT License](https://github.com/mrdoob/three.js/blob/dev/LICENSE).
 
+## Venue PBR textures generated with Comfy Tatami — Apache-2.0
+
+- Seamless venue PBR texture maps under `public/textures/venue/` (`fox-plaster`, `fox-gold-trim`, `fox-velvet`, `fox-carpet`, `russell-brick`, `industrial-concrete`, `club-wood`, `bar-slate`, `stage-marley`, `acoustic-panel`, `stage-muslin`, `speaker-tolex`, `lagoon-stone`) were generated locally using Comfy Org's open-weight **Comfy Tatami** PBR estimation model (`Comfy-Org/Comfy-Tatami`, [Apache-2.0 License](https://www.apache.org/licenses/LICENSE-2.0)).
+
 ---
 
 ## mp4-muxer 5.2.2 — MIT

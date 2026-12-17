@@ -195,6 +195,13 @@ export const XR_LAZY_PRECACHE_MODULES = Object.freeze([
     requireDeferredSchema: false,
   }),
   Object.freeze({
+    // Comfy Tatami venue PBR texture loader (auto-loaded in browser; 0 B in static startup closure).
+    id: 'venuePbrTextures',
+    facadeSuffix: '/src/engine/venuePbrTextures.ts',
+    chunkPattern: /(?:^|\/)venuePbrTextures-[^/]+\.js$/,
+    requireDeferredSchema: false,
+  }),
+  Object.freeze({
     id: 'VisitReport',
     facadeSuffix: '/src/xr/VisitReport.tsx',
     chunkPattern: /(?:^|\/)VisitReport-[^/]+\.js$/,
