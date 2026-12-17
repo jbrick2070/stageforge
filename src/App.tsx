@@ -68,7 +68,7 @@ import {
   type CueFadeLevels,
   type ResolvedCuePreview,
 } from './data/cueFade';
-import { applyDemoLighting, isDemoOpeningBlack, signalTowerCamera } from './data/demoLighting';
+import { applyDemoLighting, isDemoOpeningBlack, detroitActCamera, signalTowerCamera } from './data/demoLighting';
 import { getDemoPosition } from './data/demoShow';
 import {
   demoTrackMsForStep,
@@ -1396,8 +1396,11 @@ export const App: React.FC = () => {
   const activeCameraRef = useRef(activeCamera);
   const demoCameraManual = useRef(false);
   const updateDemoCamera = (position: ReturnType<typeof getDemoPosition>, engine: StageEngine | null, restart = false) => {
-    if (demoCameraManual.current || cameraDirectorRef.current?.isEnabled() || !isSignalTower(rigRef.current)) return;
-    const camera = signalTowerCamera(position);
+    if (demoCameraManual.current || cameraDirectorRef.current?.isEnabled()) return;
+    const tower = isSignalTower(rigRef.current);
+    if (!tower && !position.lightingProfileId?.startsWith('detroit-act-')) return;
+    const still = prefersReducedMotionRef.current || window.innerHeight > window.innerWidth;
+    const camera = tower ? signalTowerCamera(position) : still ? 'foh' : detroitActCamera(position);
     if (!restart && camera === activeCameraRef.current) return;
     activeCameraRef.current = camera;
     setActiveCamera(camera);

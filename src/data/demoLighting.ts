@@ -18,6 +18,18 @@ export function signalTowerCamera(position: DemoPosition): CameraPreset {
   return position.isOpeningTransition ? 'foh' : signalTowerCameras[position.sectionId] ?? 'foh';
 }
 
+const detroitCameras: Readonly<Record<string, Readonly<Record<string, CameraPreset>>>> = Object.freeze({
+  'detroit-act-1': Object.freeze({ 'Mirror Ball': 'wide_arena', 'Phone Stars': 'wide_arena', 'Second Wave': 'wide_arena' }),
+  'detroit-act-2': Object.freeze({ 'Laser Tunnel': 'wide_arena', 'Detroit Peak': 'wide_arena', 'Warehouse Drop': 'stage_side', 'Concrete Drive': 'stage_side', 'Pressure Rise': 'front_row', 'Reset Pull': 'front_row', 'Final Climb': 'front_row' }),
+  'detroit-act-3': Object.freeze({ 'Neon Chorus': 'wide_arena', 'Crowd Climb': 'wide_arena', 'Last Call': 'wide_arena', 'Mall Floor': 'stage_side', 'Guitar Break': 'stage_side', 'Bridge Lift': 'front_row' }),
+  'detroit-act-5': Object.freeze({ 'Mainstage Drive': 'wide_arena', 'Laser Sweep': 'wide_arena', 'Movement Peak': 'wide_arena', 'Overdrive': 'wide_arena', 'Mega Climax': 'wide_arena', 'Skyline Breath': 'front_row', 'Dark Horizon': 'front_row', 'Final Lift': 'front_row' }),
+  'detroit-act-6': Object.freeze({ 'Hits the Floor': 'wide_arena', 'Midnight Blues': 'wide_arena', 'Deep Ride': 'wide_arena', 'Arena Finale': 'wide_arena', 'Solo Beam': 'front_row' }),
+});
+
+export function detroitActCamera(position: DemoPosition): CameraPreset {
+  return detroitCameras[position.lightingProfileId ?? '']?.[position.label] ?? 'foh';
+}
+
 export function isDemoOpeningBlack(position: DemoPosition | undefined | null): boolean {
   return !!position && (position.beforeDownbeat || position.openingStep <= DEMO_BLACKOUT_STEPS);
 }

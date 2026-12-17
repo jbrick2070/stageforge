@@ -5673,6 +5673,9 @@ export class StageEngine {
         if (this.room) {
           this.cameraTargetPos.set(this.room.halfWidth * 0.75, this.room.ceilingY * 0.82, this.room.rearZ - 1.2);
           this.cameraTargetLook.set(0, this.room.ceilingY * 0.35, 0);
+        } else if (this.currentRig?.venue === 'warehouse') {
+          this.cameraTargetPos.set(13, 7.5, 26);
+          this.cameraTargetLook.set(0, 4.5, 0);
         } else {
           this.cameraTargetPos.set(22, 12.8, 30.5);
           this.cameraTargetLook.set(0, 5.2, 0);
@@ -5695,6 +5698,9 @@ export class StageEngine {
           const sideZ = rig?.audioRig.lineArrays ? Math.min(5.5, front - 2.4) : 5.5;
           this.cameraTargetPos.set(x, Math.min(4.6, this.room.ceilingY - 0.8), sideZ);
           this.cameraTargetLook.set(2.5, Math.min(5.5, this.room.ceilingY * 0.55), Math.min(3.5, sideZ));
+        } else if (this.currentRig?.venue === 'warehouse') {
+          this.cameraTargetPos.set(-10, 4.6, 11);
+          this.cameraTargetLook.set(2, 4, 0);
         } else {
           this.cameraTargetPos.set(-14.5, 4.6, 5.5);
           this.cameraTargetLook.set(2.5, 5.5, 3.5);
