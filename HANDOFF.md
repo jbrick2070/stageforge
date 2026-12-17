@@ -915,7 +915,7 @@ Card A4, on Sprint 64's schema and the shipped P2 network contract.
 
 **One round, step by step**
 1. Note the commit you start from. That is `<base>`.
-2. Do the cards in order, starting from the starter code where there is some. Each card gets its own commit and runs only the tests it names. (Sprint 93 has two commits, because its step 1 goes in first.)
+2. Do the cards in order, starting from the starter code where there is some. Each card gets its own commit and runs only the tests it names. (Sprints 93 and 95 have two commits, because their step 1 goes in first.)
 3. Review before the gate, so the gate runs once: `scripts\qa-diff.ps1 -Base <base> -Label "Round N"`. Check each finding against the code and fix the real ones, with a test for every bug. In Rounds 3 and 6 also run `scripts\wave-review.ps1 -Base <commit before the wave> -Label "Core 1" -Reviewer opus` (or `"Core 2"`).
 4. Run the gate on the final code (see Testing).
 5. Write one Overnight log entry for the round and commit it.
@@ -945,10 +945,10 @@ Everything about safety, saved show versions, the Quest budget, the startup size
 
 **Building**
 1. One card, one visible change. Do the steps in order. If the code no longer matches a step, log what differs and do the smallest version that still gives the visible result. If a step can't be done safely, use the card's "If it runs long" version. That counts as the finished card. Log what was left out.
-2. The new look ships on. Add no settings or menu toggles. The "before" picture comes from the commit before the sprint (in Sprint 93, from the commit after step 1).
+2. The new look ships on. Add no settings or menu toggles. The "before" picture comes from the commit before the sprint (in Sprints 93 and 95, from the commit after step 1).
 3. No change to the saved show format, physical output, arming, blackout, the flash limiter, Electron permissions, the service worker or CI. If a card seems to need one, the card is blocked.
 4. Every new light or effect goes dark on blackout, follows the master level, and never changes faster than 3 times a second.
-5. Put larger new code in a lazily loaded file. Small edits to files that load at startup are fine, up to the size the card gives. Check the number the gate prints against the +1,536 B limit. New geometry and effects must not load in the standalone headset show (`xrShowLighting`) or during a WebXR session.
+5. Put larger new code in a lazily loaded file. Small edits to files that load at startup are fine, up to the size the card gives. The gate fails at +1,536 B over the baseline. In a trial of 93 to 96, 98 and 99, the Studio page ended about 16.6 KB under its baseline and the headset page 6.3 KB under, so the rest has room. Watch out for three.js: all of it sits in one startup file, so a three.js class that nothing else uses adds to startup even when only a lazy file uses it. New geometry and effects must not load in the standalone headset show (`xrShowLighting`) or during a WebXR session.
 6. Numbers marked "starting value" may be tuned from the pictures. Change one at a time, with at most three tries. Every other number in a card is fixed.
 7. After editing `StageEngine.ts`, `presets.ts` or `demoLooks.ts`, put the new hash in `tests/f6-lagoon.test.mjs` in the same commit. `update-hash.mjs` in the starter folder does it for you. By hand, this prints the hash:
    `node -e "const c=require('crypto'),f=require('fs');console.log(c.createHash('sha256').update(f.readFileSync('src/engine/StageEngine.ts','utf8').replace(/\r\n/g,'\n')).digest('hex'))"`
@@ -1068,7 +1068,7 @@ Everything about safety, saved show versions, the Quest budget, the startup size
 - Pictures: `--shots 1:6,1:13,1:30,1:38,1:47,1:72,1:88,1:110,3:24`. Act 3 is there because its gauze follows the new backdrop level too.
 
 **Quest:** no new geometry. The headset show runs the same sections with fewer effects on at once.
-**Startup size:** about 1 KB of data and switches.
+**Startup size:** about 1.7 KB of data and switches (measured without the start button).
 **If it runs long:** ship steps 1 to 4, 9 and 10. Sprint 94 then starts with steps 5 to 8, because it needs them.
 **Left for later:** Sprint 94 lights the mirror ball. Until then its section shows just two beams. The theatre has no video wall, lasers, CO2 or DJ, so those effects start in Act 2 (Sprint 99 adds a DJ here). Also loading Act 1's 4.4 MB track while the start panel is open, and curtains that open.
 
@@ -1230,14 +1230,14 @@ export function resolveStageKeyPose(width: number, depth: number, height: number
 - Pictures: `--shots 1:13,1:110,2:60,2:135,3:60,4:80,6:70,7:60`.
 
 **Quest:** nothing changes. `isShowCoupledFillEffective` is false in both headset modes, and the ball's spot and room dots are desktop only.
-**Startup size:** about 1 KB. Check the number the gate prints.
+**Startup size:** about 2.1 KB (measured).
 **If it runs long:** ship steps 1 to 4 and 8. Sprint 102 then starts with steps 5 to 7, because it needs them.
 
 #### Sprint 95: good effects on for everyone
 
 **Rules first:** find "Core plan 93 to 102" and "Core rules for 93 to 102" in this file and read those two sections. They set the rounds, the testing, the limits and the "new looks ship on" rule for this card.
 
-**Starter code:** `95-effects-on.patch`, in the folder named in the Core plan.
+**Starter code:** `95-1-startup-room.patch` and `95-2-effects-on.patch`, in the folder named in the Core plan.
 
 **What people will see:** on a normal desktop, beams with a prism throw moving patterns on the floor, smoke and CO2 pick up the beam colours, and CO2 bursts rise, then sink and roll along the deck. Shows with an uploaded laser file also get glowing scan ribbons. Phones look exactly as before.
 
@@ -1248,13 +1248,17 @@ export function resolveStageKeyPose(width: number, depth: number, height: number
 - `tests/d2-quality-policy.test.mjs` (100 to 160) and `tests/e2e/d2-quality-presets.spec.mjs` (13 to 20, 85 to 112): they pin today's table.
 
 **Steps**
-1. Take the "before" pictures (see Tests).
-2. Add `fallingCo2: boolean` to `PresetSettingsPatch`, and `'fallingCo2'` to the `QualityPresetManagedKey` union and to `QUALITY_PRESET_MANAGED_KEYS`. Ticking its box in Display then turns the level into Custom, like the others.
-3. In `QUALITY_PRESET_MATRIX`: `fallingCo2` is `false` for `performance` and `true` for `balanced` and `cinematic`.
-4. In `balanced`, change `prismPools`, `litPuffs` and `ildaScanEnergy` to `true`.
-5. Leave `QUALITY_PRESET_CINEMATIC_MATRIX` alone. The heavier passes stay in Cinematic, and Sprint 97 decides who gets them.
-6. `docs/graphics.md`, the lines for falling CO2, prism pools, lit puffs and laser ribbons: they are now on in Balanced and Cinematic.
-7. Take the "after" pictures. If a CO2 burst no longer reads as a burst at 2:49, set `fallingCo2` to `false` in `balanced` only, and log it.
+1. Make room at startup, first and in its own commit, because the later sprints need it. `AudioMappingSection` is about 15 KB of the first download, but it only shows inside one tab of the bottom console. Keep this commit even if the rest of the card is blocked.
+   - Move the `AudioModulationTelemetry` type and `EMPTY_AUDIO_MOD_TELEMETRY` from `src/components/AudioMappingSection.tsx` to `src/engine/audioModulation.ts`. Fix the imports in that section, in `App.tsx` (172) and in `BottomConsole.tsx` (39).
+   - In `BottomConsole.tsx`, just below `LazyConsolePanel`, add `const AudioMappingSection = deferredComponent(() => import('./AudioMappingSection').then((m) => m.AudioMappingSection));`. `deferredComponent` comes from `./deferred`, the app's own helper for panels that load late.
+   - Run `npm run typecheck` and the browser specs `audio-mappings` and `realism7-zoom`.
+2. Take the "before" pictures (see Tests).
+3. Add `fallingCo2: boolean` to `PresetSettingsPatch`, and `'fallingCo2'` to the `QualityPresetManagedKey` union and to `QUALITY_PRESET_MANAGED_KEYS`. Ticking its box in Display then turns the level into Custom, like the others.
+4. In `QUALITY_PRESET_MATRIX`: `fallingCo2` is `false` for `performance` and `true` for `balanced` and `cinematic`.
+5. In `balanced`, change `prismPools`, `litPuffs` and `ildaScanEnergy` to `true`.
+6. Leave `QUALITY_PRESET_CINEMATIC_MATRIX` alone. The heavier passes stay in Cinematic, and Sprint 97 decides who gets them.
+7. `docs/graphics.md`, the lines for falling CO2, prism pools, lit puffs and laser ribbons: they are now on in Balanced and Cinematic.
+8. Take the "after" pictures. If a CO2 burst no longer reads as a burst at 2:49, set `fallingCo2` to `false` in `balanced` only, and log it.
 
 **Keep as is**
 - The phone tier and the `performance` row. No saved show changes: these are settings on the device.
@@ -1266,14 +1270,17 @@ export function resolveStageKeyPose(width: number, depth: number, height: number
 - On the RTX 5080, GPU p95 in the receipt grows by less than 1 ms in every shot. Log the before and after numbers.
 
 **Tests**
-- `tests/d2-quality-policy.test.mjs`: flip 109 to 111 and 229 (`litPuffs`) to `true`, and add `fallingCo2` checks for Auto high, Auto low and Cinematic. A trial of steps 2 to 4 broke no other unit test.
-- `tests/e2e/d2-quality-presets.spec.mjs`: flip 18 to 20. The Custom steps (90 to 112) click `prismPools` off then on and assumed it started off, so re-read them.
-- Specs that assumed the flags start off must now set them first with `probe.setRenderSettings`: `sprint16-prism.spec.mjs` (about 129), `sprint20-lit-puffs.spec.mjs` (about 108 and 290), `sprint15-graphics.spec.mjs` (about 465 to 481).
+- `tests/d2-quality-policy.test.mjs`: flip 109 to 111 and 229 (`litPuffs`) to `true`, and add `fallingCo2` checks for Auto high, Auto low and Cinematic. A trial of steps 3 to 5 broke no other unit test.
+- The starter patch already makes the next three edits. They come from a trial run, where the specs assumed these effects start off.
+   - `tests/e2e/d2-quality-presets.spec.mjs`: flip 18 to 20. The Custom steps (90 to 112) now untick `prismPools`, because it starts ticked.
+   - `sprint16-prism.spec.mjs` (about 129), `sprint20-lit-puffs.spec.mjs` (about 108) and `realism7-zoom.spec.mjs` (`openDimmerPreview`, about 545) now switch the effect off first.
+   - `sprint15-graphics.spec.mjs` (465 to 481) would still pass, but it would no longer prove that the setting is saved. It now unticks the box and expects `false` after the reload.
+- Two checks in those files already miss in development mode without this sprint's change, so don't count them against it. In `realism7-zoom`, "composes mapped audio, demo and strobe" (795) fails on `main`, and the fast and full gates skip it. In `sprint20-lit-puffs`, the smoke colour check (313) reads 0.0077 to 0.0079 and needs 0.008.
 - Also run these browser specs: `sprint21-ilda-scan-energy`, `sprint91-laser-lines`, `realism7-zoom`, `e2-contact-ao-hero-shadows` (its Enter XR case covers the headset preview).
 - Pictures: `--shots 1:110,2:49,2:60,5:61,7:201`. 2:49, 5:61 and 7:201 are CO2 bursts. The theatre in Act 1 has haze but no CO2 or smoke, so look for the floor patterns there.
 
 **Quest:** the headset show builds its own settings (`src/xr/XrShowApp.tsx`, about 1621) and never reads this table. In the browser VR preview, falling CO2 is forced off and smoke puffs are capped at 24, as today.
-**Startup size:** about 40 bytes.
+**Startup size:** step 1 frees about 15 KB. The rest adds about 60 bytes. (Both measured.)
 **If it runs long:** leave `fallingCo2` out and ship the other three.
 
 #### Sprint 96: smoky beams and grounded gear
@@ -1455,7 +1462,7 @@ export function resolveStageKeyPose(width: number, depth: number, height: number
 - No `look-sheet` pictures. That script sets its own camera, so it can't show this change, and it isn't affected by it.
 
 **Quest:** the headset show never loads `App.tsx`. In a headset the person's own position wins, as today.
-**Startup size:** under 1 KB in `demoLighting.ts`.
+**Startup size:** about 1.5 KB, most of it in `demoLighting.ts` (measured).
 **If it runs long:** ship steps 1 and 2, then the table for Acts 2, 3 and 5 only.
 **Left for later:** slow push-ins during long sections. Making beams stop at walls was here before. A trace of every laser showed they all aim over the crowd, and solid walls already hide what is behind them, so almost nobody would have seen it.
 
@@ -1478,11 +1485,11 @@ export function resolveStageKeyPose(width: number, depth: number, height: number
 1. `createDjBooth`: put the old torso, head, headphones and the four arm tubes into their own `THREE.Group` named `'DJ silhouette'`, not into `group`. Give the headphones `silhouetteMat` instead of `mats.chrome`, so the whole figure is one mesh. Call `batchHardware(silhouette)`. After the existing `batchHardware(group)`, set `userData.noBatch = true` on that mesh and call `group.add(silhouette)`. Return `{ group, stripMat, silhouette }`. Keep the role `'audience'` on these parts.
 2. New lazy file `src/engine/djPerformer.ts`. It exports `createDjPerformer(stripMat: THREE.MeshBasicMaterial)`, which returns `{ group, update, diagnostics, dispose }`.
 3. Materials: body `MeshStandardMaterial` `0x232a3d`, roughness 0.62. Helmet `0x3a4562`, roughness 0.35, metalness 0.2. The visor, cup rings and a 0.30 × 0.025 m chest stripe use the passed `stripMat`, so they follow the show colour and go dark with the master and blackout. Every mesh gets `withExportRole(mesh, 'performer')` and `userData.noBatch = true`.
-4. Shapes. These exact sizes were built and photographed in the concert, so use them as written. Lay the shoulder bar and the cups on their side with `rotateZ(Math.PI / 2)` and turn the cup rings with `rotateY(Math.PI / 2)`, before moving them into place.
-   - Chest pivot: a group at (0, 0.95, -0.5) in booth space. In it, one body mesh merged from three parts: torso `CapsuleGeometry(0.17, 0.21, 4, 12)` scaled (1.18, 1, 0.72) with its centre at y 0.28, shoulder bar `CapsuleGeometry(0.075, 0.26, 3, 10)` on its side at y 0.46, and neck `CylinderGeometry(0.055, 0.065, 0.12, 10, 1)` at y 0.58. The chest stripe is a box 0.30 × 0.025 × 0.02 at (0, 0.36, 0.118).
+4. Shapes. These exact sizes were built and photographed in the concert, so use them as written. Lay the shoulder bar and the cups on their side with `rotateZ(Math.PI / 2)` and turn the cup rings with `rotateY(Math.PI / 2)`, before moving them into place. Make the rounded parts with a small helper in this file, `capsule(radius, length, capSegments, radialSegments)`: take `new THREE.SphereGeometry(radius, radialSegments, capSegments * 2 + 1)` and move each point to `y + Math.sign(y) * length / 2`. Don't use `THREE.CapsuleGeometry`. Nothing else uses it, so it would add 1.3 KB to the startup files.
+   - Chest pivot: a group at (0, 0.95, -0.5) in booth space. In it, one body mesh merged from three parts: torso `capsule(0.17, 0.21, 4, 12)` scaled (1.18, 1, 0.72) with its centre at y 0.28, shoulder bar `capsule(0.075, 0.26, 3, 10)` on its side at y 0.46, and neck `CylinderGeometry(0.055, 0.065, 0.12, 10, 1)` at y 0.58. The chest stripe is a box 0.30 × 0.025 × 0.02 at (0, 0.36, 0.118).
    - Head pivot: a group inside the chest group at (0, 0.60, 0), so the head leans with the body. Helmet mesh, merged: `SphereGeometry(0.15, 16, 12)` scaled (0.94, 1.08, 1) at y 0.15, two cups `CylinderGeometry(0.075, 0.075, 0.05, 14)` on their side at (±0.155, 0.14, 0), and a headband `TorusGeometry(0.17, 0.014, 6, 18, Math.PI)` at y 0.15. Glow mesh, merged: visor `CylinderGeometry(0.152, 0.152, 0.055, 14, 1, true, -1.0, 2.0)` at (0, 0.17, 0.004) and two cup rings `TorusGeometry(0.052, 0.008, 5, 14)` turned to face out at (±0.182, 0.14, 0).
-   - Arms: shoulders at (±0.21, 1.41, -0.5) in booth space, not inside the chest group. Upper arm `CapsuleGeometry(0.048, 0.32, 3, 8)`. Forearm `CylinderGeometry(0.034, 0.042, 0.36, 8, 1)` with a hand `SphereGeometry(0.05, 8, 6)` merged at its tip.
-   - That makes 8 meshes and 1,844 triangles.
+   - Arms: shoulders at (±0.21, 1.41, -0.5) in booth space, not inside the chest group. Upper arm `capsule(0.048, 0.32, 3, 8)`. Forearm `CylinderGeometry(0.034, 0.042, 0.36, 8, 1)` with a hand `SphereGeometry(0.05, 8, 6)` merged at its tip.
+   - That makes 8 meshes and 1,768 triangles.
 5. `solveTwoBone(shoulder, target, l1, l2, pole, outElbow, outHand)`, exported and pure: clamp the distance `d` to `l1 + l2 - 0.01`, then `a = (l1*l1 - l2*l2 + d*d) / (2*d)` and `h = sqrt(max(l1*l1 - a*a, 0))`. The elbow is `shoulder + dir*a + side*h`, where `side` is `pole` with its part along `dir` removed, then normalised. Reuse module-level vectors, so a call creates nothing.
 6. `djArmRaise(pos)`, exported and pure: 1 when `sectionId` is `drop` or `finale`, `sectionBars >= 4` and `barInSection < 2`. Otherwise 0, also when `pos` is undefined.
 7. `update({ t, dt, beat, pos, reduced })`, with `amp = reduced ? 0.35 : 1`:
@@ -1516,7 +1523,7 @@ export function resolveStageKeyPose(width: number, depth: number, height: number
 - Pictures: `--optics --shots 1:40,1:102,2:49,3:60,5:161`. Look for arms going through the mixer, a gap at the elbow, or the old figure showing through the new one.
 
 **Quest:** run `xr2-show.spec.mjs`. The new figure is never loaded there.
-**Startup size:** the figure is a lazy file. About 20 lines in `StageEngine.ts`.
+**Startup size:** the figure is a lazy file. The rest adds about 0.9 KB (measured).
 **If it runs long:** ship the figure with the nod and the mixer hand, without the raised arm.
 **Left for later:** a full band, after the owner has seen drawings.
 
