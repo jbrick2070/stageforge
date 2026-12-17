@@ -357,6 +357,7 @@ export function resolveConcertActStage(act: ConcertActSpec): ConcertStageBundle 
   switch (act.id) {
     case 'detroit-act-1':
       rig.name = 'Grand Fox Theatre Rig';
+      rig.audioRig = { ...rig.audioRig, djBooth: true };
       tagDetroitRigProfiles(rig, { beam: 'robe-megapointe', wash: 'martin-mac-aura-xip' });
       rig.platforms = [
         { id: 'fox-main', name: 'Fox Main Stage Deck', x: 0, z: 0, width: 12, depth: 9, height: 1.0 },

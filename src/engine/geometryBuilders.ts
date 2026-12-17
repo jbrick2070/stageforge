@@ -933,7 +933,7 @@ export function createMonitorWedge(mats: SharedMaterials, profile: SpeakerProfil
 /**
  * DJ / Live Console Booth with glowing CDJ platters & silhouette artist
  */
-export function createDjBooth(mats: SharedMaterials): { group: THREE.Group; stripMat: THREE.MeshBasicMaterial } {
+export function createDjBooth(mats: SharedMaterials): { group: THREE.Group; stripMat: THREE.MeshBasicMaterial; silhouette: THREE.Group } {
   const group = new THREE.Group();
 
   // Main black acrylic booth riser
@@ -968,27 +968,32 @@ export function createDjBooth(mats: SharedMaterials): { group: THREE.Group; stri
 
   // Stylized artist silhouette standing behind the decks
   const silhouetteMat = new THREE.MeshStandardMaterial({ color: 0x0a0b10, roughness: 0.85, metalness: 0.1 });
+  const silhouette = new THREE.Group();
+  silhouette.name = 'DJ silhouette';
   const torso = withExportRole(new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.15, 0.65, 10), silhouetteMat), 'audience');
   torso.position.set(0, 1.18, -0.58);
   const head = withExportRole(new THREE.Mesh(new THREE.SphereGeometry(0.145, 12, 12), silhouetteMat), 'audience');
   head.position.set(0, 1.66, -0.56);
-  const headphones = withExportRole(new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.025, 6, 16, Math.PI), mats.chrome), 'audience');
+  const headphones = withExportRole(new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.025, 6, 16, Math.PI), silhouetteMat), 'audience');
   headphones.position.set(0, 1.67, -0.56);
   // A bent arm at each deck gives the performer a readable working posture.
   for (const side of [-1, 1]) {
     const shoulder = new THREE.Vector3(side * 0.15, 1.45, -0.54);
     const elbow = new THREE.Vector3(side * 0.28, 1.23, -0.38);
     const hand = new THREE.Vector3(side * (side > 0 ? 0.56 : 0.23), 1.25, -0.09);
-    addTubeStrut(group, shoulder, elbow, 0.065, silhouetteMat, 'audience');
-    addTubeStrut(group, elbow, hand, 0.045, silhouetteMat, 'audience');
+    addTubeStrut(silhouette, shoulder, elbow, 0.065, silhouetteMat, 'audience');
+    addTubeStrut(silhouette, elbow, hand, 0.045, silhouetteMat, 'audience');
   }
   // Removable fluted fascia breaks up grazing reflections across the booth.
   for (let i = -12; i <= 12; i++) {
     addBox(group, mats.darkSteel, i * 0.142, 0.55, 0.735, 0.022, 0.82, 0.03);
   }
-  group.add(torso, head, headphones);
+  silhouette.add(torso, head, headphones);
+  batchHardware(silhouette);
   batchHardware(group);
-  return { group, stripMat };
+  for (const mesh of silhouette.children) mesh.userData.noBatch = true;
+  group.add(silhouette);
+  return { group, stripMat, silhouette };
 }
 
 function crowdGeometry() {

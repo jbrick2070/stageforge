@@ -67,13 +67,24 @@ test('repeated rig parts draw as instanced batches: far fewer draw calls, same p
   // Rebuilding the rig repeatedly with batching on leaks neither geometry nor textures.
   const leak = await page.evaluate(async () => {
     const next = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    // Some parts (the DJ, from Sprint 99) load late, so count only once the number has stopped moving.
+    const settled = async () => {
+      let last = -1;
+      for (let same = 0, i = 0; same < 20 && i < 600; i++) {
+        await next();
+        const count = window.stageforgeProbe.renderStats().geometries;
+        same = count === last ? same + 1 : 0;
+        last = count;
+      }
+    };
     window.stageforgeProbe.rebuildRig();
-    await next();
+    await settled();
     const before = window.stageforgeProbe.renderStats();
     for (let i = 0; i < 8; i++) {
       window.stageforgeProbe.rebuildRig();
       await next();
     }
+    await settled();
     return { before, after: window.stageforgeProbe.renderStats() };
   });
   expect(leak.after.geometries).toBeLessThanOrEqual(leak.before.geometries + 2);

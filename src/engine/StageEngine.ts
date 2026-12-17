@@ -905,6 +905,8 @@ export class StageEngine {
   private blinderPreview = new BlinderPreviewBank();
   private atmosphereDmx: (DmxOutput & { type: 'hazer' | 'smoke' | 'co2' })[] = [];
   private djStripMat: THREE.MeshBasicMaterial | null = null;
+  private djPerformer: ReturnType<typeof import('./djPerformer').createDjPerformer> | null = null;
+  private djSilhouette: THREE.Group | null = null;
   private crowdMesh: THREE.InstancedMesh | null = null;
   private readonly crowdDance = new CrowdDanceUniforms();
   private readonly crowdDanceTransport = new CrowdDanceTransport();
@@ -3987,6 +3989,7 @@ export class StageEngine {
       litPuffs,
       prismPools,
       ledWalls,
+      djPerformer: this.djPerformer?.diagnostics() ?? null,
       deckSheen,
       deckDetailActive: this.deckAssembly?.getObjectByName('Deck detail')?.visible ?? false,
       trussDetailActive: this.stageDetail?.trussDetailActive(this.trussPods, this.venueRoot) ?? false,
@@ -6857,6 +6860,9 @@ export class StageEngine {
     this.overheadScreen = undefined;
     this.allLedMaterials = [];
     this.djStripMat = null;
+    this.djPerformer?.dispose();
+    this.djPerformer = null;
+    this.djSilhouette = null;
 
     // 1. Venue architecture + animated arena crowd
     const legacyDensity = (resolvedCrowd || suppressTheatreCrowd) ? 0 : rig.audioRig.crowdDensity;
@@ -7013,6 +7019,14 @@ export class StageEngine {
       dj.group.position.set(0, stageSurfaceHeight(rig, 0, DJ_BOOTH_Z), DJ_BOOTH_Z);
       stageGroup.add(dj.group);
       this.djStripMat = dj.stripMat;
+      this.djSilhouette = dj.silhouette;
+      if (!this.xrShowLighting) {
+        void import('./djPerformer').then(({ createDjPerformer }) => {
+          if (this.disposed || this.djSilhouette !== dj.silhouette) return;
+          this.djPerformer = createDjPerformer(dj.stripMat);
+          dj.group.add(this.djPerformer.group);
+        });
+      }
     }
 
     // Hanging L-Acoustics Style Curved Line Arrays
@@ -10414,6 +10428,15 @@ export class StageEngine {
       this.djStripMat.color.copy(previewPrimaryColor).multiplyScalar(previewMaster * roomGain * demoScenicGain * (1.2 + previewFlash.beatPulse * 0.9));
     }
 
+    if (this.djSilhouette) {
+      const inVr = this.webXrLease !== null;
+      this.djSilhouette.visible = inVr || !this.djPerformer;
+      if (this.djPerformer) {
+        this.djPerformer.group.visible = !inVr;
+        if (!inVr) this.djPerformer.update({ t, dt, beat: audio.musicClock?.beat ?? t, pos: demo, reduced: this.prefersReducedMotion || this.renderSettings.reducedEffects });
+      }
+    }
+
     for (const piece of this.scenicPieces.values()) {
       if (piece.air) {
         const travel = piece.kind === 'arch' ? 0.003 : 0.012;
@@ -10609,6 +10632,9 @@ export class StageEngine {
     this.disposed = true;
     this.clearStageOverlay();
     this.spectacle?.dispose();
+    this.djPerformer?.dispose();
+    this.djPerformer = null;
+    this.djSilhouette = null;
     this.setLuxOverlayEnabled(false);
     this.luxListener = undefined;
     this.endFixtureDrag3D(false);
