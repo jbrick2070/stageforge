@@ -907,6 +907,13 @@ export class StageEngine {
   private djStripMat: THREE.MeshBasicMaterial | null = null;
   private djPerformer: ReturnType<typeof import('./djPerformer').createDjPerformer> | null = null;
   private djSilhouette: THREE.Group | null = null;
+  private sideCam: import('./avCameraPip').AvSideScreenCamera | null = null;
+  private sideCamLoading = false;
+  private sideCamWing: THREE.ShaderMaterial | null = null;
+  private sideCamBaseY: number | null = null;
+  private sideCamLive = false;
+  private sideCamGraphicsMode = 0;
+  private readonly sideCamHide: Array<THREE.Object3D | null | undefined> = [];
   private crowdMesh: THREE.InstancedMesh | null = null;
   private readonly crowdDance = new CrowdDanceUniforms();
   private readonly crowdDanceTransport = new CrowdDanceTransport();
@@ -1403,6 +1410,7 @@ export class StageEngine {
       }
       this.stopControlFallbackTimer();
       this.avHost?.onContextLost();
+      this.sideCam?.onContextLost();
       this.gpuTimer?.onContextLost();
       this.lastGpuSampleMs = null;
       this.lastGpuWasDisjoint = false;
@@ -3018,6 +3026,56 @@ export class StageEngine {
         }
       }
     }
+    if (this.sideCam && this.sideCamWing && this.sideCam.shot >= 0 && this.sideCamEligible()) {
+      // The crowd stands behind the side camera, so hiding it saves most of the cost.
+      const hide = this.sideCamHide;
+      hide.length = 0;
+      hide.push(this.linkedHighlight); // crowdMesh is already one of crowdBatches
+      for (const b of this.crowdBatches) hide.push(b.mesh, b.phonesMesh);
+      if (this.detailedHumans) for (const b of this.detailedHumans.batches) hide.push(b.mesh);
+      this.sideCam.render({
+        renderer: this.renderer,
+        scene: this.scene,
+        wing: this.sideCamWing,
+        blackout: this.operatorBlackout || Boolean(this.currentState.blackout),
+        nowMs: performance.now(),
+        hide,
+      });
+    }
+  }
+
+  private sideCamEligible(): boolean {
+    return this.renderTier === 'high' && !this.xrShowLighting && !this.webXrLease && !this.offlineSession
+      && !this.captureFrameObserver && !this.stillCaptureActive && this.sbsMode === 'off'
+      && !this.prefersReducedMotion && !this.disposed;
+  }
+
+  private updateSideCamera(demo: import('./avCameraPip').SideCameraPosition | undefined, brightness: number) {
+    const wing = this.sideCamWing;
+    const inAct = Boolean(demo?.lightingProfileId?.startsWith('detroit-act-'));
+    if (this.sideCamEligible() && inAct && wing && this.sideCamBaseY !== null) {
+      if (!this.sideCam) {
+        if (!this.sideCamLoading) {
+          this.sideCamLoading = true;
+          void import('./avCameraPip').then(({ AvSideScreenCamera }) => {
+            if (!this.disposed) this.sideCam ??= new AvSideScreenCamera();
+          }).catch(() => {}).finally(() => { this.sideCamLoading = false; });
+        }
+        return;
+      }
+      this.sideCamGraphicsMode = Number(wing.uniforms.uMode.value);
+      const live = this.sideCam.tick({
+        pos: demo, wing, baseY: this.sideCamBaseY, nowMs: performance.now(), brightness,
+        graphicsMode: this.sideCamGraphicsMode,
+      });
+      if (this.sideCamLive && !live) this.bindScreenTexture();
+      this.sideCamLive = live;
+    } else if (this.sideCam && (this.sideCam.shot >= 0 || this.sideCam.live || this.sideCamLive)) {
+      this.sideCam.shot = -1;
+      this.sideCam.live = false;
+      this.sideCamLive = false;
+      this.bindScreenTexture();
+    }
   }
 
   private getLinkedObjects() {
@@ -3940,6 +3998,7 @@ export class StageEngine {
       emissiveGain: this.getEffectiveLedEmissiveGain(),
       fogEnabled: this.allLedMaterials.length > 0 && this.allLedMaterials.every((m) => m.fog === true),
       primaryCenter,
+      sideCamera: this.sideCam?.diagnostics() ?? null,
     };
     const deckSheen: DeckSheenStats = this.deckSheen.getStats();
     const wetDeck: WetDeckEnvironmentStats = {
@@ -6863,6 +6922,8 @@ export class StageEngine {
     this.djPerformer?.dispose();
     this.djPerformer = null;
     this.djSilhouette = null;
+    this.sideCamWing = null;
+    this.sideCamBaseY = null;
 
     // 1. Venue architecture + animated arena crowd
     const legacyDensity = (resolvedCrowd || suppressTheatreCrowd) ? 0 : rig.audioRig.crowdDensity;
@@ -7020,6 +7081,7 @@ export class StageEngine {
       stageGroup.add(dj.group);
       this.djStripMat = dj.stripMat;
       this.djSilhouette = dj.silhouette;
+      this.sideCamBaseY = stageSurfaceHeight(rig, 0, DJ_BOOTH_Z);
       if (!this.xrShowLighting) {
         void import('./djPerformer').then(({ createDjPerformer }) => {
           if (this.disposed || this.djSilhouette !== dj.silhouette) return;
@@ -7235,6 +7297,7 @@ export class StageEngine {
         const wingMat = this.createLedMaterial(wall.wing, !!rig.ledWall.cabinets);
         wingMat.uniforms.uTextRegion.value = 0.5;
         this.ledWallMats.push(wingMat);
+        this.sideCamWing = wingMat;
 
         for (const side of [-1, 1] as const) {
           const wingPose = stockWingPose(rig, side);
@@ -8287,6 +8350,7 @@ export class StageEngine {
       }
       this.stopControlFallbackTimer();
       this.avHost?.onContextLost();
+      this.sideCam?.onContextLost();
       this.gpuTimer?.onContextLost();
       this.lastGpuSampleMs = null;
       this.lastGpuWasDisjoint = false;
@@ -10281,6 +10345,7 @@ export class StageEngine {
       m.uniforms.uBeatPulse.value = previewFlash.beatPulse;
       if (m.uniforms.uFlashLimited) m.uniforms.uFlashLimited.value = ledFlashLimitedUniform;
     }
+    this.updateSideCamera(demo, previewLedBright);
     if ((this.liveScreenTexture || this.mainBorrowedTex) && this.ledWallMats[0]) {
       this.ledWallMats[0].uniforms.uMode.value = LED_MODE_INDEX.custom;
       if (this.mainBorrowedTex && !this.liveScreenTexture) {
@@ -10669,6 +10734,9 @@ export class StageEngine {
     this.avLiveStopCallback = undefined;
     this.avHost?.dispose();
     this.avHost = null;
+    this.sideCam?.dispose();
+    this.sideCam = null;
+    this.sideCamLive = false;
     this.mainBorrowedTex = null;
     this.mainBorrowedIsVideo = false;
     for (const player of this.secondaryPlayers.values()) player.dispose();

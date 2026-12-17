@@ -14,6 +14,7 @@
 
 import * as THREE from 'three';
 import type { ShowCameraShot } from '../data/cameraShotTypes';
+import { DJ_BOOTH_Z } from '../data/stageEquipment';
 
 export const AV_PIP_SENTINEL = 'stageforge.av.pip.v1';
 export const MAX_PIP_WIDTH = 320;
@@ -363,6 +364,313 @@ export class AvCameraPipRenderer {
       renderedFrames: this.renderedFrames,
       blitFrames: this.blitFrames,
       contextLostCount: this.contextLostCount,
+    };
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sprint 100: live DJ close-ups on the two side screens (Detroit Acts 4 to 7, drops and finales).
+// ---------------------------------------------------------------------------------------------
+
+export const SIDE_CAM_ACTS: readonly string[] = Object.freeze([
+  'detroit-act-4', 'detroit-act-5', 'detroit-act-6', 'detroit-act-7',
+]);
+export const SIDE_CAM_MAX_PIXELS = 57_600;
+export const SIDE_CAM_THROTTLE_MS = 67; // about 15 Hz
+export const SIDE_CAM_MIN_DWELL_MS = 1500;
+
+export interface SideCameraSize {
+  readonly width: number;
+  readonly height: number;
+}
+
+/** Largest even width and height with the screen's shape: at most 57,600 pixels, 64 to 320 per side. */
+export function sideCameraSize(aspect: number): SideCameraSize {
+  const a = Number.isFinite(aspect) && aspect > 0 ? aspect : 1;
+  let w = Math.sqrt(SIDE_CAM_MAX_PIXELS * a);
+  let h = w / a;
+  if (w > 320) { w = 320; h = w / a; }
+  if (h > 320) { h = 320; w = h * a; }
+  const evenFloor = (n: number) => Math.floor(n / 2) * 2;
+  const width = Math.max(64, Math.min(320, evenFloor(w)));
+  const height = Math.max(64, Math.min(320, evenFloor(width / a)));
+  return { width, height };
+}
+
+/** Subset of `DemoPosition` that the burst rule reads. */
+export interface SideCameraPosition {
+  readonly sectionId: string;
+  readonly sectionIndex: number;
+  readonly barInSection: number;
+  readonly sectionBars: number;
+  readonly beforeDownbeat?: boolean;
+  readonly finished?: boolean;
+  readonly lightingProfileId?: string;
+}
+
+/** Shot 0, shot 1, or -1 (graphics). Bars 4 to 7 of each 16 bars of a drop or finale in Acts 4 to 7. */
+export function sideCameraBurst(pos: SideCameraPosition | null | undefined): number {
+  if (!pos || pos.beforeDownbeat || pos.finished) return -1;
+  if (!pos.lightingProfileId || !SIDE_CAM_ACTS.includes(pos.lightingProfileId)) return -1;
+  if (pos.sectionId !== 'drop' && pos.sectionId !== 'finale') return -1;
+  if (pos.sectionBars < 8) return -1;
+  const bar = pos.barInSection % 16;
+  if (bar < 4 || bar >= 8) return -1;
+  if (pos.barInSection - bar + 8 > pos.sectionBars) return -1;
+  return (pos.sectionIndex + Math.floor(pos.barInSection / 16)) % 2;
+}
+
+export interface SideCameraShot {
+  readonly position: readonly [number, number, number];
+  readonly target: readonly [number, number, number];
+  readonly fov: number;
+}
+
+export function sideCameraShots(baseY: number, boothZ: number): readonly [SideCameraShot, SideCameraShot] {
+  return [
+    { position: [0, baseY + 1.70, boothZ + 3.4], target: [0, baseY + 1.52, boothZ - 0.45], fov: 21 },
+    { position: [-2.4, baseY + 1.75, boothZ + 2.2], target: [0.05, baseY + 1.52, boothZ - 0.45], fov: 23 },
+  ];
+}
+
+interface SideWingUniforms {
+  readonly uniforms: Record<string, { value: unknown } | undefined>;
+}
+
+export interface SideCameraTickParams {
+  readonly pos: SideCameraPosition | null | undefined;
+  readonly wing: SideWingUniforms;
+  readonly baseY: number;
+  readonly nowMs: number;
+  readonly brightness: number;
+  readonly graphicsMode: number;
+}
+
+export interface SideCameraRenderParams {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene: THREE.Scene;
+  readonly wing: SideWingUniforms;
+  readonly blackout: boolean;
+  readonly nowMs: number;
+  readonly hide?: ReadonlyArray<THREE.Object3D | null | undefined>;
+}
+
+export interface SideCameraDiagnostics {
+  readonly active: boolean;
+  readonly shot: number;
+  readonly live: boolean;
+  readonly width: number;
+  readonly height: number;
+  readonly blackedOut: boolean;
+  readonly hasRenderTarget: boolean;
+  readonly renderedFrames: number;
+  readonly contextLostCount: number;
+  readonly frameMsAverage: number;
+}
+
+const LED_CUSTOM_MODE = 7; // LED_MODE_INDEX.custom (kept literal so this file imports nothing from the engine)
+
+export class AvSideScreenCamera {
+  /** 0, 1 or -1 (off). Only `tick` sets it. */
+  shot = -1;
+  /** True once `render` has drawn a picture in this burst. `tick` clears it whenever `shot` is -1. */
+  live = false;
+
+  private target: THREE.WebGLRenderTarget | null = null;
+  private targetSize = { width: 0, height: 0 };
+  private readonly camera = new THREE.PerspectiveCamera(21, 1, 0.25, 80);
+  private readonly savedViewport = new THREE.Vector4();
+  private readonly savedScissor = new THREE.Vector4();
+  private readonly savedClearColor = new THREE.Color();
+  private lastTickMs = Number.NaN;
+  private frameAvg = 0;
+  private slow = false;
+  private lastChangeMs = -Infinity;
+  private lastRenderMs = -Infinity;
+  private graphicsMode = 0;
+  private brightness = 1;
+  private lastBlack = false;
+  private renderedFrames = 0;
+  private contextLostCount = 0;
+  private baseY = 0;
+
+  /** Decides the shot for this frame and returns `live`. Call once per frame, after the LED loop. */
+  tick(p: SideCameraTickParams): boolean {
+    const { nowMs } = p;
+    if (Number.isFinite(this.lastTickMs)) {
+      const gap = Math.max(0, nowMs - this.lastTickMs);
+      this.frameAvg = 0.9 * this.frameAvg + 0.1 * Math.min(gap, 100);
+      if (this.frameAvg > 28) this.slow = true;
+      else if (this.frameAvg < 22) this.slow = false;
+    }
+    this.lastTickMs = nowMs;
+    this.baseY = p.baseY;
+    this.graphicsMode = p.graphicsMode;
+    this.brightness = p.brightness;
+
+    const wanted = this.slow ? -1 : sideCameraBurst(p.pos);
+    if (wanted !== this.shot && nowMs - this.lastChangeMs >= SIDE_CAM_MIN_DWELL_MS) {
+      this.shot = wanted;
+      this.lastChangeMs = nowMs;
+      this.live = false; // the first picture of a new shot must be drawn before the screens show it
+    }
+    if (this.shot < 0) this.live = false;
+
+    if (this.live && this.target) {
+      const u = p.wing.uniforms;
+      if (u.uCustomTex) u.uCustomTex.value = this.target.texture;
+      if (u.uHasCustom) u.uHasCustom.value = 1;
+      if (u.uCustomTexDecode) u.uCustomTexDecode.value = 0;
+      if (u.uMode) u.uMode.value = LED_CUSTOM_MODE;
+      if (u.uBrightness) u.uBrightness.value = p.brightness;
+    }
+    return this.live;
+  }
+
+  render(p: SideCameraRenderParams): void {
+    if (this.shot < 0) return;
+    const { renderer, scene, wing, blackout, nowMs } = p;
+    if (this.live && nowMs - this.lastRenderMs < SIDE_CAM_THROTTLE_MS && blackout === this.lastBlack) return;
+
+    const u = wing.uniforms;
+    const aspect = Number(u.uAspect?.value);
+    const size = sideCameraSize(aspect);
+    const target = this.ensureTarget(size);
+
+    const prevTarget = renderer.getRenderTarget();
+    renderer.getViewport(this.savedViewport);
+    renderer.getScissor(this.savedScissor);
+    const prevScissorTest = renderer.getScissorTest();
+    const prevAutoClear = renderer.autoClear;
+    const prevShadowAutoUpdate = renderer.shadowMap.autoUpdate;
+    const prevToneMapping = renderer.toneMapping;
+    renderer.getClearColor(this.savedClearColor);
+    const prevClearAlpha = renderer.getClearAlpha();
+    const prevInfoAutoReset = renderer.info.autoReset;
+    // `info.render.frame` is left alone: three.js uses it to upload each buffer once per frame.
+    const savedCalls = renderer.info.render.calls;
+    const savedTriangles = renderer.info.render.triangles;
+    const savedPoints = renderer.info.render.points;
+    const savedLines = renderer.info.render.lines;
+
+    // The side screens must never sample the picture while it is being drawn (WebGL feedback loop).
+    const prevHas = u.uHasCustom?.value;
+    const prevMode = u.uMode?.value;
+    const prevBright = u.uBrightness?.value;
+    const prevTex = u.uCustomTex?.value;
+    const prevDecode = u.uCustomTexDecode?.value;
+    const savedVis: Array<{ obj: THREE.Object3D; vis: boolean }> = [];
+    for (const obj of p.hide ?? []) {
+      if (obj) {
+        savedVis.push({ obj, vis: obj.visible });
+        obj.visible = false;
+      }
+    }
+
+    try {
+      if (u.uHasCustom) u.uHasCustom.value = 0;
+      if (u.uCustomTex) u.uCustomTex.value = null; // unbinds the target from the sampler as well
+      if (u.uMode) u.uMode.value = this.graphicsMode;
+      if (u.uBrightness) u.uBrightness.value = this.brightness;
+      renderer.info.autoReset = false;
+      renderer.shadowMap.autoUpdate = false;
+      renderer.autoClear = true;
+      renderer.setRenderTarget(target);
+      renderer.setScissorTest(false);
+      renderer.setViewport(0, 0, size.width, size.height);
+      renderer.setClearColor(0x000000, 1);
+      if (blackout) {
+        renderer.clear(true, true, true);
+      } else {
+        const shot = sideCameraShots(this.baseY, DJ_BOOTH_Z)[this.shot === 1 ? 1 : 0];
+        this.camera.fov = shot.fov;
+        this.camera.aspect = size.width / size.height;
+        this.camera.near = 0.25;
+        this.camera.far = 80;
+        this.camera.position.set(shot.position[0], shot.position[1], shot.position[2]);
+        this.camera.lookAt(shot.target[0], shot.target[1], shot.target[2]);
+        this.camera.updateProjectionMatrix();
+        this.camera.updateMatrixWorld(true);
+        renderer.toneMapping = THREE.NoToneMapping;
+        renderer.clear(true, true, true);
+        renderer.render(scene, this.camera);
+        this.renderedFrames++;
+      }
+      this.lastBlack = blackout;
+      this.lastRenderMs = nowMs;
+      this.live = true;
+    } finally {
+      // Last to first, so an object listed twice still gets its first state back.
+      for (let i = savedVis.length - 1; i >= 0; i--) savedVis[i].obj.visible = savedVis[i].vis;
+      renderer.setRenderTarget(prevTarget);
+      renderer.setViewport(this.savedViewport);
+      renderer.setScissor(this.savedScissor);
+      renderer.setScissorTest(prevScissorTest);
+      renderer.autoClear = prevAutoClear;
+      renderer.shadowMap.autoUpdate = prevShadowAutoUpdate;
+      renderer.toneMapping = prevToneMapping;
+      renderer.setClearColor(this.savedClearColor, prevClearAlpha);
+      renderer.info.render.calls = savedCalls;
+      renderer.info.render.triangles = savedTriangles;
+      renderer.info.render.points = savedPoints;
+      renderer.info.render.lines = savedLines;
+      renderer.info.autoReset = prevInfoAutoReset;
+      if (u.uHasCustom) u.uHasCustom.value = prevHas;
+      if (u.uMode) u.uMode.value = prevMode;
+      if (u.uBrightness) u.uBrightness.value = prevBright;
+      if (u.uCustomTex) u.uCustomTex.value = prevTex;
+      if (u.uCustomTexDecode) u.uCustomTexDecode.value = prevDecode;
+    }
+  }
+
+  private ensureTarget(size: SideCameraSize): THREE.WebGLRenderTarget {
+    if (this.target && this.targetSize.width === size.width && this.targetSize.height === size.height) return this.target;
+    this.target?.dispose();
+    this.target = new THREE.WebGLRenderTarget(size.width, size.height, {
+      type: THREE.UnsignedByteType,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      depthBuffer: true,
+      stencilBuffer: false,
+      samples: 0,
+    });
+    this.target.texture.name = 'side-screen-camera-rt';
+    this.targetSize = { width: size.width, height: size.height };
+    this.lastRenderMs = -Infinity;
+    this.live = false;
+    return this.target;
+  }
+
+  onContextLost(): void {
+    this.contextLostCount++;
+    this.target?.dispose();
+    this.target = null;
+    this.targetSize = { width: 0, height: 0 };
+    this.lastRenderMs = -Infinity;
+    this.live = false;
+  }
+
+  dispose(): void {
+    this.target?.dispose();
+    this.target = null;
+    this.targetSize = { width: 0, height: 0 };
+    this.shot = -1;
+    this.live = false;
+    this.lastBlack = false;
+  }
+
+  diagnostics(): SideCameraDiagnostics {
+    return {
+      active: this.live && this.shot >= 0,
+      shot: this.shot,
+      live: this.live,
+      width: this.targetSize.width,
+      height: this.targetSize.height,
+      blackedOut: this.lastBlack,
+      hasRenderTarget: this.target !== null,
+      renderedFrames: this.renderedFrames,
+      contextLostCount: this.contextLostCount,
+      frameMsAverage: Math.round(this.frameAvg * 10) / 10,
     };
   }
 }
