@@ -309,7 +309,8 @@ test('Sprint 20: default-off parity, blackout, crossing coloured beams, overlapp
   expect(analysis.spatialLeftRedAddedOn).toBeGreaterThan(analysis.leftSpatialOn.g * 1.15);
 
   // 1B. Crossing cyan + magenta beams: smoke carries both cyan (G & B) and magenta (R > 2.5x cyan-only R) simultaneously
-  expect(analysis.crossingSmokeOn.r).toBeGreaterThan(0.008);
+  // The front light (Sprint 94) brightens the set behind the smoke, so the same smoke adds a little less. It was 0.0099, now 0.0078.
+  expect(analysis.crossingSmokeOn.r).toBeGreaterThan(0.0065);
   expect(analysis.crossingSmokeOn.g).toBeGreaterThan(0.012);
   expect(analysis.crossingSmokeOn.b).toBeGreaterThan(0.015);
   expect(analysis.crossingSmokeOn.r).toBeGreaterThan(analysis.cyanOnlySmoke.r * 2.5);

@@ -291,3 +291,37 @@ test('Signal Tower proxy spots follow moving beam axes to the stage surfaces', a
   expect(poses.at(-1)).not.toEqual(poses[0]);
   expect(shaderErrors).toEqual([]);
 });
+
+test('S94: Detroit Act 3 reads fully black on blackout even with the stage key and mirror ball lit', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto('/?probe&no-sw');
+  page.on('dialog', (dialog) => void dialog.accept());
+  await page.waitForFunction(() => typeof window.stageforgeProbe?.graphicsProbe === 'function', undefined, { timeout: 30_000 });
+  await page.evaluate(() => window.stageforgeProbe.startConcertAct(2));
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().detroitActId), { timeout: 25_000 }).toBe('detroit-act-3');
+  const read = () => page.evaluate(() => {
+    const p = window.stageforgeProbe;
+    p.stepAndReadLuminance(30);
+    const res = p.stepAndReadLuminance(30);
+    return { y: res.grid.whole.y, fill: p.graphicsProbe().surfaceLighting.showCoupledFillActive };
+  });
+  // Seeking can be lost while the track loads, so seek again on each poll until the stage is lit.
+  await expect.poll(async () => {
+    await page.evaluate(() => window.stageforgeProbe.seekConcertTrack(60));
+    await page.waitForTimeout(600);
+    return (await read()).y;
+  }, { timeout: 30_000 }).toBeGreaterThan(0.005);
+  expect((await read()).fill).toBe(true);
+
+  await page.getByRole('button', { name: /Blackout/i }).first().click();
+  await waitFrames(page, 8);
+  const dark = await page.evaluate(() => {
+    const p = window.stageforgeProbe;
+    p.stepAndReadLuminance(30);
+    const res = p.stepAndReadLuminance(30);
+    return { y: res.grid.whole.y, maxCell: Math.max(...res.grid.cells.map((c) => c.y)) };
+  });
+  expect(dark.y).toBeLessThan(0.0005);
+  expect(dark.maxCell).toBeLessThan(0.0005);
+});

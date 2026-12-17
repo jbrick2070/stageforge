@@ -91,6 +91,7 @@ export interface ConcertOpticsHost {
   readonly rebuildBeamPools: () => void;
   readonly onPixelFxSystemsLoaded?: () => void;
   readonly getReflectionCaptureBaseExclusions: () => THREE.Object3D[];
+  readonly getVenueRoot?: () => THREE.Object3D | undefined;
 }
 
 export interface DetroitArmLiftCurve {
@@ -370,6 +371,7 @@ export interface EnvironmentEmittersFrameInput {
   accentG?: number;
   accentB?: number;
   ambientGain?: number;
+  reducedMotion?: boolean;
 }
 
 /**
@@ -539,6 +541,7 @@ export class ConcertOpticsDirector {
     maxInstances: undefined as number | undefined,
   };
 
+  private readonly mirrorBallCenter = new THREE.Vector3();
   private readonly mirrorBeamPool = Array.from({ length: 64 }, () => ({
     id: '',
     originX: 0, originY: 0, originZ: 0,
@@ -838,11 +841,8 @@ export class ConcertOpticsDirector {
       return;
     }
     if (this.reflectionSystem) {
-      if (!this.reflectionSystem.getStats().active) {
-        this.configureMirrorBallForCurrentRig();
-      } else if (this.mirrorBallStaticProbe) {
-        this.reflectionSystem.captureStaticProbe(this.host.renderer, this.reflectionCaptureExclusions());
-      }
+      // Always set it up again: a stage rebuilt inside the headset only lights the deck and steel.
+      this.configureMirrorBallForCurrentRig();
     }
   }
 
@@ -1441,6 +1441,21 @@ export class ConcertOpticsDirector {
     }
   }
 
+  /** Walls, ceiling, curtains and floor catch the dots on a desktop. Phones and headsets keep the deck and steel. */
+  private getMirrorBallReceivers(inXr: boolean): THREE.MeshStandardMaterial[] {
+    const { stageDeck, darkSteel } = this.host.mats;
+    const found = new Set<THREE.MeshStandardMaterial>([stageDeck, darkSteel]);
+    if (this.host.renderTier === 'high' && !inXr) {
+      this.host.getVenueRoot?.()?.traverse((obj) => {
+        const own = (obj as THREE.Mesh).material;
+        for (const mat of Array.isArray(own) ? own : [own]) {
+          if (mat instanceof THREE.MeshStandardMaterial && !mat.transparent) found.add(mat);
+        }
+      });
+    }
+    return [...found];
+  }
+
   private getHeightHazeReceivers(): THREE.MeshStandardMaterial[] {
     const mats = this.host.mats;
     return [
@@ -1576,7 +1591,7 @@ export class ConcertOpticsDirector {
     const rig = this.host.getCurrentRig();
     const ceiling = Math.min(this.host.getRoofY() - 1.4, (rig?.stageHeight ?? 1.5) + 6.4);
     const ballPos = new THREE.Vector3(0, Math.max(4.4, ceiling), (rig?.stageDepth ?? 10) * 0.25);
-    const mats = this.host.mats;
+    this.mirrorBallCenter.copy(ballPos);
     this.reflectionSystem.configure(true, {
       position: ballPos,
       radiusM: 0.40,
@@ -1584,7 +1599,7 @@ export class ConcertOpticsDirector {
       rpm: this.mirrorBallRpm,
       isXrStandalone: this.host.renderTier === 'low',
       aerialSparkleFan: this.mirrorBallSparkleFan,
-      receivers: [mats.stageDeck, mats.darkSteel],
+      receivers: this.getMirrorBallReceivers(inXr),
     });
     if (this.mirrorBallStaticProbe && !inXr && !this.host.isContextLost?.()) {
       this.reflectionSystem.captureStaticProbe(this.host.renderer, this.reflectionCaptureExclusions());
@@ -1810,8 +1825,10 @@ export class ConcertOpticsDirector {
       this.mirrorBeamView.length = 0;
       const ballOn = !this.sectionEffects || this.sectionEffects.mirrorBall === true;
       const limit = ballOn ? Math.min(input.beams.length, this.mirrorBeamPool.length) : 0;
+      let anyLight = false;
       for (let i = 0; i < limit; i++) {
         const fx = input.beams[i];
+        if (fx.root.visible && fx.lastPreviewIntensity > 0.05) anyLight = true;
         if (!fx.root.visible || fx.type !== 'beam' || fx.lastPreviewIntensity <= 0.05) continue;
         const slope = fx.frustum?.slope ?? ((fx.optics.farRadius - fx.optics.nearRadius) * fx.lastZoomScale) / Math.max(1, fx.optics.length);
         const beamDeg = 2 * THREE.MathUtils.radToDeg(Math.atan(Math.max(0.005, slope)));
@@ -1832,8 +1849,27 @@ export class ConcertOpticsDirector {
         slot.b = fx.lastPreviewB;
         this.mirrorBeamView.push(slot);
       }
+      // The ball hangs above every rigged head, so it gets a small spotlight of its own.
+      const pin = this.mirrorBeamPool[this.mirrorBeamView.length];
+      if (anyLight && pin && !inXr && this.host.renderTier === 'high') {
+        pin.id = 'mirror-ball-spot';
+        pin.originX = this.mirrorBallCenter.x + 3.2;
+        pin.originY = this.mirrorBallCenter.y - 0.6;
+        pin.originZ = this.mirrorBallCenter.z + 3;
+        pin.axisX = -0.723;
+        pin.axisY = 0.136;
+        pin.axisZ = -0.678;
+        pin.lensRadius = 0.05;
+        pin.slope = 0.03;
+        pin.beamAngleDeg = 4;
+        pin.intensity = 0.5;
+        pin.r = 1;
+        pin.g = 0.93;
+        pin.b = 0.82;
+        this.mirrorBeamView.push(pin);
+      }
       this.reflectionSystem.update(
-        input.dt,
+        input.reducedMotion ? 0 : input.dt,
         this.mirrorBeamView,
         input.previewMaster,
         input.blackout,

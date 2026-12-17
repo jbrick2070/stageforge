@@ -141,7 +141,7 @@ import type {
   MutableFixtureProxySpotParams,
   MutableShowCoupledFillOutput,
   ShowCoupledFillEnvelope,
-  SurfaceLightingRuntime,
+  StageKeyPose, SurfaceLightingRuntime,
 } from './surfaceLighting';
 import type { IldaClip } from '../data/ilda';
 import { getCatalogEntry, getCatalogMode, type CatalogDmxMode, type CatalogLaserSpec } from '../data/equipmentCatalog';
@@ -814,6 +814,8 @@ export class StageEngine {
   private readonly psnTargetQuaternion = new THREE.Quaternion();
   private deckTrim: THREE.MeshBasicMaterial | null = null;
   private scenicKey: THREE.SpotLight;
+  private stageKeyPose: StageKeyPose | null = null;
+  private placedStageKeyPose: StageKeyPose | null = null;
   private sideFills: THREE.SpotLight[] = [];
   private readonly surfaceLightingRuntime: SurfaceLightingRuntime | null;
   private qualityPresentation: QualityPresentationExtras = {
@@ -1556,6 +1558,7 @@ export class StageEngine {
       rebuildRigBatcher: () => { this.batcher?.rebuild(this.rigGroup); },
       rebuildBeamPools: () => { this.rebuildBeamPools(true); },
       onPixelFxSystemsLoaded: () => { this.syncCurtainBladeMode(); },
+      getVenueRoot: () => this.venueRoot,
       getReflectionCaptureBaseExclusions: () => {
         const out: THREE.Object3D[] = [this.glareSystem.mesh, this.multiCellFaces.mesh];
         if (this.beamPools) out.push(this.beamPools.group);
@@ -1768,6 +1771,30 @@ export class StageEngine {
       !this.xrShowLighting &&
       !this.renderSettings.trueColour
     );
+  }
+
+  /** Puts the neutral key light out front, sized to this stage, or back at its old fixed spot. */
+  private placeStageKey(focused: boolean) {
+    const rig = this.currentRig;
+    if (focused && !this.stageKeyPose && rig) {
+      this.stageKeyPose = this.surfaceLightingRuntime!.resolveStageKeyPose(rig.stageWidth, rig.stageDepth, rig.stageHeight);
+    }
+    const pose = focused ? this.stageKeyPose : null;
+    if (pose === this.placedStageKeyPose) return;
+    this.placedStageKeyPose = pose;
+    const key = this.scenicKey;
+    if (pose) {
+      key.position.set(...pose.position);
+      key.target.position.set(...pose.target);
+    } else {
+      key.position.set(-3, 12, 10);
+      key.target.position.set(0, 2.8, -0.5);
+    }
+    key.angle = pose ? pose.angle : 0.80;
+    key.penumbra = pose ? this.surfaceLightingRuntime!.stageKey.penumbra : 0.76;
+    key.distance = pose ? 0 : 33;
+    key.decay = pose ? 0 : 1.65;
+    key.target.updateMatrixWorld();
   }
 
   private isPresetContactGroundingEffective(): boolean {
@@ -2935,7 +2962,7 @@ export class StageEngine {
         if (ortho) this.scene.fog = null;
         if (workLight) {
           this.houseAmbient.intensity = Math.max(ambientIntensity, 1.4);
-          this.scenicKey.intensity = Math.max(scenicIntensity, 320);
+          this.scenicKey.intensity = Math.max(scenicIntensity, this.placedStageKeyPose ? this.surfaceLightingRuntime!.stageKey.workLight : 320);
           this.scene.environmentIntensity = Math.max(envIntensity, 0.55);
           this.lastWorkLightEnvIntensity = this.scene.environmentIntensity;
         } else {
@@ -2976,7 +3003,7 @@ export class StageEngine {
       const ei = this.scene.environmentIntensity;
       if (pipWorkLight && !pipBlackout) {
         this.houseAmbient.intensity = Math.max(ai, 1.4);
-        this.scenicKey.intensity = Math.max(si, 320);
+        this.scenicKey.intensity = Math.max(si, this.placedStageKeyPose ? this.surfaceLightingRuntime!.stageKey.workLight : 320);
         this.scene.environmentIntensity = Math.max(ei, 0.55);
       }
       try {
@@ -6896,6 +6923,7 @@ export class StageEngine {
     this.beamBackWallPlane.set(0, 0, 1, backWallOffset);
     this.opticsDirector.onRigRebuilt(rig, this.roofY);
     this.legacySideFillPoses = [];
+    this.stageKeyPose = null;
     this.sideFills.forEach((light, i) => {
       const x = (i === 0 ? -1 : 1) * (rig.stageWidth / 2 + 1.35);
       const pos: [number, number, number] = [x * 0.82, 8.0, rig.stageDepth / 2 + 8.5];
@@ -10292,7 +10320,11 @@ export class StageEngine {
     this.ledSpillLight.intensity = this.previewHasMainWall && this.ledWallMats.length ? previewLedBright * (16 + previewFlash.beatPulse * 10) : 0;
     const customKeyFloor = amb && !blackoutActive && !darkOpening ? amb.keyFloor * roomGain * previewMaster : 0;
     const isShowDark = blackoutActive || darkOpening || previewMaster <= 0.001;
-    this.scenicKey.intensity = isShowDark ? 0 : Math.max(activeLightPower * 168 + previewBlinder * 80, customKeyFloor);
+    const stageKey = this.isShowCoupledFillEffective() ? this.surfaceLightingRuntime!.stageKey : null;
+    this.placeStageKey(stageKey !== null);
+    this.scenicKey.intensity = isShowDark ? 0 : stageKey
+      ? Math.min(stageKey.max * previewMaster, activeLightPower * stageKey.gain) + previewBlinder * stageKey.blinder
+      : Math.max(activeLightPower * 168 + previewBlinder * 80, customKeyFloor);
 
     // Wave D3 DL19: Show-coupled ambient & IBL fill preserving clear-only true blackouts (no 0.06 floor).
     if (this.showFillEnvelope && this.showFillOut) {
@@ -10431,6 +10463,7 @@ export class StageEngine {
       accentG: previewAccentColor.g,
       accentB: previewAccentColor.b,
       ambientGain: roomGain * previewMaster,
+      reducedMotion: this.prefersReducedMotion || this.renderSettings.reducedEffects,
     });
     // `FL6`: the spectacle runs on the AUTHORITATIVE show clock (take playhead live, media time offline), never wall-clock.
     this.spectacle?.evaluate(offline ? nowMs : this.spectacleShowClock?.current.playhead() ?? 0, dt, blackoutActive || darkOpening);

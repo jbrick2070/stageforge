@@ -404,7 +404,7 @@ vec3 evaluateMirrorBallRoomDots(vec3 worldPos, vec3 worldN) {
   if (facing <= 0.01) return vec3(0.0);
 
   float latSpacing = 3.14159265 / max(8.0, uMirrorBallNLat);
-  float halfAngle = 0.24 * latSpacing;
+  float halfAngle = 0.13 * latSpacing;
   float shoulder = max(0.35 * halfAngle, 0.004);
   float atten = 1.0 / (1.0 + 0.018 * dist * dist);
 

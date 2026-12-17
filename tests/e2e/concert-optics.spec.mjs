@@ -194,3 +194,40 @@ test('B2: Concert optics & Pixel FX UI persists on ShowState, supports Ctrl+Z/Ct
 
   expect(errors).toEqual([]);
 });
+
+test('S94: the mirror ball gets one beam of its own in Mirror Ball, none in First Pulse or on blackout, and turns slowly', async ({ page }) => {
+  test.setTimeout(120_000);
+  const ball = () => page.evaluate(() => {
+    const b = window.stageforgeProbe.graphicsProbe().mirrorBall;
+    return { active: b.active, beams: b.activeBeamCount, rpm: b.effectiveRpm };
+  });
+
+  await page.goto('/?probe&no-sw');
+  page.on('dialog', (dialog) => void dialog.accept());
+  await page.waitForFunction(() => typeof window.stageforgeProbe?.graphicsProbe === 'function', undefined, { timeout: 30_000 });
+  await page.evaluate(() => window.stageforgeProbe.startConcertAct(0));
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().detroitActId), { timeout: 25_000 }).toBe('detroit-act-1');
+
+  // Seeking can be lost while the track is still loading, so each poll seeks again before it reads.
+  const ballAt = async (seconds) => {
+    await page.evaluate((s) => window.stageforgeProbe.seekConcertTrack(s), seconds);
+    await page.waitForTimeout(600);
+    return ball();
+  };
+
+  // 13 s is bar 6: the Mirror Ball section (bars 4 to 8).
+  await expect.poll(async () => (await ballAt(13)).beams, { timeout: 30_000 }).toBe(1);
+  const lit = await ball();
+  expect(lit.active).toBe(true);
+  expect(lit.rpm).toBeGreaterThan(0);
+  expect(lit.rpm).toBeLessThanOrEqual(1);
+
+  // 21 s is bar 10: First Pulse, where the ball is switched off for the section.
+  await expect.poll(async () => (await ballAt(21)).beams, { timeout: 30_000 }).toBe(0);
+
+  // Back at 13 s, a blackout takes the ball's light away at once.
+  await expect.poll(async () => (await ballAt(13)).beams, { timeout: 30_000 }).toBe(1);
+  await page.getByRole('button', { name: /Blackout/i }).first().click();
+  await expect.poll(async () => (await ball()).beams, { timeout: 15_000 }).toBe(0);
+  expect((await ball()).beams).toBe(0);
+});

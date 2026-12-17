@@ -214,6 +214,23 @@ export function computeFixtureProxySpotParams(
   out.intensity = (clampedPreview * 145 * fluxWeight + Math.max(0, sample.previewBlinder) * 45) * Math.max(0, sample.roomGain);
 }
 
+/** The neutral front light on desktop. It has no distance falloff, so these are light levels on the stage itself. */
+export const STAGE_KEY = Object.freeze({ gain: 16, max: 8, blinder: 1, workLight: 4, penumbra: 0.6 });
+
+export interface StageKeyPose {
+  readonly position: readonly [number, number, number];
+  readonly target: readonly [number, number, number];
+  readonly angle: number;
+}
+
+/** Out in front of the stage and above it, with a cone just wide enough for the deck. */
+export function resolveStageKeyPose(width: number, depth: number, height: number): StageKeyPose {
+  const position = [-width * 0.12, height + 11, depth / 2 + 14] as const;
+  const target = [0, height + 1.2, -depth * 0.2] as const;
+  const reach = Math.hypot(position[0] - target[0], position[1] - target[1], position[2] - target[2]);
+  return { position, target, angle: Math.atan(((width / 2 + 1) * 1.1) / reach) };
+}
+
 export interface ShowCoupledFillStepInput {
   readonly dt: number;
   readonly enabled: boolean;
@@ -352,6 +369,8 @@ export interface SurfaceLightingRuntime {
   readonly createShowCoupledFillEnvelope: () => ShowCoupledFillEnvelope;
   readonly createMutableShowCoupledFillOutput: typeof createMutableShowCoupledFillOutput;
   readonly resolveLedEmissiveGain: typeof resolveLedEmissiveGain;
+  readonly stageKey: typeof STAGE_KEY;
+  readonly resolveStageKeyPose: typeof resolveStageKeyPose;
 }
 
 export const surfaceLightingRuntime: SurfaceLightingRuntime = Object.freeze({
@@ -361,5 +380,7 @@ export const surfaceLightingRuntime: SurfaceLightingRuntime = Object.freeze({
   createShowCoupledFillEnvelope: () => new ShowCoupledFillEnvelope(),
   createMutableShowCoupledFillOutput,
   resolveLedEmissiveGain,
+  stageKey: STAGE_KEY,
+  resolveStageKeyPose,
 });
 
