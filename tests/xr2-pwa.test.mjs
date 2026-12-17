@@ -507,7 +507,7 @@ test('Android and conference demo docs stay coupled to shipped manifests, shortc
     'StageForge 3D',
     'StageForge XR',
     'Add to Home screen',
-    'Offline Show Ready',
+    'Saved for offline use',
     'Show desk',
     'Connect now',
     'MIDI controller connection',
@@ -574,9 +574,9 @@ test('Android and conference demo docs stay coupled to shipped manifests, shortc
   assert.ok(demoDoc.includes('Stop All Clips') && demoDoc.includes('focus is not on an interactive `<button>`'));
   // - Local design storage only persists rig/stage layout (not cues/takes), so conference-demo.md must not advise "Save as local design" for cue shows.
   assert.equal(demoDoc.includes('Save as local design'), false);
-  // - Walk in VR sets isCustom=true and renders "App shell cached" in XrShowApp.tsx, whereas default Signal Tower XR renders "Offline Show Ready".
-  assert.ok(xrShowSource.includes('App shell cached') && xrShowSource.includes('Offline Show Ready'));
-  assert.ok(demoDoc.includes('App shell cached') && demoDoc.includes('Offline Show Ready'));
+  // - Walk in VR sets isCustom=true and renders "This page works offline." in XrShowApp.tsx, whereas default Signal Tower XR renders "Saved for offline use".
+  assert.ok(xrShowSource.includes('This page works offline.') && xrShowSource.includes('Saved for offline use'));
+  assert.ok(demoDoc.includes('This page works offline.') && demoDoc.includes('Saved for offline use'));
   // - APC40 More controls labels note 0x66 "Auto-LD" on screen (hardware "Session").
   const musicGroup = APC_BUTTON_GROUPS.find((group) => group.name === 'Music and tempo');
   assert.ok(musicGroup?.hardware.includes('Session'));
@@ -605,7 +605,7 @@ test('Android and conference demo docs stay coupled to shipped manifests, shortc
   }
 
   for (const token of [
-    'Offline Show Ready',
+    'Saved for offline use',
     'Airplane Mode',
     'Play Signal Tower',
     'Play synth demo',

@@ -107,7 +107,7 @@ test('XR2 preloads the shipped track and starts immersive VR from one trusted cl
   } finally {
     releaseTrack();
   }
-  await expect(page.getByText('WebXR Immersive VR Ready')).toBeVisible();
+  await expect(page.getByText('Ready for VR')).toBeVisible();
   await expect(page.getByRole('button', { name: '360° Cinema Mode', exact: true })).toBeVisible();
   await expectShow(page, {
     ready: true, phase: 'ready', mode: 'landing', audioSource: 'file', trackBytes,
@@ -331,7 +331,7 @@ test('XR2 gives OLED display glasses and a 375 × 667 browser the cinema HUD and
   await page.setViewportSize({ width: 375, height: 667 });
   await page.goto(showUrl);
   const button = page.getByRole('button', { name: 'Enter 360° Cinema Show', exact: true });
-  await expect(page.getByText('360° Fullscreen Cinema Ready')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('Ready to watch on this screen')).toBeVisible({ timeout: 15_000 });
   await expect(immersiveButton(page)).toHaveCount(0);
   const overflow = () => page.evaluate(() => {
     const root = document.documentElement;

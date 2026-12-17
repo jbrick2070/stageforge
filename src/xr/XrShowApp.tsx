@@ -73,6 +73,7 @@ const DetroitOfflineAudio = lazy(() => import('./DetroitOfflineAudio').catch((er
   console.warn('Could not load Detroit offline audio controls', error);
   return { default: () => <p className="xr-notice">Offline audio controls unavailable.</p> };
 }));
+const OpenOnQuest = lazy(() => import('./OpenOnQuest').catch(() => ({ default: () => null })));
 const OPENING = getDemoPosition(0);
 const XR_MODEL_LOAD_ESCAPE_MS = 15_000;
 const SPATIAL_HINT_STORAGE_KEY = 'stageforge.xr.spatialHintDismissed';
@@ -143,7 +144,7 @@ export function XrShowApp() {
   const openBundleFile = useRef<(file: File | null) => void>(() => {});
   const bundleInputRef = useRef<HTMLInputElement>(null);
   const [view, setView] = useState({
-    mode: 'landing' as ShowMode, phase: 'loading' as ShowPhase, immersive: false, notice: '',
+    mode: 'landing' as ShowMode, phase: 'loading' as ShowPhase, immersive: false, xrCapable: false, notice: '',
     isCustom: false, hasTake: false, title: 'Signal Tower',
     lookLabel: 'Auto Show', lookMode: 'auto' as 'take' | 'auto' | 'static', lookIndex: 0, lookCount: 1,
     takeDurationSeconds: 0, bundleLoading: false,
@@ -691,7 +692,7 @@ export function XrShowApp() {
       const activeLookEntry = lookDeck?.looks[lookDeck.index];
       const takeDurationSeconds = takePlayer ? takePlayer.getStatus().durationMs / 1000 : 0;
       setView({
-        mode, phase, immersive: canEnterXr(),
+        mode, phase, immersive: canEnterXr(), xrCapable: xrSupported,
         notice: [notice, xrAdmissionDecision?.notice].filter(Boolean).join(' '),
         isCustom, hasTake, title,
         lookMode: activeLookEntry?.mode ?? 'auto',
@@ -2184,46 +2185,27 @@ export function XrShowApp() {
             <p className="xr-description">
               {view.isCustom
                 ? view.hasTake
-                  ? 'Watch your recorded lighting take and synced audio in 360° VR or fullscreen cinema, or step through Auto Show and saved cues.'
-                  : 'Walk your custom stage in 360° VR or fullscreen cinema. Switch viewpoints and cycle looks at your own pace.'
+                  ? 'Watch your recorded lights and sound in VR or on this screen, or step through your saved cues.'
+                  : 'Walk your own stage in VR or on this screen. Change seats and looks at your own pace.'
                 : concertActive
-                  ? 'Seven original tracks across iconic Detroit venues — Grand Fox Theatre, Russell Industrial Warehouse, St. Andrew’s Club, Signal Tower, Hart Plaza Waterfront, and Detroit Ballpark Field. Autoplays with blackout intermissions, or jump to any Act.'
-                  : 'A synchronized 360° lighting and laser simulation. Choose a viewpoint and experience the arena at your own pace.'}
+                  ? 'Seven original tracks in famous Detroit venues. The lights go dark between acts. Pick any act below.'
+                  : 'A lighting and laser show in a big arena. Look around from any seat.'}
             </p>
-            {concertActive && view.phase === 'ready' && (
-              <div className="xr-act-list" role="group" aria-label="Detroit concert acts">
-                {DETROIT_CONCERT_ACTS.map((act, idx) => (
-                  <button
-                    key={act.id}
-                    type="button"
-                    className="xr-act-pill"
-                    aria-pressed={view.actIndex === idx}
-                    onClick={() => selectShow.current(DETROIT_CONCERT_ID, idx)}
-                  >
-                    <strong>{act.actNumber}. {act.title}</strong>
-                    <span>{act.venueLabel} · {formatConcertDuration(act.durationSeconds)}</span>
-                  </button>
-                ))}
-              </div>
-            )}
             <p className="xr-safety">{XR_SHOW_SAFETY_LABEL}</p>
             {(pwaStatus === 'ready' || pwaStatus === 'offline-cached') && (
               <p className="xr-offline-ready" role="status">
-                {concertActive || view.isCustom ? 'App shell cached' : 'Offline Show Ready'}
+                {concertActive ? 'This page works offline. The concert music is saved separately.' : view.isCustom ? 'This page works offline.' : 'Saved for offline use'}
               </p>
-            )}
-            {concertActive && (pwaStatus === 'ready' || pwaStatus === 'offline-cached') && (
-              <Suspense fallback={null}><DetroitOfflineAudio /></Suspense>
             )}
             {view.phase === 'ready' && (
               <>
                 <p className="xr-device">
-                  {view.immersive ? 'WebXR Immersive VR Ready' : '360° Fullscreen Cinema Ready'}
+                  {view.immersive ? 'Ready for VR' : 'Ready to watch on this screen'}
                   {concertActive && !view.actLoading && (
-                    <small>All 7 tracks &amp; transforming venues · Auto-Advance · Act {activeAct.actNumber}/7 · {activeAct.title} ({activeAct.venueLabel})</small>
+                    <small>Act {activeAct.actNumber} of 7: {activeAct.title}, {activeAct.venueLabel}. The acts play one after another.</small>
                   )}
                   {!concertActive && !view.immersive && (
-                    <small>OLED display glasses · XREAL / VITURE / RayNeo · desktop / phone</small>
+                    <small>Works on computers, phones and display glasses.</small>
                   )}
                 </p>
                 {view.immersive && (
@@ -2260,6 +2242,28 @@ export function XrShowApp() {
                     360° Cinema Mode
                   </button>
                 )}
+                {!view.xrCapable && !view.isCustom && (
+                  <Suspense fallback={null}><OpenOnQuest showId={view.showId} actIndex={view.actIndex} /></Suspense>
+                )}
+                {concertActive && (
+                  <div className="xr-act-list" role="group" aria-label="Detroit concert acts">
+                    {DETROIT_CONCERT_ACTS.map((act, idx) => (
+                      <button
+                        key={act.id}
+                        type="button"
+                        className="xr-act-pill"
+                        aria-pressed={view.actIndex === idx}
+                        onClick={() => selectShow.current(DETROIT_CONCERT_ID, idx)}
+                      >
+                        <strong>{act.actNumber}. {act.title}</strong>
+                        <span>{act.venueLabel} · {formatConcertDuration(act.durationSeconds)}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {concertActive && (pwaStatus === 'ready' || pwaStatus === 'offline-cached') && (
+                  <Suspense fallback={null}><DetroitOfflineAudio /></Suspense>
+                )}
               </>
             )}
             {view.phase === 'loading' && (
@@ -2288,7 +2292,7 @@ export function XrShowApp() {
                   type="file"
                   accept=".sfshow,.zip,.stageforge.zip,application/zip"
                   className="xr-visually-hidden"
-                  aria-label="Open .sfshow or .stageforge.zip bundle"
+                  aria-label="Open a show file"
                   data-testid="xr-open-bundle-input"
                   disabled={view.bundleLoading}
                   onChange={(event) => {
@@ -2304,7 +2308,7 @@ export function XrShowApp() {
                   disabled={view.bundleLoading}
                   onClick={() => bundleInputRef.current?.click()}
                 >
-                  {view.bundleLoading ? 'Opening bundle…' : 'Open .stageforge.zip'}
+                  {view.bundleLoading ? 'Opening…' : 'Open a show file'}
                 </button>
               </div>
             )}
@@ -2318,7 +2322,7 @@ export function XrShowApp() {
         </section>
       )}
       {view.mode === 'xr' && view.phase === 'entering' && (
-        <div className="xr-entry-status" role="status">Connecting to immersive VR…</div>
+        <div className="xr-entry-status" role="status">Starting VR…</div>
       )}
     </main>
   );

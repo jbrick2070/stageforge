@@ -331,7 +331,7 @@ async function expectController(page, timeout = pollOptions.timeout) {
 async function expectOnlineShowReady(page) {
   await expectController(page, firstInstallTimeout);
   await expectShow(page, { ready: true, pwaStatus: 'ready', audioSource: 'file', trackBytes });
-  await expect(page.getByText('Offline Show Ready', { exact: true })).toBeVisible();
+  await expect(page.getByText('Saved for offline use', { exact: true })).toBeVisible();
 }
 
 function workerPrecacheReady(page) {
@@ -602,7 +602,7 @@ siteTest('Studio and XR manifests install with distinct IDs and launch offline @
     await expect(phoneStartPage.getByRole('button', { name: 'Pause', exact: true })).toBeVisible(pollOptions);
 
     // Separate fine-pointer desktop context (1280x900, non-mobile, non-touch) offline Studio launch:
-    // Start a Show -> Play Signal Tower -> Walk in VR (`App shell cached`).
+    // Start a Show -> Play Signal Tower -> Walk in VR (`This page works offline.`).
     const beforeDesktopMp3Count = offlineSwAudioResponses.length;
     const desktopNav = await desktopPage.reload({ waitUntil: 'networkidle' });
     expect(desktopNav?.fromServiceWorker()).toBe(true);
@@ -617,7 +617,7 @@ siteTest('Studio and XR manifests install with distinct IDs and launch offline @
     expect(offlineSwAudioResponses.slice(beforeDesktopMp3Count).some((entry) => entry.fromSw)).toBe(true);
 
     await desktopPage.getByTestId('mode-rail-vr').click();
-    await expect(desktopPage.getByText('App shell cached', { exact: true })).toBeVisible(pollOptions);
+    await expect(desktopPage.getByText('This page works offline.', { exact: true })).toBeVisible(pollOptions);
 
     // Offline XR cold launch + offline CDP manifest parse in the Android offline context.
     const xrOfflineNav = await xrPage.reload();
@@ -799,7 +799,7 @@ siteTest('Sprint 43: cold Studio startup fetches 0 schema chunks, and offline sa
   await expect(page).toHaveURL(/\/stageforge\/xr-show\.html\?walk=[a-zA-Z0-9_-]+$/, pollOptions);
   await expect(page.getByRole('heading', { name: legacyV3.rig.name, exact: true })).toBeVisible(pollOptions);
   await expect(page.getByText(/STAGEFORGE 3D · (?:CUSTOM STAGE|RECORDED TAKE) VR/)).toBeVisible(pollOptions);
-  await expect(page.getByText('App shell cached', { exact: true })).toBeVisible(pollOptions);
+  await expect(page.getByText('This page works offline.', { exact: true })).toBeVisible(pollOptions);
 
   expect(site.offlineBlockedRequests().filter((p) => p !== `${mount}sw.js`)).toEqual([]);
   expect(failures).toEqual([]);
@@ -954,7 +954,7 @@ siteTest('XR2 PWA retains the open editor offline until release B can retire rel
   await showPage.reload();
   await expectRelease(showPage, 'A');
   await expectShow(showPage, { ready: true, pwaStatus: 'offline-cached', trackBytes });
-  await expect(showPage.getByText('Offline Show Ready', { exact: true })).toBeVisible();
+  await expect(showPage.getByText('Saved for offline use', { exact: true })).toBeVisible();
   const lazyResponse = page.waitForResponse(response => response.url().includes('ShortcutOverlay'));
   await page.getByTestId('studio-shortcuts-btn').click();
   await expect(page.getByTestId('shortcut-overlay')).toContainText('Keyboard & 3D Navigation Shortcuts (A)');

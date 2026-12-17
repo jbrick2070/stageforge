@@ -18,6 +18,13 @@ export const XR_LAZY_PRECACHE_MODULES = Object.freeze([
     requireDeferredSchema: false,
   }),
   Object.freeze({
+    // S109 "Have a Meta Quest?" block on the landing page (only loaded when this browser cannot enter VR).
+    id: 'OpenOnQuest',
+    facadeSuffix: '/src/xr/OpenOnQuest.tsx',
+    chunkPattern: /(?:^|\/)OpenOnQuest-[^/]+\.js$/,
+    requireDeferredSchema: false,
+  }),
+  Object.freeze({
     id: 'goboAtlas',
     facadeSuffix: '/src/engine/goboAtlas.ts',
     chunkPattern: /(?:^|\/)goboAtlas-[^/]+\.js$/,

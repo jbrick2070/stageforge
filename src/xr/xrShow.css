@@ -450,6 +450,17 @@ button:focus-visible { outline: 2px solid #a7f6ff; outline-offset: 3px; }
   text-align: center;
 }
 
+@media (min-width: 721px) and (max-height: 860px) {
+  .xr-landing { padding-block: 14px; }
+  .xr-panel { width: min(100%, 620px); }
+  .xr-panel h1 { margin: 2px 0 6px; font-size: clamp(2.6rem, 9vh, 3.6rem); }
+  .xr-kicker, .xr-safety, .xr-description { margin-block: 4px; }
+  .xr-description { max-width: 58ch; line-height: 1.4; }
+  .xr-show-picker { margin-bottom: 8px; }
+  .xr-device { margin: 8px 0 6px; }
+  .xr-act-list { margin: 8px 0; }
+}
+
 @media (max-height: 520px) {
   .xr-landing { padding-block: 16px; }
   .xr-panel h1 { font-size: clamp(3rem, 12vh, 5rem); }
