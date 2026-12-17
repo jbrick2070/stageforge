@@ -1,5 +1,6 @@
 import { withExportRole } from './exportRole';
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { StageProp } from '../types/show';
 import type { RenderTier } from './hardwareMaterials';
 
@@ -133,6 +134,32 @@ function rod(parent: THREE.Group, a: THREE.Vector3, b: THREE.Vector3, radius: nu
   mesh.position.copy(a).lerp(b, 0.5);
   mesh.quaternion.setFromUnitVectors(point(0, 1, 0), delta.normalize());
   parent.add(mesh);
+}
+
+/**
+ * Join the still parts of a piece that share a material, so a marquee costs 3 draws in a headset instead of 5.
+ * Moving fabric and lamp rows stay separate. The Studio keeps every part: its stock models replace them one by one.
+ */
+export function joinScenicParts(piece: ScenicPiece): ScenicPiece {
+  const still = new Map<THREE.Material, THREE.Mesh[]>();
+  for (const child of piece.root.children) {
+    const mesh = child as THREE.Mesh;
+    if (!mesh.isMesh || (mesh as THREE.InstancedMesh).isInstancedMesh || mesh === piece.air) continue;
+    const material = mesh.material as THREE.Material;
+    still.set(material, [...still.get(material) ?? [], mesh]);
+  }
+  for (const [material, parts] of still) {
+    if (parts.length < 2) continue;
+    const geometry = mergeGeometries(parts.map(part => {
+      part.updateMatrix();
+      return part.geometry.clone().applyMatrix4(part.matrix);
+    }), false);
+    if (!geometry) continue;
+    piece.root.remove(...parts);
+    for (const part of parts) part.geometry.dispose();
+    piece.root.add(withExportRole(new THREE.Mesh(geometry, material), 'stage'));
+  }
+  return piece;
 }
 
 export function buildScenicPiece(prop: StageProp, hardware: THREE.Material, tier: RenderTier = 'high'): ScenicPiece {

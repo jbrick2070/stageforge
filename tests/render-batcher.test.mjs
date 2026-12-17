@@ -12,6 +12,7 @@ const compiler = await createServer({
 after(() => compiler.close());
 
 const { RenderBatcher, BATCH_HIDDEN_LAYER, isBatchable, geometryHash, sameGeometry } = await compiler.ssrLoadModule('/src/engine/renderBatcher.ts');
+const { hasShaderHook, registerShaderHook, unregisterShaderHook } = await compiler.ssrLoadModule('/src/engine/shaderHookRegistry.ts');
 const { VOLUMETRIC_BEAM_VARIANT, volumetricBeamProxy } = await compiler.ssrLoadModule('/src/engine/beamProxy.ts');
 const { VOLUMETRIC_BEAM_VERT, VOLUMETRIC_BEAM_FRAG } = await compiler.ssrLoadModule('/src/engine/shaders.ts');
 const { SIX_FACET_LINEAR_PRISM } = await compiler.ssrLoadModule('/src/engine/prismPattern.ts');
@@ -650,6 +651,71 @@ test('QA regressions: needsUpdate stays batched, non-additive or swapped shader 
     assert.equal(warned, 1);
   } finally {
     console.warn = warn;
+  }
+});
+
+/** A stage with three boxes in steel and three in chrome, both shared rig materials. */
+function stageGear() {
+  const { scene, root } = rig(0);
+  const gear = new THREE.Group();
+  gear.name = 'Stage and PA';
+  root.add(gear);
+  const steel = new THREE.MeshStandardMaterial({ color: 0x1b1e26, roughness: 0.36, metalness: 0.82 });
+  const chrome = new THREE.MeshStandardMaterial({ color: 0xe6edf7, roughness: 0.14, metalness: 0.95 });
+  steel.userData.sharedRigMaterial = true;
+  chrome.userData.sharedRigMaterial = true;
+  const parts = [steel, steel, steel, chrome, chrome, chrome].map((material, i) => {
+    const part = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), material);
+    part.position.x = i * 2;
+    gear.add(part);
+    return part;
+  });
+  return { scene, root, steel, chrome, parts };
+}
+
+test('the headset show draws unmoving stage gear as one surface', () => {
+  const { scene, root, steel, parts } = stageGear();
+  const batcher = new RenderBatcher(scene);
+  batcher.rebuild(root);
+  assert.equal(batches(batcher).length, 2, 'the Studio keeps one instanced draw per part and material');
+
+  batcher.mergeStage = true;
+  batcher.rebuild(root);
+  assert.deepEqual(batches(batcher).map(mesh => mesh.name), ['Batch: Stage ConsolidatedSurface']);
+  assert.ok(parts.every(onHiddenLayer));
+  const [merged] = batches(batcher);
+  assert.equal(merged.geometry.index.count / 3, 6 * 12);
+  const surface = merged.geometry.getAttribute('aVenueSurface');
+  assert.ok(Math.abs(surface.getX(0) - 0.36) < 1e-6 && Math.abs(surface.getY(0) - 0.82) < 1e-6, 'each part keeps its own finish');
+
+  // The haze hooks some shared materials after the stage is built. The merge follows, and carries the hook.
+  registerShaderHook(steel, { id: 'height-haze', cacheKey: '|haze', order: 30, patch() {} });
+  scene.onBeforeRender();
+  assert.equal(batches(batcher).length, 2);
+  assert.equal(batches(batcher).filter(mesh => hasShaderHook(mesh.material, 'height-haze')).length, 1);
+  unregisterShaderHook(steel, 'height-haze');
+  scene.onBeforeRender();
+  assert.equal(batches(batcher).length, 1);
+  batcher.dispose();
+  assert.ok(parts.every(onDefaultLayer));
+});
+
+test('merged stage gear goes back to instancing if a part moves, hides or takes an unknown shader hook', () => {
+  for (const change of [
+    ({ parts }) => { parts[1].position.y = 3; },
+    ({ parts }) => { parts[4].visible = false; },
+    ({ steel }) => { registerShaderHook(steel, { id: 'needs-uv', cacheKey: '|uv', order: 5, patch() {} }); },
+  ]) {
+    const stage = stageGear();
+    const batcher = new RenderBatcher(stage.scene);
+    batcher.mergeStage = true;
+    batcher.rebuild(stage.root);
+    change(stage);
+    stage.scene.updateMatrixWorld();
+    stage.scene.onBeforeRender();
+    assert.ok(batches(batcher).every(mesh => mesh.isInstancedMesh || !/Stage/.test(mesh.name) || mesh.geometry.index.count < 6 * 36));
+    assert.ok(batches(batcher).some(mesh => mesh.isInstancedMesh), 'parts draw as instances again');
+    batcher.dispose();
   }
 });
 

@@ -3,6 +3,8 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { MAX_DETAILED_TEXTURE_BYTES, humanSuppression, readHumanRenderer } from '../data/detailedCrowdModels';
 import { DetailedHumans } from './detailedHumans';
 import { createEnginePostPipeline } from './enginePost';
+import { BakedIldaClip } from './ildaRenderer';
+import { ildaScanEnergyBudget } from './ildaScanEnergy';
 import { computeFrameLuminanceGrid } from './renderProbe';
 import { surfaceLightingRuntime } from './surfaceLighting';
 import type { EnginePostPipelineLike, StageEngineRuntime, ViewControlsLike } from './engineRuntime';
@@ -210,6 +212,7 @@ export function createStudioEngineRuntime(options?: StudioEngineRuntimeOptions):
       new DetailedHumans(onDisplay, onRestoreProcedural, onBindLighting, MAX_DETAILED_TEXTURE_BYTES, crowdDance),
     computeFrameLuminanceGrid,
     surfaceLighting: surfaceLightingRuntime,
+    ilda: { BakedIldaClip, ildaScanEnergyBudget },
     loadCaptureSession: () => import('../capture/captureSession'),
   };
 }

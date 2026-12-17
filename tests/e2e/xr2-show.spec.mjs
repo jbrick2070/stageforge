@@ -391,7 +391,8 @@ test('XR2 still starts with the library crowd when the posed crowd chunk is unav
   await expectShow(page, { ready: true, xrAdmission: { entryAllowed: true }, physicalOutputInterlocked: true });
   await enterXr(page);
   const { xr } = await readShow(page);
-  expect(xr.maxEyeTriangles).toBeGreaterThan(385_000);
+  // The library crowd is the heavier one: about 292,000 here, against 280,000 with the posed crowd.
+  expect(xr.maxEyeTriangles).toBeGreaterThan(286_000);
   expect(xr.maxEyeTriangles).toBeLessThanOrEqual(420_000);
   expect(xr.maxEyeCalls).toBeLessThanOrEqual(165);
 });
@@ -415,7 +416,7 @@ test('XR2 keeps the library crowd within budget when the posed crowd arrives aft
     expect((await lateResponse).ok()).toBe(true);
     await enterXr(page);
     const { xr } = await readShow(page);
-    expect(xr.maxEyeTriangles).toBeGreaterThan(385_000);
+    expect(xr.maxEyeTriangles).toBeGreaterThan(286_000);
     expect(xr.maxEyeTriangles).toBeLessThanOrEqual(420_000);
     expect(xr.maxEyeCalls).toBeLessThanOrEqual(165);
   } finally {

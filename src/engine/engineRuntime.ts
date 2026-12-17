@@ -152,6 +152,11 @@ export interface StageEngineRuntime {
   ) => DetailedHumans;
   readonly computeFrameLuminanceGrid?: typeof computeFrameLuminanceGrid;
   readonly surfaceLighting?: SurfaceLightingRuntime;
+  /** ILDA laser-picture playback. Only the Studio can load a clip, so `xr-show.html` never downloads it. */
+  readonly ilda?: {
+    readonly BakedIldaClip: typeof import('./ildaRenderer').BakedIldaClip;
+    readonly ildaScanEnergyBudget: typeof import('./ildaScanEnergy').ildaScanEnergyBudget;
+  };
   /** DL13: 100% lazy capture session loader (0 B in main startup and xr-show.html). */
   readonly loadCaptureSession?: () => Promise<typeof import('../capture/captureSession')>;
 }

@@ -1,7 +1,9 @@
 import { withExportRole } from './exportRole';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { applyAtomicShaderPatch, hasAnyShaderHooks, registerShaderHook } from './shaderHookRegistry';
+import {
+  applyAtomicShaderPatch, copyShaderHooks, getShaderHookSignature, hasAnyShaderHooks, listShaderHooks, registerShaderHook,
+} from './shaderHookRegistry';
 
 /**
  * Draws repeated opaque parts (moving-head yokes and housings, truss clamps, chain hoists, subwoofers,
@@ -113,10 +115,13 @@ interface VenueMergeBatch {
   /** Snapshot of each source's world matrix at merge time; any live transform releases the batch. */
   matrices: Float32Array[];
   ownerGroup: THREE.Object3D;
+  /** Headset show: each stage part's hook key, to merge again when an effect adds or drops a shader hook. */
+  stageHooks?: (() => string)[];
   released: boolean;
 }
 
 const VENUE_SURFACE_HOOK_ID = 'venue-surface-v1';
+const WORLD_SPACE_HOOKS: ReadonlySet<string> = new Set(['height-haze', 'mirror-ball-room-dots']);
 const VENUE_SURFACE_CACHE_KEY = '|stageforge-venue-surface-v1';
 
 function isIdentityMatrix(m: THREE.Matrix4): boolean {
@@ -161,10 +166,10 @@ function getValidCompoundSpec(mesh: THREE.Mesh): CompoundBatchSpec | null {
   return raw;
 }
 
-function isSafeVenueSurfaceMaterial(material: THREE.Material): material is THREE.MeshStandardMaterial {
+function isSafeVenueSurfaceMaterial(material: THREE.Material, stage = false): material is THREE.MeshStandardMaterial {
   if (material.type !== 'MeshStandardMaterial') return false;
   const m = material as THREE.MeshStandardMaterial;
-  if (m.userData?.sharedRigMaterial) return false;
+  if (!stage && m.userData?.sharedRigMaterial) return false;
   if (
     m.map || m.normalMap || m.roughnessMap || m.metalnessMap || m.aoMap ||
     m.emissiveMap || m.alphaMap || m.bumpMap || m.displacementMap || m.lightMap || m.envMap
@@ -185,6 +190,8 @@ function isSafeVenueSurfaceMaterial(material: THREE.Material): material is THREE
   if (m.emissiveIntensity !== 0 && (m.emissive.r !== 0 || m.emissive.g !== 0 || m.emissive.b !== 0)) {
     return false;
   }
+  // The stage merge copies its materials' hooks, as long as they work in world space.
+  if (stage && hasAnyShaderHooks(m)) return listShaderHooks(m).every(id => WORLD_SPACE_HOOKS.has(id));
   if (
     hasAnyShaderHooks(m) ||
     m.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile ||
@@ -396,6 +403,8 @@ export class RenderBatcher {
   private previousHook: THREE.Scene['onBeforeRender'];
   private syncObserver: ((ms: number, uploadBytes: number) => void) | null = null;
   private lastSyncUploadBytes = 0;
+  /** Headset show only: draw the unmoving stage gear as one mesh instead of one instanced draw per part. */
+  mergeStage = false;
 
   constructor(private scene: THREE.Scene, private minGroup = 2) {
     this.group.name = 'Render batches';
@@ -474,6 +483,8 @@ export class RenderBatcher {
   private build(root: THREE.Object3D) {
     root.updateWorldMatrix(true, true);
     const ids = new WeakMap<object, number>();
+    const gear = this.mergeStage ? root.getObjectByName('Stage and PA') : undefined;
+    if (gear) this.mergeSurfaces(gear, true);
 
     // Collect candidates for instancing first so repeated fixture/truss/hoist parts stay instanced
     // (preserving > 300 instances in render-budget.spec). Then merge remaining un-instanced static
@@ -733,122 +744,128 @@ export class RenderBatcher {
         }
       }
 
-      // Cross-material static Venue surface consolidation (B1 bank): bake linear albedo +
-      // (roughness, metalness) per vertex for compatible unmapped Standard venue surfaces.
-      if (ownerName === 'Venue') {
-        const surfaceBuckets = new Map<string, { template: THREE.MeshStandardMaterial; sources: THREE.Mesh[]; matSet: Set<THREE.Material> }>();
-        ownerGroup.traverse((node) => {
-          if (!isBatchable(node)) return;
-          const mesh = node as THREE.Mesh;
-          if (mesh.layers.mask !== DEFAULT_LAYER_MASK) return;
-          if (mesh.matrixWorld.determinant() <= 0) return;
-          const mat = mesh.material as THREE.Material;
-          if (!isSafeVenueSurfaceMaterial(mat)) return;
-          const geo = mesh.geometry;
-          const pos = geo.getAttribute('position');
-          const norm = geo.getAttribute('normal');
-          if (!pos || !norm) return;
-          if (
-            (pos as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute ||
-            (norm as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute
-          ) {
-            return;
-          }
-          const colors = geo.getAttribute('color');
-          if (mat.vertexColors && (colors?.itemSize !== 3 || colors.count !== pos.count)) return;
-          if (geo.drawRange.start !== 0 || (geo.drawRange.count !== Infinity && geo.drawRange.count < (geo.index ? geo.index.count : pos.count))) {
-            return;
-          }
-          const compatKey = `${mat.fog ? 1 : 0}|${mat.envMapIntensity}|${mat.toneMapped ? 1 : 0}|${mat.dithering ? 1 : 0}`;
-          let bucket = surfaceBuckets.get(compatKey);
-          if (!bucket) {
-            bucket = { template: mat, sources: [], matSet: new Set() };
-            surfaceBuckets.set(compatKey, bucket);
-          }
-          bucket.sources.push(mesh);
-          bucket.matSet.add(mat);
-        });
-
-        for (const bucket of surfaceBuckets.values()) {
-          if (bucket.sources.length < 2 || bucket.matSet.size < 2) continue;
-          const hasIndexed = bucket.sources.some((s) => Boolean(s.geometry.index));
-          const hasNonIndexed = bucket.sources.some((s) => !s.geometry.index);
-          const forceNonIndexed = hasIndexed && hasNonIndexed;
-          const baked: THREE.BufferGeometry[] = [];
-          try {
-            for (const source of bucket.sources) {
-              const smat = source.material as THREE.MeshStandardMaterial;
-              let clone = source.geometry.clone();
-              if (forceNonIndexed && clone.index) {
-                const expanded = clone.toNonIndexed();
-                clone.dispose();
-                clone = expanded;
-              }
-              clone.clearGroups();
-              // Strip extraneous attributes so every venue surface shares the exact minimal layout.
-              for (const attrName of Object.keys(clone.attributes)) {
-                if (attrName !== 'position' && attrName !== 'normal' && attrName !== 'color') {
-                  clone.deleteAttribute(attrName);
-                }
-              }
-              clone.applyMatrix4(source.matrixWorld);
-              const vCount = clone.getAttribute('position').count;
-              const colors = new Float32Array(vCount * 3);
-              const tint = smat.vertexColors ? clone.getAttribute('color') : undefined;
-              const surface = new Float32Array(vCount * 2);
-              const cr = smat.color.r, cg = smat.color.g, cb = smat.color.b;
-              const rough = smat.roughness, metal = smat.metalness;
-              for (let v = 0; v < vCount; v++) {
-                colors[v * 3] = cr * (tint ? tint.getX(v) : 1);
-                colors[v * 3 + 1] = cg * (tint ? tint.getY(v) : 1);
-                colors[v * 3 + 2] = cb * (tint ? tint.getZ(v) : 1);
-                surface[v * 2] = rough;
-                surface[v * 2 + 1] = metal;
-              }
-              clone.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-              clone.setAttribute('aVenueSurface', new THREE.BufferAttribute(surface, 2));
-              baked.push(clone);
-            }
-            const merged = mergeGeometries(baked, false);
-            if (!merged) continue;
-            merged.computeBoundingSphere();
-            const mergedMat = createVenueSurfaceMaterial(bucket.template);
-            const mergedMesh = withExportRole(new THREE.Mesh(merged, mergedMat), 'preview');
-            mergedMesh.name = 'Batch: Venue ConsolidatedSurface';
-            mergedMesh.renderOrder = 0;
-            mergedMesh.userData.renderBatch = true;
-            mergedMesh.matrixAutoUpdate = false;
-            const matrices = bucket.sources.map((s) => new Float32Array(s.matrixWorld.elements));
-            const sourceMaterials = bucket.sources.map((s) => s.material as THREE.Material);
-            const sourceSurfaceSnapshots = new Float32Array(bucket.sources.length * 6);
-            for (let si = 0; si < bucket.sources.length; si++) {
-              const sm = sourceMaterials[si] as THREE.MeshStandardMaterial;
-              const offset = si * 6;
-              sourceSurfaceSnapshots.set([sm.color.r, sm.color.g, sm.color.b,
-                sm.roughness, sm.metalness, Number(sm.vertexColors)], offset);
-            }
-            for (const source of bucket.sources) source.layers.set(BATCH_HIDDEN_LAYER);
-            this.venueMerges.push({
-              mesh: mergedMesh,
-              geometry: merged,
-              material: mergedMat,
-              ownedMaterial: true,
-              sources: bucket.sources,
-              sourceMaterials,
-              sourceSurfaceSnapshots,
-              matrices,
-              ownerGroup,
-              released: false,
-            });
-            this.group.add(mergedMesh);
-          } finally {
-            for (const g of baked) g.dispose();
-          }
-        }
-      }
+      if (ownerName === 'Venue') this.mergeSurfaces(ownerGroup);
     }
 
     this.sync();
+  }
+
+  /**
+   * Cross-material surface merge: bake linear albedo + (roughness, metalness) per vertex for compatible
+   * unmapped Standard surfaces, so a whole group draws once. `stage` also takes the shared rig materials.
+   */
+  private mergeSurfaces(ownerGroup: THREE.Object3D, stage = false) {
+    const surfaceBuckets = new Map<string, { template: THREE.MeshStandardMaterial; sources: THREE.Mesh[]; matSet: Set<THREE.Material> }>();
+    ownerGroup.traverse((node) => {
+      if (!isBatchable(node)) return;
+      const mesh = node as THREE.Mesh;
+      if (mesh.layers.mask !== DEFAULT_LAYER_MASK) return;
+      if (mesh.matrixWorld.determinant() <= 0) return;
+      const mat = mesh.material as THREE.Material;
+      if (!isSafeVenueSurfaceMaterial(mat, stage)) return;
+      const geo = mesh.geometry;
+      const pos = geo.getAttribute('position');
+      const norm = geo.getAttribute('normal');
+      if (!pos || !norm) return;
+      if (
+        (pos as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute ||
+        (norm as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute
+      ) {
+        return;
+      }
+      const colors = geo.getAttribute('color');
+      if (mat.vertexColors && (colors?.itemSize !== 3 || colors.count !== pos.count)) return;
+      if (geo.drawRange.start !== 0 || (geo.drawRange.count !== Infinity && geo.drawRange.count < (geo.index ? geo.index.count : pos.count))) {
+        return;
+      }
+      const compatKey = `${mat.fog ? 1 : 0}|${mat.envMapIntensity}|${mat.toneMapped ? 1 : 0}|${mat.dithering ? 1 : 0}|${getShaderHookSignature(mat)}`;
+      let bucket = surfaceBuckets.get(compatKey);
+      if (!bucket) {
+        bucket = { template: mat, sources: [], matSet: new Set() };
+        surfaceBuckets.set(compatKey, bucket);
+      }
+      bucket.sources.push(mesh);
+      bucket.matSet.add(mat);
+    });
+
+    for (const bucket of surfaceBuckets.values()) {
+      if (bucket.sources.length < 2 || (!stage && bucket.matSet.size < 2)) continue;
+      const hasIndexed = bucket.sources.some((s) => Boolean(s.geometry.index));
+      const hasNonIndexed = bucket.sources.some((s) => !s.geometry.index);
+      const forceNonIndexed = hasIndexed && hasNonIndexed;
+      const baked: THREE.BufferGeometry[] = [];
+      try {
+        for (const source of bucket.sources) {
+          const smat = source.material as THREE.MeshStandardMaterial;
+          let clone = source.geometry.clone();
+          if (forceNonIndexed && clone.index) {
+            const expanded = clone.toNonIndexed();
+            clone.dispose();
+            clone = expanded;
+          }
+          clone.clearGroups();
+          // Strip extraneous attributes so every venue surface shares the exact minimal layout.
+          for (const attrName of Object.keys(clone.attributes)) {
+            if (attrName !== 'position' && attrName !== 'normal' && attrName !== 'color') {
+              clone.deleteAttribute(attrName);
+            }
+          }
+          clone.applyMatrix4(source.matrixWorld);
+          const vCount = clone.getAttribute('position').count;
+          const colors = new Float32Array(vCount * 3);
+          const tint = smat.vertexColors ? clone.getAttribute('color') : undefined;
+          const surface = new Float32Array(vCount * 2);
+          const cr = smat.color.r, cg = smat.color.g, cb = smat.color.b;
+          const rough = smat.roughness, metal = smat.metalness;
+          for (let v = 0; v < vCount; v++) {
+            colors[v * 3] = cr * (tint ? tint.getX(v) : 1);
+            colors[v * 3 + 1] = cg * (tint ? tint.getY(v) : 1);
+            colors[v * 3 + 2] = cb * (tint ? tint.getZ(v) : 1);
+            surface[v * 2] = rough;
+            surface[v * 2 + 1] = metal;
+          }
+          clone.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+          clone.setAttribute('aVenueSurface', new THREE.BufferAttribute(surface, 2));
+          baked.push(clone);
+        }
+        const merged = mergeGeometries(baked, false);
+        if (!merged) continue;
+        merged.computeBoundingSphere();
+        const mergedMat = createVenueSurfaceMaterial(bucket.template);
+        copyShaderHooks(bucket.template, mergedMat);
+        const mergedMesh = withExportRole(new THREE.Mesh(merged, mergedMat), 'preview');
+        mergedMesh.name = `Batch: ${stage ? 'Stage' : 'Venue'} ConsolidatedSurface`;
+        mergedMesh.renderOrder = 0;
+        mergedMesh.userData.renderBatch = true;
+        mergedMesh.matrixAutoUpdate = false;
+        const matrices = bucket.sources.map((s) => new Float32Array(s.matrixWorld.elements));
+        const sourceMaterials = bucket.sources.map((s) => s.material as THREE.Material);
+        const sourceSurfaceSnapshots = new Float32Array(bucket.sources.length * 6);
+        for (let si = 0; si < bucket.sources.length; si++) {
+          const sm = sourceMaterials[si] as THREE.MeshStandardMaterial;
+          const offset = si * 6;
+          sourceSurfaceSnapshots.set([sm.color.r, sm.color.g, sm.color.b,
+            sm.roughness, sm.metalness, Number(sm.vertexColors)], offset);
+        }
+        for (const source of bucket.sources) source.layers.set(BATCH_HIDDEN_LAYER);
+        this.venueMerges.push({
+          mesh: mergedMesh,
+          geometry: merged,
+          material: mergedMat,
+          ownedMaterial: true,
+          sources: bucket.sources,
+          sourceMaterials,
+          sourceSurfaceSnapshots,
+          matrices,
+          ownerGroup,
+          stageHooks: stage ? sourceMaterials.map(m => m.customProgramCacheKey) : undefined,
+          released: false,
+        });
+        this.group.add(mergedMesh);
+      } finally {
+        for (const g of baked) g.dispose();
+      }
+    }
   }
 
   /**
@@ -1010,6 +1027,7 @@ export class RenderBatcher {
       }
       if (ancestor !== root) groupShown = false;
       let invalidated = false;
+      let rehooked = false;
       for (let i = 0; i < merge.sources.length; i++) {
         const s = merge.sources[i];
         const expectedMat = merge.sourceMaterials[i];
@@ -1018,7 +1036,7 @@ export class RenderBatcher {
           s.material !== expectedMat ||
           !expectedMat.visible ||
           !s.visible ||
-          (merge.ownedMaterial && !isSafeVenueSurfaceMaterial(expectedMat))
+          (merge.ownedMaterial && !merge.stageHooks && !isSafeVenueSurfaceMaterial(expectedMat))
         ) {
           invalidated = true;
           break;
@@ -1038,6 +1056,7 @@ export class RenderBatcher {
             break;
           }
         }
+        if (merge.stageHooks && merge.stageHooks[i] !== expectedMat.customProgramCacheKey) rehooked = true;
         const cur = s.matrixWorld.elements;
         const snap = merge.matrices[i];
         for (let k = 0; k < 16; k++) {
@@ -1059,6 +1078,12 @@ export class RenderBatcher {
           invalidated = true;
           break;
         }
+      }
+      if (merge.stageHooks && (invalidated || rehooked) && root) {
+        // A moved or hidden part: go back to one instanced draw per part. A new hook: merge again with it.
+        if (invalidated) this.mergeStage = false;
+        this.rebuild(root);
+        return;
       }
       if (invalidated) {
         merge.released = true;

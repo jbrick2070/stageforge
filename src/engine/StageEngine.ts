@@ -134,8 +134,8 @@ import { selectBeamDecks, type BeamDeckUniforms } from './beamDecks';
 import { AtmosphericParticles, type ParticleLightingUpdate } from './ParticleSystem';
 import type { LitPuffsStats } from './litPuffs';
 import { laserGeometry } from './laserGeometry';
-import { BakedIldaClip, type IldaRenderMode } from './ildaRenderer';
-import { ildaScanEnergyBudget, type IldaScanEnergyProjector } from './ildaScanEnergy';
+import type { BakedIldaClip, IldaRenderMode } from './ildaRenderer';
+import type { IldaScanEnergyProjector } from './ildaScanEnergy';
 import type { CinematicDepthFlags, QualityPresentationExtras } from './qualityPolicy';
 import type {
   MutableFixtureProxySpotParams,
@@ -222,7 +222,7 @@ function isStageMeasureActive(opts: MeasureOverlayOptions): boolean {
 import { fitAuthoredFoh, fitAuthoredOverhead, fitTheatreConcertFoh, LED_DISPLAY_MATERIAL_NAME } from './fohFraming';
 import type { WebXrAudienceScene, XrAudienceSceneConfig } from '../xr/audienceScene';
 import type { XrPose } from '../xr/audienceExperience';
-import { buildScenicPiece, ScenicPiece } from './scenicProps';
+import { buildScenicPiece, joinScenicParts, ScenicPiece } from './scenicProps';
 import { UserModelManager, type ModelBytesResolver, type UserModelLoadStatus } from './userModels';
 import type { XrAdmissionDecision, XrAdmissionMode } from '../xr/xrAssetAdmission';
 import { matchesSelectionFilter, type SelectionFilterCategory } from '../data/selectionFilter';
@@ -1455,6 +1455,7 @@ export class StageEngine {
     this.scene.matrixAutoUpdate = false;
     this.rigGroup.matrixAutoUpdate = false;
     this.batcher = new RenderBatcher(this.scene);
+    this.batcher.mergeStage = Boolean(this.xrShowLighting);
     if (!this.xrShowLighting && this.renderTier !== 'low') {
       this.modelCache.gear = this.runtime?.createGearPreview?.(this.batcher, this);
     }
@@ -4504,8 +4505,9 @@ export class StageEngine {
   }
 
   private attachIldaToLaserUnits() {
-    if (!this.activeIldaClip || this.laserUnits.length === 0) return;
-    const baked = new BakedIldaClip(this.activeIldaClip);
+    const ilda = this.runtime?.ilda;
+    if (!ilda || !this.activeIldaClip || this.laserUnits.length === 0) return;
+    const baked = new ilda.BakedIldaClip(this.activeIldaClip);
     this.bakedIlda = baked;
     for (const l of this.laserUnits) {
       const singleColor = l.laserSpec?.colorType === 'single';
@@ -4539,8 +4541,9 @@ export class StageEngine {
       if (restoreLine && l.ildaMesh && l.ildaMesh.geometry.drawRange.count > 0) l.ildaMesh.visible = true;
     }
     baked.disposeScanEnergyProjectors();
-    if (!enabled) return;
-    const ribbonBudget = ildaScanEnergyBudget(this.renderTier, this.laserUnits.length);
+    const budgetFor = this.runtime?.ilda?.ildaScanEnergyBudget;
+    if (!enabled || !budgetFor) return;
+    const ribbonBudget = budgetFor(this.renderTier, this.laserUnits.length);
     if (ribbonBudget.segmentsPerProjector <= 0) return;
     for (const l of this.laserUnits) {
       const ribbon = baked.createScanEnergyProjector(
@@ -6150,8 +6153,9 @@ export class StageEngine {
     for (const [i, prop] of props.entries()) {
       let piece = this.scenicPieces.get(prop.id);
       if (!piece) {
+        const built = buildScenicPiece(prop, this.mats.fixtureBody, this.renderTier);
         piece = {
-          ...buildScenicPiece(prop, this.mats.fixtureBody, this.renderTier),
+          ...(this.xrShowLighting ? joinScenicParts(built) : built),
           kind: prop.kind,
           phase: i * 1.91,
           tier: this.renderTier,
@@ -7104,10 +7108,11 @@ export class StageEngine {
 
     // Hanging L-Acoustics Style Curved Line Arrays
     const speakerProfile = rig.audioRig.speakerProfile ?? 'touring';
+    const gearDetail = this.xrShowLighting ? 'headset' : 'full';
     if (geometry.hangs) {
       const linkedHangIds = linkedLayoutIds(geometry.hangs);
       for (const [index, hang] of geometry.hangs.entries()) {
-        const array = createAuthoredLineArray(hang, this.mats, speakerProfile);
+        const array = createAuthoredLineArray(hang, this.mats, speakerProfile, gearDetail);
         array.name = `Speaker hang ${index + 1}`;
         stageGroup.add(array);
         if (hang.id) this.organizationRoots.set(array, 'hang:' + hang.id);
@@ -7116,7 +7121,8 @@ export class StageEngine {
     } else if (rig.audioRig.lineArrays) {
       const hangY = Math.min(this.roofY - 1.65, 11.65);
       for (const side of [-1, 1] as const) {
-        const array = createLineArray(side, this.mats, rig.audioRig.boxesPerSide ?? 9, this.roofY - hangY, speakerProfile);
+        const array = createLineArray(side, this.mats, rig.audioRig.boxesPerSide ?? 9, this.roofY - hangY, speakerProfile,
+          undefined, gearDetail);
         array.name = `Line array — audience ${side < 0 ? 'left' : 'right'}`;
         array.userData = { kind: 'lineArray', model: SPEAKER_PROFILES[speakerProfile].array.label, cabinets: rig.audioRig.boxesPerSide ?? 9 };
         array.position.set(side * (rig.stageWidth / 2 + 1.35), hangY, rig.stageDepth / 2 - 0.4);
@@ -7138,7 +7144,7 @@ export class StageEngine {
 
     // Front-of-Stage Subwoofer Wall (SB28 twin-18" concert subs)
     for (const [i, { x, y, z }] of subwooferPositions(rig).entries()) {
-      const subGroup = createSubwoofer(this.mats, speakerProfile);
+      const subGroup = createSubwoofer(this.mats, speakerProfile, gearDetail);
       subGroup.name = `Subwoofer ${i + 1}`;
       subGroup.userData = { kind: 'subwoofer', model: SPEAKER_PROFILES[speakerProfile].sub.label };
       subGroup.position.set(x, y, z);
@@ -7614,6 +7620,8 @@ export class StageEngine {
     // Prepare exclusive blade/cone assignment before rebuilding the rig batcher, and kick off
     // lazy Pixel FX + Curtain Blade preload whenever the rig contains multi-cell fixtures.
     this.syncCurtainBladeMode(false);
+    // A new rig starts with its still parts joined, even if a moved part had split the last one.
+    if (this.batcher && this.xrShowLighting) this.batcher.mergeStage = true;
     this.batcher?.rebuild(this.rigGroup);
     if (!this.webXrLease) this.modelCache.gear?.setTargets(this.movingFixtures);
     if (
@@ -7746,6 +7754,8 @@ export class StageEngine {
   }
 
   private createLedCabinetBacks(surface: LedSurface, zOffset: number): THREE.InstancedMesh | null {
+    // Every headset seat faces the front of the walls, and the housing box still closes the back.
+    if (this.xrShowLighting) return null;
     const cols = surface.columns;
     const rows = surface.rows;
     const count = cols * rows;

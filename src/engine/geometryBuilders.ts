@@ -653,17 +653,23 @@ function speakerCase(width: number, profile: [number, number][], material: THREE
   return withExportRole(new THREE.Mesh(geometry, material), 'stage');
 }
 
+/** Headset gear keeps every part of a speaker but rounds its cones with fewer sides. */
+export type GearDetail = 'full' | 'headset';
+
 // The driver front is +Z. A concave paper cone, dust cap and rolled surround
 // sit behind the grille rather than being painted on the plywood face.
-function addDriver(group: THREE.Group, mats: SharedMaterials, x: number, y: number, z: number, radius: number) {
+function addDriver(group: THREE.Group, mats: SharedMaterials, x: number, y: number, z: number, radius: number,
+                   detail: GearDetail = 'full') {
+  const sides = detail === 'headset' ? 10 : 24;
   const section = [
     [1, 0.16], [0.96, 0.22], [0.90, 0.23], [0.86, 0.16], [0.36, 0.012],
     [0.28, 0.064], [0.16, 0.12], [0, 0.145],
   ].map(([r, depth]) => new THREE.Vector2(r * radius, depth * radius));
-  const cone = withExportRole(new THREE.Mesh(new THREE.LatheGeometry(section, 24), mats.speakerCone), 'stage');
+  const cone = withExportRole(new THREE.Mesh(new THREE.LatheGeometry(section, sides), mats.speakerCone), 'stage');
   cone.rotation.x = Math.PI / 2;
   cone.position.set(x, y, z);
-  const rim = withExportRole(new THREE.Mesh(new THREE.TorusGeometry(radius, radius * 0.048, 6, 24), mats.speakerRim), 'stage');
+  const rim = withExportRole(new THREE.Mesh(new THREE.TorusGeometry(radius, radius * 0.048,
+    detail === 'headset' ? 4 : 6, sides), mats.speakerRim), 'stage');
   rim.position.set(x, y, z + radius * 0.17);
   group.add(cone, rim);
 }
@@ -701,12 +707,12 @@ function addGrille(group: THREE.Group, mats: SharedMaterials, w: number, h: numb
   addBox(group, mats.aluminumTruss, 0, -h * 0.38, z + 0.007, w * 0.046, 0.007, 0.002);
 }
 
-function touringArrayCabinet(mats: SharedMaterials) {
+function touringArrayCabinet(mats: SharedMaterials, detail?: GearDetail) {
   const cab = new THREE.Group();
   cab.add(speakerCase(1.34, [
     [-0.33, -0.16], [0.30, -0.197], [0.30, 0.197], [-0.33, 0.16],
   ], mats.speakerCabinet));
-  for (const x of [-0.418, 0.418]) addDriver(cab, mats, x, 0, 0.312, 0.143);
+  for (const x of [-0.418, 0.418]) addDriver(cab, mats, x, 0, 0.312, 0.143, detail);
   addWaveguide(cab, mats, 0.38, 0.27, 0.35);
   addGrille(cab, mats, 1.28, 0.358, 0.37);
   for (const direction of [-1, 1]) {
@@ -736,15 +742,15 @@ function fitCabinet(group: THREE.Group, w: number, h: number, d: number) {
   return group;
 }
 
-function k2Cabinet(mats: SharedMaterials) {
+function k2Cabinet(mats: SharedMaterials, detail?: GearDetail) {
   const cab = new THREE.Group();
   cab.add(speakerCase(1.315, [
     [-0.195, -0.132], [0.125, -0.168], [0.125, 0.168], [-0.195, 0.132],
   ], mats.speakerCabinet));
   for (const side of [-1, 1]) {
-    addDriver(cab, mats, side * 0.46, 0, 0.141, 0.1524);
+    addDriver(cab, mats, side * 0.46, 0, 0.141, 0.1524, detail);
     for (const y of [-0.083, 0.083]) {
-      addDriver(cab, mats, side * 0.217, y, 0.141, 0.08255);
+      addDriver(cab, mats, side * 0.217, y, 0.141, 0.08255, detail);
     }
     const wing = new THREE.Group();
     addGrille(wing, mats, 0.532, 0.32, 0.19, mats.speakerFabric);
@@ -770,7 +776,8 @@ function k2Cabinet(mats: SharedMaterials) {
 
 // An optional pickup height sets the suspension termination relative to the fly frame.
 export function createLineArray(side: -1 | 1, mats: SharedMaterials, boxCount = 9,
-                                pickupHeight = 4.4, profile: SpeakerProfileId = 'touring', housing?: THREE.Mesh) {
+                                pickupHeight = 4.4, profile: SpeakerProfileId = 'touring', housing?: THREE.Mesh,
+                                detail?: GearDetail) {
   const group = new THREE.Group();
   const referenced = profile === 'k2';
   const front = referenced ? SPEAKER_PROFILES.k2.array.depth / 2 : 0.365;
@@ -787,7 +794,7 @@ export function createLineArray(side: -1 | 1, mats: SharedMaterials, boxCount = 
   }
 
   const count = THREE.MathUtils.clamp(Math.round(boxCount) || 9, 4, 12);
-  const prototype = housing ?? (referenced ? k2Cabinet(mats) : touringArrayCabinet(mats));
+  const prototype = housing ?? (referenced ? k2Cabinet(mats, detail) : touringArrayCabinet(mats, detail));
   const k2Angles = [0.25, 1, 2, 3, 4, 5, 7.5, 10];
   let pitch = 0.025;
   let hingeY = -0.095;
@@ -810,7 +817,8 @@ export function createLineArray(side: -1 | 1, mats: SharedMaterials, boxCount = 
 }
 
 /** Each cabinet pivots about the previous joint under the fly point. */
-export function createAuthoredLineArray(hang: SpeakerHang, mats: SharedMaterials, profile: SpeakerProfileId) {
+export function createAuthoredLineArray(hang: SpeakerHang, mats: SharedMaterials, profile: SpeakerProfileId,
+                                        detail?: GearDetail) {
   const group = new THREE.Group();
   group.position.set(hang.x, hang.y, hang.z);
   // Intrinsic Y-X-Z rotation order (yaw, then tilt) with the cabinet face toward +Z, as v3 hangs are authored.
@@ -818,7 +826,7 @@ export function createAuthoredLineArray(hang: SpeakerHang, mats: SharedMaterials
   group.userData = { kind: 'lineArray', model: SPEAKER_PROFILES[profile].array.label, cabinets: hang.count,
     yaw: hang.yaw, tilt: hang.tilt, splay: hang.splay };
   const spec = SPEAKER_PROFILES[profile].array;
-  const prototype = profile === 'k2' ? k2Cabinet(mats) : touringArrayCabinet(mats);
+  const prototype = profile === 'k2' ? k2Cabinet(mats, detail) : touringArrayCabinet(mats, detail);
   batchHardware(prototype);
   const joint = new THREE.Vector3();
   for (let i = 0; i < hang.count; i++) {
@@ -834,14 +842,15 @@ export function createAuthoredLineArray(hang: SpeakerHang, mats: SharedMaterials
 }
 
 /** Ground-stack dual-18 sub. Origin at cabinet center, front at +Z. */
-export function createSubwoofer(mats: SharedMaterials, profile: SpeakerProfileId = 'touring'): THREE.Group {
+export function createSubwoofer(mats: SharedMaterials, profile: SpeakerProfileId = 'touring',
+                                detail?: GearDetail): THREE.Group {
   const group = new THREE.Group();
   if (profile === 'k2') {
     group.add(speakerCase(1.318, [
       [-0.351, -0.241], [-0.337, -0.253], [0.282, -0.253], [0.282, 0.255], [-0.351, 0.255],
     ], mats.speakerCabinet));
     for (const side of [-1, 1]) {
-      addDriver(group, mats, side * 0.355, 0, 0.287, 0.2286);
+      addDriver(group, mats, side * 0.355, 0, 0.287, 0.2286, detail);
       const wing = new THREE.Group();
       addGrille(wing, mats, 0.555, 0.486, 0.35, mats.speakerFabric);
       wing.position.x = side * 0.355;
@@ -862,7 +871,7 @@ export function createSubwoofer(mats: SharedMaterials, profile: SpeakerProfileId
   ], mats.speakerCabinet);
   group.add(cab);
   for (const side of [-1, 1]) {
-    addDriver(group, mats, side * 0.326, 0.040, 0.437, 0.235);
+    addDriver(group, mats, side * 0.326, 0.040, 0.437, 0.235, detail);
     // The recessed vent mouth and lower lip sit below each front-loaded driver.
     addBox(group, mats.fixtureBody, side * 0.33, -0.292, 0.441, 0.49, 0.088, 0.020);
     addBox(group, mats.speakerRim, side * 0.33, -0.340, 0.452, 0.52, 0.012, 0.055);
