@@ -12,6 +12,8 @@ Implement one sprint with tests, run its software gate, then review the final co
 
 ## Overnight run
 
+**Sprints 40 to 92 are done. Sprints 93 to 102 are the current work.** Find "Core plan 93 to 102" and "Core rules for 93 to 102" in this file and follow those two sections instead of the next paragraph. They say who codes, how the rounds run and when to push. The owner approved a push after every round that passes, for these ten sprints only.
+
 Use `scripts/overnight.ps1` (Codex `gpt-6.2-sol`) on main. Follow the wave table and test policy. Use `scripts/check-sprint.ps1` for gates and Pages, `scripts/ask-advisor.ps1` for difficult decisions (Opus 5.5 or GPT-6.3 Astra), and `scripts/wave-review.ps1` for integrated review. Record decisions and failed probes. Only start self-directed work when explicitly requested. Earlier instructions and logs are in [history](docs/archive/handoff-history.md).
 
 - **Tests stay on this machine.** DMX, OSC and MIDI tests send only to `127.0.0.1`.
@@ -111,6 +113,8 @@ Run the Q positions in order. Within each wave, positions map to the listed Spri
 | N | `61,62,63` | A1 and A2: LED geometry, multi-surface projection, cameras | 61 | 63 | Q34–Q36 |
 | O | `64,65` | A3 live browser sources for projection, A4 pixel-map preview | 64 | 65 | Q37–Q38 |
 | P | `82` | A3 Desktop camera and display capture, owner-approved 2026-12-13 | None, reuses 64 | 82 | Q39 |
+| Core 1 | `93,94,95,96,97` | Best picture right away: Detroit opening, stage light, effects on, smoky beams, Auto quality | None | 97 | Q40–Q44 |
+| Core 2 | `98,99,100,101,102` | A show that feels alive: the camera follows the show, the DJ, live cameras, wristbands, act moments | None | 102 | Q45–Q49 |
 
 Sprint 75 established the XR budget before new models. The Optics wave follows the 50 gear housings so its reference pictures include the shipped models. Look 2 then revisits cameras, LEDs and stage construction. Sprint 78 defines the crowd contract before 87, 88 and 51.
 
@@ -127,6 +131,8 @@ Use the last deployed SHA of the preceding wave as each integrated review base. 
 The owner approved Sprint 82 on 2026-12-13. Run it after 65. Approval covers the camera and display-media handlers specified below.
 
 #### Test policy
+
+**For Sprints 93 to 102, read "Core plan 93 to 102" and "Core rules for 93 to 102" first.** They win over this policy and the rules below wherever they differ.
 
 This policy replaces the general full-gate wording in the runner prompt, its follow-ups and earlier handoff instructions for this queue.
 
@@ -883,6 +889,810 @@ Card A4, on Sprint 64's schema and the shipped P2 network contract.
 
 **Done when** — Built Electron tests cover editor-only access, denial, cancellation, revocation, device loss, late callbacks, Viewer isolation, window destruction and show replacement using mocked capture. No headless real-media grants. Every track is released and the saved show remains private. Document the physical camera/window smoke test. Run the full gate and close A3 when all acceptance evidence is available.
 
+#### Core plan 93 to 102 (owner's re-baseline, 2026-12-16)
+
+**What the owner decided**
+- The best graphics show out of the box. New looks ship on. Nothing good hides behind a setting.
+- Auto quality reaches for better graphics when the computer can take it.
+- The app opens on the Detroit concert, in the classic theatre.
+- Features are teased one at a time in short bursts. The combined look is saved for the payoff.
+- Cool graphics first, efficient coding, small testing.
+- The live site gets a visible improvement after every round, for early adopters.
+
+**Who does what** (the same setup as Sprints 49 to 82)
+- Gemini (AGY) leads and does most of the coding. Only Gemini commits and pushes. Its hourly task works down the list.
+- Claude Sonnet 5.5 reviews every diff. It can also do simple jobs while Gemini isn't editing. Gemini checks that work before committing it.
+- Claude Opus 5.5 helps with hard coding problems and big decisions: `scripts\ask-advisor.ps1 -Advisor opus -QuestionFile <path>`. Claude Fable 5.2 helps with the really tough ones: add `-OpusModel fable`.
+- No Codex while its credits are out. That rules out `scripts\overnight.ps1`, `-Advisor auto`, `-Advisor astra` and `-Reviewer astra`, which all call Codex.
+
+**Rounds.** Ten cards, six rounds, in this order. Line numbers in the cards are from commit `7f04309` and move as sprints land, so find the symbol by name.
+- Round 1: Sprints 93 and 94. The Detroit opening, a lit stage and the mirror ball.
+- Round 2: Sprints 95 and 96. Good effects on for everyone, and smoky beams.
+- Round 3: Sprint 97, with the full gate. Auto quality. This closes wave Core 1.
+- Round 4: Sprints 98 and 99. A camera that follows the show, and the DJ.
+- Round 5: Sprint 100. Live cameras on the side screens.
+- Round 6: Sprints 101 and 102, with the full gate. Wristbands and act moments. This closes wave Core 2.
+
+**One round, step by step**
+1. Note the commit you start from. That is `<base>`.
+2. Do the cards in order, starting from the starter code where there is some. Each card gets its own commit and runs only the tests it names. (Sprint 93 has two commits, because its step 1 goes in first.)
+3. Review before the gate, so the gate runs once: `scripts\qa-diff.ps1 -Base <base> -Label "Round N"`. Check each finding against the code and fix the real ones, with a test for every bug. In Rounds 3 and 6 also run `scripts\wave-review.ps1 -Base <commit before the wave> -Label "Core 1" -Reviewer opus` (or `"Core 2"`).
+4. Run the gate on the final code (see Testing).
+5. Write one Overnight log entry for the round and commit it.
+6. Push `main`. The owner approved a push after every round that passes (2026-12-16). Read the next cards while the site deploys. Before the next round's first commit, check that the live Studio and headset pages load the new build. If the live site is broken, undo the round with `git revert`, push, and log it.
+
+**If a card is blocked,** undo its commits with `git revert`, log `BLOCKED` with the reason, and finish the round with the cards that passed. Skip any later card whose "Needs first" line names it, and tell the owner. If 97 or 102 is skipped, still run that wave's Opus review and full gate on what did land. If a round still fails its review or its gate, push nothing.
+
+**Starter code.** Sprints 93, 94, 95, 96, 98 and 99 have working code to start from, in `$env:USERPROFILE\.gemini\antigravity\scratch\stageforge-3d\starter-code` on the owner's PC. Its `README.md` says how to apply each patch and what it leaves out. The card still decides what finished means. If the folder is gone, write the code from the card.
+
+**Next, not carded yet.** Agree these with the owner before writing cards.
+- 103: thirty more real light models.
+- 104: the MIDI desk on every show.
+- 105 to 108: the lighting desk (any light or group, cue timing, effects, several cue lists). This needs one new saved-show version.
+- 109: real lights answer a console.
+- 110: multicast sACN and a day of testing with a real console.
+
+#### Core rules for 93 to 102
+
+Read this before the card. For these ten sprints, the Core plan and these rules win wherever `AGENTS.md` or the rest of this file says something else. That covers:
+- who codes, and which advisor and reviewer options to use;
+- one review and one gate for each round, with the review first, and Opus for the wave review;
+- rerunning timeouts (Testing 5), the pictures, and how often the headset check runs;
+- the push after every round that passes;
+- new looks that ship switched on.
+
+Everything about safety, saved show versions, the Quest budget, the startup size, licences and git history still applies in full. `docs/implementation-plan.md` isn't used for these sprints.
+
+**Building**
+1. One card, one visible change. Do the steps in order. If the code no longer matches a step, log what differs and do the smallest version that still gives the visible result. If a step can't be done safely, use the card's "If it runs long" version. That counts as the finished card. Log what was left out.
+2. The new look ships on. Add no settings or menu toggles. The "before" picture comes from the commit before the sprint (in Sprint 93, from the commit after step 1).
+3. No change to the saved show format, physical output, arming, blackout, the flash limiter, Electron permissions, the service worker or CI. If a card seems to need one, the card is blocked.
+4. Every new light or effect goes dark on blackout, follows the master level, and never changes faster than 3 times a second.
+5. Put larger new code in a lazily loaded file. Small edits to files that load at startup are fine, up to the size the card gives. Check the number the gate prints against the +1,536 B limit. New geometry and effects must not load in the standalone headset show (`xrShowLighting`) or during a WebXR session.
+6. Numbers marked "starting value" may be tuned from the pictures. Change one at a time, with at most three tries. Every other number in a card is fixed.
+7. After editing `StageEngine.ts`, `presets.ts` or `demoLooks.ts`, put the new hash in `tests/f6-lagoon.test.mjs` in the same commit. `update-hash.mjs` in the starter folder does it for you. By hand, this prints the hash:
+   `node -e "const c=require('crypto'),f=require('fs');console.log(c.createHash('sha256').update(f.readFileSync('src/engine/StageEngine.ts','utf8').replace(/\r\n/g,'\n')).digest('hex'))"`
+
+**Testing**
+1. While coding, run `npm run typecheck` and only the unit files the card names, plus `tests/f6-lagoon.test.mjs` after editing a file it pins: `node --import ./tests/support/vite-unit-defaults.mjs --test tests/<file>.test.mjs`
+2. Run the card's browser specs once against a production build: `npm run build:web`, set `PW_PRODUCTION=1` and `PW_HARDWARE=1`, then `npx playwright test tests/e2e/<spec>.spec.mjs --workers=2`.
+3. At the end of the round, after the review fixes, run `scripts\check-sprint.ps1 -Gate fast` once. It already covers types, all unit tests, the build, the startup size, the browser safety tests and the Pages build.
+4. Then run `npm run desktop:prepare:built` and `npx playwright test --config=playwright.desktop.config.mjs --workers=1 --grep '@safety'`. Run other Desktop specs only if `desktop/` changed or the card names them.
+5. If 20 or fewer browser tests the round didn't touch time out at four workers, rerun only those files with `--workers=2` and log their names. If they all pass, the step is green. Carry on from the next step with `-From safety-serial` (fast gate) or `-From perf` (full gate) instead of starting the gate again. If one fails again, it is a real failure. Never rerun a spec the round touched, or a failure that isn't a timeout.
+6. Run `tests/e2e/xr2-show.spec.mjs` only when the card's Quest line asks for it.
+7. The full gate (`-Gate wave`) runs in Rounds 3 and 6. It replaces steps 3 and 4 there, because it already runs every Desktop test. Any other round needs it only if it changes how the tests or gates are chosen or run. The other risky changes that used to need it aren't allowed here (Building 3).
+
+**Pictures**
+- Before: `node scripts/look-sheet.mjs --sprint N --before --shots …`
+- After: `node scripts/look-sheet.mjs --sprint N --shots … --compare "$env:LOCALAPPDATA\stageforge-overnight\look\sprint-N-before"`
+- Use the same options for both, such as `--optics`, which takes the pictures in Cinematic. Without it they are in Balanced.
+- `--shots` and `--before` arrive with step 1 of Sprint 93. Each shot is `act:second`.
+- Open every picture and look at it. Commit only the receipt.
+- The timing numbers in the receipt matter only for 95, 96 and 97, because those change what every visitor's machine runs.
+
+**Never skip:** blackout, flash limit, output-off, startup size on the Pages build, and the safety list check.
+
+#### Sprint 93: open on Detroit, one tease at a time
+
+**Rules first:** find "Core plan 93 to 102" and "Core rules for 93 to 102" in this file and read those two sections. They set the rounds, the testing, the limits and the "new looks ship on" rule for this card.
+
+**Starter code:** `93-1-picture-script.patch` and `93-2-act-1.patch`, in the folder named in the Core plan.
+
+**What people will see:** the big green button starts the Detroit concert in the classic theatre. Act 1 then shows one feature at a time for about eight seconds each (two beams, the mirror ball, moving patterns, the marquee, the phones) before the full look lands at bar 48.
+
+**Read first**
+- `src/components/StartPanel.tsx`, footer actions (lines 371 to 399) and the `start-watch-detroit` card (line 186): the button that changes and the action it should run.
+- `src/data/concertSetlist.ts`, Act 1 `sections` (about line 69): labels, roles and bar counts. The label is also the caption on the show dock.
+- `src/data/concertLighting.ts`, `c()` (about line 68) and the `detroit-act-1` `sections` (about line 145): one look per label. Argument order is tier, look, beam, wash, floor, led, zoom, scenic, extras.
+- `src/engine/concertOpticsDirector.ts`: `DetroitActOpticsProgram` (106), the Act 1 program (123), `getActivePixelFx` (564), `setDetroitActOpticalScenery` (1102), `updateDetroitSectionDynamics` (1185), `updateEnvironmentAndEmitters` (1745).
+- `src/engine/opticalScenerySystem.ts`: `OpticalSceneryFrameInputs` (336) and the backdrop and gauze levels (799 to 812). The backdrop glows at a fixed level today, so it stays lit when a section should be dark.
+- `src/engine/StageEngine.ts`: `demoScenicGain` (8804 to 8819), the `updateOpticalScenery` call (10244), the `updateDetroitSectionDynamics` call (10412).
+
+**Steps**
+1. `scripts/look-sheet.mjs`, first and in its own commit, because every later card uses it:
+   - Option `shots`: a comma list of `act:second`, for example `1:6,1:13,3:24` (acts 1 to 7, whole seconds). Each entry adds a view `{ id: 'act3-24s', label: 'Detroit Act 3 · 24 s', scene: 'detroit', act: 3, timeMs: 24000 }`. With `--shots` and no `--views`, capture only those.
+   - Option `before` (boolean): use the folder `sprint-N-before` instead of `sprint-N` (line 48), and keep its receipt in that folder (add `values.before` to the `output` condition near the end).
+   - `prepareView`: use `view.act ?? detroitAct` and `view.timeMs ?? showTimeMs` (lines 90 to 100).
+   - `capture(page, timeMs)`: pass `view.timeMs ?? showTimeMs` in. The settle loop starts 12 s before the shot, and the engine throws on a negative time, so start it at `Math.min(48, Math.floor(timeMs / tickMs))`. Keep the last `stepAndReadLuminance` result and save its `grid` in the view's receipt: `whole` plus the 8 by 8 `cells` (row 0 at the top), only `y`, `r`, `g` and `b`, rounded to 4 decimals.
+   - Commit it, then take the "before" pictures listed under Tests.
+2. `StartPanel.tsx`: change the green footer button (`start-enter-btn`). Give it `data-testid="start-main-door"`, a `Play` icon, the text `Start the show`, and `onClick={canPlayDetroit ? onWatchDetroit : onEnterStage}`. Add a plain `start-footer-link` button before it with the text `Enter Live Stage` and `onClick={onEnterStage}`. Close, Escape and a click outside keep calling `onEnterStage`.
+3. `concertSetlist.ts`, Act 1: replace the first three sections with these ten. The rest of the act stays. The first 48 bars stay 48 bars and the act stays 130 bars.
+
+| Bars | Role | Label |
+|---|---|---|
+| 4 | intro | Arp Overture |
+| 4 | intro | Mirror Ball |
+| 4 | groove | First Pulse |
+| 4 | groove | Moving Patterns |
+| 4 | groove | Marquee |
+| 4 | breakdown | Phone Stars |
+| 8 | build | Horizon Swell |
+| 4 | build | Sparkle |
+| 8 | build | Layer Up |
+| 4 | breakdown | Held Breath |
+
+4. `concertLighting.ts`, Act 1 `sections`: replace the first three entries with these ten (all starting values).
+
+```
+['Arp Overture', c('mono', 'overhead_pair', 0.56, 0, 0, 0, 0.28, 0.10)],
+['Mirror Ball', c('mono', 'overhead_pair', 0.80, 0, 0, 0, 0.20, 0.05)],
+['First Pulse', c('mid', 'wash_solo', 0, 0.66, 0, 0, 0.44, 0.15, { move: 'fan', speed: 0.125 })],
+['Moving Patterns', c('split', 'overhead_six', 0.84, 0, 0, 0, 0.40, 0.05, { move: 'sweep', speed: 0.125 })],
+['Marquee', c('peak', 'wash_solo', 0, 0, 0, 0, 0.30, 0.95)],
+['Phone Stars', c('mono', 'wash_solo', 0, 0.12, 0, 0, 0.30, 0.05)],
+['Horizon Swell', c('split', 'overhead_six', 0.68, 0.48, 0, 0, 0.34, 0.45, { move: 'sweep', speed: 0.125 })],
+['Sparkle', c('mid', 'wash_solo', 0, 0.40, 0, 0, 0.36, 0.10)],
+['Layer Up', c('split', 'layered_beam_wash', 0.78, 0.56, 0, 0, 0.36, 0.50, { prism: true, move: 'figure8', speed: 0.16 })],
+['Held Breath', c('mono', 'overhead_pair', 0.30, 0, 0, 0, 0.24, 0.05)],
+```
+
+5. `concertOpticsDirector.ts`: add and export `interface DetroitSectionEffects { readonly mirrorBall?: boolean; readonly phones?: boolean; readonly pixelFx?: boolean }`. Add an optional `sectionEffects?: Readonly<Record<string, DetroitSectionEffects>>` to `DetroitActOpticsProgram`, keyed by section label.
+6. Same file, Act 1 program: add a frozen `sectionEffects` with one entry per label. An effect that is not listed is off.
+
+| Label | On |
+|---|---|
+| Arp Overture, First Pulse, Moving Patterns, Marquee, Horizon Swell, Held Breath | nothing (`{}`) |
+| Mirror Ball | `mirrorBall` |
+| Phone Stars, Breath, Fade to Dark | `phones` |
+| Sparkle, Layer Up, Second Wave | `pixelFx` |
+| Soaring Lead | `mirrorBall`, `pixelFx` |
+| Curtain Rise | `mirrorBall`, `phones`, `pixelFx` |
+
+7. Same file: add `private sectionEffects: DetroitSectionEffects | null = null`. Give `updateDetroitSectionDynamics` an optional third parameter `sectionLabel?: string` and, right after `program` is found, set `this.sectionEffects = (sectionLabel ? program.sectionEffects?.[sectionLabel] : undefined) ?? null`. Reset it to `null` where `setDetroitActOpticalScenery` sets `detroitConfettiSectionAge = null` (line 1105), and at line 838. `null` means today's behaviour, so Acts 2 to 7 don't change.
+8. Same file, apply the switch without hiding or rebuilding anything:
+   - `getActivePixelFx()`: when `this.sectionEffects && !this.sectionEffects.pixelFx`, return a frozen module-level copy of `DEFAULT_CONCERT_OPTICS.pixelFx` with `effect: 'off'`. Leave `activePixelFx` alone, because diagnostics and a spec read it.
+   - `updateEnvironmentAndEmitters`: `const phonesOn = !this.sectionEffects || this.sectionEffects.phones === true`. Add `&& phonesOn` to `embeddedActive` (1768) and to `legacyPhonesAllowed` (1774).
+   - Mirror ball: `const ballOn = !this.sectionEffects || this.sectionEffects.mirrorBall === true;`, and make `limit` 0 when `ballOn` is false, so it gets no beams. Don't touch `mirrorBallAllowed`, because that hides the ball itself. The ball has no light of its own yet, so this switch shows nothing until Sprint 94.
+9. `opticalScenerySystem.ts`: add `readonly backdropGain?: number` to `OpticalSceneryFrameInputs`. In `update`, use `const backdrop = frame.backdropGain ?? 1` and multiply `uCycIntensity` (802) and `uFrontWashIntensity` (812) by it. Add the same optional field to `OpticalSceneryFrameInput` in `concertOpticsDirector.ts` (320) and pass it through in `updateOpticalScenery` (1682; its inner `update` call is at 1725).
+10. `StageEngine.ts`, two small edits: add `backdropGain: demo ? Math.min(1.2, demoScenicGain * 2) : 1,` to the `updateOpticalScenery` call, and pass `audio.demo.label` as the third argument at line 10412. Update the pinned hash.
+
+**Keep as is**
+- `Arp Overture` stays first, on the `mono` colours and at least 3 bars long. `tests/concert-setlist.test.mjs` checks that Act 7's last colour matches Act 1 at step 40.
+- Act 1 has no lasers, no blinders and no confetti. The same tests check it.
+- The automation check in `shouldOpenStartPanelOnBoot` (`App.tsx` 357) and the Signal Tower starting stage. About 135 specs rely on them.
+
+**Done when**
+- From a fresh profile, `start-main-door` starts Act 1 with sound.
+- The black opening is 1 bar (2.1 s) instead of 2. `openingBlackoutBars` is 1 for Act 1.
+- `Soaring Lead` still starts at bar 48 and the act totals 130 bars.
+- Phones and pixel effects show only where the table says. Sprint 94 checks the mirror ball, because that is where it gets its light.
+- With the master at 95%, `uCycIntensity` is at most 0.03 in `Mirror Ball` and at least 0.25 in `Soaring Lead`.
+- Acts 2, 4, 5, 6 and 7 have the same effects on as before.
+
+**Tests**
+- `tests/touring-showcase.test.mjs`: add one test that reuses `createMockDirectorHost`. It walks Act 1's labels and checks pixel effects and phones against the table. It also checks that Act 2 with a label keeps today's behaviour.
+- `tests/concert-setlist.test.mjs`: add checks for 130 bars, bar 48 and the 1-bar black opening.
+- `tests/e2e/ldi-vegas-splash.spec.mjs`, first test: check that `start-main-door` is visible and enabled. It still clicks `Enter Live Stage`, which keeps its name.
+- New browser spec `tests/e2e/detroit-door.spec.mjs`: set `navigator.webdriver` to false as `ldi-vegas-splash.spec.mjs` line 11 does, click `start-main-door`, then expect `studio-concert-bar` to contain `Act 1/7` and a visible Pause button.
+- Also run: `b5-detroit-showcase`, `concert-dock`, `concert-optics`, `detroit-concert`, `ldi-vegas-splash`.
+- Pictures: `--shots 1:6,1:13,1:30,1:38,1:47,1:72,1:88,1:110,3:24`. Act 3 is there because its gauze follows the new backdrop level too.
+
+**Quest:** no new geometry. The headset show runs the same sections with fewer effects on at once.
+**Startup size:** about 1 KB of data and switches.
+**If it runs long:** ship steps 1 to 4, 9 and 10. Sprint 94 then starts with steps 5 to 8, because it needs them.
+**Left for later:** Sprint 94 lights the mirror ball. Until then its section shows just two beams. The theatre has no video wall, lasers, CO2 or DJ, so those effects start in Act 2 (Sprint 99 adds a DJ here). Also loading Act 1's 4.4 MB track while the start panel is open, and curtains that open.
+
+#### Sprint 94: light the stage and the mirror ball
+
+**Rules first:** find "Core plan 93 to 102" and "Core rules for 93 to 102" in this file and read those two sections. They set the rounds, the testing, the limits and the "new looks ship on" rule for this card.
+
+**Starter code:** `94-light-and-mirror-ball.patch`, in the folder named in the Core plan.
+
+**What people will see:** the deck, the set and the DJ booth read clearly in warm light instead of sinking into the dark. The mirror ball, which gets no light at all today, throws dots across the floor, walls, ceiling and curtains. Dark solos stay dark, and a blackout is still fully black. Desktop Balanced and Cinematic only.
+
+**Needs first:** the `sectionEffects` switch from Sprint 93 (steps 5 to 8 of that card, in `concertOpticsDirector.ts`). If `sectionEffects` isn't anywhere in `src` yet, do those four steps first.
+
+**Know this first** (both measured on this code)
+- The neutral front light (`scenicKey`) hangs at one fixed spot, (-3, 12, 10), for stages from 7 to 28 m wide. That is about 2 m from the truss, so turning it up only burns the truss white. This card moves it out front instead.
+- The mirror ball hangs above every moving light, so no beam ever reaches it. `graphicsProbe().mirrorBall.activeBeamCount` is 0 in every section of Acts 1 and 3. Its dots can also land only on the deck and the dark steel, and they are so big that they run together.
+
+The code below was tried on this repo: types clean, all 1,410 unit tests passed, and so did the browser specs listed under Tests. Use it as written.
+
+**Read first**
+- `src/engine/surfaceLighting.ts`: `ShowCoupledFillStepInput` (217), `SurfaceLightingRuntime` (348) and the frozen `surfaceLightingRuntime` object below it.
+- `src/engine/StageEngine.ts`: `scenicKey` (816, built at 1507), `isShowCoupledFillEffective` (1762, the gate for the new light), the two work-light lines (2938 and 2979), `this.legacySideFillPoses = [];` in the rig rebuild (6898), the `scenicKey.intensity` line in `updateScene` (10294), and the host object for the optics director (`getReflectionCaptureBaseExclusions`, 1559).
+- `src/engine/concertOpticsDirector.ts`: `ConcertOpticsHost` (75), `mirrorBeamPool` (522), `configureMirrorBallForCurrentRig` (1541), and the mirror ball block in `updateEnvironmentAndEmitters` (1777 to 1811).
+- `src/engine/venueReflectionSystem.ts`: `ROOM_DOTS_GLSL` (about 380 to 444).
+
+**Steps**
+1. Take the "before" pictures (see Tests).
+2. `surfaceLighting.ts`: add this above `ShowCoupledFillStepInput`. Then add `readonly stageKey: typeof STAGE_KEY;` and `readonly resolveStageKeyPose: typeof resolveStageKeyPose;` to `SurfaceLightingRuntime`, and `stageKey: STAGE_KEY,` and `resolveStageKeyPose,` to the frozen `surfaceLightingRuntime` object.
+
+```ts
+/** The neutral front light on desktop. It has no distance falloff, so these are light levels on the stage itself. */
+export const STAGE_KEY = Object.freeze({ gain: 16, max: 8, blinder: 1, workLight: 4, penumbra: 0.6 });
+
+export interface StageKeyPose {
+  readonly position: readonly [number, number, number];
+  readonly target: readonly [number, number, number];
+  readonly angle: number;
+}
+
+/** Out in front of the stage and above it, with a cone just wide enough for the deck. */
+export function resolveStageKeyPose(width: number, depth: number, height: number): StageKeyPose {
+  const position = [-width * 0.12, height + 11, depth / 2 + 14] as const;
+  const target = [0, height + 1.2, -depth * 0.2] as const;
+  const reach = Math.hypot(position[0] - target[0], position[1] - target[1], position[2] - target[2]);
+  return { position, target, angle: Math.atan(((width / 2 + 1) * 1.1) / reach) };
+}
+```
+
+3. `StageEngine.ts`: import the type `StageKeyPose`. Add the two fields after `scenicKey`, and the method above `isPresetContactGroundingEffective` (1773).
+
+```ts
+  private stageKeyPose: StageKeyPose | null = null;
+  private placedStageKeyPose: StageKeyPose | null = null;
+
+  /** Puts the neutral key light out front, sized to this stage, or back at its old fixed spot. */
+  private placeStageKey(focused: boolean) {
+    const rig = this.currentRig;
+    if (focused && !this.stageKeyPose && rig) {
+      this.stageKeyPose = this.surfaceLightingRuntime!.resolveStageKeyPose(rig.stageWidth, rig.stageDepth, rig.stageHeight);
+    }
+    const pose = focused ? this.stageKeyPose : null;
+    if (pose === this.placedStageKeyPose) return;
+    this.placedStageKeyPose = pose;
+    const key = this.scenicKey;
+    if (pose) {
+      key.position.set(...pose.position);
+      key.target.position.set(...pose.target);
+    } else {
+      key.position.set(-3, 12, 10);
+      key.target.position.set(0, 2.8, -0.5);
+    }
+    key.angle = pose ? pose.angle : 0.80;
+    key.penumbra = pose ? this.surfaceLightingRuntime!.stageKey.penumbra : 0.76;
+    key.distance = pose ? 0 : 33;
+    key.decay = pose ? 0 : 1.65;
+    key.target.updateMatrixWorld();
+  }
+```
+
+4. Same file, three places:
+   - Right after `this.legacySideFillPoses = [];` in the rig rebuild add `this.stageKeyPose = null;`, so each new stage gets its own position.
+   - In `updateScene`, replace the `this.scenicKey.intensity = …` line with the block below.
+   - In both work-light lines, replace `320` with `(this.placedStageKeyPose ? this.surfaceLightingRuntime!.stageKey.workLight : 320)`.
+
+```ts
+    const stageKey = this.isShowCoupledFillEffective() ? this.surfaceLightingRuntime!.stageKey : null;
+    this.placeStageKey(stageKey !== null);
+    this.scenicKey.intensity = isShowDark ? 0 : stageKey
+      ? Math.min(stageKey.max, activeLightPower * stageKey.gain) + previewBlinder * stageKey.blinder
+      : Math.max(activeLightPower * 168 + previewBlinder * 80, customKeyFloor);
+```
+
+5. `venueReflectionSystem.ts`: change `float halfAngle = 0.24 * latSpacing;` to `0.13`. The dots become separate and round.
+6. `concertOpticsDirector.ts`, so the dots land on the room:
+   - Add `readonly getVenueRoot?: () => THREE.Object3D | undefined;` to `ConcertOpticsHost`, and `getVenueRoot: () => this.venueRoot,` to the host object in `StageEngine.ts`.
+   - Add the field `private readonly mirrorBallCenter = new THREE.Vector3();` and the method below.
+   - In `configureMirrorBallForCurrentRig`, add `this.mirrorBallCenter.copy(ballPos);` before `configure(true, {`, and pass `receivers: this.getMirrorBallReceivers(inXr),`. Remove the `mats` variable there if nothing else uses it.
+
+```ts
+  /** Walls, ceiling, curtains and floor catch the dots on a desktop. Phones and headsets keep the deck and steel. */
+  private getMirrorBallReceivers(inXr: boolean): THREE.MeshStandardMaterial[] {
+    const { stageDeck, darkSteel } = this.host.mats;
+    const found = new Set<THREE.MeshStandardMaterial>([stageDeck, darkSteel]);
+    if (this.host.renderTier === 'high' && !inXr) {
+      this.host.getVenueRoot?.()?.traverse((obj) => {
+        const own = (obj as THREE.Mesh).material;
+        for (const mat of Array.isArray(own) ? own : [own]) {
+          if (mat instanceof THREE.MeshStandardMaterial && !mat.transparent) found.add(mat);
+        }
+      });
+    }
+    return [...found];
+  }
+```
+
+7. Same file, the mirror ball block in `updateEnvironmentAndEmitters`: give the ball its own small spotlight. Declare `let anyLight = false;` before the `for` loop. As the first line after `const fx = …` add `if (fx.root.visible && fx.lastPreviewIntensity > 0.05) anyLight = true;`. Then add this between the loop and `this.reflectionSystem.update(`. With no light on in the rig, or with the ball switched off for a section (`limit` is 0, Sprint 93), the spot is off too. `update` already handles the master level and blackout. Also add `reducedMotion?: boolean;` to `EnvironmentEmittersFrameInput`, pass `reducedMotion: this.prefersReducedMotion || this.renderSettings.reducedEffects,` in the `updateEnvironmentAndEmitters` call in `StageEngine.ts` (10415), and change the first argument of `this.reflectionSystem.update(` from `input.dt` to `input.reducedMotion ? 0 : input.dt`, so the ball and its dots stand still for people who ask for less motion.
+
+```ts
+      // The ball hangs above every rigged head, so it gets a small spotlight of its own.
+      const pin = this.mirrorBeamPool[this.mirrorBeamView.length];
+      if (anyLight && pin && !inXr && this.host.renderTier === 'high') {
+        pin.id = 'mirror-ball-spot';
+        pin.originX = this.mirrorBallCenter.x + 3.2;
+        pin.originY = this.mirrorBallCenter.y - 0.6;
+        pin.originZ = this.mirrorBallCenter.z + 3;
+        pin.axisX = -0.723;
+        pin.axisY = 0.136;
+        pin.axisZ = -0.678;
+        pin.lensRadius = 0.05;
+        pin.slope = 0.03;
+        pin.beamAngleDeg = 4;
+        pin.intensity = 0.5;
+        pin.r = 1;
+        pin.g = 0.93;
+        pin.b = 0.82;
+        this.mirrorBeamView.push(pin);
+      }
+```
+
+8. Update the pinned hash. Take the "after" pictures.
+
+**Keep as is**
+- The two colour room lights, the ambient, side-fill and `theatreFill` numbers, the screen brightness, the fog colour and every material colour. Changing them too was tried and made no visible difference.
+- No new three.js lights. `d3-surface-lighting.spec.mjs` pins the spotlight count at 3, and the ball's spot is only a direction for the dot shader. It sends nothing to real lights.
+- The ball's height, size and speed.
+
+**Done when**
+- Whole-frame `y` in the receipt, against the "before" pictures, is within about a quarter of these trial results: 1:13 ×2.6 (nearly black before), 1:110 ×3.2, 2:60 ×1.9, 2:135 ×1.0, 3:60 ×1.8, 4:80 ×1.1, 6:70 ×1.7, 7:60 ×1.2. They were measured with all of Sprint 93 in place. If Sprint 93 left steps out, judge the two Act 1 pictures by eye instead. The truss isn't burned out in any picture.
+- `mirrorBall.activeBeamCount` is 1 in `Mirror Ball`, `Soaring Lead` and `Curtain Rise`, and 0 in the rest of Act 1 and on blackout. Act 3 shows the ball all the way through until Sprint 102 gives it its moments.
+- Dots pass any point at most 2 times a second. `clampMirrorBallRpm` already sees to that: with one beam, `mirrorBall.effectiveRpm` is about 0.95. With reduced motion on, the ball doesn't turn.
+- Blackout still reads under 0.0005 for the whole frame.
+
+**Tests**
+- New unit file `tests/stage-key-light.test.mjs`, for the seven Detroit stage sizes: the light stands in front of the deck and at least 11 m above it, the cone covers half the stage width plus 1 m at the target, and `STAGE_KEY` is frozen.
+- `tests/e2e/d3-surface-lighting.spec.mjs`: add one case. Detroit Act 3 on blackout reads under 0.0005.
+- `tests/e2e/concert-optics.spec.mjs`: add one case with `startConcertAct(0)`. The ball has 1 beam at 13 s, none at 21 s, and none at 13 s on blackout. `effectiveRpm` is at most 1 at 13 s.
+- Unit files to run: `d3-surface-lighting`, `sprint5-venue-crowd-mirrorball`, `f6-lagoon`.
+- Browser specs to run: `d3-surface-lighting`, `sprint2-optics-blackout`, `b5-detroit-showcase`, `e2-contact-ao-hero-shadows`, `concert-optics`, `detroit-concert`, `sprint5-cutaway-acceptance`.
+- Pictures: `--shots 1:13,1:110,2:60,2:135,3:60,4:80,6:70,7:60`.
+
+**Quest:** nothing changes. `isShowCoupledFillEffective` is false in both headset modes, and the ball's spot and room dots are desktop only.
+**Startup size:** about 1 KB. Check the number the gate prints.
+**If it runs long:** ship steps 1 to 4 and 8. Sprint 102 then starts with steps 5 to 7, because it needs them.
+
+#### Sprint 95: good effects on for everyone
+
+**Rules first:** find "Core plan 93 to 102" and "Core rules for 93 to 102" in this file and read those two sections. They set the rounds, the testing, the limits and the "new looks ship on" rule for this card.
+
+**Starter code:** `95-effects-on.patch`, in the folder named in the Core plan.
+
+**What people will see:** on a normal desktop, beams with a prism throw moving patterns on the floor, smoke and CO2 pick up the beam colours, and CO2 bursts rise, then sink and roll along the deck. Shows with an uploaded laser file also get glowing scan ribbons. Phones look exactly as before.
+
+**Read first**
+- `src/engine/qualityPolicy.ts`: `QualityPresetManagedKey` (66), `QUALITY_PRESET_MANAGED_KEYS` (79), `PresetSettingsPatch` (111), `QUALITY_PRESET_MATRIX` (126). This table is the whole change.
+- `src/engine/renderSettings.ts`, `DEFAULT_RENDER_SETTINGS` (about 62): all four flags are `false` here. Leave it. Old saved settings and many tests depend on it.
+- `src/engine/ParticleSystem.ts` (1008 to 1051): the two CO2 shapes. The classic jet shoots up 5 to 8 m. The falling one arcs 2 to 3 m, then sinks and spreads. There is no bug or speed reason on file for it being off.
+- `tests/d2-quality-policy.test.mjs` (100 to 160) and `tests/e2e/d2-quality-presets.spec.mjs` (13 to 20, 85 to 112): they pin today's table.
+
+**Steps**
+1. Take the "before" pictures (see Tests).
+2. Add `fallingCo2: boolean` to `PresetSettingsPatch`, and `'fallingCo2'` to the `QualityPresetManagedKey` union and to `QUALITY_PRESET_MANAGED_KEYS`. Ticking its box in Display then turns the level into Custom, like the others.
+3. In `QUALITY_PRESET_MATRIX`: `fallingCo2` is `false` for `performance` and `true` for `balanced` and `cinematic`.
+4. In `balanced`, change `prismPools`, `litPuffs` and `ildaScanEnergy` to `true`.
+5. Leave `QUALITY_PRESET_CINEMATIC_MATRIX` alone. The heavier passes stay in Cinematic, and Sprint 97 decides who gets them.
+6. `docs/graphics.md`, the lines for falling CO2, prism pools, lit puffs and laser ribbons: they are now on in Balanced and Cinematic.
+7. Take the "after" pictures. If a CO2 burst no longer reads as a burst at 2:49, set `fallingCo2` to `false` in `balanced` only, and log it.
+
+**Keep as is**
+- The phone tier and the `performance` row. No saved show changes: these are settings on the device.
+- Blackout and the master level. All four effects already follow them.
+
+**Done when**
+- `resolveEffectiveQuality({ preset: 'auto', tier: 'high', … })` returns all four flags `true` and the three Cinematic flags `false`. With `tier: 'low'` or `preset: 'performance'` all four are `false`.
+- Ticking "Falling CO2 plume" while on Auto changes the readout to Custom.
+- On the RTX 5080, GPU p95 in the receipt grows by less than 1 ms in every shot. Log the before and after numbers.
+
+**Tests**
+- `tests/d2-quality-policy.test.mjs`: flip 109 to 111 and 229 (`litPuffs`) to `true`, and add `fallingCo2` checks for Auto high, Auto low and Cinematic. A trial of steps 2 to 4 broke no other unit test.
+- `tests/e2e/d2-quality-presets.spec.mjs`: flip 18 to 20. The Custom steps (90 to 112) click `prismPools` off then on and assumed it started off, so re-read them.
+- Specs that assumed the flags start off must now set them first with `probe.setRenderSettings`: `sprint16-prism.spec.mjs` (about 129), `sprint20-lit-puffs.spec.mjs` (about 108 and 290), `sprint15-graphics.spec.mjs` (about 465 to 481).
+- Also run these browser specs: `sprint21-ilda-scan-energy`, `sprint91-laser-lines`, `realism7-zoom`, `e2-contact-ao-hero-shadows` (its Enter XR case covers the headset preview).
+- Pictures: `--shots 1:110,2:49,2:60,5:61,7:201`. 2:49, 5:61 and 7:201 are CO2 bursts. The theatre in Act 1 has haze but no CO2 or smoke, so look for the floor patterns there.
+
+**Quest:** the headset show builds its own settings (`src/xr/XrShowApp.tsx`, about 1621) and never reads this table. In the browser VR preview, falling CO2 is forced off and smoke puffs are capped at 24, as today.
+**Startup size:** about 40 bytes.
+**If it runs long:** leave `fallingCo2` out and ship the other three.
+
+#### Sprint 96: smoky beams and grounded gear
+
+**Rules first:** find "Core plan 93 to 102" and "Core rules for 93 to 102" in this file and read those two sections. They set the rounds, the testing, the limits and the "new looks ship on" rule for this card.
+
+**Starter code:** `96-smoky-beams.patch`, in the folder named in the Core plan.
+
+**What people will see:** in Cinematic, smoke drifts inside each beam, feet and gear sit in wider, softer shadows, and bright lights glow more gently. On big screens (1440p and up) Cinematic keeps its soft beams and contact shadows. Today it drops those two first to save memory, so most big-screen users never see them. Balanced, phones and the headset look the same as before.
+
+**Read first**
+- `src/engine/cinematicPipeline.ts`: `resolveCinematicMemoryPlan` (158), the six `if (measure() > capBytes` blocks, and the bloom block in `applySettings` (917 to 936).
+- `src/engine/beamVolume.ts`: `INTERVAL_HOOK` (49), its `cacheKey` (51), and the `FRAGMENT_OUTPUT` replacement (about 104 to 140).
+- `src/engine/beamIntervalGlsl.ts`: `sfUniformBeamScatter` (about 63). The new function must give the same answer for even smoke.
+- `src/engine/shaders.ts`: `airNoise` (about 74) and `airDensityVariation` (about 81).
+- `src/engine/contactAoPass.ts`: the constants (8 to 14), the radius clamp (98) and the blur clamp (159).
+
+**Steps**
+1. Take the "before" pictures (see Tests).
+2. `resolveCinematicMemoryPlan`: put the `if` blocks in this order: MSAA to FXAA, Hero Shadows, bloom to half, Contact AO, Depth-Aware FX, bloom off. Keep every message as it is. Fix the comment above the function.
+3. `beamIntervalGlsl.ts`: after `sfUniformBeamScatter` add `float sfSegmentedBeamScatter(vec3 density, float segment)`:
+   - `vec3 tau = 0.18 * density * segment;`
+   - `vec3 thin = 1.0 - tau * (0.5 - tau / 6.0);`
+   - `vec3 thick = (1.0 - exp(-tau)) / max(tau, vec3(1e-6));`
+   - `vec3 seg = density * segment * mix(thick, thin, vec3(lessThan(tau, vec3(0.02))));`
+   - `return seg.x + seg.y * exp(-tau.x) + seg.z * exp(-(tau.x + tau.y));`
+4. `beamVolume.ts`, at the end of `VOLUME_FRAGMENT`, add `float sfSmokeWisp(vec3 p) { return 1.0 + 0.9 * (airNoise(p.xy * 2.1 + vec2(p.z * 0.7) + vec2(0.23, -0.19) * uTime) - 0.5); }` (0.9 is a starting value). If `airNoise` isn't declared yet at that point, put the helper directly before the first use instead.
+5. Same file, in the `FRAGMENT_OUTPUT` replacement, swap the two lines `float density = …` and `float integrated = …` for:
+   - `float third = (sfInterval.y - sfInterval.x) / 3.0;`
+   - `vec3 p0 = vWorld + rayBack * (worldDistance - sfInterval.x - 0.5 * third);`
+   - `vec3 p2 = vWorld + rayBack * (worldDistance - sfInterval.y + 0.5 * third);`
+   - `vec3 smoke = vec3(airDensityVariation(p0, uTime) * sfSmokeWisp(p0), airDensityVariation(point, uTime) * sfSmokeWisp(point), airDensityVariation(p2, uTime) * sfSmokeWisp(p2));`
+   - `float integrated = sfSegmentedBeamScatter(uHaze * smoke, third);`
+   Change `cacheKey` from `|sf.beamInterval4` to `|sf.beamInterval5`, or old compiled shaders stay in use.
+6. `contactAoPass.ts` (starting values): `CONTACT_AO_RADIUS_M` 1.10, `CONTACT_AO_MAX_STRENGTH` 0.60, `CONTACT_AO_DEFAULT_STRENGTH` 0.55. On line 98 change `vec2(0.075)` to `vec2(0.11)`. On line 159 change the literal `0.55` to `${(1 - CONTACT_AO_MAX_STRENGTH).toFixed(2)}`, or the old limit hides the change. Keep 8 taps.
+7. `cinematicPipeline.ts`, just above `if (plan.bloomScale === 0)`: `const bloomRadius = look.enabled && !look.reducedEffects && !look.trueColour ? Math.max(look.bloomRadius, 0.55) : look.bloomRadius;`. Use it in the two places that read `look.bloomRadius`. Don't change the bloom strength.
+8. `docs/graphics.md`: the step-down order (73) and the 1440p and 4K sentence (82).
+9. Take the "after" pictures.
+
+**Keep as is**
+- `resolveEffectiveLookOutput` and `DEFAULT_RENDER_SETTINGS`. Balanced shares them and tests pin them.
+- `sfUniformBeamScatter`, `beamProfile`, `beamClipFade` and `beamAttenuation`. Each is still called once, at the middle point.
+
+**Done when**
+- With the same density three times, `sfSegmentedBeamScatter(vec3(d), L / 3.0)` matches `sfUniformBeamScatter(d, L)` within 0.00002 of its value, for d 0.2, 0.7, 1.5 and L 0.5, 3, 20.
+- Memory plan for full Cinematic (MSAA 2, all three extras, full bloom), from my own calculation: 1920×1080 gives no message (183.3 MiB). 2560×1440 gives only the MSAA message (191.7 MiB). 3440×1440 gives only the MSAA message (235.6 MiB). 3840×2160 gives MSAA, Hero Shadows, then bloom to half (243.9 MiB), with Contact AO and Depth-Aware FX still on.
+- In the receipt, GPU p50 is at most 0.30 ms above the "before" run on the RTX 5080. If it is over, remove the wisp (step 4) first, then use two segments.
+- Haze-off and blackout pictures are as dark as before.
+
+**Tests**
+- Change these, because the order changed on purpose: `tests/e1-cinematic-depth.test.mjs` (502 to 518: `samples` 0, `contactAo` and `depthFx` stay true, one message, the MSAA one). `tests/e2-contact-ao-hero-shadows.test.mjs` (78 and 79: radius 1.1 and strength at most 0.60; 344 to 376: the numbers above). `tests/e2e/wave-e-hardening.spec.mjs` (461 to 470: MSAA, then Hero Shadows, then bloom, and no Contact AO message).
+- New unit file `tests/smoky-beams.test.mjs`, with the `createServer` setup from the e2 test: the new cache key, three `airDensityVariation(` and three `sfSmokeWisp(` calls in the hook, one `beamProfile(` and one `beamClipFade(`, and the AO constants and blur limit.
+- New browser spec `tests/e2e/smoky-beams.spec.mjs`: add `sampleSegmented` to `tests/support/beam-volume-scene.mjs` (copy `sampleShader`) and check the equality above.
+- Also run these browser specs: `sprint90-beam-volume`, `sprint91-laser-lines`, `e2-contact-ao-hero-shadows`. Also run the Desktop specs `beam-volume` and `laser-lines`. If the sweep limit in `sprint90-beam-volume` fails, lower the wisp from 0.9 to 0.6. Don't change that spec.
+- Pictures: `--optics --shots 1:110,2:60,5:160,7:60`, then `--optics --views haze-off,blackout`.
+
+**Quest:** all of this sits in lazy files that the headset show never loads.
+**Startup size:** 0 bytes.
+**If it runs long:** ship steps 2, 6, 7 and 8 (memory order, shadows, glow) and leave the beam steps.
+
+#### Sprint 97: Auto reaches for the best picture
+
+**Rules first:** find "Core plan 93 to 102" and "Core rules for 93 to 102" in this file and read those two sections. They set the rounds, the testing, the limits and the "new looks ship on" rule for this card.
+
+**What people will see:** on a normal desktop, Auto starts the show on Balanced and moves up to Cinematic in the first seconds, while only two still beams are on: soft beam edges, contact shadows and moving light shadows. If the computer can't keep up, it goes back to Balanced once and stays there. The Display menu shows the level Auto picked. No memory message pops up.
+
+**Needs first:** Sprint 96, which changes what Cinematic drops to save memory. Without it, big screens would step up and lose the soft beams.
+
+**Read first**
+- `src/engine/qualityPolicy.ts`: `QualityPolicyState` (56), `resolveAutoQualityPreset` (177), `resolveConcretePreset` (182), `resolveEffectiveQuality` (358), `applyQualityRenderEdit` (441), `selectQualityPreset` (483).
+- `src/engine/StageEngine.ts`: `measureFrames` (4069). Call it with `gpu: false`. Read only, don't edit this file.
+- `src/engine/renderProbe.ts`: `FrameMeasureReport` (58). Use `frameIntervalMs` and `cpuTotalMs`, each with `p50`, `p95` and `max`.
+- `src/App.tsx`: the quality state (713 to 728), the four `resolveEffectiveQuality` calls (716, 791, 874, 898), `handleSelectQualityPreset` (896), the engine's message argument `showToast,` (3691), the `isAudioPlaying` line (3348), and the Detroit address effect that ends at 4233.
+- `src/engine/enginePost.ts`: `getCinematicDiagnostics` (635). Its `active` turns true once the Cinematic code has loaded and is running.
+
+**Know this first**
+- While the start panel is open the engine is in `standby` (`StageEngine.ts` 652 and 4476): it draws nothing, and `measureFrames` throws. So nothing can be measured until the show is on screen.
+- Act 1 opens with a black bar and two still beams (Sprint 93). That is the best moment to switch, because a short hitch is hard to see. It is also too easy a test, so the checks later in the show are the real one.
+- Never decide from the GPU timer. Apple's reads about 18.4 ms at both levels.
+
+**Steps**
+1. `qualityPolicy.ts`: add `autoLevel?: 'cinematic'` to `QualityPolicyState` and to the input of `resolveEffectiveQuality`. `saveQualityRecord` names every field it saves, so this one is never saved.
+2. Same file: `resolveConcretePreset(preset, tier, autoLevel?)` returns `'cinematic'` for `auto` when `tier === 'high' && autoLevel === 'cinematic'`. Otherwise it works as today. Pass `autoLevel` through in `resolveEffectiveQuality`, and pass `state.autoLevel` in the calls inside `applyQualityRenderEdit` and `selectQualityPreset`.
+3. Same file, two small exports:
+   `isAutoQuietNotice(m: string)`: `/VRAM cap\)|^Preparing cinematic/.test(m)`.
+   `shouldRunAutoStepUp({ preset, tier, coarsePointer, automated, optIn })`: `preset === 'auto' && tier === 'high' && !coarsePointer && (optIn || !automated)`.
+4. New lazy file `src/engine/autoQualityGovernor.ts`:
+   - `AUTO_QUALITY_SENTINEL = 'stageforge.autoQuality.v1'`, used in one thrown error message so it stays in the built file.
+   - `isWeakGpu(name)`: `/swiftshader|llvmpipe|softpipe|software|swrast|lavapipe|warp|basic render|intel.*\b(?:uhd|hd|iris)\b|radeon\(tm\) graphics/i.test(name)`.
+   - `fastEnough(w)`: `p50 <= 17.5 && p95 <= 24 && cpuP95 <= 6`. `tooSlow(w)`: `p50 > 18.5 || p95 > 28 || cpuP95 > 10`. All in ms, all starting values.
+   - `startAutoQualityGovernor({ engine, gpuName, eligible, isPlaying, cinematicReady, applyLevel })` returns a stop function. It never steps up twice, and never steps up after stepping down.
+5. The governor's flow, in this order:
+   - Stop if `isWeakGpu(gpuName)`. Then look at `eligible()` every 0.5 s and go on as soon as it is true.
+   - Measure 30 warm-up and 90 sample frames, about 2 seconds. If that isn't `fastEnough`, wait 4 s and measure again, at most four times in all, then stop. People and venue parts are still loading in the first seconds, so one slow reading means little.
+   - `applyLevel('cinematic')`. Check `cinematicReady()` every 250 ms. If it isn't ready after 8 s, `applyLevel('balanced')` and stop.
+   - Measure 120 warm-up and 240 sample frames. If `tooSlow`, `applyLevel('balanced')` and stop.
+   - Show checks, at most three: wait until `isPlaying()` has been true for 8 s in a row, then measure 30 warm-up and 240 sample frames. If `tooSlow`, `applyLevel('balanced')` and stop. Wait 60 s before the next check.
+   - After the first step up, while `eligible()` is false, wait 2 s and look again. Measure and change nothing.
+   - Throw a measurement away and repeat it after 2 s if `eligible()` was false at its start or end, if `frameIntervalMs.max` is over 250, or if `measureFrames` throws. Five in a row over 250 ms count as `tooSlow`.
+6. `App.tsx`: move the second half of `handleSelectQualityPreset` into `commitQualityState(nextState, persist)`. Add `autoLevel` to the four `resolveEffectiveQuality` calls. In `handleSelectQualityPreset` and `updateRenderSettings`, copy `autoLevel` from the current state into `nextState`, so choosing Auto again returns to the level it had reached. Add `applyAutoLevel(level)`, which calls `commitQualityState({ ...qualityStateRef.current, autoLevel: level === 'cinematic' ? 'cinematic' : undefined }, false)`.
+7. `App.tsx` line 3691: replace `showToast,` with `(m) => { if (qualityStateRef.current.autoLevel === 'cinematic' && qualityStateRef.current.preset === 'auto' && isAutoQuietNotice(m)) return; showToast(m); },`.
+8. `App.tsx`, after the Detroit address effect, add one `useEffect(…, [])`. Return early unless `shouldRunAutoStepUp` says yes, with `automated` = `navigator.webdriver` or a `probe` address parameter, `optIn` = an `autoq` address parameter, and `coarsePointer` = `matchMedia('(pointer: coarse)').matches`. Then load the governor with `import()` and start it. `gpuName` is `engine.getRenderDiagnostics().debugRenderer ?? ''`. `eligible` means the preset is still `auto`, the page is visible, `!engine.getControlLoopHealth().standby`, `!engine.isWebXrSessionActive()` and `!webXrBlocksPhysicalOutput(webXrPhaseRef.current)`. `isPlaying` is the expression on line 3348. The cleanup calls the stop function.
+9. `scripts/check-bundle.mjs`: add `{ label: 'Auto quality governor sentinel', pattern: /stageforge\.autoQuality\.v1/ }` at the end of `E_FORBIDDEN_MARKERS`.
+10. `docs/graphics.md`: say in one line that Auto tries Cinematic on a capable desktop and falls back to Balanced.
+
+**Keep as is**
+- `StageEngine.ts`, the headset show page and `src/capture/offlineExport.ts`, which has its own step-down list for exports.
+- A level the visitor picked, Custom, or an old saved setting is never overridden. True colour and reduced effects still switch Cinematic's extras off, because `resolveEffectiveQuality` already does that.
+
+**Done when**
+- `/?probe&no-sw&autoq` on the RTX 5080, after `startConcertAct(0)`: `graphicsProbe().quality.effectivePreset` becomes `cinematic` within 25 s, `quality.preset` stays `auto`, and `localStorage['stageforge.quality.v1']` stays empty.
+- With the start panel open, nothing is measured and the console shows no error. After `start-main-door` is clicked, the level becomes `cinematic` within 25 s.
+- The first page without `autoq` is still `balanced` after 25 s. With CPU throttling at 6x (as in `phone-frame-pacing.spec.mjs`) it is `balanced` after 30 s.
+- The governor code is only in a lazy file.
+
+**Tests**
+- `tests/d2-quality-policy.test.mjs`: add `autoLevel` cases. The existing Auto cases pass no `autoLevel`, so they stay as they are.
+- New unit file `tests/auto-quality.test.mjs`: each limit just under and just over, the weak GPU names, and a fake engine that goes up and stays, goes up then down during the show, never steps up twice, waits while not `eligible`, and still steps up after one slow first reading.
+- New browser spec `tests/e2e/auto-quality.spec.mjs`: the four page cases above. For the start panel case, set `navigator.webdriver` to false as `ldi-vegas-splash.spec.mjs` line 11 does. Skip the file when `PW_HARDWARE` isn't `1`, as `showcase.spec.mjs` line 697 does, because a software renderer counts as a weak GPU.
+- Also run the browser specs `d2-quality-presets` and `e2-contact-ao-hero-shadows`.
+- Pictures: `--shots 1:110,2:60,5:160,7:60`, once plain and once with `--optics`. The second set is what Auto now shows. Say in the log if any shot looks worse than its plain version.
+- Full gate: `-Gate wave` instead of the fast gate.
+
+**Quest:** the headset show page never loads `App.tsx` or the governor. In the main app the governor waits while a headset session runs.
+**Startup size:** about 1 KB in `qualityPolicy.ts` and `App.tsx`. The rest is lazy.
+**If it runs long:** ship without the three show checks and the docs. Don't ship without the first `tooSlow` check.
+
+#### Sprint 98: the camera follows the show
+
+**Rules first:** find "Core plan 93 to 102" and "Core rules for 93 to 102" in this file and read those two sections. They set the rounds, the testing, the limits and the "new looks ship on" rule for this card.
+
+**Starter code:** `98-camera.patch`, in the folder named in the Core plan.
+
+**What people will see:** the picture no longer sits still for a whole act. In Acts 1, 2, 3, 5 and 6 the view glides to a new spot when the music changes: wide over the crowd for lasers and phones, side of the stage for the DJ, close for the quiet parts, then back to the middle for the payoff. Acts 4 and 7 already do this. In Act 2, the "Wide arena" and "Stage side" views show the show instead of a black picture.
+
+**Read first**
+- `src/data/demoLighting.ts`: `signalTowerCameras` and `signalTowerCamera` (12 to 20). This is the pattern to copy.
+- `src/App.tsx`: `updateDemoCamera` (1385 to 1393). It returns early for every stage except Signal Tower, which is why the other acts never move. Moving the camera by hand sets `demoCameraManual`, and the next act start clears it.
+- `src/engine/StageEngine.ts`: `setCameraPreset` (5560), the `wide_arena` case (5645) and the `stage_side` case (5654).
+- `src/data/venueBounds.ts`: the warehouse walls are 14 m either side of the middle. The two views stand at x = 22 and x = -14.5, so the camera is outside the building.
+
+**Steps**
+1. `StageEngine.ts`, `wide_arena`: between the `this.room` branch and the final `else`, add `else if (this.currentRig?.venue === 'warehouse') { this.cameraTargetPos.set(13, 7.5, 26); this.cameraTargetLook.set(0, 4.5, 0); }`.
+2. Same file, `stage_side`: between the `this.room` branch and the final `else`, add the same kind of branch with position `(-10, 4.6, 11)` and look `(2, 4, 0)`. Leave the Signal Tower branch first. Both spots were tried on the live site in Act 2, at 60 s and 135 s. Update the pinned hash.
+3. `demoLighting.ts`: add a frozen `detroitCameras` table, keyed by `lightingProfileId` and then by section label, and `export function detroitActCamera(position: DemoPosition): CameraPreset` that returns the table entry or `'foh'`. Only these sections move. Every other section is `'foh'`.
+
+| Act | `wide_arena` | `stage_side` | `front_row` |
+|---|---|---|---|
+| `detroit-act-1` | Mirror Ball, Phone Stars, Second Wave | none | none |
+| `detroit-act-2` | Laser Tunnel, Detroit Peak | Warehouse Drop, Concrete Drive | Pressure Rise, Reset Pull, Final Climb |
+| `detroit-act-3` | Neon Chorus, Crowd Climb, Last Call | Mall Floor, Guitar Break | Bridge Lift |
+| `detroit-act-5` | Mainstage Drive, Laser Sweep, Movement Peak, Overdrive, Mega Climax | none | Skyline Breath, Dark Horizon, Final Lift |
+| `detroit-act-6` | Hits the Floor, Midnight Blues, Deep Ride, Arena Finale | none | Solo Beam |
+
+4. `App.tsx`, `updateDemoCamera`: replace the first line and the `const camera` line with:
+   - `if (demoCameraManual.current || cameraDirectorRef.current?.isEnabled()) return;`
+   - `const tower = isSignalTower(rigRef.current);`
+   - `if (!tower && !position.lightingProfileId?.startsWith('detroit-act-')) return;`
+   - `const still = prefersReducedMotionRef.current || window.innerHeight > window.innerWidth;`
+   - `const camera = tower ? signalTowerCamera(position) : still ? 'foh' : detroitActCamera(position);`
+   Leave the rest of the function alone.
+
+**Keep as is**
+- `signalTowerCamera` and everything Acts 4 and 7 do today. `tests/showcase.test.mjs` (282 to 287) pins it.
+- The glide itself, the other views, and every camera position outside the warehouse.
+- Someone who moves the camera, picks a view, or uses Director View keeps control until the next act starts.
+
+**Done when**
+- In Act 2, the `wide_arena` and `stage_side` cameras are inside the walls (x between -13.5 and 13.5, z under 34).
+- Seeking one second into each section of Acts 1, 2, 3, 5 and 6 gives the view in the table. Every act opens on `foh`.
+- After a view is picked by hand, seeking to another section doesn't move the camera.
+- With reduced motion on, or in a portrait window, the camera stays on `foh`.
+
+**Tests**
+- New unit file `tests/detroit-cameras.test.mjs`: every label in the table exists in that act's `sections` in `DETROIT_CONCERT_ACTS`, the first section of each act gives `foh`, and an unknown label or act gives `foh`. Call `StageEngine.prototype.setCameraPreset` on a small stand-in object, as `tests/venues.test.mjs` does (57 to 66), to check the two warehouse spots.
+- New browser spec `tests/e2e/detroit-cameras.spec.mjs`: `/?probe&no-sw`, start the act with `startConcertAct`, move with `seekTrack` and read `camera()`. Cover the four points above. Wait for `cameraPose()` to settle, then save one screenshot for each act and view in the table (about a dozen).
+- Look at those screenshots. Each should show the stage or the crowd, with nothing solid covering more than a third of the picture. If one doesn't, change that entry to `foh` and log it.
+- Unit files to run: `showcase`, `venues`, `f6-lagoon`. Browser specs to run: `showcase`, `b5-detroit-showcase`, `detroit-concert`.
+- No `look-sheet` pictures. That script sets its own camera, so it can't show this change, and it isn't affected by it.
+
+**Quest:** the headset show never loads `App.tsx`. In a headset the person's own position wins, as today.
+**Startup size:** under 1 KB in `demoLighting.ts`.
+**If it runs long:** ship steps 1 and 2, then the table for Acts 2, 3 and 5 only.
+**Left for later:** slow push-ins during long sections. Making beams stop at walls was here before. A trace of every laser showed they all aim over the crowd, and solid walls already hide what is behind them, so almost nobody would have seen it.
+
+#### Sprint 99: a DJ who performs
+
+**Rules first:** find "Core plan 93 to 102" and "Core rules for 93 to 102" in this file and read those two sections. They set the rounds, the testing, the limits and the "new looks ship on" rule for this card.
+
+**Starter code:** `99-dj.patch`, in the folder named in the Core plan.
+
+**What people will see:** the still, black DJ shape becomes a helmeted figure in a dark jacket with a glowing visor and headphones. The head nods with the beat, one hand rides the mixer, the other taps the deck, and one arm goes up for the first two bars of each drop and finale. In Cinematic it casts a real shadow. Act 1 has no booth and an empty stage today, so it gets the booth and the DJ too.
+
+**Read first**
+- `src/engine/geometryBuilders.ts`: `createDjBooth` (936 to 991). The old figure is lines 971 to 989. `batchHardware` (220) merges everything in a group by material and drops nested groups.
+- `src/data/stageEquipment.ts`: the booth constants (10 to 15). In booth space the table top is at y 1.15, the mixer is at (0, 1.19, 0.05), the decks are at x -1.05, -0.58, 0.58 and 1.05, and the audience is towards +z.
+- `src/engine/StageEngine.ts`: the booth build (6976 to 6982), `freezeLocalTransforms(stageGroup)` (7035), the reset `this.djStripMat = null` (6826), the strip colour update (10374), the probe object near `ledWalls` (about 3898) and `dispose()` (about 10565).
+- `src/data/concertSetlist.ts`: `case 'detroit-act-1'` (346).
+- `docs/assets.md`, line 163, on respectful depictions. That is why the figure has no face and no skin tone. The bundled crowd people can't be used here: they are still models without a skeleton.
+
+**Steps**
+1. `createDjBooth`: put the old torso, head, headphones and the four arm tubes into their own `THREE.Group` named `'DJ silhouette'`, not into `group`. Give the headphones `silhouetteMat` instead of `mats.chrome`, so the whole figure is one mesh. Call `batchHardware(silhouette)`. After the existing `batchHardware(group)`, set `userData.noBatch = true` on that mesh and call `group.add(silhouette)`. Return `{ group, stripMat, silhouette }`. Keep the role `'audience'` on these parts.
+2. New lazy file `src/engine/djPerformer.ts`. It exports `createDjPerformer(stripMat: THREE.MeshBasicMaterial)`, which returns `{ group, update, diagnostics, dispose }`.
+3. Materials: body `MeshStandardMaterial` `0x232a3d`, roughness 0.62. Helmet `0x3a4562`, roughness 0.35, metalness 0.2. The visor, cup rings and a 0.30 × 0.025 m chest stripe use the passed `stripMat`, so they follow the show colour and go dark with the master and blackout. Every mesh gets `withExportRole(mesh, 'performer')` and `userData.noBatch = true`.
+4. Shapes. These exact sizes were built and photographed in the concert, so use them as written. Lay the shoulder bar and the cups on their side with `rotateZ(Math.PI / 2)` and turn the cup rings with `rotateY(Math.PI / 2)`, before moving them into place.
+   - Chest pivot: a group at (0, 0.95, -0.5) in booth space. In it, one body mesh merged from three parts: torso `CapsuleGeometry(0.17, 0.21, 4, 12)` scaled (1.18, 1, 0.72) with its centre at y 0.28, shoulder bar `CapsuleGeometry(0.075, 0.26, 3, 10)` on its side at y 0.46, and neck `CylinderGeometry(0.055, 0.065, 0.12, 10, 1)` at y 0.58. The chest stripe is a box 0.30 × 0.025 × 0.02 at (0, 0.36, 0.118).
+   - Head pivot: a group inside the chest group at (0, 0.60, 0), so the head leans with the body. Helmet mesh, merged: `SphereGeometry(0.15, 16, 12)` scaled (0.94, 1.08, 1) at y 0.15, two cups `CylinderGeometry(0.075, 0.075, 0.05, 14)` on their side at (±0.155, 0.14, 0), and a headband `TorusGeometry(0.17, 0.014, 6, 18, Math.PI)` at y 0.15. Glow mesh, merged: visor `CylinderGeometry(0.152, 0.152, 0.055, 14, 1, true, -1.0, 2.0)` at (0, 0.17, 0.004) and two cup rings `TorusGeometry(0.052, 0.008, 5, 14)` turned to face out at (±0.182, 0.14, 0).
+   - Arms: shoulders at (±0.21, 1.41, -0.5) in booth space, not inside the chest group. Upper arm `CapsuleGeometry(0.048, 0.32, 3, 8)`. Forearm `CylinderGeometry(0.034, 0.042, 0.36, 8, 1)` with a hand `SphereGeometry(0.05, 8, 6)` merged at its tip.
+   - That makes 8 meshes and 1,844 triangles.
+5. `solveTwoBone(shoulder, target, l1, l2, pole, outElbow, outHand)`, exported and pure: clamp the distance `d` to `l1 + l2 - 0.01`, then `a = (l1*l1 - l2*l2 + d*d) / (2*d)` and `h = sqrt(max(l1*l1 - a*a, 0))`. The elbow is `shoulder + dir*a + side*h`, where `side` is `pole` with its part along `dir` removed, then normalised. Reuse module-level vectors, so a call creates nothing.
+6. `djArmRaise(pos)`, exported and pure: 1 when `sectionId` is `drop` or `finale`, `sectionBars >= 4` and `barInSection < 2`. Otherwise 0, also when `pos` is undefined.
+7. `update({ t, dt, beat, pos, reduced })`, with `amp = reduced ? 0.35 : 1`:
+   - `nod = Math.pow(0.5 + 0.5 * Math.cos(2 * Math.PI * beat), 2)`. It is smooth, so nothing snaps.
+   - Head `rotation.x = 0.05 + 0.30 * nod * amp + 0.04 * Math.sin(t * 0.9)`. Chest `rotation.x = 0.03 + 0.06 * nod * amp` and `rotation.z = 0.04 * Math.sin(t * 1.7) * amp`.
+   - `raise += ((reduced ? 0 : djArmRaise(pos)) - raise) * (1 - Math.exp(-9 * dt))`.
+   - Right hand target (0.18 + 0.04·sin(0.9t), 1.26, -0.06 + 0.02·sin(0.6t)), pole (0.6, -0.5, -0.4).
+   - Left hand target goes from (-0.46, 1.25 - 0.02·nod·amp, -0.08) to (-0.32, 2.06, -0.44) by `raise`. Its pole goes from (-0.6, -0.5, -0.4) to (-0.9, 0.1, 0.2).
+   - Place each tube at its midpoint and turn it with `setFromUnitVectors`, as `addTubeStrut` does.
+8. `StageEngine.ts`: add the fields `djPerformer` and `djSilhouette`. In the booth block store `this.djSilhouette = dj.silhouette`. When `!this.xrShowLighting`, load the file with `void import('./djPerformer').then(…)`. In the callback, return if `this.disposed` or `this.djSilhouette !== dj.silhouette`, then create the performer and `dj.group.add` it. Add it only there: anything added earlier is frozen at line 7035 and won't move. Declare the field type as `ReturnType<typeof import('./djPerformer').createDjPerformer> | null`, so the file stays lazy. At the reset (6826) dispose the old performer and set both fields to `null`.
+9. Beside the strip colour update (10374): `const inVr = this.webXrLease !== null;`. Show the performer when `!inVr`, and the old figure when `inVr` or no performer exists yet. Call `update({ t, dt, beat: audio.musicClock?.beat ?? t, pos: demo, reduced: this.prefersReducedMotion || this.renderSettings.reducedEffects })`. Also dispose it in `dispose()`, and add `djPerformer: this.djPerformer?.diagnostics() ?? null` to the probe, with `meshCount`, `triangles`, `headPitch` and `raise`.
+10. `concertSetlist.ts`, `case 'detroit-act-1'`: add `rig.audioRig = { ...rig.audioRig, djBooth: true };`. The rig is already a copy, so the preset doesn't change.
+11. Update the pinned hash for `StageEngine.ts`.
+
+**Keep as is**
+- The booth table, strips and decks, and the name `'DJ booth'`. Tests pin it.
+- `heroShadows.ts` and `stageGlb.ts`. The role `'performer'` already casts a shadow and already stays out of stage exports.
+- The headset shows the old figure, so Acts 2 to 7 cost the same there. Don't edit `presets.ts`.
+
+**Done when**
+- `graphicsProbe().djPerformer` has at most 10 meshes and 2,000 triangles in all seven acts on a desktop.
+- The solved hand is within 0.01 m of each resting target, and the arm lengths stay 0.32 and 0.36, also when the target is out of reach.
+- `raise` is above 0.9 half a second into a drop and below 0.1 one second after bar 2.
+- In the headset, Act 1 grows by at most 10 calls and 2,500 triangles for each eye. Acts 2 to 7 stay at or under 149 calls and 416,798 triangles.
+
+**Tests**
+- New unit file `tests/dj-performer.test.mjs`: `solveTwoBone`, `djArmRaise`, the mesh and triangle limits, the roles, and `classifyHeroShadowMesh` giving `cast: true` for the body.
+- New browser spec `tests/e2e/dj-performer.spec.mjs`: `/?probe&no-sw`, `startConcertAct(0)` and `startConcertAct(5)`, seek to a drop and wait for `raise`.
+- Unit files to run: `concert-setlist` (it also checks that the headset viewpoints in Act 1 stay clear), `gear-models`, `stage-detail`, `stage-glb`, `f6-lagoon`.
+- Browser specs to run: `stage-export-roles`, `b5-detroit-showcase`, `xr2-show`, `xr-c5-touring`, `concert-optics`.
+- Pictures: `--optics --shots 1:40,1:102,2:49,3:60,5:161`. Look for arms going through the mixer, a gap at the elbow, or the old figure showing through the new one.
+
+**Quest:** run `xr2-show.spec.mjs`. The new figure is never loaded there.
+**Startup size:** the figure is a lazy file. About 20 lines in `StageEngine.ts`.
+**If it runs long:** ship the figure with the nod and the mixer hand, without the raised arm.
+**Left for later:** a full band, after the owner has seen drawings.
+
+#### Sprint 100: live cameras on the side screens
+
+**Rules first:** find "Core plan 93 to 102" and "Core rules for 93 to 102" in this file and read those two sections. They set the rounds, the testing, the limits and the "new looks ship on" rule for this card.
+
+**What people will see:** in Acts 4 to 7, both side screens cut to a live close-up of the DJ for four bars at a time during drops and finales, then cut back to the graphics.
+
+**Needs first:** Sprint 99, so there is a DJ worth filming.
+
+**Read first**
+- `src/engine/avCameraPip.ts`: `AvCameraPipRenderer.render` (about 196 to 322). Copy how it saves and restores the renderer, and how it resets the draw counters.
+- `src/engine/StageEngine.ts`: `wingMat` (7186 to 7189), which is one material shared by both side screens. The LED loop `for (const m of this.ledWallMats)` (10222 to 10234) rewrites brightness and mode every frame. `bindScreenTexture` (5853). The existing picture-in-picture block in `renderViewport` (2963 to 2984) has the checks to copy.
+- `src/engine/shaders.ts`: the custom picture mode (about 755) and `mediaUV` (about 611). If the picture has the same shape as the screen, it fills it with no bars.
+- `src/data/demoShow.ts`: `DemoPosition` (106). `barInSection` starts at 0 and `lightingProfileId` is `'detroit-act-N'`.
+
+**Steps**
+1. In `avCameraPip.ts` add the exports `SIDE_CAM_ACTS` (`detroit-act-4` to `detroit-act-7`), `SIDE_CAM_MAX_PIXELS = 57_600`, `SIDE_CAM_THROTTLE_MS = 67`, `SIDE_CAM_MIN_DWELL_MS = 1500`.
+2. `sideCameraSize(aspect)`, pure: the largest even width and height with that shape, at most 57,600 pixels and between 64 and 320 on each side. Aspect 1 gives 240 × 240. Aspect 0.625 gives 188 × 300.
+3. `sideCameraBurst(pos)`, pure: returns shot 0, shot 1 or -1. It is -1 unless `pos` exists, is not `beforeDownbeat` or `finished`, the act is in `SIDE_CAM_ACTS`, `sectionId` is `drop` or `finale`, and `sectionBars >= 8`. With `bar = barInSection % 16`, return `(sectionIndex + Math.floor(barInSection / 16)) % 2` when `bar >= 4 && bar < 8` and the four bars fit in the section (`barInSection - bar + 8 <= sectionBars`). Otherwise -1.
+4. `sideCameraShots(baseY, boothZ)`, pure. Shot 0 stands at `[0, baseY + 1.70, boothZ + 3.4]`, looks at `[0, baseY + 1.52, boothZ - 0.45]`, field of view 21. Shot 1 stands at `[-2.4, baseY + 1.75, boothZ + 2.2]`, looks at `[0.05, baseY + 1.52, boothZ - 0.45]`, field of view 23. Both were photographed with the new DJ in Acts 4 to 7, square and at 0.625. The helmet, both hands and the mixer are always in the picture, and nothing stands in front. On the tall screens the decks are cut off at the sides, which is fine.
+5. `class AvSideScreenCamera` with one `WebGLRenderTarget` (unsigned byte, depth buffer, no multisampling, linear filter) sized from the side screen's `uAspect`. Methods: `tick`, `render`, `diagnostics`, `onContextLost`, `dispose`. Two public fields link them, because the first picture must be drawn before the screens may show it:
+   - `shot`: 0, 1 or -1. Only `tick` sets it. -1 means the camera is off.
+   - `live`: `true` once `render` has drawn a picture in this burst. `tick` sets it back to `false` whenever `shot` is -1.
+6. `tick({ pos, wing, baseY, nowMs, brightness, graphicsMode })` sets `shot`, then returns `live`:
+   - Keep a running average of the time between ticks (`0.9 * average + 0.1 * Math.min(gap, 100)`). Stop above 28 ms and start again below 22 ms.
+   - Ignore a change of shot within 1.5 s of the last one.
+   - When `live` is true, set on `wing.uniforms`: `uCustomTex` to the target, `uHasCustom` 1, `uCustomTexDecode` 0, `uMode` `LED_MODE_INDEX.custom`, `uBrightness` the given brightness.
+7. `render({ renderer, scene, wing, blackout, nowMs, hide })`: do nothing when `shot` is -1. Draw at most every 67 ms, and at once while `live` is false. Set `live = true` after the first picture. Before drawing, set `uHasCustom` to 0, `uMode` to `graphicsMode` and `uBrightness` to the normal brightness. Put everything back in `finally`. The screens must never sample the picture while it is being drawn, or WebGL reports a feedback loop. On blackout, clear the target to black. Camera near 0.25, far 80.
+8. `StageEngine.ts`: add the fields `sideCam`, `sideCamLoading`, `sideCamWing`, `sideCamBaseY`, `sideCamLive` and `sideCamGraphicsMode`. Set `sideCamWing = wingMat` after line 7189, and `sideCamBaseY = stageSurfaceHeight(rig, 0, DJ_BOOTH_Z)` in the booth block. Reset both to `null` beside `this.djStripMat = null`.
+9. Add `sideCamEligible()`: `renderTier === 'high'`, and none of these: `xrShowLighting`, `webXrLease`, `offlineSession`, `captureFrameObserver`, `stillCaptureActive`, `sbsMode !== 'off'`, `prefersReducedMotion`, `disposed`.
+10. Right after the LED loop (10234): if eligible, in a Detroit act, with both fields set, load `./avCameraPip` once, then every frame set `sideCamLive` to what `tick` returns (pass `previewLedBright` as `brightness`). When `sideCamLive` goes from true to false, call `this.bindScreenTexture()`. If it stops being eligible in the middle of a burst, set `sideCam.shot = -1` and `sideCam.live = false` and do the same.
+11. In `renderViewport`, after the picture-in-picture block (2984): if eligible and `sideCam.shot >= 0`, call `render`. Don't wait for `sideCamLive` here: `tick` needs this first picture before it can return true. Pass the crowd meshes, the detailed people and the selection highlight in `hide`. They stand behind the camera, and skipping them saves most of the cost.
+12. Add `sideCamera: this.sideCam?.diagnostics() ?? null` to `ledWalls` in the probe. Call `onContextLost()` and `dispose()` where the existing picture-in-picture does. Update the pinned hash.
+
+**Keep as is**
+- Acts 1 to 3, the Signal Tower show on its own, phones, and the main wall. Act 2's side stacks are separate screens and stay on graphics.
+- The existing exports of `avCameraPip.ts`. Tests pin them.
+
+**Done when**
+- `graphicsProbe().ledWalls.sideCamera.active` is true only in bars 4 to 7 of each 16 bars of a drop or finale in Acts 4 to 7.
+- The camera is on for at most 25% of the bars in any act. There are never two cuts within 1.5 s.
+- On blackout the side screens have brightness 0 and the target is black.
+- The browser console shows no `INVALID_OPERATION` and no feedback-loop message during a burst.
+
+**Tests**
+- New unit file `tests/side-screen-camera.test.mjs`: the sizes above, `sideCameraBurst` over the real `DETROIT_CONCERT_ACTS`, and a stand-in renderer copied from `av-camera-frustums-pip.test.mjs` that checks `uHasCustom` is 0 while drawing and everything is put back.
+- New browser spec `tests/e2e/side-screen-camera.spec.mjs`: `/?probe&no-sw`, `startConcertAct(5)`, `seekTrack(72)`, then wait for `sideCamera.active`. Save a front-of-house screenshot there, and do the same for Act 4 at 156 s, Act 5 at 71 s and Act 7 at 57 s. Save one more with blackout on.
+- Unit files to run: `av-camera-frustums-pip`, `f6-lagoon`. Browser specs to run: `av-camera-frustums-pip`, `studio-screens-hangs`, `b5-detroit-showcase`.
+- Look at those five screenshots instead of `look-sheet` pictures. That script jumps through time in quarter-second steps, so the frame-time check in step 6 can switch the cameras off there. The part of the DJ above the decks should fill about 45% of the side screen's height. If not, change the field of view in step 4.
+
+**Quest:** `sideCamEligible()` is false in both headset modes, so the file is never loaded.
+**Startup size:** the new code is in a file that already loads late. About 40 lines in `StageEngine.ts`.
+**If it runs long:** ship Act 6 with shot 0 only.
+**Left for later:** the side cameras in exported videos, and Act 2's side stacks.
+
+#### Sprint 101: crowd wristbands
+
+**Rules first:** find "Core plan 93 to 102" and "Core rules for 93 to 102" in this file and read those two sections. They set the rounds, the testing, the limits and the "new looks ship on" rule for this card.
+
+**What people will see:** everyone in the Detroit crowd wears a small glowing wristband. The lights roll from front to back in waves, wash the crowd in the act's two colours, and sparkle in time with the music. Quiet sections stay nearly dark. Drops light up the whole room.
+
+**Needs first:** the `sectionEffects` table from Sprint 93 (steps 5 to 8 of that card, in this file). If `sectionEffects` isn't anywhere in `src` yet, do those four steps first.
+
+**Read first**
+- `src/engine/concertCrowdArchetypes.ts`: `BalladPhoneSystem` (729 to 834) and its two shaders (about 680 to 720). It draws many points in one call. Copy it. The file already loads late.
+- `src/engine/concertOpticsDirector.ts`: `OpticsCrowdAnchor` (63), `ConcertOpticsHost` (75), `EnvironmentEmittersFrameInput` (339), `releaseDetroitOpticsOverride` (834), `setDetroitActOpticalScenery` (1102), `updateDetroitSectionDynamics` (1185), `evaluateDetroitArmMotion` (1206), `reflectionCaptureExclusions` (1509), `onRigRebuilt` (1611), `updateEnvironmentAndEmitters` (about 1745), `getDiagnostics` (1855).
+- `src/engine/geometryBuilders.ts`: `CrowdBaseTransform` (about 1250). Every person is in `getCrowdBaseTransforms()`, whichever way they are drawn. Attach the lights there, never to a figure.
+
+**Steps**
+1. `concertCrowdArchetypes.ts`: add `WRISTBAND_MAX_INSTANCES = 680` and `class CrowdWristbandSystem`, built like the phone system (one instanced quad, additive, `depthWrite: false`, role `'preview'`, `frustumCulled = false`, name `'Crowd wristbands'`). Per person: `wbAnchor` (x, feet y, z) and `wbParams` (scaleY, seated 0 or 1, a random 0 to 1, a raise amount 0.4 to 1). Get the random numbers from `mulberry32(0x57a1b4d)` in crowd order.
+2. Methods: `rebuildFromCrowd(anchors)`, `setEnabled(on)`, `setTargetMix(wave, wash, sparkle, base)`, `update(input)`, `getActiveCount()`, `getMix()`, `dispose()`. `update` moves the live mix towards the target with `Math.min(1, dt * 3)`. When off, not allowed, on blackout or at master 0: `visible = false`, `instanceCount = 0`, intensity 0. Otherwise the intensity is `previewMaster * 0.55` (starting value).
+3. Vertex shader. Wrist height is `scaleY` times a value that goes from 0.78 (seated) or 1.02 (standing) up to 1.30 or 1.78, by arm lift times the person's raise amount. Sideways offset `(random - 0.5) * 0.56` m. Quad half size `max(0.045, distance * 0.0011)` m, so the back rows still show.
+4. Fragment shader: the phone's core, halo and near-camera fade, ending with `DIRECT_OUTPUT_ADDITIVE_TAIL_GLSL`. Brightness is the sum below, limited to 1. `beat` is in beats.
+   - Wave: `smoothstep(0.55, 1.0, 0.5 + 0.5 * sin(6.2831853 * ((z - uFrontZ) * 0.07 - beat * 0.25)))`.
+   - Wash colour: `mix(primary, accent, 0.5 + 0.5 * sin(6.2831853 * (x * 0.035 + beat * 0.0625)))`. Wash brightness: `0.5 + 0.3 * exp(-3.0 * fract(beat))`.
+   - Sparkle: a person is picked when `fract(sin((random * 91.7 + floor(beat * 0.5)) * 127.1) * 43758.5453) > 0.82`. It fades with `exp(-5.0 * fract(beat * 0.5))` and is 60% white.
+   - Reduced motion: a steady wash, no wave, no sparkle.
+5. `concertOpticsDirector.ts`: give `OpticsCrowdAnchor` optional `scaleY`, `pose` and `phase`. Give `ConcertOpticsHost` an optional `isXrShowEngine?: () => boolean`. Give `EnvironmentEmittersFrameInput` an optional `beat`, and `reducedMotion` if Sprint 94 hasn't added it already.
+6. Same file: add `wristbands: boolean` to `DetroitActOpticsProgram`, `true` for all seven acts. Export `WRISTBAND_ROLE_MIX` (starting values):
+
+| Section role | Wave | Wash | Sparkle | Base |
+|---|---|---|---|---|
+| intro | 0 | 0 | 0.35 | 0.05 |
+| groove | 0 | 0.45 | 0.20 | 0.10 |
+| build, rebuild | 0.45 | 0.35 | 0.15 | 0.12 |
+| drop, finale | 0.85 | 0.55 | 0.45 | 0.18 |
+| breakdown | 0 | 0 | 0.55 | 0.04 |
+| outro | 0 | 0.25 | 0.10 | 0.06 |
+
+7. Same file: add `wristbands?: 'role' | 'wave'` to `DetroitSectionEffects`. In `updateDetroitSectionDynamics`, on every call (it runs each frame, and the wristbands load late, so doing this only when the section changes would leave the first section dark): if `this.sectionEffects` is set, then `'role'` uses the table above, `'wave'` uses `setTargetMix(0.9, 0, 0, 0.04)`, and a missing key uses `setTargetMix(0, 0, 0, 0)`. If it is `null`, use the table above. In Act 1's `sectionEffects`, give `wristbands: 'role'` to `Soaring Lead`, `Second Wave` and `Curtain Rise` only.
+8. Same file, `setWristbandsEnabled(on)`: create the system only when `renderTier === 'high'`, not in a headset, and after `await this.preloadConcertCrowd()`. Then call `rebuildFromCrowd(this.host.getCrowdBaseTransforms())`. Call it with `program?.wristbands ?? false` right after `setBalladPhonesEnabled(wantsPhones)` (1157), and with `false` when there is no act and in `releaseDetroitOpticsOverride`.
+9. Same file, the rest: rebuild it in `onRigRebuilt`. Store the arm lift at the end of `evaluateDetroitArmMotion` and pass it on. Call its `update` in `updateEnvironmentAndEmitters` with `beat ?? timeSec * 2`, the primary and accent colours, and `frontZ = stageDepth / 2`. Add its mesh to `reflectionCaptureExclusions`. Add `wristbands: { enabled, activeCount, mix }` to `getDiagnostics`. Dispose it in `dispose`.
+10. `StageEngine.ts`: pass `isXrShowEngine: () => Boolean(this.xrShowLighting)` to the director (about 1541), and `beat: audio.playing ? audio.musicClock?.beat : undefined` and `reducedMotion: this.prefersReducedMotion || this.renderSettings.reducedEffects` to `updateEnvironmentAndEmitters` (10415). Update the pinned hash.
+
+**Keep as is**
+- The phones, the confetti, the flash limiter and `XR_BUDGET_FALLBACK_ORDER`.
+
+**Done when**
+- In all seven acts on a desktop, the probe's `wristbands.activeCount` equals the crowd size in a drop (at most 680). It is 0 on blackout and at master 0.
+- Exactly one more draw call and at most 1,360 more triangles.
+- No point of light changes faster than 3 times a second. The wave is at most 0.6 Hz, the wash 2.35 Hz and the sparkle 1.2 Hz at the fastest act (141 bpm). Check it from the constants.
+- Act 1 has no wristband light outside the three sections named above.
+
+**Tests**
+- New unit file `tests/crowd-wristbands.test.mjs`, with the setup from `tests/concert-crowd.test.mjs`: the limit of 680, seated and standing heights, the easing, blackout, and the rates.
+- New browser spec `tests/e2e/crowd-wristbands.spec.mjs`: seek each act to a drop, check the count, then check 0 on blackout.
+- Unit files to run: `touring-showcase`, `concert-crowd`, `sprint5-venue-crowd-mirrorball`, `f6-lagoon`. Browser specs to run: `b5-detroit-showcase`, `xr-c5-touring`, `concert-optics`.
+- Pictures: `--shots 1:110,3:60,5:161,6:110,7:60`.
+
+**Quest:** never created on phones, in a headset session, or in the headset show.
+**Startup size:** about 0 bytes. The new class is in a file that already loads late.
+**If it runs long:** ship the wash and the sparkle at a fixed wrist height, without the wave. Then in Sprint 102, use `'role'` where its table says `'wave'`.
+
+#### Sprint 102: a signature moment for every act
+
+**Rules first:** find "Core plan 93 to 102" and "Core rules for 93 to 102" in this file and read those two sections. They set the rounds, the testing, the limits and the "new looks ship on" rule for this card.
+
+**What people will see:** each act from 2 to 7 gets one effect that owns a short, dark section by itself: lasers, the mirror ball, the video wall, the wristbands or the phones. A few sections later that effect comes back in a big payoff together with the others.
+
+**Needs first:** Sprints 93, 94 (the mirror ball's light) and 101. Read steps 5 to 8 of the Sprint 93 card and step 7 of the Sprint 101 card in HANDOFF.md. This card only adds tables and one switch on top of them. If `mirror-ball-spot` isn't anywhere in `src` yet, do steps 5 to 7 of the Sprint 94 card first, or Act 3's moment stays dark.
+
+**Read first**
+- `src/engine/concertOpticsDirector.ts`: `DetroitSectionEffects`, Act 1's `sectionEffects`, and the programs for Acts 2 to 7 (about 143 to 300).
+- `src/data/concertSetlist.ts`: `DETROIT_CONCERT_ACTS` (50 to 295). Copy the labels from here. A wrong label silently does nothing.
+- `tests/touring-showcase.test.mjs` (228 to 425): confetti is pinned to Act 7.
+
+**The plan**
+
+| Act | Signature | Alone in | Payoff in |
+|---|---|---|---|
+| 2 | Lasers | Laser Tunnel | Second Impact |
+| 3 | Mirror ball | Bridge Lift | Club Rush |
+| 4 | Video wall | Starlight | Tower Peak |
+| 5 | Wristbands | Laser Sweep | Movement Peak |
+| 6 | Phones | Midnight Blues | Arena Finale |
+| 7 | Lasers | Dub Laser Solo | Grand Encore |
+
+**Steps**
+1. `concertOpticsDirector.ts`: add `readonly sideCameras?: boolean` to `DetroitSectionEffects`. As in Sprint 93, a listed section switches off every effect it doesn't name.
+2. Same file: add frozen constants for the combinations, then a frozen `sectionEffects` table to each program. Give every section of the act exactly one entry. `X` is `pixelFx`, `W` is `wristbands: 'role'`, `V` is `wristbands: 'wave'`, `M` is `mirrorBall`, `P` is `phones`, `C` is `sideCameras`.
+
+| Act | Nothing | X | X W | Other |
+|---|---|---|---|---|
+| 2 | Steel Floor, Sub Pocket, Laser Tunnel, Reset Pull, Flash Cut, Blackout | none | Pressure Rise, Warehouse Drop, Machine Pulse, Second Impact, Concrete Drive, Final Climb, Detroit Peak | none |
+| 3 | Count-In, Guitar Break | Mall Floor | Neon Chorus, Second Chorus, Crowd Climb | M: Bridge Lift. M X W: Club Rush, Last Call |
+| 4 | Signal Open, Starlight, Midnight Laser | Chasing Light, Real Time, Final Lift | First Horizon, Videoland | X W C: Tower Peak, Afterglow, Signal Climax |
+| 5 | Arp Ignition, Skyline Breath, Dark Horizon, Night Air | Hart Plaza, Second Surge, Festival Climb, Final Lift | none | V: Laser Sweep. X C: Mainstage Drive. X W C: Movement Peak, Overdrive, Mega Climax |
+| 6 | Solo Beam, Final Breath | Smoky Brass, Slow Burn, Velvet Pocket | none | P: Midnight Blues, Warm Resolve. X W: Deep Ride. X W C: Hits the Floor, Arena Groove, Soul Surge. P X W C: Arena Finale |
+| 7 | Dub Laser Solo | Echo Climb | Encore Rise, Final Ascent | P: Operatic Veil, Dub Space, Curtain Call. X W C: The Trail, Cathedral Wave, Encore Surge. P X W C: Grand Encore |
+
+3. Side cameras, only if Sprint 100 is in: export a small getter from the director, `sideCamerasAllowed()`, that returns `!this.sectionEffects || this.sectionEffects.sideCameras === true`. A section with a table entry shows the cameras only if the entry names them. Add it to the checks in `sideCamEligible()` in `StageEngine.ts` and update the pinned hash. If Sprint 100 isn't in, skip this step and leave `C` out.
+
+**Keep as is**
+- Confetti, every act's `pixelFx` field, Act 1's table, the lighting data, the set list and the bar counts.
+- The mirror ball's own on and off switch. Turning it off for a section means giving it no beams, as Sprint 93 does. The other switch rebuilds the ball.
+- Calls that pass only a role, such as `updateDetroitSectionDynamics('intro', 2.0)`. They keep today's behaviour.
+
+**Done when**
+- A unit test goes through every section of Acts 2 to 7 in `DETROIT_CONCERT_ACTS` and finds exactly one entry for each, with none missing and none extra.
+- In each section in the "Alone in" column, only the signature is active. In each payoff, everything listed for it is active.
+- Log these visible changes: Act 3's mirror ball, lit all the way through since Sprint 94, now shows only in `Bridge Lift`, `Club Rush` and `Last Call`, and Acts 6 and 7 show phones only in the sections listed.
+
+**Tests**
+- Add the completeness test to `tests/touring-showcase.test.mjs`, and check there that confetti is still only in Act 7.
+- Add two cases to `tests/e2e/crowd-wristbands.spec.mjs`: Act 5 at `Laser Sweep` has wristbands on and pixel effects off, and Act 3's `mirrorBall.activeBeamCount` is 1 in `Bridge Lift` and 0 in `Neon Chorus`.
+- Unit files to run: `touring-showcase`, `concert-setlist`, `sprint5-venue-crowd-mirrorball`. Browser specs to run: `b5-detroit-showcase`, `xr-c5-touring`, `concert-optics`, `crowd-wristbands`, and `side-screen-camera` if it exists.
+- Pictures, alone then payoff for each act: `--shots 2:135,2:160,3:90,3:190,4:130,4:160,5:136,5:161,6:176,6:332,7:175,7:250`.
+- Full gate: `-Gate wave` instead of the fast gate.
+
+**Quest:** nothing new is drawn, and fewer effects are on at once.
+**Startup size:** about 1 KB of data.
+**If it runs long:** ship Acts 2, 3 and 6 only. The other acts keep today's behaviour.
+**Left for later:** low fog over the deck. There is no ground fog layer today, so it needs a new emitter.
+
 #### Parked work (not queued)
 
 These cards are outside the authorized runner queue. The owner can add a card by its ID. Allocate the next available numeric sprint IDs when it is authorized.
@@ -908,7 +1718,7 @@ The last two rows preserve the additional unqueued boundaries already recorded i
 | Gear texture atlas | Pack the gear housings' 512 px textures into one or two atlases (needs Blender on the Mac) | 1 | Only if Sprint 77's draw measurement asks for it |
 | Drawn cables | Render cable runs from the cable book | 1 | After Wave K |
 | Meshy effects models | `prop-flame`, `prop-drone` (nearest drones only), `prop-projector`, `prop-camera` | 1 | After Wave N |
-| Cinematic preset work | Shadow maps, SSAO, planar reflections | — | Cut: little visible return |
+| Cinematic preset work | Planar reflections and new shadow passes. The contact shadows that already ship are in Core 1 | — | Cut: little visible return |
 
 **Not queued (owner adds them later):** E1, E4, V1, P7 and P5's multicast slice, A5, A7, G4, the baked show package (`24d`, waits for a go-native trigger), and a dead-control audit with an offline conference runbook beyond Sprint 42's.
 

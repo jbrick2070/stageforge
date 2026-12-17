@@ -41,7 +41,7 @@ param(
 )
 
 $Sprints = @($Sprints -split ',' | ForEach-Object {
-  if ($_.Trim() -notmatch '^[1-9]\d?$') { throw "Invalid sprint: $_" }
+  if ($_.Trim() -notmatch '^[1-9]\d{0,2}$') { throw "Invalid sprint: $_" }
   [int]$_
 })
 $ErrorActionPreference = 'Continue'
@@ -61,7 +61,7 @@ $hookFile = Join-Path $repo '.git\hooks\pre-push'
 $hookMarker = 'StageForge overnight run'
 
 # High-risk sprints (Electron IPC/file transactions, PWA/SW, MVR/GLB/CSP codecs, XR budget, core shaders/grounding, OSC/recording)
-$highRiskSprints = @(46, 66, 67, 68, 70, 71, 72, 73, 74, 75, 76, 79, 80, 81, 82, 84, 85)
+$highRiskSprints = @(46, 66, 67, 68, 70, 71, 72, 73, 74, 75, 76, 79, 80, 81, 82, 84, 85, 96, 97, 100)
 
 $script:qaStatus = $null
 $script:advisorStatus = $null
