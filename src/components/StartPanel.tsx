@@ -390,11 +390,21 @@ export const StartPanel: React.FC<StartPanelProps> = ({
               </button>
               <button
                 type="button"
-                className="ldi-btn is-vegas-primary start-enter-btn"
+                className="start-footer-link"
                 disabled={busy}
                 onClick={onEnterStage}
               >
                 <span>Enter Live Stage</span>
+              </button>
+              <button
+                type="button"
+                className="ldi-btn is-vegas-primary start-enter-btn"
+                data-testid="start-main-door"
+                disabled={busy}
+                onClick={canPlayDetroit ? onWatchDetroit : onEnterStage}
+              >
+                <Play size={14} aria-hidden="true" />
+                <span>Start the show</span>
               </button>
             </div>
           </footer>

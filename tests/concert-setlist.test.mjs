@@ -162,6 +162,29 @@ test('whole-concert lighting architecture gives every Act a distinct color world
   assert.equal(act7Close.phrase.negativeSpace, 'outro_shed_to_pair');
 });
 
+test('Act 1 is 130 bars, Soaring Lead starts at bar 48 and the black opening is one bar (about 2.1 s)', () => {
+  const act1 = DETROIT_CONCERT_ACTS[0];
+  const map = buildConcertActTrackMap(act1);
+  assert.equal(map.timeline.totalBars, 130);
+  assert.deepEqual(
+    map.timeline.sections.slice(0, 10).map((s) => `${s.label}:${s.bars}`),
+    ['Arp Overture:4', 'Mirror Ball:4', 'First Pulse:4', 'Moving Patterns:4', 'Marquee:4', 'Phone Stars:4', 'Horizon Swell:8', 'Sparkle:4', 'Layer Up:8', 'Held Breath:4'],
+  );
+  const soaring = map.timeline.sections.find((s) => s.label === 'Soaring Lead');
+  assert.ok(soaring);
+  assert.equal(soaring.startBar, 48);
+  assert.equal(map.timeline.sections[0].role, 'intro');
+  assert.ok(map.timeline.sections[0].bars >= 3, 'Arp Overture stays at least 3 bars long');
+  assert.equal(map.timeline.openingBlackoutBars, 1);
+  const barSeconds = (60 / act1.bpm) * 4;
+  assert.ok(Math.abs(map.timeline.openingBlackoutBars * barSeconds - 2.1) < 0.05, `one bar is ${barSeconds} s`);
+  // Every Act 1 section has a lighting look, so the new labels cannot silently fall back.
+  const profile = DETROIT_CONCERT_LIGHTING_PROFILES['detroit-act-1'];
+  for (const section of map.timeline.sections) {
+    assert.ok(profile.sections[section.label], `Act 1 lighting look for ${section.label}`);
+  }
+});
+
 test('all 7 concert venues clone cleanly, have zero DMX overlaps, guaranteed clear viewpoints, and XR-safe lighting', () => {
   for (const act of DETROIT_CONCERT_ACTS) {
     const bundle = resolveConcertActStage(act);

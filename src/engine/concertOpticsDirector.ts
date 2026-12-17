@@ -103,6 +103,14 @@ export interface DetroitArmLiftCurve {
   readonly waveEnergyGain: number;
 }
 
+const PIXEL_FX_OFF: Readonly<ConcertOpticsPixelFx> = Object.freeze({ ...DEFAULT_CONCERT_OPTICS.pixelFx, effect: 'off' });
+
+export interface DetroitSectionEffects {
+  readonly mirrorBall?: boolean;
+  readonly phones?: boolean;
+  readonly pixelFx?: boolean;
+}
+
 export interface DetroitActOpticsProgram {
   readonly actId: string;
   readonly gobo: { readonly slot: number; readonly focus: number };
@@ -113,6 +121,8 @@ export interface DetroitActOpticsProgram {
   readonly confetti: boolean;
   readonly confettiSectionRoles: readonly string[];
   readonly armLiftCurve: DetroitArmLiftCurve;
+  /** Keyed by section label. A listed section switches off every effect it does not name. */
+  readonly sectionEffects?: Readonly<Record<string, DetroitSectionEffects>>;
 }
 
 /**
@@ -126,6 +136,14 @@ export const DETROIT_ACT_PROGRAMS: Readonly<Record<string, DetroitActOpticsProgr
     mirrorBall: true,
     mirrorBallRpm: 1.2,
     balladPhones: true,
+    sectionEffects: Object.freeze({
+      'Arp Overture': {}, 'First Pulse': {}, 'Moving Patterns': {}, Marquee: {}, 'Horizon Swell': {}, 'Held Breath': {},
+      'Mirror Ball': { mirrorBall: true },
+      'Phone Stars': { phones: true }, Breath: { phones: true }, 'Fade to Dark': { phones: true },
+      Sparkle: { pixelFx: true }, 'Layer Up': { pixelFx: true }, 'Second Wave': { pixelFx: true },
+      'Soaring Lead': { mirrorBall: true, pixelFx: true },
+      'Curtain Rise': { mirrorBall: true, phones: true, pixelFx: true },
+    }),
     pixelFx: Object.freeze({
       effect: 'sparkle' as const,
       direction: 'radial' as const,
@@ -331,6 +349,7 @@ export interface OpticalSceneryFrameInput {
   beatPulse: number;
   previewMaster: number;
   blackout: boolean;
+  backdropGain?: number;
   beams: readonly OpticsMovingFixtureLike[];
   lasers: readonly OpticsLaserUnitLike[];
   customMediaSource: HTMLImageElement | HTMLCanvasElement | HTMLVideoElement | null;
@@ -501,6 +520,7 @@ export class ConcertOpticsDirector {
   private liveConfettiStartSec: number | null = null;
   private liveConfettiNeedsStart = false;
   private detroitConfettiSectionAge: number | null = null;
+  private sectionEffects: DetroitSectionEffects | null = null;
   private timelineConfettiBurst: { active: boolean; ageSeconds: number; capturedAtTimeSec: number; running: boolean } | null = null;
   private readonly confettiFrameScratch = {
     ageSeconds: -1,
@@ -562,6 +582,7 @@ export class ConcertOpticsDirector {
   }
 
   public getActivePixelFx(): Readonly<ConcertOpticsPixelFx> {
+    if (this.sectionEffects && !this.sectionEffects.pixelFx) return PIXEL_FX_OFF;
     return this.activePixelFx;
   }
 
@@ -825,6 +846,11 @@ export class ConcertOpticsDirector {
     }
   }
 
+  /** Drops the current section's effect switches. A pause keeps them. */
+  public clearDetroitSectionEffects(): void {
+    this.sectionEffects = null;
+  }
+
   /**
    * Clear runtime Detroit act ownership (used when user takes manual optics control or undoes/redoes).
    * When `reapplyAuthored` is true (default), immediately reconciles subsystems to `lastAuthoredOptics`;
@@ -836,6 +862,7 @@ export class ConcertOpticsDirector {
     this.detroitOpticsGen++;
     this.activeDetroitActId = null;
     this.detroitConfettiSectionAge = null;
+    this.sectionEffects = null;
     this.lastAuthoredRef = undefined;
     if (reapplyAuthored) {
       this.forceAuthoredReapply = false;
@@ -1103,6 +1130,7 @@ export class ConcertOpticsDirector {
     const gen = ++this.detroitOpticsGen;
     this.forceAuthoredReapply = false;
     this.detroitConfettiSectionAge = null;
+    this.sectionEffects = null;
     if (!actId) {
       this.activeDetroitActId = null;
       await this.apply(this.lastAuthoredOptics);
@@ -1182,10 +1210,11 @@ export class ConcertOpticsDirector {
    * sections (`intro`/`breakdown`/`outro`) using deterministic section elapsed time so
    * forward/backward seeks reproduce exact burst state. Strictly runtime-only.
    */
-  public updateDetroitSectionDynamics(sectionId: string | undefined, sectionElapsedSec?: number): void {
+  public updateDetroitSectionDynamics(sectionId: string | undefined, sectionElapsedSec?: number, sectionLabel?: string): void {
     if (!this.activeDetroitActId || !sectionId) return;
     const program = DETROIT_ACT_PROGRAMS[this.activeDetroitActId];
     if (!program) return;
+    this.sectionEffects = (sectionLabel ? program.sectionEffects?.[sectionLabel] : undefined) ?? null;
     const wantConfetti = program.confetti && program.confettiSectionRoles.includes(sectionId);
     if (wantConfetti !== this.confettiEnabled) {
       const prev = this.confettiEnabled;
@@ -1736,6 +1765,7 @@ export class ConcertOpticsDirector {
       beatPulse: input.beatPulse,
       previewMaster: input.previewMaster,
       blackout: input.blackout,
+      backdropGain: input.backdropGain,
       heroBeams: heroCount > 0 ? this.sceneryBeamScratch.slice(0, heroCount) : undefined,
       laserPlanes: laserCount > 0 ? this.sceneryLaserScratch.slice(0, laserCount) : undefined,
       customMediaSource: input.customMediaSource,
@@ -1765,18 +1795,21 @@ export class ConcertOpticsDirector {
         this.heightHazeUniforms.uHeightHazeLedTint.value.setRGB(0, 0, 0);
       }
     }
+    const phonesOn = !this.sectionEffects || this.sectionEffects.phones === true;
     const embeddedActive =
+      phonesOn &&
       this.balladPhonesEnabled &&
       (this.phoneOwnerMode === 'embedded' || this.phoneOwnerMode === 'hybrid') &&
       !input.blackout &&
       input.previewMaster > 0.001;
     this.concertPhoneGlowUniform.value = embeddedActive ? input.previewMaster * 0.48 : 0;
     const legacyPhonesAllowed =
-      legacyPhonesAllowedByBudget && (this.phoneOwnerMode === 'legacy' || this.phoneOwnerMode === 'hybrid');
+      phonesOn && legacyPhonesAllowedByBudget && (this.phoneOwnerMode === 'legacy' || this.phoneOwnerMode === 'hybrid');
     this.balladPhones?.update(input.timeSec, input.previewMaster, input.blackout, legacyPhonesAllowed);
     if (this.reflectionSystem && this.mirrorBallEnabled) {
       this.mirrorBeamView.length = 0;
-      const limit = Math.min(input.beams.length, this.mirrorBeamPool.length);
+      const ballOn = !this.sectionEffects || this.sectionEffects.mirrorBall === true;
+      const limit = ballOn ? Math.min(input.beams.length, this.mirrorBeamPool.length) : 0;
       for (let i = 0; i < limit; i++) {
         const fx = input.beams[i];
         if (!fx.root.visible || fx.type !== 'beam' || fx.lastPreviewIntensity <= 0.05) continue;

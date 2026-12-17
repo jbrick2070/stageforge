@@ -10255,6 +10255,7 @@ export class StageEngine {
       beatPulse: previewFlash.beatPulse,
       previewMaster,
       blackout: blackoutActive || darkOpening,
+      backdropGain: demo ? Math.min(1.2, demoScenicGain * 2) : 1,
       beams: this.movingFixtures,
       lasers: this.laserUnits,
       customMediaSource: customSource,
@@ -10409,7 +10410,9 @@ export class StageEngine {
     if (audio.demo) {
       const bpm = audio.musicClock?.bpm && audio.musicClock.bpm > 0 ? audio.musicClock.bpm : 125;
       const sectionElapsedSec = audio.demo.sectionProgress * audio.demo.sectionBars * (240 / bpm);
-      this.opticsDirector.updateDetroitSectionDynamics(audio.demo.sectionId, sectionElapsedSec);
+      this.opticsDirector.updateDetroitSectionDynamics(audio.demo.sectionId, sectionElapsedSec, audio.demo.label);
+    } else if (audio.playing) {
+      this.opticsDirector.clearDetroitSectionEffects(); // another source took over from the demo track
     }
 
     // Sprint 5 height haze, ballad phones, confetti & beam-driven mirror ball updates (strictly blackout & main-app-VR gated).

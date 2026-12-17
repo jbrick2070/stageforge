@@ -431,6 +431,84 @@ describe('B5 Commit 2: Seven-act Detroit touring programs (profile beams, pixel 
     for (const m of Object.values(mats)) m.dispose();
   });
 
+  it('S93: Act 1 sections switch pixel effects and phones per the table, and other acts keep today\'s behaviour with a label', async () => {
+    const { host, mats } = createMockDirectorHost(presetsMod.RIG_TEMPLATES.signal_tower);
+    const director = new directorMod.ConcertOpticsDirector(host);
+    const stepFrame = () => director.updateEnvironmentAndEmitters({
+      dt: 1 / 60, timeSec: 10, effHaze: 0.4, previewMaster: 1, blackout: false, beams: [], stagePower: 1,
+    });
+    const settle = async () => {
+      await new Promise((r) => setTimeout(r, 20));
+      await director.reconcileBalladPhoneOwnership();
+    };
+
+    // label -> which effects are on (an unlisted effect is off).
+    const table = {
+      'Arp Overture': {}, 'First Pulse': {}, 'Moving Patterns': {}, Marquee: {}, 'Horizon Swell': {}, 'Held Breath': {},
+      'Mirror Ball': { mirrorBall: true },
+      'Phone Stars': { phones: true }, Breath: { phones: true }, 'Fade to Dark': { phones: true },
+      Sparkle: { pixelFx: true }, 'Layer Up': { pixelFx: true }, 'Second Wave': { pixelFx: true },
+      'Soaring Lead': { mirrorBall: true, pixelFx: true },
+      'Curtain Rise': { mirrorBall: true, phones: true, pixelFx: true },
+    };
+    const act1 = concertSetlistMod.DETROIT_CONCERT_ACTS[0];
+    const labels = act1.sections.map((s) => s.label);
+    assert.deepEqual([...labels].sort(), Object.keys(table).sort(), 'the table covers every Act 1 section and nothing else');
+
+    const summary = await director.setDetroitActOpticalScenery('detroit-act-1');
+    assert.ok(summary);
+    await settle();
+    const act1Fx = directorMod.DETROIT_ACT_PROGRAMS['detroit-act-1'].pixelFx.effect;
+    assert.notEqual(act1Fx, 'off');
+
+    // Without a label the whole act behaves as before: pixel effect and phones both on.
+    director.updateDetroitSectionDynamics('groove', 1);
+    stepFrame();
+    assert.equal(director.getActivePixelFx().effect, act1Fx);
+    assert.ok(director.getConcertPhoneGlowUniform().value > 0, 'phones glow when no section label is given');
+
+    for (const section of act1.sections) {
+      const want = table[section.label];
+      director.updateDetroitSectionDynamics(section.role, 1, section.label);
+      stepFrame();
+      assert.equal(
+        director.getActivePixelFx().effect,
+        want.pixelFx ? act1Fx : 'off',
+        `${section.label}: pixel effect ${want.pixelFx ? 'on' : 'off'}`,
+      );
+      assert.equal(
+        director.getConcertPhoneGlowUniform().value > 0,
+        want.phones === true,
+        `${section.label}: phones ${want.phones ? 'on' : 'off'}`,
+      );
+    }
+    // Leaving the labelled sections (no label) restores everything, and the stored effect is never rewritten.
+    director.updateDetroitSectionDynamics('groove', 1);
+    stepFrame();
+    assert.equal(director.getActivePixelFx().effect, act1Fx);
+    assert.ok(director.getConcertPhoneGlowUniform().value > 0);
+
+    // Act 6 has phones and a pixel effect but no sectionEffects: an Act 1 label changes nothing.
+    await director.setDetroitActOpticalScenery('detroit-act-6');
+    await settle();
+    const act6 = directorMod.DETROIT_ACT_PROGRAMS['detroit-act-6'];
+    assert.equal(act6.sectionEffects, undefined);
+    assert.equal(act6.balladPhones, true);
+    director.updateDetroitSectionDynamics('groove', 1, 'Arp Overture');
+    stepFrame();
+    assert.equal(director.getActivePixelFx().effect, act6.pixelFx.effect);
+    assert.notEqual(director.getActivePixelFx().effect, 'off');
+    assert.ok(director.getConcertPhoneGlowUniform().value > 0, 'Act 6 phones stay on under an unknown label');
+
+    // Act 2 likewise keeps its own pixel effect when a label is given.
+    await director.setDetroitActOpticalScenery('detroit-act-2');
+    director.updateDetroitSectionDynamics('intro', 1, 'Mirror Ball');
+    assert.equal(director.getActivePixelFx().effect, directorMod.DETROIT_ACT_PROGRAMS['detroit-act-2'].pixelFx.effect);
+
+    director.dispose();
+    for (const m of Object.values(mats)) m.dispose();
+  });
+
   it('invalidates an in-flight concert crowd preload when exiting Detroit before preload settles (no stale crowd flip or rebuild)', async () => {
     const stageEngineMod = await vite.ssrLoadModule('/src/engine/StageEngine.ts');
     let resolvePreload;

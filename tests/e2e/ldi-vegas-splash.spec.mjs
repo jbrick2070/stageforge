@@ -16,6 +16,9 @@ test('First visitor launch displays the clean Start Panel with actions, resoluti
   const startPanel = page.getByTestId('start-panel');
   await expect(startPanel).toBeVisible({ timeout: 15_000 });
   await expect(startPanel.getByTestId('start-watch-detroit')).toBeVisible();
+  await expect(startPanel.getByTestId('start-main-door')).toBeVisible();
+  await expect(startPanel.getByTestId('start-main-door')).toBeEnabled();
+  await expect(startPanel.getByTestId('start-main-door')).toContainText('Start the show');
   await expect(startPanel.getByTestId('start-play-signal-tower')).toBeVisible();
   await expect(startPanel.getByTestId('start-new-show')).toBeVisible();
   await expect(startPanel.getByTestId('start-open-show')).toBeVisible();

@@ -347,6 +347,7 @@ export interface OpticalSceneryFrameInputs {
   readonly beatPulse: number;
   readonly previewMaster: number;
   readonly blackout: boolean;
+  readonly backdropGain?: number;
   readonly heroBeams?: readonly {
     origin: THREE.Vector3;
     axis: THREE.Vector3;
@@ -739,6 +740,7 @@ export class OpticalScenerySystem {
   }
 
   update(frame: OpticalSceneryFrameInputs): void {
+    const backdrop = frame.backdropGain ?? 1;
     if (this.presetId === 'none') return;
     const blackout = frame.blackout || frame.previewMaster <= 0.001;
     const nowMs = frame.timeSec * 1000;
@@ -799,7 +801,7 @@ export class OpticalScenerySystem {
     if (this.cyclorama) {
       this.cyclorama.uniforms.uCycTopColor.value.copy(frame.primaryColor).multiplyScalar(0.55);
       this.cyclorama.uniforms.uCycBottomColor.value.copy(frame.accentColor).multiplyScalar(0.62);
-      this.cyclorama.uniforms.uCycIntensity.value = blackout ? 0 : frame.previewMaster * (0.35 + 0.35 * frame.ledBrightness);
+      this.cyclorama.uniforms.uCycIntensity.value = blackout ? 0 : backdrop * frame.previewMaster * (0.35 + 0.35 * frame.ledBrightness);
     }
 
     const beams = frame.heroBeams ?? [];
@@ -809,7 +811,7 @@ export class OpticalScenerySystem {
       u.uTime.value = frame.timeSec;
       u.uMasterGate.value = blackout ? 0 : frame.previewMaster;
       (u.uFrontWashColor.value as THREE.Color).copy(frame.primaryColor).lerp(frame.accentColor, 0.35);
-      u.uFrontWashIntensity.value = blackout ? 0 : (0.14 + 0.24 * frame.bass + 0.16 * frame.beatPulse);
+      u.uFrontWashIntensity.value = blackout ? 0 : backdrop * (0.14 + 0.24 * frame.bass + 0.16 * frame.beatPulse);
 
       const bCount = Math.min(4, beams.length);
       u.uHeroBeamCount.value = bCount;
