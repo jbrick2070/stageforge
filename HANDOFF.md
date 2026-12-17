@@ -12,7 +12,7 @@ Implement one sprint with tests, run its software gate, then review the final co
 
 ## Overnight run
 
-**Sprints 40 to 92 are done. Sprints 93 to 102 are the current work.** Find "Core plan 93 to 102" and "Core rules for 93 to 102" in this file and follow those two sections instead of the next paragraph. They say who codes, how the rounds run and when to push. The owner approved a push after every round that passes, for these ten sprints only.
+**Sprints 40 to 102 are done. Sprints 103 to 110, the VR plan, are the current work.** Find "VR plan 103 to 110" and "VR rules for 103 to 110" in this file and follow those two sections instead of the next paragraph. They say who codes, how the rounds run and when to push. The owner approved a push after every round that passes, for these eight sprints only.
 
 Use `scripts/overnight.ps1` (Codex `gpt-6.2-sol`) on main. Follow the wave table and test policy. Use `scripts/check-sprint.ps1` for gates and Pages, `scripts/ask-advisor.ps1` for difficult decisions (Opus 5.5 or GPT-6.3 Astra), and `scripts/wave-review.ps1` for integrated review. Record decisions and failed probes. Only start self-directed work when explicitly requested. Earlier instructions and logs are in [history](docs/archive/handoff-history.md).
 
@@ -115,6 +115,8 @@ Run the Q positions in order. Within each wave, positions map to the listed Spri
 | P | `82` | A3 Desktop camera and display capture, owner-approved 2026-12-13 | None, reuses 64 | 82 | Q39 |
 | Core 1 | `93,94,95,96,97` | Best picture right away: Detroit opening, stage light, effects on, smoky beams, Auto quality | None | 97 | Q40–Q44 |
 | Core 2 | `98,99,100,101,102` | A show that feels alive: the camera follows the show, the DJ, live cameras, wristbands, act moments | None | 102 | Q45–Q49 |
+| VR 1 | `103,104,105,106` | The headset show looks like the desktop: a lighter stage, real stage light, mirror-ball dots, a picture that stays smooth, the DJ and wristbands | None | 106 | Q50–Q53 |
+| VR 2 | `107,108,109,110` | An easy headset visit: Detroit first, the show before the menu, Open on Quest, a visit report | None | 110 | Q54–Q57 |
 
 Sprint 75 established the XR budget before new models. The Optics wave follows the 50 gear housings so its reference pictures include the shipped models. Look 2 then revisits cameras, LEDs and stage construction. Sprint 78 defines the crowd contract before 87, 88 and 51.
 
@@ -132,7 +134,7 @@ The owner approved Sprint 82 on 2026-12-13. Run it after 65. Approval covers the
 
 #### Test policy
 
-**For Sprints 93 to 102, read "Core plan 93 to 102" and "Core rules for 93 to 102" first.** They win over this policy and the rules below wherever they differ.
+**For Sprints 103 to 110, read "VR plan 103 to 110" and "VR rules for 103 to 110" first.** They win over this policy and the rules below wherever they differ.
 
 This policy replaces the general full-gate wording in the runner prompt, its follow-ups and earlier handoff instructions for this queue.
 
@@ -204,7 +206,7 @@ The Pages workflow (`.github/workflows/pages.yml`) runs only `npm test` (with `S
 9. **Frozen files.** Released schemas never change. `tests/show-file.test.mjs` retains every published digest. If editing `src/data/presets.ts`, `src/data/demoLooks.ts` or `src/engine/StageEngine.ts` is necessary, update its normalized SHA-256 in `tests/f6-lagoon.test.mjs` in the same commit and log the path, reason, old digest and new digest. Never remove the freeze test. `src/schemas/show-v24.schema.json` remains immutable.
 10. **Bundle budget.** Sprint 43 superseded the old 333 B Pages estimate: its [receipt](docs/receipts/sprint-43-schema-loader.md) left about 1,415 B of Studio headroom on `/stageforge/` (non-schema `+121 B` of 1,536 B). Sprints 44 and 45 have since used about 500 B. Measured 2026-12-12 after Sprint 66, `/stageforge/` base: `index.html` non-schema is -59 B against the baseline (**1,595 B left**) and `xr-show.html` +237 B (**1,299 B left**). Measure the Pages base from PowerShell, or with `MSYS_NO_PATHCONV=1`: Git Bash rewrites `/stageforge/` into a Windows path and inflates the figures by 220 to 240 B. `StageEngine` is imported statically by `App.tsx`, so engine, shader and geometry-builder code counts at startup; graphics sprints put new builders and loaders in lazy chunks (`src/engine/stageDetail.ts`, `src/engine/gearModels.ts`). Re-measure at pickup. The current limits remain +1,536 B against [the baseline](docs/receipts/wave-f-bundle-baseline.json), +80,000 B for the separately measured validator and 1,870,000 B for XR startup. Keep UI, importers, model data, codecs and optional render features lazy. Target zero added startup bytes. Recover space through extraction where necessary. Never raise a budget or move a baseline to pass.
 11. **Rendering evidence.** From Sprint 83 on, use `node scripts/look-sheet.mjs --sprint N` and its `--compare` flag. Keep pictures in `%LOCALAPPDATA%\stageforge-overnight\look\sprint-N\` and commit only `docs/receipts/look-sprint-N.json`. Each visual sprint captures matching before-and-after pictures using fixed camera, cue, time, seed, resolution and tier. Use Arena Rock bright and dim cues, front row, FOH, side and overhead, plus relevant `z-crowd`, `z-truss`, `z-deck` and Detroit views. Use `stageforgeProbe.redrawAndCapture()` and `measureFrames()` with 60 warmup and 240 measured frames, counterbalanced A/B/B/A comparisons, CPU/GPU p50, p95 and p99, frame rate, calls, triangles and textures. Include feature-off cost, phone checks and disposal evidence.
-12. **Quest budget.** At most **165 calls and 420,000 triangles per eye**, with the existing static admission reserve and stricter subordinate budgets preserved. Historical Signal Tower peaks are 149 calls and 415,130 triangles. Detroit peaks are 149 and 416,798. That leaves 4,870 and 3,202 triangles respectively. Every Quest replacement must cost no more than the geometry it replaces. Measure the worst eye in both scenes after each relevant change. Desktop XR results are provisional until the Quest 3S witness. **XR gate:** new models, figures and decorative geometry load only when the engine is not the standalone XR show engine (`xrShowLighting` option, `StageEngine.ts:1275`) and no main-app WebXR session is active. Render tier alone does not protect Quest: `resolveRenderTier` returns `high` without a coarse pointer or small window. Check with `tests/e2e/xr2-show.spec.mjs` and `stageforgeXrShowProbe.xrBudgetPeak()`.
+12. **Quest budget.** At most **165 calls and 420,000 triangles per eye**, with the existing static admission reserve and stricter subordinate budgets preserved. The current peaks are in the table in "VR plan 103 to 110". Every Quest replacement must cost no more than the geometry it replaces. Measure the worst eye in both scenes after each relevant change. Desktop XR results are provisional until the Quest 3S witness. **XR gate:** new models, figures and decorative geometry load only when the engine is not the standalone XR show engine (`xrShowLighting` option, `StageEngine.ts:1275`) and no main-app WebXR session is active. Render tier alone does not protect Quest: `resolveRenderTier` returns `high` without a coarse pointer or small window. Check with `tests/e2e/xr2-show.spec.mjs` and `stageforgeXrShowProbe.xrBudgetPeak()`.
 13. **Rights and assets.** The externally built models are incoming assets in `C:\Users\jeffr\stageforge-backups-20261211\model-rebuild\`. The runner may read that folder (`overnight.ps1` allows non-workspace access); each model sprint names the exact files it copies and the records that go with them. Verify delivery, source, redistribution rights, hashes and technical suitability before committing them. Preserve existing attribution and the respectful-crowd rules. Keep source-authoring tools and unused reference geometry out of the deployed application.
 14. **Cards.** Read the relevant status row, acceptance criteria, dependency table and implementation gate in `docs/implementation-plan.md`. Update the ledger with dated evidence. Register new Desktop file filters and export suffixes. Deliver the full stated slice with units and a browser spec for UI. A card becomes COMPLETE only when every acceptance criterion is demonstrated.
 15. **Review findings.** Findings 1–3 are confirmed. For each finding 4–29, reproduce or verify the relevant code path before changing it. Record confirmed, already fixed, disproved or blocked, with supporting evidence. Fix confirmed findings and add a regression test. Preserve the assigned number in the log.
@@ -926,12 +928,12 @@ Card A4, on Sprint 64's schema and the shipped P2 network contract.
 
 **Starter code.** All ten sprints have finished, tested code with their unit and browser tests, in `$env:USERPROFILE\.gemini\antigravity\scratch\stageforge-3d\starter-code` on the owner's PC. Its `README.md` says how to apply each patch. Apply it, check it against the card, test it, look at the pictures and commit. The card still decides what finished means. If the folder is gone, write the code from the card.
 
-**Next, not carded yet.** Agree these with the owner before writing cards.
-- 103: thirty more real light models.
-- 104: the MIDI desk on every show.
-- 105 to 108: the lighting desk (any light or group, cue timing, effects, several cue lists). This needs one new saved-show version.
-- 109: real lights answer a console.
-- 110: multicast sACN and a day of testing with a real console.
+**Next, not carded yet.** Agree these with the owner before writing cards. They have no sprint numbers: 103 to 110 went to the VR plan.
+- Thirty more real light models.
+- The MIDI desk on every show.
+- The lighting desk (any light or group, cue timing, effects, several cue lists). This needs one new saved-show version.
+- Real lights answer a console.
+- Multicast sACN and a day of testing with a real console.
 
 #### Core rules for 93 to 102
 
@@ -1715,6 +1717,417 @@ export function resolveStageKeyPose(width: number, depth: number, height: number
 **Startup size:** about 2 KB of data (measured). After this sprint the headset page is 631 B over its baseline. That passes with a warning (the limit is 1,536 B), but leaves little room for anything more.
 **If it runs long:** ship Acts 2, 3 and 6 only. The other acts keep today's behaviour.
 **Left for later:** low fog over the deck. There is no ground fog layer today, so it needs a new emitter.
+
+#### VR plan 103 to 110 (agreed 2026-12-17)
+
+**What the owner wants**
+- The headset page looks as good as the desktop from the first second. Nothing good hides behind a setting.
+- The plain headset address opens the Detroit concert, Act 1, in the classic theatre.
+- The show comes first and the menu stays out of the way. Features are teased one at a time.
+- Cool graphics first, efficient coding, small testing.
+- The live site gets a visible improvement after every round, for early adopters.
+
+**Who does what** (the same as for Sprints 93 to 102)
+- Gemini (AGY) leads, applies the starter code, tests, commits and pushes. Nobody else commits or pushes.
+- Claude Sonnet 5.5 reviews every diff. It can also do simple jobs while Gemini isn't editing. Gemini checks that work before committing it.
+- Unfinished work goes to Claude Fable 5.2 first: `ask-fable.ps1 -TaskFile <path>` in the VR starter folder, from a clean tree, while Gemini isn't editing. It edits and tests but can't commit or push. Then Sonnet reviews the diff, and Gemini checks it and commits.
+- Claude Opus 5.5 helps with hard coding problems and big decisions: `scripts\ask-advisor.ps1 -Advisor opus -QuestionFile <path>`. Claude Fable 5.2 helps with the really tough ones: add `-OpusModel fable`.
+- No Codex while its credits are out. That rules out `scripts\overnight.ps1`, `-Advisor auto`, `-Advisor astra` and `-Reviewer astra`, which all call Codex.
+
+**Rounds.** Eight cards, four rounds, in this order. Find code by its name, not by a line number.
+- Round 1: Sprints 103 and 104. A lighter stage, then real stage light and mirror-ball dots.
+- Round 2: Sprints 105 and 106, with the full gate. A picture that stays smooth, the DJ and the wristbands. This closes wave VR 1.
+- Round 3: Sprints 107 and 108. The theatre is the front door, and the show comes before the menu.
+- Round 4: Sprints 109 and 110, with the full gate. An easy way in, and a report from the headset. This closes wave VR 2.
+
+**One round, step by step**
+1. Note the commit you start from. That is `<base>`.
+2. Do the cards in order from the starter code. Each card gets its own commit.
+3. Review before the gate, so the gate runs once: `scripts\qa-diff.ps1 -Base <base> -Label "Round N"`. Check each finding against the code and fix the real ones, with a test for every bug. In Rounds 2 and 4 also run `scripts\wave-review.ps1 -Base <commit before the wave> -Label "VR 1" -Reviewer opus` (or `"VR 2"`).
+4. Run the gate on the final code (see Testing).
+5. Write one Overnight log entry for the round and commit it. This file keeps five entries, so move the oldest to `docs/archive/handoff-history.md` in the same commit.
+6. Push with `git push origin main`. The owner approved a push after every round that passes, for these eight sprints (2026-12-17). `D:\stageforge` has no push guard on at the moment. Read the next cards while the site deploys. Before the next round's first commit, check that the GitHub Pages run of your commit passed and that the live Studio and headset pages load the new build, the same way as in the last rounds. If that takes longer than 30 minutes, carry on and check again before the next push. If the live site is broken, undo the round with `git revert`, push, and log it.
+
+**If a card is blocked,** try its "If something doesn't fit" version first. That counts as the finished card. If that fails too, undo its commit with `git revert`, log `BLOCKED` with the reason, and finish the round with the cards that passed. Each patch expects the ones before it, so a later patch may then not apply in places. Write those places from its card, Fable first. 104 and 106 need 103. 110 needs 105. The others stand alone. If a round still fails its review or its gate, push nothing.
+
+**Starter code.** All eight sprints have finished, tested code with their unit and browser tests, in `$env:USERPROFILE\.gemini\antigravity\scratch\stageforge-3d\vr-starter-code` on the owner's PC. Its `README.md` says how to apply each patch and how to tell that the result is exactly the tested code. The card still decides what finished means. If the folder is gone, write the code from the card.
+
+**What the picture costs, for each eye.** The highest number in any seat and any section, with the full look, seen through a wide 110 degree lens. The limit is 165 draws and 420,000 triangles.
+
+| | Before | After all eight |
+|---|---|---|
+| Act 1 | 71 draws, 130,000 triangles | 63 draws, 132,000 triangles |
+| Act 2 | 104 and 209,000 | 95 and 204,000 |
+| Act 3 | 95 and 52,000 | 77 and 52,000 |
+| Act 4 | 164 and 383,000 | 143 and 286,000 |
+| Act 5 | 152 and 441,000, over the limit, so every look on the list went off | 132 and 374,000, nothing switched off |
+| Act 6 | 136 and 327,000 | 121 and 278,000 |
+| Act 7 | 165 and 384,000 | 144 and 288,000 |
+| Signal Tower | 162 and 396,000 | 135 and 299,000 |
+
+The "after" numbers include the DJ, the wristbands, the dots and the stage light.
+
+**What only a headset can tell.** No real headset has opened this page yet. All of it was tested with a fake headset on a desktop computer, which can count draws and triangles but can't say how fast a Quest is. So never write in a log, a card or the docs that something runs smoothly on a Quest. After Sprint 110 the owner can make a first visit with the checklist in `docs/vr.md` and paste the report.
+
+**After that first report, not carded yet**
+- If `Page's own work` is the larger part: trim the work in each frame, starting with `updateMatrixWorld`, `RenderBatcher.sync` and shader switches.
+- If the graphics chip is the larger part: tune the numbers at the top of `xrLivePicture.ts`, then cut the mirror-ball dots or the split beams on a Quest.
+- Stage sound on by default, the menu as a layer of its own, and 72 frames a second as the starting rate.
+
+#### VR rules for 103 to 110
+
+Read this before the card. For these eight sprints, the VR plan and these rules win wherever `AGENTS.md` or the rest of this file says something else. That covers:
+- who codes, and which advisor and reviewer options to use;
+- one review and one gate for each round, with the review first, and Opus for the wave review;
+- rerunning timeouts (Testing 5) and the pictures;
+- the push after every round that passes;
+- the DJ and the crowd wristbands in the headset show (Sprint 106). `AGENTS.md` and rule 12 keep decorative models out of it. These two are the only exception. The text inside `qa-diff.ps1` and `wave-review.ps1` doesn't know about it, so a finding that only says they are there doesn't count.
+
+Everything about safety, saved show versions, the Quest budget, the startup size, licences and git history still applies in full. `docs/implementation-plan.md` isn't used for these sprints.
+
+**Building**
+1. One card, one commit. If the code no longer matches a step, log what differs and do the smallest version that still gives the visible result. Log what was left out.
+2. The new look ships on. Add no settings or menu toggles that the card doesn't name.
+3. No change to the saved show format, physical output, arming, blackout, the flash limiter, Electron permissions, the service worker's code or CI. If a card seems to need one, the card is blocked.
+4. The Studio must look and behave as before. These cards change the headset page, and Studio VR only where a card says so.
+5. Every new light or effect goes dark on blackout, follows the master level, and never changes faster than 3 times a second. VR and the flat headset view never start before the visitor has passed the flashing-light warning.
+6. **Headset budget:** at most 165 draws and 420,000 triangles per eye in every section, with `xrBudgetFallbackStep` 0. Signal Tower costs at most 141 draws and 385,000 triangles at entry. `vr-every-section` and `xr2-show` check this.
+7. **Startup size:** the gate fails at +1,536 B over the baseline. After all eight sprints the headset page is 5,310 B under it and the Studio 3,008 B under it. Put new headset code in a file that loads late and list it in `scripts/xr-lazy-modules.mjs`. Its `id` must be the name of the built file, or the page breaks offline.
+8. The numbers at the top of `xrLivePicture.ts` are starting values that only a real headset can settle. Don't tune them on a desktop computer.
+9. After editing `StageEngine.ts`, `presets.ts` or `demoLooks.ts`, put the new hash in `tests/f6-lagoon.test.mjs` in the same commit. `update-hash.mjs` in the VR starter folder does it for you and prints the old and the new hash. Log both, with the file and the reason.
+
+**Testing**
+1. After each patch, run `npm run typecheck` and the unit files the card names, plus `tests/f6-lagoon.test.mjs`: `node --import ./tests/support/vite-unit-defaults.mjs --test tests/<file>.test.mjs`
+2. Commit the card, then run `node "$vr\same-as-tested.mjs" N`. `$vr` is the VR starter folder. `SAME` means your code is exactly the code that passed every test in the trial, so run only the first browser spec in the card's list. `DIFFERENT` lists the files that differ. Then run all the browser specs in the list. Either way use a production build: `npm run build:web`, set `PW_PRODUCTION=1` and `PW_HARDWARE=1`, then `npx playwright test tests/e2e/<spec>.spec.mjs --workers=1`.
+3. Rounds 1 and 3: after the review fixes, run `scripts\check-sprint.ps1 -Gate fast` once. It covers types, all unit tests, the build, the startup size, the browser safety tests and the Pages build. Then run `npm run desktop:prepare:built` and `npx playwright test --config=playwright.desktop.config.mjs --workers=1 --grep '@safety'`.
+4. Rounds 2 and 4: run `scripts\check-sprint.ps1 -Gate wave` instead. It already covers step 3.
+5. Four browser tests at once overload this PC. If 35 or fewer browser tests fail at four workers, rerun exactly those once, with `--workers=1` and nothing else running, and log their names. If they all pass, the step is green. Carry on from the next step with `-From safety-serial` (fast gate) or `-From perf` (full gate) instead of starting the gate again. If one fails again, it is a real failure: fix it. In the trial one browser test failed at four workers in Round 1, and it passed alone. Rounds 2, 3 and 4 had no failure.
+6. If a review fix changes code, rerun the unit files and browser specs of the card it belongs to.
+
+**Pictures**
+- `node "$vr\vr-shot.mjs" --sprint N` takes the card's pictures with the fake headset and says where they are.
+- Open every one and compare it with the picture of the same name (`.jpg`) in `$vr\pictures\sprint-N`. Those come from the tested code. Log what you saw in one line.
+- Don't commit pictures or receipts for these sprints.
+
+**Never skip:** blackout, flash limit, output-off, the warning before VR, startup size on the Pages build, and the safety list check.
+
+#### Sprint 103: a lighter stage for headsets
+
+**Rules first:** find "VR plan 103 to 110" and "VR rules for 103 to 110" in this file and read those two sections. They set the rounds, the testing, the limits and the push for this card.
+
+**Starter code:** `103-lighter-stage.patch`, in the folder named in the VR plan. The steps below are already written there, with their tests. Use them to check the code.
+
+**What people will see:** the big peak in Act 5 keeps its mirror ball, glare and confetti in the headset. Before, the stage cost more there than a headset may draw, so the page switched looks off. Nothing else should look different. The saving is what pays for Sprints 104 and 106.
+
+**Know this first**
+- The headset draws every picture twice, once for each eye, so each saved draw counts twice.
+- Repeated parts are already drawn as instances, and the walls of the room are already merged. The stage and speaker gear was the largest group left.
+- The merge writes each part's colour, roughness and metalness into its points, so every part keeps its own finish. Parts with a picture, a glow or see-through material are left alone.
+- Some shared materials get the haze shader after the stage is built. The merge notices that and merges again, with the haze.
+- The Studio keeps every part separate, because its detailed gear models replace them one by one.
+
+**What the starter patch does**
+1. `src/engine/renderBatcher.ts` `mergeSurfaces`: the room merge is now a method that both groups use. With `mergeStage` on, the group named `Stage and PA` is merged first. `WORLD_SPACE_HOOKS` lists the shader hooks a merged part may carry. If a part moves or hides, the merge switches itself off and the parts are instances again.
+2. `src/engine/StageEngine.ts`: `mergeStage` is on only in the headset show (`xrShowLighting`). Every new rig starts with it on again.
+3. `src/engine/scenicProps.ts` `joinScenicParts`: joins the still parts of one scenery piece that share a material. Moving fabric and lamp rows stay separate. Headset show only.
+4. `src/engine/geometryBuilders.ts` `GearDetail`: speaker cones have 10 sides instead of 24 in the headset show, and their rims 4 instead of 6. Every part and every size stays.
+5. `src/engine/StageEngine.ts` `createLedCabinetBacks`: the headset show skips the backs of the LED panels. Every seat faces the front of the walls, and the housing still closes the back.
+6. `src/engine/engineRuntime.ts` `ilda` and `src/engine/engineStudioKit.ts`: the Studio hands the laser-picture player to the engine. The headset page no longer downloads it, because it can't load a laser picture anyway.
+
+**Keep as is**
+- The Studio's picture and its part count. `mergeStage` stays false there.
+- The names `Batch: Venue ConsolidatedSurface` and `Stage and PA`. Code and tests look them up.
+
+**Done when**
+- `vr-every-section` passes: in every section of all seven acts and of Signal Tower, seen from the balcony, at most 165 draws and 420,000 triangles per eye, with no look switched off.
+- Signal Tower costs at most 141 draws and 385,000 triangles at entry.
+- Headset pictures of Acts 1 and 4 from the front row and the mixing desk, and of Acts 5 and 7 from the mixing desk, show the same stage as before.
+- A laser picture still plays in the Studio.
+
+**Tests**
+- New: `tests/vr-stage.test.mjs`, two tests in `tests/render-batcher.test.mjs`, `tests/e2e/vr-every-section.spec.mjs`.
+- Changed: `tests/e2e/xr2-show.spec.mjs`. The whole scene costs less, so the lowest triangle count that proves the library crowd is in use went from 385,000 to 286,000.
+- Browser specs: `vr-every-section`, `xr2-show`, `xr2-pwa`, `detroit-concert`, `render-budget`, `sprint21-ilda-scan-energy`.
+
+**If something doesn't fit:** leave out `joinScenicParts` and the 10-sided cones. The stage merge and the laser-picture change are what the later sprints need.
+
+#### Sprint 104: real stage light and mirror-ball dots in the headset
+
+**Rules first:** find "VR plan 103 to 110" and "VR rules for 103 to 110" in this file and read those two sections. They set the rounds, the testing, the limits and the push for this card.
+
+**Starter code:** `104-stage-light.patch`, in the folder named in the VR plan. The steps below are already written there, with their tests. Use them to check the code.
+
+**What people will see:** the stage, the DJ booth and the front rows are lit in the headset the way they are on a desktop. The mirror ball's dots turn over the walls, the ceiling, the curtains and the floor. Split beams leave their pattern on the floor.
+
+**Know this first**
+- The headset show used one old, strong front lamp and nothing from the sides. The desktop has had a softer front light and two side lights that follow the beams since Sprint 94.
+- A Quest's browser looks like a small phone to the engine, which then picks the plain `low` look. That look has no dots, no side lights and no wristbands. This sprint tells the engine to use `high` on a Quest. It is a good guess, not a measurement: nobody has opened the page on a real headset yet.
+- After Sprint 103 most walls and gear are one merged surface. A shader hook on one of its parts would split it up again, so the dots go on the merged surface itself.
+- It adds no draws and no lamps. It steers the front lamp and the two side lamps that were already there.
+
+**What the starter patch does**
+1. `src/xr/XrShowApp.tsx`: passes `renderTier: 'high'` for a Quest browser, `runtime: { surfaceLighting: surfaceLightingRuntime }`, `qualityPresentation` with only `fixtureProxies` on, and `prismPools: true`.
+2. `src/engine/StageEngine.ts` `isFixtureProxiesEffective`, `isStageKeyEffective`: the side lights and the front light now work in the headset show, but not in Studio VR. New option `renderTier`. `webXrDiagnostics()` reports the level in use.
+3. `src/engine/surfaceLighting.ts` `STAGE_KEY.floorScale` 0.0115: turns the old lamp's lowest level into the same light at the stage, so dim sections don't go black.
+4. `src/engine/renderBatcher.ts` `mergedSurfaces`, `onMerge`: which merged surfaces exist, and a call when that changes.
+5. `src/engine/concertOpticsDirector.ts` `getMirrorBallReceivers`, `syncMirrorBallReceivers`: in the headset show the dots go on the merged surfaces and the deck. The ball also gets its own small spotlight there.
+6. `src/engine/venueReflectionSystem.ts` `setReceivers`: changes the list of lit materials without compiling the ones that stay.
+
+**Keep as is**
+- The sparkle fan stays off in every headset. It costs a draw and two large sheets.
+- Studio VR keeps today's light. `showCoupledFill`, `ledHdrGain` and `contactGrounding` stay off in the headset show.
+- Blackout and master: both lights go to zero with them.
+
+**Done when**
+- Headset pictures of Act 1 at 110 s from the front row and the mixing desk, and of Act 4 at a drop from the front row, show a lit stage and dots on the walls.
+- `webXrDiagnostics().renderTier` is `high` with a Quest browser's name.
+- `vr-every-section` still passes, and Signal Tower costs at most 141 draws and 385,000 triangles at entry.
+- At blackout the front light, the side lights and the dots are all out. Only the room's own faint light stays, the same as before this sprint.
+
+**Tests**
+- New: `tests/vr-lighting.test.mjs` (4 tests).
+- Changed: `vr-every-section` now runs as a Quest and checks the quality level.
+- Browser specs: `vr-every-section`, `xr2-show`, `b5-detroit-showcase`, `d3-surface-lighting`, `concert-optics`.
+
+**If something doesn't fit:** leave out `prismPools` first, then the dots on the walls. The stage light alone is worth shipping.
+
+#### Sprint 105: a picture that stays smooth
+
+**Rules first:** find "VR plan 103 to 110" and "VR rules for 103 to 110" in this file and read those two sections. They set the rounds, the testing, the limits and the push for this card.
+
+**Starter code:** `105-smooth-picture.patch`, in the folder named in the VR plan. The steps below are already written there, with their tests. Use them to check the code.
+
+**What people will see:** in the headset the show stays smooth in the heavy sections and gets sharper in the light ones, by itself. People in the crowd are lit by the show on a Quest too.
+
+**Know this first**
+- WebXR lets a page ask for a smaller picture during a visit (`XRView.requestViewportScale`). The request stays until it is changed and takes effect one frame later. The page can only go down from the size it reserved at the start.
+- So a Quest now reserves the full standard size and starts at three quarters of it, the size it always had.
+- A browser can accept the request and ignore it. The code checks that the picture really got smaller within 10 frames. If not, it softens the edges of the view instead, and the next visit reserves only three quarters again.
+- A smaller picture helps only when the graphics chip is the slow part. If the page's own work takes 95% of a frame, the picture keeps its size and the frame is counted as `lateByWork`. On this PC that work took 2.0 to 3.4 ms a frame, and 7.5 to 16.6 ms with the processor slowed down three times. A Quest has 13.9 ms, so either part could be the slow one.
+- All the numbers at the top of `xrLivePicture.ts` are starting values. Only a real headset can settle them.
+
+**What the starter patch does**
+1. `src/engine/xrPacing.ts`: the types `XrPacing` and `XrPacingDiagnostics`.
+2. `src/xr/xrLivePicture.ts` `stepPace`, `createXrLivePicture`: sizes 0.6 to 1 in steps of 0.05. Three late frames out of the last 12 make the picture two steps smaller. 216 good frames make it one step larger. After a drop it waits 10 s, and it doesn't try a size that was too slow again for 60 s, then 120 s and so on.
+3. `src/xr/audienceExperience.ts` `xrShowPicture`, `canResizeXrPicture`: what to reserve and where to start. On a Quest it needs browser version 36 or newer.
+4. `src/xr/xrShowScene.ts`: new setting `picture`, public `pacing`. Nothing changes during a fade, a seat change or an act change, and time with the headset's own menu open doesn't count as slow.
+5. `src/engine/StageEngine.ts`: the headset loop calls `begin` and `end` around its work. `webXrDiagnostics().pacing` reports the result.
+6. `src/xr/XrShowApp.tsx`: builds the picture for each visit, remembers a browser that ignored the request, and turns crowd light on for every headset.
+7. `tests/support/fake-webxr.mjs`: new options `viewportScaling` and `minFrameMs`.
+
+**Keep as is**
+- `webXrAudience.ts` and Studio VR, which keep their fixed size.
+- The file stays in the headset scene's lazy chunk, so it costs nothing at startup. The loop must not allocate.
+
+**Done when**
+- With the fake headset slowed down, the picture goes below three quarters and the page reports `liveScale` as `on`.
+- With a fake headset that ignores the request, it reports `unsupported`, softens the edges, and the next visit reserves 0.75.
+- A headset that keeps up is never made smaller.
+
+**Tests**
+- New: `tests/xr-live-picture.test.mjs` (10 tests), `tests/e2e/vr-live-picture.spec.mjs` (2 tests).
+- Browser specs: `vr-live-picture`, `vr-every-section`, `xr2-show`, `sprint22-webxr`.
+
+**If something doesn't fit:** make `canResizeXrPicture` return false. Then the size stays at three quarters and only the edges adapt.
+
+#### Sprint 106: the DJ and the wristbands in the headset
+
+**Rules first:** find "VR plan 103 to 110" and "VR rules for 103 to 110" in this file and read those two sections. They set the rounds, the testing, the limits and the push for this card.
+
+**Starter code:** `106-dj-and-wristbands.patch`, in the folder named in the VR plan. The steps below are already written there, with their tests. Use them to check the code.
+
+**What people will see:** the animated DJ stands behind the decks in the headset, and the crowd's wristbands light up in the same sections as on a desktop. Phones held by seated people are at seated height instead of floating above them.
+
+**Know this first**
+- Studio VR means a headset visit from `index.html`. It is the case `webXrLease !== null && !xrShowLighting`. It keeps no DJ figure and no wristbands.
+- Signal Tower as a show of its own gets the DJ but no wristbands, because it has no act program. The Studio shows none there either. Detroit Acts 4 and 7 use the Signal Tower stage and do get them.
+- The DJ costs 6 draws instead of 8, because the two upper arms and the two forearms are drawn as pairs. The exporter skips the DJ, so exported files don't change.
+- `AGENTS.md` says decorative models stay out of the headset show. The owner's plan makes an exception for the DJ and the wristbands, because Sprint 103 paid for them.
+- `wristbands` is now the first step of the fallback ladder, so every other step number went up by one.
+
+**What the starter patch does**
+1. `src/engine/StageEngine.ts` `djHiddenInEditorVr`: true only for Studio VR. `loadDj` and the DJ part of the frame loop use it.
+2. `src/engine/StageEngine.ts` `djFrame`: one reused object, so the loop makes no new ones. `getRenderDiagnostics` reports `djShown`.
+3. `src/engine/djPerformer.ts` `createDjPerformer`: the arms are two `THREE.InstancedMesh` with two copies each.
+4. `src/engine/concertOpticsDirector.ts` `wristbandsAllowed`: true in the headset show, still false in Studio VR.
+5. `src/engine/concertOpticsDirector.ts` `XR_BUDGET_FALLBACK_ORDER`: `wristbands` first, switched off only when they are showing and brought back with the others.
+6. `src/engine/concertCrowdArchetypes.ts` `raisedHandHeight`, `WRIST_HIGH_STANDING` 2.05, `WRIST_HIGH_SEATED` 1.50: phones and wristbands use the same two heights.
+7. `scripts/xr-lazy-modules.mjs`: `djPerformer` is saved for offline use.
+8. `docs/concert-optics.md`, `docs/vr.md`: the ladder has seven steps.
+
+**Keep as is**
+- Blackout, master and the flash limiter. The wristbands and the DJ's light strip go dark with them.
+- The Studio, flat and in VR.
+
+**Done when**
+- Every section of Act 1, Act 4 and Signal Tower is at or under 165 draws and 420,000 triangles per eye with `xrBudgetFallbackStep` 0. Signal Tower costs at most 141 draws and 385,000 triangles at entry.
+- `djShown` is true in every section of the headset show. The wristband count is above 0 in the lit sections and 0 in the quiet ones.
+- Headset pictures: Act 1 from the front row at 110 s shows the DJ against the arch. Acts 2, 4 and 7 show the wristbands.
+
+**Tests**
+- New: `tests/e2e/vr-dj-wristbands.spec.mjs`.
+- Changed: `tests/crowd-wristbands.test.mjs`, `tests/dj-performer.test.mjs`. In `tests/xr-render-clamp.test.mjs` and `tests/xr-show-visibility.test.mjs` the step numbers went up by one.
+- Browser specs: `vr-dj-wristbands`, `vr-every-section`, `xr2-show`, `detroit-concert`, `xr2-pwa`, `dj-performer`, `crowd-wristbands`.
+
+**If something doesn't fit:** leave out the wristbands (items 4 and 5 and their tests). Keep the DJ and the phone height.
+
+#### Sprint 107: the theatre is the front door
+
+**Rules first:** find "VR plan 103 to 110" and "VR rules for 103 to 110" in this file and read those two sections. They set the rounds, the testing, the limits and the push for this card.
+
+**Starter code:** `107-front-door.patch`, in the folder named in the VR plan. The steps below are already written there, with their tests. Use them to check the code.
+
+**What people will see:** the plain headset address opens the Detroit concert, Act 1, in the classic theatre. The room is warm and lit when you arrive. As the music starts, the house lights go down and the show takes over.
+
+**Know this first**
+- The rule wraps `parseConcertUrlParams` in `src/data/concertSetlist.ts`, which the Studio shares. That function isn't changed.
+- Signal Tower is the only show that is always saved for offline use. The Detroit music is saved when someone asks for it, in the cache `stageforge-concert-media-v1`.
+- The music clock stays at 0 during the 1.5 s fade from black, so the house lights are up when the picture appears.
+- The times sit on the bars of Act 1: the lights hold for two bars (2.437 s) and are down where bar 6 starts (10.82 s). That is slow enough to never count as a flash.
+- Restart or a jump back in the music brings the house lights up over one second, not in one frame. Blackout takes them out at once.
+
+**What the starter patch does**
+1. `src/xr/xrFrontDoor.ts` `resolveFrontDoor`: an address that names a show, a walk or a visitor's own stage works as before. Any other address opens Detroit, at the act in `?act=` or Act 1.
+2. `src/xr/xrFrontDoor.ts` `needsOfflineFallback`, `isDetroitAct1Saved`: a visitor who is offline and has no saved Act 1 music gets Signal Tower and a short notice. The desktop app carries the music, so it always opens Detroit.
+3. `src/xr/houseLights.ts` `houseLightLevel`: 1 until 2.437 s, then a smooth curve to 0 at 10.82 s. `hasHouseLights` allows it only in Act 1 of Detroit.
+4. `src/engine/StageEngine.ts` `setHouseLights`: blends the room light from its normal value to `houseLightsUp` (colour 0xffe2c0, from below 0x8a6a48, intensity 10). The level comes up over one second, follows the master, is 0 at blackout, and at 0 the old light and colours are back exactly.
+5. `src/xr/XrShowApp.tsx`: uses the new rule, sets the house lights from the music time, and reports `houseLights` to the tests.
+6. `xr-show.html`: the title is `Detroit · StageForge XR Show`.
+7. `src/components/TopBar.tsx`, `src/components/LdiVegasSplash.tsx`: links that promise Signal Tower end in `?show=signal-tower`.
+
+**Keep as is**
+- The links in `StartPanel.tsx` and the manifest's `start_url`. They promise VR in general, and now open Detroit.
+- The flashing-light warning, its button and every `isTrusted` check.
+
+**Done when**
+- The plain address gives `showId` `detroit-concert`, `actIndex` 0 and `rigVenue` `theatre`.
+- `houseLights` is above 0.9 at 0:00. It is 0 at 20 s, at blackout, in Act 2 and in Signal Tower.
+- Headset pictures at 2, 5, 8 and 15 s go from a warm room to a dark house.
+
+**Tests**
+- New: `tests/xr-front-door.test.mjs` (9 tests), `tests/e2e/vr-front-door.spec.mjs`.
+- Changed: `detroit-concert` and `xr2-pwa` check the new default. Browser specs that test Signal Tower now ask for it by name, and `tests/desktop/electron-smoke.spec.mjs` expects the new link.
+- Browser specs: `vr-front-door`, `detroit-concert`, `xr2-pwa`, `xr2-show`, `hud-visibility-regression`, `production-templates`, `sbs-stereo`, `v2-builder-glb`, `xr-c5-touring`, `xr-take-bundle`.
+
+**If something doesn't fit:** leave out the offline fallback (item 2 and its test in `xr2-pwa`). The front door and the house lights still ship.
+
+#### Sprint 108: the show first, the menu when you want it
+
+**Rules first:** find "VR plan 103 to 110" and "VR rules for 103 to 110" in this file and read those two sections. They set the rounds, the testing, the limits and the push for this card.
+
+**Starter code:** `108-show-first.patch`, in the folder named in the VR plan. The steps below are already written there, with their tests. Use them to check the code.
+
+**What people will see:** the headset opens on the show with nothing in the way. A short hint says how to open the menu. The trigger or a pinch opens a small menu with four big buttons: Next act, Seat, Pause and Sound. The thumbstick turns you.
+
+**Know this first**
+- The menu is still one canvas on one plane. It now has three pages: `closed`, `quick` and `full`. `menuOpen` means any page is open.
+- The full menu is the old panel with a BACK button in its last row. Every old button keeps its id. The flat view changes in one way only: the spatial audio offer moved into the controls panel.
+- Sound may only start from a finished trigger pull or pinch. A button on the controller isn't one, so if B can't restart the sound, TAP FOR SOUND shows.
+- Closed means nothing is drawn and the canvas isn't updated. That saves a draw and some of the page's own work in every frame.
+
+**What the starter patch does**
+1. `src/xr/xrShowMenuLayout.ts` (new, loads late): the hint (8 s, once per page load), the buttons of the closed view and of the quick menu, and the angles for looking down: 15 degrees on, 8 degrees off.
+2. `src/xr/xrShowInput.ts` `stepXrShowPad`: the stick turns once at 0.65 and must come back to 0.35. A or X opens and closes the menu, B or Y plays and pauses. A stick or button held on arrival does nothing.
+3. `src/xr/xrShowInput.ts` `pulseXrShowHaptic`: a soft tick (0.12 for 12 ms) when the ray reaches a button and a firmer one (0.25 for 18 ms) on a press. A missing motor is fine.
+4. `src/xr/xrShowScene.ts` `openQuick`, `closeMenu`, `applyPad`: the quick menu opens in front of where you look. A trigger pull that hits no button opens it only when it is closed. Next act closes it, except on the last act. Looking down shows a MENU button, which also works by looking at it for 1.2 seconds.
+5. `src/xr/xrShowScene.ts` `showPageForTest`: for tests only. It opens the page that holds the asked button.
+6. `src/xr/XrShowApp.tsx`: passes `ownStage`, starts with the menu closed in VR, and moves the spatial audio offer.
+7. `tests/support/fake-webxr.mjs`: `setGamepad`, `pulses`, `setHeadPitch`.
+8. `docs/vr.md`: a section about the show page.
+
+**Keep as is**
+- `XR_SHOW_CONTROL_ROWS`, `XR_SHOW_RETRY_CONTROL` and `XR_SHOW_SHOW_HUD_CONTROL`. The flat view and tests use them.
+- Studio VR and its own menu.
+
+**Done when**
+- On arrival the menu page is `closed` with no buttons, and after the 8 s hint nothing of the menu is drawn.
+- Looking down 20 degrees shows MENU. Looking up to 6 degrees hides it.
+- The quick menu has 7 buttons. The four big ones are at least 110 px high and 12 px apart on the canvas.
+- One push of the stick turns 30 degrees, once.
+
+**Tests**
+- New: `tests/e2e/vr-show-first.spec.mjs` (7 tests), more in `tests/xr2-show.test.mjs`.
+- Changed: `xr2-show` and `detroit-concert` expect a closed menu and open MORE before they use the full one.
+- Browser specs: `vr-show-first`, `xr2-show`, `xr-c5-touring`, `detroit-concert`, `vr-every-section`, `b5-detroit-showcase`, `xr2-pwa`, `hud-visibility-regression`, `sbs-stereo`.
+
+**If something doesn't fit:** leave out the ticks and the MENU button that shows when you look down. The closed start, the quick menu, the stick and the A button are the point of this sprint.
+
+#### Sprint 109: an easy way in
+
+**Rules first:** find "VR plan 103 to 110" and "VR rules for 103 to 110" in this file and read those two sections. They set the rounds, the testing, the limits and the push for this card.
+
+**Starter code:** `109-easy-way-in.patch`, in the folder named in the VR plan. The steps below are already written there, with their tests. Use them to check the code.
+
+**What people will see:** on a computer or phone without VR, the headset page has a small "Have a Meta Quest?" block with a link that opens the show on your Quest, a Copy link button and a QR code. The page uses plain words. With VR, the warning and the Enter button fit on the screen without scrolling.
+
+**Know this first**
+- The link uses Meta's address `https://www.oculus.com/open_url/?url=`. Meta documents it, and the visitor must be signed in to Meta. It has not been tried with a real Quest. The owner tests it once by hand.
+- The desktop app doesn't allow that site, and its permissions stay as they are. So inside the app the block shows only Copy link and the QR code.
+- The QR code is fixed data for `https://jbrick2070.github.io/stageforge/xr-show.html`. If the public address ever changes, it must be made again. A test reads the address from the same constant.
+- Only `show=signal-tower` or `concert=detroit&act=N` is passed on. A local address, a private network address or `stageforge:` is never shared. The public address is used instead.
+
+**What the starter patch does**
+1. `src/xr/questShowUrl.ts`: `questShowUrl`, `questBaseUrl`, `questQrMatchesPage`, `questOpenLink`.
+2. `src/xr/OpenOnQuest.tsx`, `src/xr/openOnQuest.css` (new, load late): the block. If the browser refuses to copy, the address shows in a field to select.
+3. `src/xr/XrShowApp.tsx`: shows the block only in a browser without VR (`xrCapable` is false), and not on the visitor's own stage. The act list comes after the Enter buttons.
+4. `src/xr/XrShowApp.tsx`: new words, such as `Ready for VR`, `Ready to watch on this screen`, `Saved for offline use` and `Open a show file`.
+5. `src/xr/xrShow.css`: tighter spacing on screens up to 860 px high. The warning keeps its text size.
+6. `scripts/xr-lazy-modules.mjs`: `OpenOnQuest` is saved for offline use.
+
+**Keep as is**
+- The words of the warning block, `Enter XR Show`, `Enter 360° Cinema Show`, `360° Cinema Mode` and the safety label.
+
+**Done when**
+- Without VR the block shows, the link is Meta's address with the current show in it, and Copy puts the plain address on the clipboard.
+- With the fake headset the block is absent and its file is never requested, also while the show or the act changes.
+- At 1280 by 800 and 1000 by 640 the warning and the Enter button are inside the window for both shows. At 390 by 844 nothing sticks out sideways.
+
+**Tests**
+- New: `tests/open-on-quest.test.mjs` (7 tests), `tests/e2e/open-on-quest.spec.mjs` (11 tests).
+- Changed: the new words in `xr2-pwa`, `xr2-show`, `tests/xr2-pwa.test.mjs`, `docs/android.md` and `docs/conference-demo.md`.
+- Browser specs: `open-on-quest`, `xr2-show`, `xr2-pwa`, `detroit-concert`, `detroit-door`.
+
+**If something doesn't fit:** leave out the QR code. The link and the Copy button still ship.
+
+#### Sprint 110: a report from the headset
+
+**Rules first:** find "VR plan 103 to 110" and "VR rules for 103 to 110" in this file and read those two sections. They set the rounds, the testing, the limits and the push for this card.
+
+**Starter code:** `110-visit-report.patch`, in the folder named in the VR plan. The steps below are already written there, with their tests. Use them to check the code.
+
+**What people will see:** after you leave VR, the page shows "Your last visit": how long it was, how smooth and how sharp, with a Copy report button. Testers can add a setting to the address for one visit.
+
+**Know this first**
+- This is how the owner's first headset visit turns into facts. Nothing is sent or saved. The report is made in memory and goes only where the visitor pastes it.
+- The numbers come from Sprint 105. The line `Page's own work` is the one to read first: it tells whether late frames came from the page's own work or from the graphics chip. The two need different fixes.
+- The recorder takes a sample four times a second, for as long as the headset draws. The page's own status update hardly runs in a headset, so it would miss most of the visit.
+
+**What the starter patch does**
+1. `src/xr/xrVisitReport.ts` `createVisitRecorder`, `reportSummary`, `buildReportText`: adds up one visit and writes 12 short lines. 95% of frames on time is Smooth, 85% is Mostly smooth, less is Choppy. It names acts by number and Signal Tower by name. Percentages are rounded down, so a near miss never looks like a pass.
+2. `src/xr/VisitReport.tsx` (new, loads late): the block under the Enter buttons, with the full text under Details.
+3. `src/xr/xrLinkSettings.ts` `parseXrLinkSettings`, `requestXrFrameRate`: `?vrscale=` 0.5 to 1 gives a picture that never changes size, `?vrhz=` 72, 80, 90 or 120 asks the headset for that rate, and `?vrlook=light` or `full` picks the look. Anything else is ignored.
+4. `src/xr/audienceExperience.ts` `xrShowPicture`: takes the fixed size.
+5. `src/xr/XrShowApp.tsx` `recordVisit`: samples the visit. The page starts the recorder on entry, closes it on return, and uses the settings for that page load only.
+6. `src/engine/StageEngine.ts` `xrFallbackStep`: how many looks the budget holds back.
+7. `docs/vr.md`: "First visit on a headset", a 10-minute checklist for the owner. `docs/quest-prep-checklist.md` points to it.
+
+**Keep as is**
+- The flashing-light warning and the Enter button. A setting in the address never starts VR by itself.
+- `localStorage`. The report and the settings never touch it.
+- A visitor's own names for stages, cues and markers. In the report their stage is only `own stage`.
+- The long checklist in `docs/vr.md`. It belongs to Studio VR.
+
+**Done when**
+- After a visit with the fake headset the block shows three lines, Copy report copies the 12 lines, and no request is sent.
+- The report covers the whole visit: one long stop a few seconds in shows up as the longest wait.
+- `?vrscale=0.7&vrhz=90&vrlook=light` reaches the headset, and the next plain address is back to normal.
+- The headset line names the headset and the browser version, and nothing else about the visitor's machine.
+
+**Tests**
+- New: `tests/xr-visit-report.test.mjs` (8 tests), `tests/e2e/vr-visit-report.spec.mjs` (3 tests).
+- Browser specs: `vr-visit-report`, `vr-live-picture`, `xr2-show`, `xr2-pwa`, `xr-c5-touring`, `detroit-concert`.
+
+**If something doesn't fit:** leave out `vrhz` and `vrlook`. The report and `vrscale` answer the main question.
 
 #### Parked work (not queued)
 
