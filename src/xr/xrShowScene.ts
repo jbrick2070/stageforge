@@ -520,6 +520,12 @@ export class WebXrShowScene {
     return nextClearXrViewpoint(this.viewpoints, this.currentViewpoint.id);
   }
 
+  /** Wearer's current yaw relative to the current seat, positive to the right (matches yawOffset). */
+  private currentHeadYawOffset(): number {
+    const threeYaw = flatYaw(this.headDirection, -this.currentViewpoint.yawRad - this.yawOffset);
+    return -threeYaw - this.currentViewpoint.yawRad;
+  }
+
   private applyPad(bits: number) {
     if (bits & XR_SHOW_PAD_LEFT) this.activate('snap:left');
     else if (bits & XR_SHOW_PAD_RIGHT) this.activate('snap:right');
@@ -558,8 +564,8 @@ export class WebXrShowScene {
     }
     const actions = this.config.actions;
     switch (id) {
-      case 'snap:left': this.yawOffset = snapYaw(this.yawOffset, -1); this.beginSnap(); break;
-      case 'snap:right': this.yawOffset = snapYaw(this.yawOffset, 1); this.beginSnap(); break;
+      case 'snap:left': this.yawOffset = snapYaw(this.currentHeadYawOffset(), -1); this.beginSnap(); break;
+      case 'snap:right': this.yawOffset = snapYaw(this.currentHeadYawOffset(), 1); this.beginSnap(); break;
       case 'reset': this.yawOffset = 0; this.beginSnap(); break;
       case 'vignette': this.vignette.visible = !this.vignette.visible; break;
       case 'eye:seated': this.eyeMode = 'seated'; this.beginSnap(); break;

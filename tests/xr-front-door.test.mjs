@@ -9,7 +9,7 @@ const loader = await createServer({
   optimizeDeps: { noDiscovery: true },
 });
 const { HOUSE_LIGHTS_END_S, HOUSE_LIGHTS_HOLD_S, houseLightLevel } = await loader.ssrLoadModule('/src/xr/houseLights.ts');
-const { addressNamesShow, hasHouseLights, isDetroitAct1Saved, needsOfflineFallback, resolveFrontDoor } = await loader.ssrLoadModule('/src/xr/xrFrontDoor.ts');
+const { addressNamesShow, fetchFrontDoorAudioResponse, hasHouseLights, isDetroitAct1Saved, needsOfflineFallback, resolveFrontDoor } = await loader.ssrLoadModule('/src/xr/xrFrontDoor.ts');
 const { DETROIT_CONCERT_ACTS } = await loader.ssrLoadModule('/src/data/concertSetlist.ts');
 test.after(() => loader.close());
 
@@ -46,6 +46,46 @@ test('offline, a plain address needs Act 1 music saved or it opens Signal Tower'
 test('the desktop app carries the Detroit music, so it needs no connection', async () => {
   assert.equal(await isDetroitAct1Saved('./', 'stageforge://app/xr-show.html'), true);
   assert.equal(await isDetroitAct1Saved('/stageforge/', 'https://example.org/stageforge/xr-show.html'), false);
+});
+
+test('isDetroitAct1Saved checks the requested act when ?act= picks another act', async () => {
+  const saved = new Set();
+  const prevCaches = globalThis.caches;
+  globalThis.caches = { match: async (url) => (saved.has(url) ? new Response('ok') : undefined) };
+  try {
+    const act1 = 'https://example.org/stageforge/demo/detroit/01-intro.mp3';
+    const act3 = 'https://example.org/stageforge/demo/detroit/03-love-for-sale.mp3';
+    saved.add(act1);
+    assert.equal(await isDetroitAct1Saved('/stageforge/', 'https://example.org/stageforge/xr-show.html', 0), true);
+    assert.equal(await isDetroitAct1Saved('/stageforge/', 'https://example.org/stageforge/xr-show.html', 2), false);
+    saved.delete(act1);
+    saved.add(act3);
+    assert.equal(await isDetroitAct1Saved('/stageforge/', 'https://example.org/stageforge/xr-show.html', 2), true);
+  } finally {
+    globalThis.caches = prevCaches;
+  }
+});
+
+test('fetchFrontDoorAudioResponse returns live audio or null on timeout, network error, or HTML captive portal', async () => {
+  const prevFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => new Response('audio', { status: 200, headers: { 'Content-Type': 'audio/mpeg' } });
+    const ok = await fetchFrontDoorAudioResponse('/stageforge/', 'https://example.org/stageforge/xr-show.html', 0, undefined, 50);
+    assert.ok(ok instanceof Response);
+
+    globalThis.fetch = async () => new Response('<html>Portal</html>', { status: 200, headers: { 'Content-Type': 'text/html' } });
+    assert.equal(await fetchFrontDoorAudioResponse('/stageforge/', 'https://example.org/stageforge/xr-show.html', 0, undefined, 50), null);
+
+    globalThis.fetch = async () => { throw new TypeError('offline'); };
+    assert.equal(await fetchFrontDoorAudioResponse('/stageforge/', 'https://example.org/stageforge/xr-show.html', 0, undefined, 50), null);
+
+    globalThis.fetch = (_url, init) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+    });
+    assert.equal(await fetchFrontDoorAudioResponse('/stageforge/', 'https://example.org/stageforge/xr-show.html', 0, undefined, 40), null);
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
 });
 
 test('only Detroit Act 1 gets house lights', () => {

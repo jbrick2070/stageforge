@@ -1,8 +1,10 @@
-import { DETROIT_CONCERT_ACTS, DETROIT_CONCERT_AUDIO_DIR, DETROIT_CONCERT_ID, parseConcertUrlParams } from '../data/concertSetlist';
+import { clampConcertActIndex, DETROIT_CONCERT_ACTS, DETROIT_CONCERT_AUDIO_DIR, DETROIT_CONCERT_ID, parseConcertUrlParams } from '../data/concertSetlist';
 import type { ParsedConcertParams } from '../data/concertSetlist';
 import { CONCERT_MEDIA_CACHE_NAME } from '../pwa/swLogic';
 
 export const OFFLINE_SIGNAL_TOWER_NOTICE = "You're offline, so here is Signal Tower. Detroit needs a connection the first time.";
+/** Limit waiting for the first response headers on an uncached plain front-door load (dead Wi-Fi / captive portal). */
+export const FRONT_DOOR_RESPONSE_TIMEOUT_MS = 4000;
 
 /** True when the address names a show (`?show=`, `?concert=`) or a visitor's own stage (`?walk=`). */
 export function addressNamesShow(search: string): boolean {
@@ -22,20 +24,59 @@ export function resolveFrontDoor(search: string, isCustom: boolean): ParsedConce
   return { ...parseConcertUrlParams(params.toString()), plain: true };
 }
 
-/** A plain address with no connection and no saved Act 1 music opens Signal Tower instead. */
-export function needsOfflineFallback(plain: boolean, online: boolean, act1Saved: boolean): boolean {
-  return plain && !online && !act1Saved;
+/** A plain address with no connection and no saved Act music opens Signal Tower instead. */
+export function needsOfflineFallback(plain: boolean, online: boolean, actSaved: boolean): boolean {
+  return plain && !online && !actSaved;
 }
 
-/** Cheap check of the saved concert music for Act 1. Only call it when offline. The desktop app carries the music. */
-export async function isDetroitAct1Saved(baseUrl: string, baseHref: string): Promise<boolean> {
+function detroitActAudioUrl(baseUrl: string, baseHref: string, actIndex: number): string {
+  const act = DETROIT_CONCERT_ACTS[clampConcertActIndex(actIndex)] ?? DETROIT_CONCERT_ACTS[0];
+  return new URL(`${DETROIT_CONCERT_AUDIO_DIR}${act.file}`, new URL(baseUrl, baseHref)).href;
+}
+
+/** Cheap check of the saved concert music for the requested act (default Act 1). The desktop app carries the music. */
+export async function isDetroitAct1Saved(baseUrl: string, baseHref: string, actIndex = 0): Promise<boolean> {
   try {
     if (new URL(baseHref).protocol === 'stageforge:') return true;
     if (typeof caches === 'undefined') return false;
-    const url = new URL(`${DETROIT_CONCERT_AUDIO_DIR}${DETROIT_CONCERT_ACTS[0].file}`, new URL(baseUrl, baseHref)).href;
+    const url = detroitActAudioUrl(baseUrl, baseHref, actIndex);
     return Boolean(await caches.match(url, { cacheName: CONCERT_MEDIA_CACHE_NAME }));
   } catch {
     return false;
+  }
+}
+
+/**
+ * Starts the plain front-door audio fetch with a bounded wait for the first response headers.
+ * Returns the live Response when reachable audio headers arrive in time (so the body streams once
+ * with no duplicate request), or null on timeout, network failure, or captive-portal HTML.
+ */
+export async function fetchFrontDoorAudioResponse(
+  baseUrl: string,
+  baseHref: string,
+  actIndex: number,
+  signal?: AbortSignal,
+  timeoutMs = FRONT_DOOR_RESPONSE_TIMEOUT_MS,
+): Promise<Response | null> {
+  if (signal?.aborted) return null;
+  const ctrl = new AbortController();
+  const forwardAbort = () => ctrl.abort();
+  signal?.addEventListener('abort', forwardAbort, { once: true });
+  const timer = globalThis.setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const url = detroitActAudioUrl(baseUrl, baseHref, actIndex);
+    const res = await fetch(url, { method: 'GET', redirect: 'error', signal: ctrl.signal });
+    const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
+    if (!res.ok || contentType.includes('text/html') || contentType.includes('application/xhtml+xml')) {
+      void res.body?.cancel().catch(() => {});
+      return null;
+    }
+    return res;
+  } catch {
+    return null;
+  } finally {
+    globalThis.clearTimeout(timer);
+    signal?.removeEventListener('abort', forwardAbort);
   }
 }
 

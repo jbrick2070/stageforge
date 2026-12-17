@@ -29,5 +29,7 @@ export function parseXrLinkSettings(search: string): XrLinkSettings {
 /** Asks the headset for a frame rate if this browser can. A refusal is fine: the report shows what really runs. */
 export function requestXrFrameRate(session: XRSession, frameRate: number): void {
   if (!session.supportedFrameRates?.includes(frameRate)) return;
-  void session.updateTargetFrameRate?.(frameRate).catch(() => {});
+  try {
+    void session.updateTargetFrameRate?.(frameRate).catch(() => {});
+  } catch { /* synchronous refusal (e.g. ended session) must not abort VR entry */ }
 }

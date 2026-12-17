@@ -308,10 +308,11 @@ export async function fetchDemoTrackAudio(
   track: AvailableDemoTrack,
   signal?: AbortSignal,
   onProgress?: (loaded: number, total: number | null) => void,
+  prefetchedResponse?: Response,
 ): Promise<File> {
   const mapUrl = new URL(track.mapUrl);
   const audioUrl = resolveDemoTrackAudioUrl(mapUrl, track.map.file);
-  const res = await fetch(audioUrl.href, {
+  const res = prefetchedResponse ?? await fetch(audioUrl.href, {
     method: 'GET',
     redirect: 'error',
     signal,

@@ -293,9 +293,10 @@ export async function fetchConcertActAudio(
   act: ConcertActSpec,
   signal?: AbortSignal,
   onProgress?: (loaded: number, total: number | null) => void,
+  prefetchedResponse?: Response,
 ): Promise<{ readonly map: DemoTrackMap; readonly file: File }> {
   const descriptor = resolveConcertActDescriptor(baseUrl, baseHref, act);
-  const file = await fetchDemoTrackAudio(descriptor, signal, onProgress);
+  const file = await fetchDemoTrackAudio(descriptor, signal, onProgress, prefetchedResponse);
   return { map: descriptor.map, file };
 }
 

@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { StageEngine } from '../engine/StageEngine';
 import { surfaceLightingRuntime } from '../engine/surfaceLighting';
 import { houseLightLevel } from './houseLights';
-import { hasHouseLights, isDetroitAct1Saved, needsOfflineFallback, OFFLINE_SIGNAL_TOWER_NOTICE, resolveFrontDoor } from './xrFrontDoor';
+import { fetchFrontDoorAudioResponse, hasHouseLights, isDetroitAct1Saved, needsOfflineFallback, OFFLINE_SIGNAL_TOWER_NOTICE, resolveFrontDoor } from './xrFrontDoor';
 import {
   clampConcertActIndex,
   DETROIT_CONCERT_ACTS,
@@ -1498,9 +1498,22 @@ export function XrShowApp() {
         isCustom = walk.isCustom;
         hasTake = Boolean(walk.isCustom && walk.timeline && (walk.timeline.events.length > 0 || walk.timeline.durationMs > 0));
         const door = resolveFrontDoor(location.search, walk.isCustom);
-        const offlineFallback = needsOfflineFallback(door.plain, navigator.onLine,
-          navigator.onLine || await isDetroitAct1Saved(import.meta.env.BASE_URL, location.href));
-        if (abort.signal.aborted) return;
+        const actSaved = door.plain ? await isDetroitAct1Saved(import.meta.env.BASE_URL, location.href, door.actIndex) : false;
+        let frontDoorAudioResponse: Response | undefined;
+        let offlineFallback = needsOfflineFallback(door.plain, navigator.onLine, actSaved);
+        if (door.plain && !offlineFallback && !actSaved) {
+          const res = await fetchFrontDoorAudioResponse(import.meta.env.BASE_URL, location.href, door.actIndex, abort.signal);
+          if (abort.signal.aborted) {
+            void res?.body?.cancel().catch(() => {});
+            return;
+          }
+          if (res) frontDoorAudioResponse = res;
+          else offlineFallback = true;
+        }
+        if (abort.signal.aborted) {
+          void frontDoorAudioResponse?.body?.cancel().catch(() => {});
+          return;
+        }
         const bootDetroit = !walk.isCustom && door.showId === DETROIT_CONCERT_ID && !offlineFallback;
         showId = bootDetroit ? DETROIT_CONCERT_ID : 'signal-tower';
         actIndex = bootDetroit ? door.actIndex : 0;
@@ -1565,7 +1578,9 @@ export function XrShowApp() {
           : bootDetroit && initialAct
             ? (async () => {
               try {
-                const prepared = await fetchConcertActAudio(import.meta.env.BASE_URL, location.href, initialAct, abort.signal);
+                const prepared = await fetchConcertActAudio(
+                  import.meta.env.BASE_URL, location.href, initialAct, abort.signal, undefined, frontDoorAudioResponse,
+                );
                 abort.signal.throwIfAborted();
                 putActCache(initialAct.id, prepared);
                 return new XrShowAudio(prepared);

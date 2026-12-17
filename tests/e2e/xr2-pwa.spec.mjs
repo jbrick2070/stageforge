@@ -155,7 +155,9 @@ const siteTest = test.extend({
           `), body]);
         }
         if (audioFault && file === 'demo/detroit/01-intro.mp3') {
-          if (audioFault === 'html') {
+          if (audioFault === 'stall') {
+            return; // Leave socket open without sending headers (simulates dead Wi-Fi / captive portal stall).
+          } else if (audioFault === 'html') {
             body = Buffer.from('<!DOCTYPE html><title>Missing audio</title>');
             contentType = 'text/html';
           } else if (audioFault === 'truncated') {
@@ -1083,6 +1085,27 @@ siteTest('A plain address offline opens Signal Tower with a notice, unless Detro
   await context.setOffline(true);
   await page.goto(plain);
   await expectShow(page, { showId: 'detroit-concert', notice: '' });
+
+  // VR 2 M2: when navigator.onLine stays true on a dead uplink or captive portal with no saved Detroit music,
+  // a plain address must still fall back to precached Signal Tower with sound instead of hanging or going silent.
+  await context.setOffline(false);
+  await page.evaluate(() => caches.delete('stageforge-concert-media-v1'));
+  try {
+    site.failDetroitAudio('html');
+    await page.goto(plain);
+    await expectShow(page, {
+      ready: true, showId: 'signal-tower', audioSource: 'file',
+      notice: "You're offline, so here is Signal Tower. Detroit needs a connection the first time.",
+    });
+    site.failDetroitAudio('stall');
+    await page.goto(plain);
+    await expectShow(page, {
+      ready: true, showId: 'signal-tower', audioSource: 'file',
+      notice: "You're offline, so here is Signal Tower. Detroit needs a connection the first time.",
+    });
+  } finally {
+    site.failDetroitAudio(null);
+  }
 });
 
 siteTest('XR keeps the concert available when the optional offline controls chunk fails @serial-perf', async ({ page, site }) => {

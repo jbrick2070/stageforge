@@ -52,7 +52,7 @@ This runbook covers preparing, running, and recovering a StageForge booth or tal
    - Re-enable **Auto-LD** via **Pro Tools & I/O → Auto-LD** in the default focused toolbar — or press **Auto-LD** under **More controls** on the APC40 desk (mapped to the hardware **Session** button), or the top-bar **Auto-LD** button in Full toolbar mode — to rejoin the current musical section seamlessly.
 5. **Switch cameras & 360° Cinema / VR view:**
    - Select **Front row**, **Stage side**, **Overhead**, or **PA close-up** (keys `1–7`, or drag/pinch to orbit); manual camera selection holds until **Replay track**.
-   - Open **Shows → Signal Tower in 360° VR →** (or **One-Tap XR Show** if **Start a Show** is still open) — which shows **`Saved for offline use`**. The **StageForge XR** home-screen icon opens the Detroit concert if its music was saved, and Signal Tower if not. Or tap **Walk in VR** in the top mode rail to hand off a custom stage walk (which shows **`This page works offline.`**), then tap **Enter 360° Cinema Show**.
+   - Open **Shows → Signal Tower in 360° VR →** — which shows **`Saved for offline use`**. **One-Tap XR Show** (if **Start a Show** is still open) and the **StageForge XR** home-screen icon open the Detroit concert if its music is available, and fall back to Signal Tower if not. Or tap **Walk in VR** in the top mode rail to hand off a custom stage walk (which shows **`This page works offline.`**), then tap **Enter 360° Cinema Show**.
 
 ---
 

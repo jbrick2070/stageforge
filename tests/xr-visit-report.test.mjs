@@ -106,12 +106,16 @@ test('a size from the address is used as it is and never changes', () => {
   assert.deepEqual(xrShowPicture('standalone-low', true, 0.65), { framebufferScale: 0.65, foveation: 0.65, start: 0.65, top: 0.65, adapts: 'nothing' });
 });
 
-test('a frame rate is only asked for when the headset lists it', () => {
+test('a frame rate is only asked for when the headset lists it, and synchronous errors are ignored', () => {
   const asked = [];
   const updateTargetFrameRate = async hz => { asked.push(hz); throw new Error('refused'); };
   requestXrFrameRate({ supportedFrameRates: [72, 90], updateTargetFrameRate }, 90);
   requestXrFrameRate({ supportedFrameRates: [72, 90], updateTargetFrameRate }, 120);
   requestXrFrameRate({ updateTargetFrameRate }, 90);
   requestXrFrameRate({ supportedFrameRates: [90] }, 90);
+  assert.doesNotThrow(() => requestXrFrameRate({
+    supportedFrameRates: [90],
+    updateTargetFrameRate: () => { throw new Error('InvalidStateError'); },
+  }, 90));
   assert.deepEqual(asked, [90]);
 });

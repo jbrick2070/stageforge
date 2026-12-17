@@ -247,6 +247,46 @@ test('the thumbstick turns the view 30 degrees once per push, A opens and closes
   expect(errors).toEqual([]);
 });
 
+test('the thumbstick turns 30 degrees from where the wearer is looking, even after turning their head', async ({ page }) => {
+  const errors = await open(page);
+  await page.evaluate(() => window.__fakeWebXr.setGamepad(0));
+  await frames(page, 3);
+  // Returns resolved viewer yaw in degrees relative to -Z, positive to the right.
+  const viewerYawDeg = () => page.evaluate(() => {
+    const [x, y, z, w] = window.stageforgeXrShowProbe.read().xr.camera.quaternion;
+    const fx = -2 * (x * z + w * y);
+    const fz = -(1 - 2 * (x * x + y * y));
+    return Math.round(Math.atan2(fx, -fz) * 180 / Math.PI);
+  });
+  const baseYaw = await viewerYawDeg();
+  const delta = (a, b) => ((((a - b) % 360) + 540) % 360) - 180;
+
+  // Turn head 90 deg left, then push stick left: must turn 30 deg further left (-120 deg), not 60 deg right.
+  await page.evaluate(() => window.__fakeWebXr.setHeadYaw(-90));
+  await expect.poll(async () => Math.abs(delta(await viewerYawDeg(), baseYaw - 90)), poll).toBeLessThanOrEqual(2);
+  await page.evaluate(() => window.__fakeWebXr.setGamepad(0, { axes: [0, 0, -0.9, 0] }));
+  await expectAudience(page, { blink: null, inputEnabled: true });
+  await expect.poll(async () => Math.abs(delta(await viewerYawDeg(), baseYaw - 120)), poll).toBeLessThanOrEqual(2);
+
+  // Release stick, then push stick right: must turn 30 deg right back to -90 deg.
+  await page.evaluate(() => window.__fakeWebXr.setGamepad(0));
+  await frames(page, 4);
+  await page.evaluate(() => window.__fakeWebXr.setGamepad(0, { axes: [0, 0, 0.9, 0] }));
+  await expectAudience(page, { blink: null, inputEnabled: true });
+  await expect.poll(async () => Math.abs(delta(await viewerYawDeg(), baseYaw - 90)), poll).toBeLessThanOrEqual(2);
+
+  // Reset to center, turn head 60 deg right, push stick right: must turn 30 deg further right (+90 deg), not left.
+  await page.evaluate(() => { window.__fakeWebXr.setGamepad(0); window.__fakeWebXr.setHeadYaw(0); });
+  await tap(page, 'reset');
+  await expectAudience(page, { blink: null, inputEnabled: true });
+  await page.evaluate(() => window.__fakeWebXr.setHeadYaw(60));
+  await expect.poll(async () => Math.abs(delta(await viewerYawDeg(), baseYaw + 60)), poll).toBeLessThanOrEqual(2);
+  await page.evaluate(() => window.__fakeWebXr.setGamepad(0, { axes: [0, 0, 0.9, 0] }));
+  await expectAudience(page, { blink: null, inputEnabled: true });
+  await expect.poll(async () => Math.abs(delta(await viewerYawDeg(), baseYaw + 90)), poll).toBeLessThanOrEqual(2);
+  expect(errors).toEqual([]);
+});
+
 test('a controller with a motor buzzes softly on aim and harder on a press, and a broken motor is ignored', async ({ page }) => {
   const errors = await open(page);
   await openQuick(page);

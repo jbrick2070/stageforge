@@ -41,6 +41,7 @@ export async function installFakeWebXr(page, options = {}) {
       inputEvents: [],
       pulses: [],
       headPitchDeg: 0,
+      headYawDeg: 0,
       reducedMotion,
       // Opt-in: `viewportScaling` lets an eye ask for a smaller picture, `minFrameMs` is the time one frame takes.
       viewportScales: {},
@@ -364,10 +365,13 @@ export async function installFakeWebXr(page, options = {}) {
         0, 0, 2 * far * near * nf, 0,
       ]);
     };
-    // Looking down is a positive angle; it turns the head around its own x axis.
+    // Looking down is a positive pitch; turning right is a positive yaw (matches StageForge's yaw convention).
     const headTilt = () => {
-      const half = -state.headPitchDeg * Math.PI / 360;
-      return { x: Math.sin(half), y: 0, z: 0, w: Math.cos(half) };
+      const halfYaw = -state.headYawDeg * Math.PI / 360;
+      const halfPitch = -state.headPitchDeg * Math.PI / 360;
+      const yaw = { x: 0, y: Math.sin(halfYaw), z: 0, w: Math.cos(halfYaw) };
+      const pitch = { x: Math.sin(halfPitch), y: 0, z: 0, w: Math.cos(halfPitch) };
+      return quatMultiply(yaw, pitch);
     };
     const eyeView = (eye, x, referenceSpace) => {
       const base = { position: { x, y: 1.62, z: 0 }, orientation: headTilt() };
@@ -704,6 +708,8 @@ export async function installFakeWebXr(page, options = {}) {
       clearPulses() { state.pulses.length = 0; },
       // Tilts the head: 40 means 40 degrees down, -20 means 20 degrees up.
       setHeadPitch(degreesDown) { state.headPitchDeg = Number(degreesDown) || 0; },
+      // Turns the head: 60 means 60 degrees right, -90 means 90 degrees left.
+      setHeadYaw(degreesRight) { state.headYawDeg = Number(degreesRight) || 0; },
       aimControllerAtMenu(menuPose, pixelX = 750, pixelY = 520, index = 0) {
         const session = state.activeSession;
         if (!session) return;
