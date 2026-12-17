@@ -96,7 +96,7 @@ export interface ConcertOpticsHost {
   readonly onPixelFxSystemsLoaded?: () => void;
   readonly getReflectionCaptureBaseExclusions: () => THREE.Object3D[];
   readonly getVenueRoot?: () => THREE.Object3D | undefined;
-  /** True for the standalone headset show engine, where wristbands are never created. */
+  /** True for the standalone headset show engine, where wristbands stay on in the headset. */
   readonly isXrShowEngine?: () => boolean;
   /** The merged walls and gear, so the headset show can light them without splitting them up. */
   readonly getMergedSurfaces?: () => MergedSurfaces | null;
@@ -464,6 +464,7 @@ export interface EnvironmentEmittersFrameInput {
  * host seam extracted cleanly from StageEngine.
  */
 export type XrBudgetFallbackFeature =
+  | 'wristbands'
   | 'legacyBalladPhones'
   | 'mirrorSparkleFan'
   | 'mirrorBall'
@@ -472,15 +473,17 @@ export type XrBudgetFallbackFeature =
   | 'curtainBlades';
 
 /**
- * Fixed 6-step XR budget withdrawal order (Sol Delta 17 / fallback ladder):
- * 1. Separate legacy ballad-phone batch
- * 2. Mirror sparkle fan
- * 3. Mirror sphere and room dots
- * 4. Glare
- * 5. Confetti
- * 6. Curtain blades
+ * Fixed 7-step XR budget withdrawal order (Sol Delta 17 / fallback ladder):
+ * 1. Crowd wristbands (small, so they go first and come back last)
+ * 2. Separate legacy ballad-phone batch
+ * 3. Mirror sparkle fan
+ * 4. Mirror sphere and room dots
+ * 5. Glare
+ * 6. Confetti
+ * 7. Curtain blades
  */
 export const XR_BUDGET_FALLBACK_ORDER: readonly XrBudgetFallbackFeature[] = [
+  'wristbands',
   'legacyBalladPhones',
   'mirrorSparkleFan',
   'mirrorBall',
@@ -497,6 +500,7 @@ export const XR_BUDGET_RECOVERY_COOLDOWN_FRAMES = 1800;
 export const XR_BUDGET_ANTI_OSCILLATION_WINDOW_FRAMES = 300;
 
 const XR_FEATURE_RESTORE_ESTIMATES: Readonly<Record<XrBudgetFallbackFeature, { calls: number; triangles: number }>> = {
+  wristbands: { calls: 1, triangles: 1400 },
   legacyBalladPhones: { calls: 1, triangles: 1500 },
   mirrorSparkleFan: { calls: 1, triangles: 2000 },
   mirrorBall: { calls: 2, triangles: 2500 },
@@ -877,7 +881,7 @@ export class ConcertOpticsDirector {
   }
 
   /**
-   * Escalate one step along the fixed 6-step XR budget fallback ladder when a rendered XR frame
+   * Escalate one step along the fixed 7-step XR budget fallback ladder when a rendered XR frame
    * sustains overload. Skips inactive features (including mirror sparkle fan in XR, which is
    * already suppressed at step 0) so each escalation sheds a real draw/triangle contributor.
    */
@@ -888,6 +892,7 @@ export class ConcertOpticsDirector {
       this.xrBudgetFallbackStep++;
       if (this.xrBudgetLatchedDownFeatures.has(feature)) continue;
       const featureWasActive =
+        (feature === 'wristbands' && this.wristbands?.mesh.visible === true) ||
         (feature === 'legacyBalladPhones' && this.balladPhonesEnabled && (this.phoneOwnerMode === 'legacy' || this.phoneOwnerMode === 'hybrid')) ||
         (feature === 'mirrorSparkleFan' && !inXr && this.mirrorBallEnabled && this.mirrorBallSparkleFan) ||
         (feature === 'mirrorBall' && this.mirrorBallEnabled) ||
@@ -1693,7 +1698,7 @@ export class ConcertOpticsDirector {
   }
 
   /**
-   * Crowd wristbands: high tier on the desktop only, never in a headset session or the headset show.
+   * Crowd wristbands: high tier, on the desktop and in the headset show page, never in the Studio's headset preview.
    * Created lazily after the crowd module loads, then anchored to every person in `getCrowdBaseTransforms()`.
    */
   public async setWristbandsEnabled(enabled: boolean): Promise<void> {
@@ -1716,7 +1721,8 @@ export class ConcertOpticsDirector {
 
   private wristbandsAllowed(): boolean {
     if (this.host.renderTier !== 'high') return false;
-    if (this.host.isXrShowEngine?.()) return false;
+    // The headset show page has them, in the flat view and in the headset. The Studio's headset preview does not.
+    if (this.host.isXrShowEngine?.()) return true;
     return !(this.host.hasWebXrLease() || this.host.renderer.xr.isPresenting);
   }
 
@@ -2004,7 +2010,7 @@ export class ConcertOpticsDirector {
       dt: input.dt,
       previewMaster: input.previewMaster,
       blackout: input.blackout,
-      allowed: wbOk,
+      allowed: wbOk && (!inXr || this.isFeatureAllowedInXr('wristbands')),
       beat: input.beat ?? input.timeSec * 2,
       armLift: this.lastArmLift,
       primaryR: input.primaryR ?? 1,

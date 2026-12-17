@@ -48,6 +48,12 @@ export const XR_LAZY_PRECACHE_MODULES = Object.freeze([
     requireDeferredSchema: false,
   }),
   Object.freeze({
+    id: 'djPerformer',
+    facadeSuffix: '/src/engine/djPerformer.ts',
+    chunkPattern: /(?:^|\/)djPerformer-[^/]+\.js$/,
+    requireDeferredSchema: false,
+  }),
+  Object.freeze({
     id: 'venueReflectionSystem',
     facadeSuffix: '/src/engine/venueReflectionSystem.ts',
     chunkPattern: /(?:^|\/)venueReflectionSystem-[^/]+\.js$/,

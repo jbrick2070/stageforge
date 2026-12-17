@@ -911,6 +911,8 @@ export class StageEngine {
   private djPerformer: ReturnType<typeof import('./djPerformer').createDjPerformer> | null = null;
   private djLoading = false;
   private djSilhouette: THREE.Group | null = null;
+  /** Reused every frame so the headset loop allocates nothing for the DJ. */
+  private readonly djFrame: { t: number; dt: number; beat: number; pos: import('../data/demoShow').DemoPosition | undefined; reduced: boolean } = { t: 0, dt: 0, beat: 0, pos: undefined, reduced: false };
   private sideCam: import('./avCameraPip').AvSideScreenCamera | null = null;
   private sideCamLoading = false;
   private sideCamWing: THREE.ShaderMaterial | null = null;
@@ -3102,14 +3104,19 @@ export class StageEngine {
     }
   }
 
+  /** The Studio's own headset preview has no DJ figure. The headset show page has one. */
+  private djHiddenInEditorVr(): boolean {
+    return this.webXrLease !== null && !this.xrShowLighting;
+  }
+
   private loadDj() {
     const sil = this.djSilhouette;
     const strip = this.djStripMat;
-    if (this.xrShowLighting || this.webXrLease || this.djPerformer || this.djLoading || !sil?.parent || !strip) return;
+    if (this.djHiddenInEditorVr() || this.djPerformer || this.djLoading || !sil?.parent || !strip) return;
     this.djLoading = true;
     void import('./djPerformer').then(({ createDjPerformer }) => {
       this.djLoading = false;
-      if (this.disposed || this.djSilhouette !== sil || this.webXrLease || !sil.parent) return;
+      if (this.disposed || this.djSilhouette !== sil || this.djHiddenInEditorVr() || !sil.parent) return;
       this.djPerformer = createDjPerformer(strip);
       sil.parent.add(this.djPerformer.group);
     }).catch(() => {});
@@ -4086,6 +4093,7 @@ export class StageEngine {
       prismPools,
       ledWalls,
       djPerformer: this.djPerformer?.diagnostics() ?? null,
+      djShown: Boolean(this.djPerformer?.group.visible) && !(this.djSilhouette?.visible ?? false),
       deckSheen,
       deckDetailActive: this.deckAssembly?.getObjectByName('Deck detail')?.visible ?? false,
       trussDetailActive: this.stageDetail?.trussDetailActive(this.trussPods, this.venueRoot) ?? false,
@@ -9902,7 +9910,7 @@ export class StageEngine {
     const deskPreviewBlinder = this.previewHasBlinders ? governedPreviewBlinder : 0;
     if (artNetPreview && this.blinderPreview.limited) previewFlash.activeLimiting = true;
     // Both desktop Studio and XR (including Editor-VR, guarded by complete render-domain XR clamp
-    // in B4 Commit 3 and the 6-step XR budget fallback ladder) render coronas when enabled.
+    // in B4 Commit 3 and the XR budget fallback ladder) render coronas when enabled.
     const glareAllowed = this.glareUserEnabled && this.opticsDirector.isGlareAllowedInCurrentMode();
     this.glareSystem.beginFrame();
 
@@ -10536,11 +10544,16 @@ export class StageEngine {
     }
 
     if (this.djSilhouette) {
-      const inVr = this.webXrLease !== null;
+      const inVr = this.djHiddenInEditorVr();
       this.djSilhouette.visible = inVr || !this.djPerformer;
       if (this.djPerformer) {
         this.djPerformer.group.visible = !inVr;
-        if (!inVr) this.djPerformer.update({ t, dt, beat: audio.musicClock?.beat ?? t, pos: demo, reduced: this.prefersReducedMotion || this.renderSettings.reducedEffects });
+        if (!inVr) {
+          const frame = this.djFrame;
+          frame.t = t; frame.dt = dt; frame.beat = audio.musicClock?.beat ?? t; frame.pos = demo;
+          frame.reduced = this.prefersReducedMotion || this.renderSettings.reducedEffects;
+          this.djPerformer.update(frame);
+        }
       }
     }
 

@@ -319,9 +319,9 @@ test('ConcertOpticsDirector L19: hysteretic step-up ignores hidden frames, respe
   const director = new ConcertOpticsDirector(makeFakeDirectorHost(true));
   director.onWebXrEnter();
 
-  // Trigger draw overload (3 consecutive overloaded frames -> escalates past inactive steps to glare = step 4)
+  // Trigger draw overload (3 consecutive overloaded frames -> escalates past inactive steps to glare = step 5)
   for (let i = 0; i < 3; i++) director.recordXrBudgetFrame(170, 300_000, 165, 420_000, true);
-  assert.equal(director.getXrBudgetFallbackStep(), 4);
+  assert.equal(director.getXrBudgetFallbackStep(), 5);
   assert.equal(director.isGlareAllowedInCurrentMode(), false);
 
   // Settling frames (2)
@@ -329,17 +329,17 @@ test('ConcertOpticsDirector L19: hysteretic step-up ignores hidden frames, respe
 
   // 700 hidden/blurred frames under 80% MUST NOT trigger recovery
   for (let i = 0; i < 700; i++) director.recordXrBudgetFrame(80, 150_000, 165, 420_000, false);
-  assert.equal(director.getXrBudgetFallbackStep(), 4);
+  assert.equal(director.getXrBudgetFallbackStep(), 5);
 
   // 599 visible frames <= 80% -> still not recovered
   for (let i = 0; i < XR_BUDGET_RECOVERY_FRAMES - 1; i++) {
     director.recordXrBudgetFrame(100, 200_000, 165, 420_000, true);
   }
-  assert.equal(director.getXrBudgetFallbackStep(), 4);
+  assert.equal(director.getXrBudgetFallbackStep(), 5);
 
-  // 600th visible frame <= 80% -> steps up ONE feature (glare: 4 -> 3)
+  // 600th visible frame <= 80% -> steps up ONE feature (glare: 5 -> 4)
   director.recordXrBudgetFrame(100, 200_000, 165, 420_000, true);
-  assert.equal(director.getXrBudgetFallbackStep(), 3);
+  assert.equal(director.getXrBudgetFallbackStep(), 4);
   assert.equal(director.isGlareAllowedInCurrentMode(), true);
 
   // Settle 2 frames, then trigger re-overload within 300-frame anti-oscillation window!

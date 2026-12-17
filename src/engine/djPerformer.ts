@@ -57,13 +57,30 @@ export function createDjPerformer(stripMat: THREE.MeshBasicMaterial) {
   const visor = new THREE.CylinderGeometry(0.152, 0.152, 0.055, 14, 1, true, -1.0, 2.0); visor.translate(0, 0.17, 0.004);
   const rings = [-1, 1].map(s => { const r = new THREE.TorusGeometry(0.052, 0.008, 5, 14); r.rotateY(Math.PI / 2); r.translate(s * 0.182, 0.14, 0); return r; });
   add(head, mergeGeometries([visor, ...rings])!, stripMat);
-  const arms = [1, -1].map(s => {
-    const upperGeo = capsule(0.048, UPPER, 3, 8);
-    const foreTube = new THREE.CylinderGeometry(0.034, 0.042, FORE, 8, 1);
-    const hand = new THREE.SphereGeometry(0.05, 8, 6); hand.translate(0, FORE / 2, 0);
-    return { s, shoulder: new THREE.Vector3(s * 0.21, 1.41, -0.5), upper: add(group, upperGeo, body), fore: add(group, mergeGeometries([foreTube, hand])!, body), elbow: new THREE.Vector3(), hand: new THREE.Vector3(), target: new THREE.Vector3(), pole: new THREE.Vector3() };
-  });
-  const place = (mesh: THREE.Mesh, a: THREE.Vector3, b: THREE.Vector3) => { mesh.position.addVectors(a, b).multiplyScalar(0.5); mesh.quaternion.setFromUnitVectors(up, dir.subVectors(b, a).normalize()); };
+  // Both arms share one upper-arm shape and one forearm shape, so each pair is one instanced mesh: two draw calls for four limbs.
+  const upperGeo = capsule(0.048, UPPER, 3, 8);
+  const foreTube = new THREE.CylinderGeometry(0.034, 0.042, FORE, 8, 1);
+  const hand = new THREE.SphereGeometry(0.05, 8, 6); hand.translate(0, FORE / 2, 0);
+  const foreGeo = mergeGeometries([foreTube, hand])!;
+  const limbs = (geometry: THREE.BufferGeometry) => {
+    const mesh = withExportRole(new THREE.InstancedMesh(geometry, body, 2), 'performer');
+    mesh.userData.noBatch = true;
+    mesh.frustumCulled = false;
+    group.add(mesh);
+    return mesh;
+  };
+  const uppers = limbs(upperGeo);
+  const fores = limbs(foreGeo);
+  const arms = [1, -1].map((s, index) => ({ s, index, shoulder: new THREE.Vector3(s * 0.21, 1.41, -0.5), elbow: new THREE.Vector3(), hand: new THREE.Vector3(), target: new THREE.Vector3(), pole: new THREE.Vector3() }));
+  const limbPos = new THREE.Vector3();
+  const limbQuat = new THREE.Quaternion();
+  const limbMatrix = new THREE.Matrix4();
+  const unit = new THREE.Vector3(1, 1, 1);
+  const place = (mesh: THREE.InstancedMesh, index: number, a: THREE.Vector3, b: THREE.Vector3) => {
+    limbPos.addVectors(a, b).multiplyScalar(0.5);
+    limbQuat.setFromUnitVectors(up, dir.subVectors(b, a).normalize());
+    mesh.setMatrixAt(index, limbMatrix.compose(limbPos, limbQuat, unit));
+  };
   let raise = 0;
   const update = ({ t, dt, beat, pos, reduced }: { t: number; dt: number; beat: number; pos?: DemoPosition; reduced: boolean }) => {
     const amp = reduced ? 0.35 : 1;
@@ -72,13 +89,14 @@ export function createDjPerformer(stripMat: THREE.MeshBasicMaterial) {
     chest.rotation.x = 0.03 + 0.06 * nod * amp;
     chest.rotation.z = 0.04 * Math.sin(t * 1.7) * amp;
     raise += ((reduced ? 0 : djArmRaise(pos)) - raise) * (1 - Math.exp(-9 * dt));
-    const [right, left] = arms;
+    const right = arms[0], left = arms[1];
     right.target.set(0.18 + 0.04 * Math.sin(0.9 * t), 1.26, -0.06 + 0.02 * Math.sin(0.6 * t)); right.pole.set(0.6, -0.5, -0.4);
     left.target.set(THREE.MathUtils.lerp(-0.46, -0.32, raise), THREE.MathUtils.lerp(1.25 - 0.02 * nod * amp, 2.06, raise), THREE.MathUtils.lerp(-0.08, -0.44, raise));
     left.pole.set(THREE.MathUtils.lerp(-0.6, -0.9, raise), THREE.MathUtils.lerp(-0.5, 0.1, raise), THREE.MathUtils.lerp(-0.4, 0.2, raise));
-    for (const arm of arms) { solveTwoBone(arm.shoulder, arm.target, UPPER, FORE, arm.pole, arm.elbow, arm.hand); place(arm.upper, arm.shoulder, arm.elbow); place(arm.fore, arm.elbow, arm.hand); }
+    for (let i = 0; i < 2; i++) { const arm = arms[i]; solveTwoBone(arm.shoulder, arm.target, UPPER, FORE, arm.pole, arm.elbow, arm.hand); place(uppers, arm.index, arm.shoulder, arm.elbow); place(fores, arm.index, arm.elbow, arm.hand); }
+    uppers.instanceMatrix.needsUpdate = true; fores.instanceMatrix.needsUpdate = true;
   };
-  const diagnostics = () => { let meshCount = 0, triangles = 0; group.traverse(o => { const g = (o as THREE.Mesh).geometry; if (g) { meshCount++; triangles += (g.index ? g.index.count : g.attributes.position.count) / 3; } }); return { meshCount, triangles, headPitch: head.rotation.x, raise }; };
+  const diagnostics = () => { let meshCount = 0, triangles = 0; group.traverse(o => { const g = (o as THREE.Mesh).geometry; if (g) { meshCount++; triangles += (g.index ? g.index.count : g.attributes.position.count) / 3 * ((o as THREE.InstancedMesh).count ?? 1); } }); return { meshCount, triangles, headPitch: head.rotation.x, raise }; };
   const dispose = () => { group.removeFromParent(); group.traverse(o => (o as THREE.Mesh).geometry?.dispose()); body.dispose(); helmet.dispose(); };
   update({ t: 0, dt: 0, beat: 0, reduced: false });
   return { group, update, diagnostics, dispose };

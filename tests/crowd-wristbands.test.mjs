@@ -234,14 +234,58 @@ describe('Sprint 101 crowd wristbands', () => {
       director.dispose();
     });
 
-    it('never creates the wristbands on lower tiers, in a headset, or in the headset show', async () => {
-      for (const over of [{ renderTier: 'low' }, { renderTier: 'medium' }, { hasWebXrLease: () => true }, { isXrShowEngine: () => true }]) {
+    it('never creates the wristbands on lower tiers or in the Studio headset preview', async () => {
+      for (const over of [{ renderTier: 'low' }, { renderTier: 'medium' }, { hasWebXrLease: () => true }, { renderer: { xr: { isPresenting: true }, getContext: () => ({}) } }]) {
         const { director, scene } = makeDirector(over);
         await director.setWristbandsEnabled(true);
         assert.equal(scene.getObjectByName('Crowd wristbands'), undefined);
         assert.equal(director.getDiagnostics().wristbands.activeCount, 0);
         director.dispose();
       }
+    });
+
+    it('lights the crowd on the headset show page, flat or in the headset, and blackout still wins', async () => {
+      const cases = [
+        {},
+        { hasWebXrLease: () => true, renderer: { xr: { isPresenting: true }, getContext: () => ({}) } },
+      ];
+      for (const extra of cases) {
+        const { director, scene } = makeDirector({ isXrShowEngine: () => true, ...extra });
+        await director.setWristbandsEnabled(true);
+        assert.ok(scene.getObjectByName('Crowd wristbands'));
+        director.activeDetroitActId = 'detroit-act-2';
+        director.updateDetroitSectionDynamics('drop', 3, 'x');
+        for (let i = 0; i < 12; i++) emit(director);
+        assert.equal(director.getDiagnostics().wristbands.activeCount, 300);
+        emit(director, { blackout: true });
+        assert.equal(director.getDiagnostics().wristbands.activeCount, 0);
+        emit(director, { previewMaster: 0 });
+        assert.equal(director.getDiagnostics().wristbands.activeCount, 0);
+        director.dispose();
+      }
+    });
+
+    it('sheds the wristbands first when the headset frame is over budget, and brings them back', async () => {
+      assert.equal(directorMod.XR_BUDGET_FALLBACK_ORDER[0], 'wristbands');
+      const { director } = makeDirector({
+        isXrShowEngine: () => true, hasWebXrLease: () => true,
+        renderer: { xr: { isPresenting: true }, getContext: () => ({}) },
+      });
+      await director.setWristbandsEnabled(true);
+      director.activeDetroitActId = 'detroit-act-2';
+      director.updateDetroitSectionDynamics('drop', 3, 'x');
+      director.onWebXrEnter();
+      for (let i = 0; i < 12; i++) emit(director);
+      assert.equal(director.getDiagnostics().wristbands.activeCount, 300);
+      for (let i = 0; i < 3; i++) director.recordXrBudgetFrame(170, 300_000, 165, 420_000, true);
+      assert.equal(director.getXrBudgetFallbackStep(), 1);
+      emit(director);
+      assert.equal(director.getDiagnostics().wristbands.activeCount, 0);
+      for (let i = 0; i < 2 + 600 + 5; i++) director.recordXrBudgetFrame(80, 150_000, 165, 420_000, true);
+      assert.equal(director.getXrBudgetFallbackStep(), 0);
+      emit(director);
+      assert.equal(director.getDiagnostics().wristbands.activeCount, 300);
+      director.dispose();
     });
 
     it('follows sectionEffects in Act 1: dark outside the three named sections', async () => {
@@ -326,3 +370,28 @@ function sys0() {
   const s = new archetypesMod.CrowdWristbandSystem(new THREE.Scene());
   return s;
 }
+
+describe('Sprint 106 seated phones', () => {
+  it('lowers a raised phone for a seated person by the same ratio as the wristband', () => {
+    const ratio = archetypesMod.WRIST_HIGH_SEATED / archetypesMod.WRIST_HIGH_STANDING;
+    assert.equal(archetypesMod.WRIST_HIGH_STANDING, 2.05);
+    assert.equal(archetypesMod.WRIST_HIGH_SEATED, 1.5);
+    assert.equal(archetypesMod.raisedHandHeight('phone-recording', 'standing', 1), 1.72);
+    assert.equal(archetypesMod.raisedHandHeight('hands-raised', undefined, 1), 1.84);
+    assert.ok(Math.abs(archetypesMod.raisedHandHeight('phone-recording', 'seated', 1) - 1.72 * ratio) < 1e-9);
+    assert.ok(Math.abs(archetypesMod.raisedHandHeight('hands-raised', 'seated', 1.1) - 1.84 * ratio * 1.1) < 1e-9);
+  });
+
+  it('places a seated phone below a standing one on the same spot', () => {
+    const sys = new archetypesMod.BalladPhoneSystem(new THREE.Scene());
+    const spot = { x: 0, y: 0.4, z: 8, scale: 1, archetype: 'phone-recording' };
+    sys.rebuildFromCrowd([{ ...spot, pose: 'standing' }]);
+    const standingY = sys.mesh.geometry.getAttribute('phoneAnchor').getY(0);
+    sys.rebuildFromCrowd([{ ...spot, pose: 'seated' }]);
+    const seatedY = sys.mesh.geometry.getAttribute('phoneAnchor').getY(0);
+    assert.ok(Math.abs(standingY - (0.4 + 1.72)) < 1e-6);
+    assert.ok(Math.abs(seatedY - (0.4 + 1.72 * 1.5 / 2.05)) < 1e-6);
+    assert.ok(seatedY < standingY - 0.4);
+    sys.dispose();
+  });
+});

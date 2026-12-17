@@ -646,6 +646,17 @@ export interface CrowdAnchorPoint {
   readonly yaw?: number;
   readonly scale?: number;
   readonly archetype?: ConcertCrowdArchetypeId;
+  readonly pose?: 'standing' | 'seated';
+}
+
+/** Highest point of a raised wrist, in metres at scale 1. The wristband shader and the phones both read these. */
+export const WRIST_HIGH_STANDING = 2.05;
+export const WRIST_HIGH_SEATED = 1.50;
+
+/** Where a raised phone or lighter sits above the feet: the standing height, lowered the way the wristbands are for a seated person. */
+export function raisedHandHeight(archetype: ConcertCrowdArchetypeId, pose: 'standing' | 'seated' | undefined, scale: number): number {
+  const standing = archetype === 'phone-recording' ? 1.72 : 1.84;
+  return standing * (pose === 'seated' ? WRIST_HIGH_SEATED / WRIST_HIGH_STANDING : 1) * scale;
 }
 
 /**
@@ -655,7 +666,7 @@ export interface CrowdAnchorPoint {
 export function assignConcertCrowdArchetypes(
   anchors: readonly CrowdAnchorPoint[],
   seed = 0x1928cafe,
-): Array<{ x: number; y: number; z: number; yaw: number; scale: number; archetype: ConcertCrowdArchetypeId; phase: number }> {
+): Array<{ x: number; y: number; z: number; yaw: number; scale: number; archetype: ConcertCrowdArchetypeId; phase: number; pose?: 'standing' | 'seated' }> {
   const rand = mulberry32(seed);
   return anchors.map((a) => {
     const r = rand();
@@ -668,7 +679,7 @@ export function assignConcertCrowdArchetypes(
     const scale = a.scale ?? (0.88 + rand() * 0.24);
     const yaw = (a.yaw ?? 0) + (rand() - 0.5) * 0.36;
     const phase = rand() * Math.PI * 2;
-    return { x: a.x, y: a.y, z: a.z, yaw, scale, archetype, phase };
+    return { x: a.x, y: a.y, z: a.z, yaw, scale, archetype, phase, pose: a.pose };
   });
 }
 
@@ -790,7 +801,7 @@ export class BalladPhoneSystem {
       if (p.archetype !== 'phone-recording' && p.archetype !== 'hands-raised' && rand() > 0.35) continue;
       const isFlame = rand() < 0.28;
       const col = isFlame ? FLAME_2200K_LINEAR : PHONE_6500K_LINEAR;
-      const handH = (p.archetype === 'phone-recording' ? 1.72 : 1.84) * p.scale;
+      const handH = raisedHandHeight(p.archetype, p.pose, p.scale);
       this.anchorAttr.setXYZ(count, p.x, p.y + handH, p.z - 0.18);
       this.colorPhaseAttr.setXYZW(count, col[0], col[1], col[2], p.phase);
       this.sizeFreqAttr.setXY(count, isFlame ? 0.058 : 0.050, 0.55 + rand() * 0.75); // <= 1.30 Hz <= 1.5 Hz
@@ -861,7 +872,7 @@ export interface WristbandFrameInput {
   dt: number;
   previewMaster: number;
   blackout: boolean;
-  /** False in a headset session or the standalone headset show. */
+  /** False in the Studio's headset preview. True on the headset show page. */
   allowed: boolean;
   /** Music position in beats. */
   beat: number;
@@ -888,7 +899,7 @@ const WRISTBAND_VERT = /* glsl */ `
     vLocal = position.xy * 2.0;
     float seated = wbParams.y;
     float lo = mix(1.30, 0.95, seated);
-    float hi = mix(2.05, 1.50, seated);
+    float hi = mix(${WRIST_HIGH_STANDING.toFixed(2)}, ${WRIST_HIGH_SEATED.toFixed(2)}, seated);
     float wristY = wbParams.x * mix(lo, hi, clamp(uArmLift * wbParams.w, 0.0, 1.0));
     vec3 worldCenter = wbAnchor + vec3((wbParams.z < 0.5 ? -0.24 : 0.24) + (wbParams.z - 0.5) * 0.16, wristY, 0.0);
     vPerson = vec3(wbAnchor.x, wbAnchor.z, wbParams.z);

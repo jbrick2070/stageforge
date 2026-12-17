@@ -12,6 +12,7 @@ after(() => server.close());
 const { createDjPerformer, djArmRaise, solveTwoBone } = await server.ssrLoadModule('/src/engine/djPerformer.ts');
 const { createDjBooth, createSharedMaterials } = await server.ssrLoadModule('/src/engine/geometryBuilders.ts');
 const { classifyHeroShadowMesh } = await server.ssrLoadModule('/src/engine/heroShadows.ts');
+const { StageEngine } = await server.ssrLoadModule('/src/engine/StageEngine.ts');
 const { exportRoleOf } = await server.ssrLoadModule('/src/engine/exportRole.ts');
 const { DETROIT_CONCERT_ACTS, resolveConcertActStage } = await server.ssrLoadModule('/src/data/concertSetlist.ts');
 
@@ -68,11 +69,11 @@ test('djArmRaise is 1 only for the first two bars of a drop or finale at least f
   assert.equal(djArmRaise(undefined), 0);
 });
 
-test('the performer is one small figure: at most 10 meshes and 2,000 triangles, all performer-role, none batched', () => {
+test('the performer is one small figure: six draw calls, at most 2,000 triangles, all performer-role, none batched', () => {
   const strip = new THREE.MeshBasicMaterial();
   const dj = createDjPerformer(strip);
   const d = dj.diagnostics();
-  assert.equal(d.meshCount, 8);
+  assert.equal(d.meshCount, 6, 'chest, stripe, helmet, visor, and one instanced mesh each for the upper arms and the forearms');
   assert.ok(d.meshCount <= 10);
   assert.ok(d.triangles <= 2000, `${d.triangles} triangles`);
   assert.ok(d.triangles > 1000, 'a real figure, not an empty group');
@@ -87,7 +88,7 @@ test('the performer is one small figure: at most 10 meshes and 2,000 triangles, 
   // The body casts a real hero shadow (performer is not an excluded caster).
   const bodies = [];
   dj.group.traverse((o) => { if (o.isMesh && o.material !== strip) bodies.push(o); });
-  assert.equal(bodies.length, 6);
+  assert.equal(bodies.length, 4);
   for (const body of bodies) {
     assert.equal(classifyHeroShadowMesh(body, false, false).cast, true, 'performer body casts');
   }
@@ -126,7 +127,7 @@ test('dispose frees the geometry and removes the figure from the booth', () => {
   dj.group.traverse((o) => { if (o.isMesh) o.geometry.addEventListener('dispose', () => { freed++; }); });
   dj.dispose();
   assert.equal(dj.group.parent, null);
-  assert.equal(freed, 8);
+  assert.equal(freed, 6);
 });
 
 test('the booth keeps the old figure as one batched silhouette and Act 1 now has a booth', async () => {
@@ -156,8 +157,8 @@ test('StageEngine disposes the performer in dispose() and reports it in the grap
   assert.ok(body.includes('this.djPerformer = null;'));
   assert.ok(body.indexOf('this.djPerformer?.dispose();') < body.indexOf('this.djSilhouette = null;'));
   assert.equal(source.split('djPerformer: this.djPerformer?.diagnostics() ?? null,').length - 1, 1, 'probe line');
-  // Core 2 L1/L2: lazy performer load skips editor VR, restores on VR exit, handles import errors, and bails after dispose/rebuild.
-  assert.match(source, /private loadDj\(\) \{\n[\s\S]*?if \(this\.xrShowLighting \|\| this\.webXrLease \|\| this\.djPerformer \|\| this\.djLoading \|\| !sil\?\.parent \|\| !strip\) return;\n[\s\S]*?void import\('\.\/djPerformer'\)\.then\(\(\{ createDjPerformer \}\) => \{\n\s+this\.djLoading = false;\n\s+if \(this\.disposed \|\| this\.djSilhouette !== sil \|\| this\.webXrLease \|\| !sil\.parent\) return;[\s\S]*?\}\)\.catch\(\(\) => \{\}\);/);
+  // Core 2 L1/L2: lazy performer load skips the Studio headset preview (but not the headset show page), restores on VR exit, handles import errors, and bails after dispose/rebuild.
+  assert.match(source, /private loadDj\(\) \{\n[\s\S]*?if \(this\.djHiddenInEditorVr\(\) \|\| this\.djPerformer \|\| this\.djLoading \|\| !sil\?\.parent \|\| !strip\) return;\n[\s\S]*?void import\('\.\/djPerformer'\)\.then\(\(\{ createDjPerformer \}\) => \{\n\s+this\.djLoading = false;\n\s+if \(this\.disposed \|\| this\.djSilhouette !== sil \|\| this\.djHiddenInEditorVr\(\) \|\| !sil\.parent\) return;[\s\S]*?\}\)\.catch\(\(\) => \{\}\);/);
   const restoreStart = source.indexOf('  private restoreWebXrLease(');
   assert.ok(restoreStart > 0);
   const restoreBody = source.slice(restoreStart, source.indexOf('\n  }\n', restoreStart));
@@ -167,4 +168,23 @@ test('StageEngine disposes the performer in dispose() and reports it in the grap
   const sideBody = source.slice(sideStart, source.indexOf('\n  }\n', sideStart));
   assert.ok(sideBody.includes("import('./avCameraPip')") && sideBody.includes('.catch(() => {});'));
   assert.ok(!sideBody.includes('this.sideCamLoading = false;'), 'side camera does not retry every frame after a failed chunk load');
+});
+
+test('the DJ figure shows in the Studio and on the headset show page, and is hidden only in the Studio headset preview', () => {
+  const hidden = (webXrLease, xrShowLighting) => StageEngine.prototype.djHiddenInEditorVr.call({ webXrLease, xrShowLighting });
+  assert.equal(hidden(null, null), false, 'Studio');
+  assert.equal(hidden({}, null), true, 'Studio headset preview');
+  assert.equal(hidden(null, { id: 'show' }), false, 'headset show page, flat view');
+  assert.equal(hidden({}, { id: 'show' }), false, 'headset show page, in the headset');
+});
+
+test('the figure is built for the headset page offline: its file is on the lazy list and no per-frame object is made', async () => {
+  const { XR_LAZY_PRECACHE_MODULES } = await import('../scripts/xr-lazy-modules.mjs');
+  const entry = XR_LAZY_PRECACHE_MODULES.find((m) => m.id === 'djPerformer');
+  assert.ok(entry);
+  assert.equal(entry.facadeSuffix, '/src/engine/djPerformer.ts');
+  assert.ok(entry.chunkPattern.test('assets/djPerformer-abc123.js'));
+  const source = readFileSync(new URL('../src/engine/StageEngine.ts', import.meta.url), 'utf8');
+  assert.ok(source.includes('this.djPerformer.update(frame);'), 'the engine reuses one frame object');
+  assert.ok(!/djPerformer\.update\(\{/.test(source));
 });

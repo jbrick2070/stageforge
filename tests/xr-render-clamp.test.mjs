@@ -307,9 +307,10 @@ test('B4 Commit 4: desktop mirror-ball static probe tears down at WebXR lease en
   }
 });
 
-test('B4 Commit 4: 6-step XR budget fallback ladder withdraws optics in Sol fixed order with hysteresis, settling cooldown, inactive-sparkle skip, and exit reset', async () => {
+test('B4 Commit 4: 7-step XR budget fallback ladder withdraws optics in Sol fixed order with hysteresis, settling cooldown, inactive-sparkle skip, and exit reset', async () => {
   const { directorMod, THREE } = await loadModules();
   assert.deepEqual(directorMod.XR_BUDGET_FALLBACK_ORDER, [
+    'wristbands',
     'legacyBalladPhones',
     'mirrorSparkleFan',
     'mirrorBall',
@@ -317,13 +318,14 @@ test('B4 Commit 4: 6-step XR budget fallback ladder withdraws optics in Sol fixe
     'confetti',
     'curtainBlades',
   ]);
-  for (let step = 0; step <= 6; step++) {
-    assert.equal(directorMod.isXrBudgetFeatureAllowed(step, 'legacyBalladPhones'), step < 1);
-    assert.equal(directorMod.isXrBudgetFeatureAllowed(step, 'mirrorSparkleFan'), step < 2);
-    assert.equal(directorMod.isXrBudgetFeatureAllowed(step, 'mirrorBall'), step < 3);
-    assert.equal(directorMod.isXrBudgetFeatureAllowed(step, 'glare'), step < 4);
-    assert.equal(directorMod.isXrBudgetFeatureAllowed(step, 'confetti'), step < 5);
-    assert.equal(directorMod.isXrBudgetFeatureAllowed(step, 'curtainBlades'), step < 6);
+  for (let step = 0; step <= 7; step++) {
+    assert.equal(directorMod.isXrBudgetFeatureAllowed(step, 'wristbands'), step < 1);
+    assert.equal(directorMod.isXrBudgetFeatureAllowed(step, 'legacyBalladPhones'), step < 2);
+    assert.equal(directorMod.isXrBudgetFeatureAllowed(step, 'mirrorSparkleFan'), step < 3);
+    assert.equal(directorMod.isXrBudgetFeatureAllowed(step, 'mirrorBall'), step < 4);
+    assert.equal(directorMod.isXrBudgetFeatureAllowed(step, 'glare'), step < 5);
+    assert.equal(directorMod.isXrBudgetFeatureAllowed(step, 'confetti'), step < 6);
+    assert.equal(directorMod.isXrBudgetFeatureAllowed(step, 'curtainBlades'), step < 7);
   }
 
   let xrLease = true;
@@ -369,18 +371,18 @@ test('B4 Commit 4: 6-step XR budget fallback ladder withdraws optics in Sol fixe
   assert.equal(director.recordXrBudgetFrame(280, 700_000, 270, 760_000), 0);
   assert.equal(director.recordXrBudgetFrame(280, 700_000, 270, 760_000), 0);
 
-  // 3rd consecutive over-budget frame escalates past inactive legacyPhones & XR-hidden mirrorSparkleFan directly to mirrorBall (step 3)!
-  assert.equal(director.recordXrBudgetFrame(280, 700_000, 270, 760_000), 3, 'skips inactive legacyPhones & XR-suppressed sparkleFan directly to mirrorBall');
-  assert.equal(director.isGlareAllowedInCurrentMode(), true, 'glare stays on at step 3');
+  // 3rd consecutive over-budget frame escalates past inactive legacyPhones & XR-hidden mirrorSparkleFan directly to mirrorBall (step 4)!
+  assert.equal(director.recordXrBudgetFrame(280, 700_000, 270, 760_000), 4, 'skips inactive legacyPhones & XR-suppressed sparkleFan directly to mirrorBall');
+  assert.equal(director.isGlareAllowedInCurrentMode(), true, 'glare stays on at step 4');
 
   // Settling cooldown (2 frames) prevents cascade even if counts take 2 frames to drop.
-  assert.equal(director.recordXrBudgetFrame(280, 700_000, 270, 760_000), 3, 'settle frame 1');
-  assert.equal(director.recordXrBudgetFrame(280, 700_000, 270, 760_000), 3, 'settle frame 2');
+  assert.equal(director.recordXrBudgetFrame(280, 700_000, 270, 760_000), 4, 'settle frame 1');
+  assert.equal(director.recordXrBudgetFrame(280, 700_000, 270, 760_000), 4, 'settle frame 2');
 
-  // 3 more consecutive overload frames shed glare (step 4).
-  assert.equal(director.recordXrBudgetFrame(280, 700_000, 270, 760_000), 3);
-  assert.equal(director.recordXrBudgetFrame(280, 700_000, 270, 760_000), 3);
-  assert.equal(director.recordXrBudgetFrame(280, 700_000, 270, 760_000), 4, 'glare shed on sustained overload');
+  // 3 more consecutive overload frames shed glare (step 5).
+  assert.equal(director.recordXrBudgetFrame(280, 700_000, 270, 760_000), 4);
+  assert.equal(director.recordXrBudgetFrame(280, 700_000, 270, 760_000), 4);
+  assert.equal(director.recordXrBudgetFrame(280, 700_000, 270, 760_000), 5, 'glare shed on sustained overload');
   assert.equal(director.isGlareAllowedInCurrentMode(), false);
 
   // XR exit resets fallback ladder completely.
@@ -400,16 +402,16 @@ test('B4 Commit 4: 6-step XR budget fallback ladder withdraws optics in Sol fixe
     record(calls, triangles, 2);
     assert.equal(director.getXrBudgetFallbackStep(), 0);
     record(calls, triangles, 1);
-    assert.equal(director.getXrBudgetFallbackStep(), 3);
-    record(calls, triangles, 5);
     assert.equal(director.getXrBudgetFallbackStep(), 4);
     record(calls, triangles, 5);
-    assert.equal(director.getXrBudgetFallbackStep(), 6);
+    assert.equal(director.getXrBudgetFallbackStep(), 5);
+    record(calls, triangles, 5);
+    assert.equal(director.getXrBudgetFallbackStep(), 7);
     assert.equal(director.isCurtainBladesAllowedInCurrentMode(), false);
     record(calls, triangles, 20);
-    assert.equal(director.getXrBudgetFallbackStep(), 6);
+    assert.equal(director.getXrBudgetFallbackStep(), 7);
     record(90, 200_000, 602);
-    assert.equal(director.getXrBudgetFallbackStep(), 5);
+    assert.equal(director.getXrBudgetFallbackStep(), 6);
   }
   assert.equal(director.getXrConfettiCapacityScale(), 1.0);
 
@@ -427,15 +429,15 @@ test('B4 Commit 4: 6-step XR budget fallback ladder withdraws optics in Sol fixe
       assert.equal(director.getXrBudgetFallbackStep(), 0);
     }
     record(165, triangles, 5);
-    assert.equal(director.getXrBudgetFallbackStep(), 3);
-    record(165, triangles, 5);
     assert.equal(director.getXrBudgetFallbackStep(), 4);
+    record(165, triangles, 5);
+    assert.equal(director.getXrBudgetFallbackStep(), 5);
     if (triangles <= 440_000) {
       record(165, triangles, 5);
-      assert.equal(director.getXrBudgetFallbackStep(), 5);
+      assert.equal(director.getXrBudgetFallbackStep(), 6);
     }
     record(165, triangles, 5);
-    assert.equal(director.getXrBudgetFallbackStep(), 6);
+    assert.equal(director.getXrBudgetFallbackStep(), 7);
   }
 
   // Rebuilding rig resets ladder & confetti scale for the next venue.
