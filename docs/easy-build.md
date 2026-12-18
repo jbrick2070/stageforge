@@ -48,7 +48,7 @@ While Easy Build is open, every available mount position appears directly over t
 ## Your Song Lights Itself
 
 - **Automatic song sections:** When you load an audio track (or drag and drop an `.mp3`, `.m4a`, `.ogg`, `.wav`, `.aac`, or `.flac` file onto the Studio window), StageForge analyzes the 50 ms RMS loudness envelope alongside the beat grid. For tracks between **16 and 512 bars**, it detects energy phrases (`intro`, `groove`, `build`, `drop`, `breakdown`, `rebuild`, `finale`, `outro`), attaches the section map to Auto-LD, and turns **Auto-LD** on automatically so lighting looks, intro fade-ins, and camera cuts follow your song's quiet and loud parts.
-- **Beat alignment and tempo freedom:** Because offline beat detection anchors on the first detected beat rather than a guaranteed bar-1 downbeat, section transitions may start **up to 3 beats early**. Unlike the built-in demo track, tempo stays unlocked: tapping or nudging BPM in Audio settings immediately drops the detected section map and follows your manual tempo.
+- **Beat alignment and tempo freedom:** Because offline beat detection anchors on the first detected beat rather than a guaranteed bar-1 downbeat, section transitions may start **up to 3 beats early**. Unlike the built-in demo track, tempo stays unlocked (tapping or nudging BPM in Audio settings immediately drops the detected section map and follows your manual tempo), and uploaded songs keep standard file transport and looping rather than the built-in showcase's section-jump bar or end-of-show rewind.
 
 ## Name on the Big Screen and 9:16 Phone Clips
 

@@ -947,7 +947,7 @@ function configureExportViewportAndCamera(
       const expPersp = exportCamera as THREE.PerspectiveCamera;
       expPersp.aspect = width / height;
       if (height > width && origPerspFov !== null) {
-        expPersp.fov = Math.min(75, origPerspFov * 1.3);
+        expPersp.fov = Math.max(origPerspFov, Math.min(75, origPerspFov * 1.3));
       }
       expPersp.updateProjectionMatrix();
     } else {

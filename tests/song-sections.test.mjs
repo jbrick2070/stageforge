@@ -99,3 +99,25 @@ test('bidi/control filenames produce clean sanitized titles and fall back to You
   assert.equal(fallback.title, 'Your song');
   assert.deepEqual(parseDemoTrackMap(reserializeTrackMap(fallback)), fallback);
 });
+
+test('18-bar song merges the 2-bar tail into the preceding 8-bar phrase (8 + 10 bars) and AudioEngine guards non-file attachSongMap', async () => {
+  const hopMs = 50;
+  const barMs = 2000;
+  const durationMs = 18 * barMs;
+  const env = new Float32Array(durationMs / hopMs);
+  for (let w = 0; w < env.length; w++) {
+    const bar = Math.floor((w * hopMs) / barMs);
+    env[w] = bar < 8 ? 0.15 : 0.85;
+  }
+  const grid = { bpm: 120, offsetMs: 0, source: 'offline' };
+  const map = detectSongSections(env, hopMs, grid, durationMs, 'eighteen-bars.wav');
+  assert.ok(map);
+  assert.deepEqual(map.sections.map((s) => s.bars), [8, 10]);
+  assert.deepEqual(parseDemoTrackMap(reserializeTrackMap(map)), map);
+
+  const { AudioEngine } = await vite.ssrLoadModule('/src/audio/AudioEngine.ts');
+  const ae = new AudioEngine();
+  assert.equal(ae.attachSongMap(map), false);
+  assert.equal(ae.getDetectedSongMap(), null);
+  assert.equal(ae.getActiveDemoTrackMap(), null);
+});

@@ -208,6 +208,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   const menuRef = useRef<HTMLDivElement | null>(null);
   const popTimerRef = useRef<number | null>(null);
   const shareInputRef = useRef<HTMLInputElement | null>(null);
+  const lastCommittedNameRef = useRef(recipe?.name ?? '');
 
   recipeRef.current = recipe;
   mirrorRef.current = mirror;
@@ -262,8 +263,19 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   };
 
   useEffect(() => {
-    setNameDraft(recipe?.name ?? '');
+    const nextName = recipe?.name ?? '';
+    lastCommittedNameRef.current = nextName;
+    setNameDraft(nextName);
   }, [recipe?.name]);
+
+  const commitName = (raw: string) => {
+    const cleaned = sanitizeEasyName(raw);
+    setNameDraft(cleaned);
+    if (cleaned !== lastCommittedNameRef.current) {
+      lastCommittedNameRef.current = cleaned;
+      onPatchLed?.(easyNamePatch(cleaned));
+    }
+  };
 
   useEffect(() => {
     if (shareFallbackUrl && shareInputRef.current) {
@@ -891,21 +903,11 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
           value={nameDraft}
           className="easy-name-input"
           onChange={(e) => setNameDraft(e.target.value)}
-          onBlur={(e) => {
-            const cleaned = sanitizeEasyName(e.currentTarget.value);
-            setNameDraft(cleaned);
-            if (cleaned !== recipe.name) {
-              onPatchLed?.(easyNamePatch(cleaned));
-            }
-          }}
+          onBlur={(e) => commitName(e.currentTarget.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') {
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
               e.preventDefault();
-              const cleaned = sanitizeEasyName(e.currentTarget.value);
-              setNameDraft(cleaned);
-              if (cleaned !== recipe.name) {
-                onPatchLed?.(easyNamePatch(cleaned));
-              }
+              commitName(e.currentTarget.value);
             }
           }}
         />

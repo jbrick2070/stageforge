@@ -5243,9 +5243,17 @@ export const App: React.FC = () => {
               if (map && audioEngineRef.current?.attachSongMap(map)) {
                 const attachedGrid = audioEngineRef.current?.getBeatGrid();
                 if (attachedGrid) setBeatGridStatus({ state: 'ready', grid: attachedGrid });
-                if (!autoDirRef.current) toggleDirector();
-                else directorArmed.current = true;
-                showToast(formatSongSectionsToast(map.sections.length));
+                const canAutoStartLd =
+                  allows(clockModeRef.current, 'autoLD', 'auto_ld')
+                  && timelineRef.current.mode === 'idle'
+                  && concertActIndexRef.current === null;
+                if (canAutoStartLd) {
+                  if (!autoDirRef.current) toggleDirector();
+                  else directorArmed.current = true;
+                }
+                if (autoDirRef.current && allows(clockModeRef.current, 'autoLD', 'auto_ld')) {
+                  showToast(formatSongSectionsToast(map.sections.length));
+                }
               }
             }).catch(() => {});
           }
