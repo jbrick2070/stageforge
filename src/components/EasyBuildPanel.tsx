@@ -141,22 +141,30 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   const [phoneTab, setPhoneTab] = useState<'parts' | 'stage' | 'mood'>('parts');
   const sliderGestureRef = useRef<symbol | undefined>(undefined);
 
-  const startSliderGesture = () => {
-    sliderGestureRef.current = Symbol('easy-slider');
-  };
   const endSliderGesture = () => {
     sliderGestureRef.current = undefined;
+  };
+  const startSliderGesture = () => {
+    sliderGestureRef.current = Symbol('easy-slider');
+    window.addEventListener('pointerup', endSliderGesture, { once: true });
+    window.addEventListener('pointercancel', endSliderGesture, { once: true });
   };
 
   const applyRecipe = (next: EasyRecipe, gesture?: symbol): boolean => {
     const parsed = parseEasyRecipe(next);
-    return onApplyRig(buildRigFromRecipe(parsed), false, gesture);
+    const ok = onApplyRig(buildRigFromRecipe(parsed), false, gesture);
+    if (!ok) setStatus('Stage change was declined or unavailable');
+    else setStatus('');
+    return ok;
   };
 
   const handlePickKit = (kitId: keyof typeof EASY_KITS) => {
     const kit = EASY_KITS[kitId];
     const ok = onApplyRig(buildRigFromRecipe(kit), true);
-    if (!ok) return;
+    if (!ok) {
+      setStatus('Stage change was declined or unavailable');
+      return;
+    }
     onPatchState(easyLookPatch(kit));
     onPatchAtmo({ hazeLevel: kit.haze });
     setStatus('');

@@ -80,18 +80,30 @@ test('Easy Build kits, tap-to-place, undo/redo, sliders, room, mood and Stage de
     .poll(() => page.evaluate(() => window.stageforgeProbe.showStateSummary().primaryColor))
     .toBe('#9974ff');
 
+  // Medium 3: clicking Pro while Easy Build is open closes Easy Build and restores the full desk
+  await page.getByTestId('mode-rail-pro').click();
+  await expect(page.getByTestId('easy-build-panel')).toHaveCount(0);
+  await expect(page.locator('header.stage-transport')).toHaveAttribute('data-ui-density', 'full');
+  await page.getByTestId('mode-rail-easy').click();
+  await expect(page.locator('header.stage-transport')).toHaveAttribute('data-ui-density', 'focused');
+
+  // Re-open Build (still Easy rig -> shows full builder, not kit picker), then jump to Stage designer
+  await page.getByTestId('mode-rail-build').click();
+  await expect(page.getByTestId('easy-build-panel')).toBeVisible();
+  await expect(page.getByTestId('easy-kit-club')).toHaveCount(0);
   await page.getByTestId('easy-build-pro-designer').click();
-  await expect(page.getByRole('dialog', { name: 'Stage designer' })).toBeVisible();
+  const designer = page.getByRole('dialog', { name: 'Stage designer' });
+  await expect(designer).toBeVisible();
 });
 
-test.describe('phone cinema-build button', () => {
+test.describe('phone cinema-build button and bottom sheet', () => {
   test.use({
     viewport: { width: 375, height: 667 },
     isMobile: true,
     hasTouch: true,
   });
 
-  test('cinema-build fits 375x667 at >=44px and never overlaps cinema tools, status stack, or demo card', async ({ page }) => {
+  test('cinema-build fits 375x667 at >=44px, never overlaps overlays, and opens the 3-tab phone bottom sheet with >=40px buttons', async ({ page }) => {
     await page.goto('/?probe&no-sw');
 
     const buildBtn = page.getByTestId('cinema-build');
@@ -117,5 +129,22 @@ test.describe('phone cinema-build button', () => {
     await assertCentresUncovered(page, '.stage-status-stack > *');
 
     await page.screenshot({ path: test.info().outputPath('easy-cinema-375.png') });
+
+    // Tap cinema-build -> pick Club kit -> verify 3-tab bottom sheet and >=40px button heights
+    await buildBtn.tap();
+    await expect(page.getByTestId('easy-kit-club')).toBeVisible();
+    await page.getByTestId('easy-kit-club').tap();
+
+    const sheet = page.getByTestId('easy-build-sheet');
+    await expect(sheet).toBeVisible();
+    for (const tabId of ['easy-tab-parts', 'easy-tab-stage', 'easy-tab-mood']) {
+      await page.getByTestId(tabId).tap();
+      const tooShort = await sheet.locator('button:visible').evaluateAll((btns) =>
+        btns
+          .map((b) => ({ label: b.textContent?.trim() || b.getAttribute('aria-label'), h: b.getBoundingClientRect().height }))
+          .filter((item) => item.h < 39.5),
+      );
+      expect(tooShort).toEqual([]);
+    }
   });
 });

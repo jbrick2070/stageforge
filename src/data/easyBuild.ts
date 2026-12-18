@@ -509,6 +509,8 @@ export function recipeFromRig(rig: RigConfig, look: ShowState): EasyRecipe | nul
   const room = rig.venue as EasyRoom;
   const limits = EASY_ROOM_LIMITS[room];
 
+  if (rig.name !== 'Easy Build stage') return null;
+  if (rig.power !== undefined) return null;
   if ((rig.props?.length ?? 0) > 0) return null;
   if (!Array.isArray(rig.platforms) || rig.platforms.length < 1 || rig.platforms.length > 2) return null;
 
@@ -518,8 +520,29 @@ export function recipeFromRig(rig: RigConfig, look: ShowState): EasyRecipe | nul
   if (W < limits.minWidth - 0.02 || W > limits.maxWidth + 0.02 || Math.abs(W - Math.round(W)) > 0.02) {
     return null;
   }
-  const D = deckDepthForWidth(Math.round(W));
+  const roundedW = Math.round(W);
+  const D = deckDepthForWidth(roundedW);
   if (Math.abs(deck.depth - D) > 0.02 || Math.abs(deck.height - limits.stageHeight) > 0.02) {
+    return null;
+  }
+  if (
+    !rig.ledWall ||
+    rig.ledWall.enabled !== true ||
+    rig.ledWall.curved ||
+    rig.ledWall.sideWings ||
+    rig.ledWall.cabinets !== undefined ||
+    Math.abs(rig.ledWall.width - Math.min(16, roundedW - 2)) > 0.02 ||
+    Math.abs(rig.ledWall.height - Math.min(7.5, limits.maxHeight - 1)) > 0.02
+  ) {
+    return null;
+  }
+  if (
+    !rig.audioRig ||
+    rig.audioRig.djBooth !== true ||
+    rig.audioRig.lineArrays ||
+    rig.audioRig.subWall ||
+    (rig.audioRig.monitorCount ?? 0) !== 0
+  ) {
     return null;
   }
 
@@ -800,19 +823,27 @@ export function placePart(
 }
 
 export function removePart(recipe: EasyRecipe, ref: EasySlotRef, mirror: boolean): EasyRecipe {
-  const targets = mirror ? [ref, mirrorSlot(recipe, ref)] : [ref];
   if (ref.kind === 'floor') {
-    let floor = recipe.floor;
-    for (const t of targets) {
-      if (t.kind === 'floor') floor = setCharAt(floor, t.slot, '.');
+    const ch = recipe.floor[ref.slot];
+    if (!ch || ch === '.') return recipe;
+    let floor = setCharAt(recipe.floor, ref.slot, '.');
+    if (mirror) {
+      const twin = mirrorSlot(recipe, ref);
+      if (twin.kind === 'floor' && recipe.floor[twin.slot] === ch) {
+        floor = setCharAt(floor, twin.slot, '.');
+      }
     }
     return { ...recipe, floor };
   }
   if (ref.row < 0 || ref.row >= recipe.rows.length) return recipe;
+  const ch = recipe.rows[ref.row][ref.slot];
+  if (!ch || ch === '.') return recipe;
   const rows = [...recipe.rows];
-  for (const t of targets) {
-    if (t.kind === 'row' && t.row >= 0 && t.row < rows.length) {
-      rows[t.row] = setCharAt(rows[t.row], t.slot, '.');
+  rows[ref.row] = setCharAt(rows[ref.row], ref.slot, '.');
+  if (mirror) {
+    const twin = mirrorSlot(recipe, ref);
+    if (twin.kind === 'row' && twin.row >= 0 && twin.row < rows.length && recipe.rows[twin.row][twin.slot] === ch) {
+      rows[twin.row] = setCharAt(rows[twin.row], twin.slot, '.');
     }
   }
   return { ...recipe, rows };

@@ -1433,6 +1433,7 @@ export const App: React.FC = () => {
     },
   ));
   const handleChangeUiDensity = useCallback((next: UiDensity) => {
+    setEasyBuildOpen(false);
     setUiDensity(next);
     writeStoredUiDensity(next);
   }, []);

@@ -29,8 +29,13 @@ const {
   easySlotPoints,
   mirrorSlot,
   placePart,
+  removePart,
+  removeOutermostPart,
   nextFreeSlots,
   spaceEvenly,
+  changeTruss,
+  setRowCount,
+  easyTotals,
   easyLookPatch,
 } = easyBuildMod;
 const { placeFixtures } = placementMod;
@@ -307,4 +312,97 @@ test('mirrorSlot, nextFreeSlots, spaceEvenly, room heights, runway height, and n
   const festRig = buildRigFromRecipe(EASY_KITS.festival);
   const D = Math.min(12, Math.max(4.8, EASY_KITS.festival.widthM / 2));
   assert.equal(stageSurfaceHeight(festRig, 0, D / 2 + 3), EASY_ROOM_LIMITS.festival.stageHeight);
+});
+
+test('Round 1 QA regressions: mismatched mirror removal, Pro rig edits returning null, changeTruss, setRowCount, easyTotals, and bidi/__proto__ safety', () => {
+  // Medium 1: removeOutermostPart / removePart with mirror on preserves a different part in the twin slot
+  const mixed = parseEasyRecipe({ ...EASY_KITS.empty, rows: ['...b.w...'], floor: 'f.......k' });
+  const afterRemoveB = removeOutermostPart(mixed, 'b', true);
+  assert.equal(afterRemoveB.rows[0], '.....w...');
+  const afterRemoveF = removeOutermostPart(mixed, 'f', true);
+  assert.equal(afterRemoveF.floor, '........k');
+
+  // Matching twin is still removed together when mirror is on
+  const matched = parseEasyRecipe({ ...EASY_KITS.empty, rows: ['...b.b...'], floor: 'k.......k' });
+  assert.equal(removeOutermostPart(matched, 'b', true).rows[0], '.........');
+  assert.equal(removePart(matched, { kind: 'floor', slot: 0 }, true).floor, '.........');
+
+  // Medium 2: Pro edits to name, ledWall, audioRig, power, props, platforms, pods, or poses make recipeFromRig return null
+  const baseRig = buildRigFromRecipe(EASY_KITS.club);
+  const baseLook = lookFor(EASY_KITS.club);
+  assert.deepEqual(recipeFromRig(baseRig, baseLook), EASY_KITS.club);
+  assert.equal(recipeFromRig({ ...baseRig, name: 'Custom Pro Stage' }, baseLook), null);
+  assert.equal(recipeFromRig({ ...baseRig, ledWall: { ...baseRig.ledWall, curved: true } }, baseLook), null);
+  assert.equal(recipeFromRig({ ...baseRig, ledWall: { ...baseRig.ledWall, sideWings: true } }, baseLook), null);
+  assert.equal(recipeFromRig({ ...baseRig, audioRig: { ...baseRig.audioRig, lineArrays: true } }, baseLook), null);
+  assert.equal(recipeFromRig({ ...baseRig, power: { system: 'us_208_3p' } }, baseLook), null);
+  assert.equal(
+    recipeFromRig(
+      { ...baseRig, props: [{ id: 'p1', kind: 'star', x: 0, z: 0, scale: 1, rotation: 0, color: '#fff' }] },
+      baseLook,
+    ),
+    null,
+  );
+  assert.equal(
+    recipeFromRig(
+      { ...baseRig, platforms: [...baseRig.platforms, { id: 'extra', name: 'Riser', x: 0, z: 0, width: 2, depth: 2, height: 1 }] },
+      baseLook,
+    ),
+    null,
+  );
+  assert.equal(
+    recipeFromRig(
+      { ...baseRig, trussPods: [{ ...baseRig.trussPods[0], x: 1.5 }] },
+      baseLook,
+    ),
+    null,
+  );
+  const offSlotGroup = {
+    ...baseRig.trussPods[0].fixtures[0],
+    unitOverrides: baseRig.trussPods[0].fixtures[0].unitOverrides.map((u, idx) =>
+      idx === 0 ? { ...u, pose: { ...u.pose, x: u.pose.x + 0.35 } } : u,
+    ),
+  };
+  assert.equal(
+    recipeFromRig(
+      { ...baseRig, trussPods: [{ ...baseRig.trussPods[0], fixtures: [offSlotGroup, ...baseRig.trussPods[0].fixtures.slice(1)] }] },
+      baseLook,
+    ),
+    null,
+  );
+
+  // changeTruss & setRowCount (including 3 rows -> ring and 12-part ring -> 9-slot straight)
+  const threeRows = setRowCount(EASY_KITS.club, 3);
+  assert.equal(threeRows.rows.length, 3);
+  assert.equal(threeRows.rows[1], '.........');
+  const toRing = changeTruss(threeRows, 'ring');
+  assert.equal(toRing.truss, 'ring');
+  assert.equal(toRing.rows.length, 1);
+  assert.equal(toRing.rows[0].length, 12);
+  const fullRing = parseEasyRecipe({ ...EASY_KITS['laser-dome'], rows: ['llllllllllll'] });
+  const ringToStraight = changeTruss(fullRing, 'straight');
+  assert.equal(ringToStraight.truss, 'straight');
+  assert.equal(ringToStraight.rows[0], 'lllllllll');
+
+  // easyTotals & phoneFriendly thresholds
+  const clubTotals = easyTotals(EASY_KITS.club);
+  assert.deepEqual(clubTotals, { lights: 5, lasers: 0, floor: 3, size: 'Club', phoneFriendly: true });
+  const heavyTotals = easyTotals({
+    rows: ['bbbbbbbbb', 'bbbbbbbbb', 'lllllllll'],
+    floor: 'fffffffff',
+  });
+  assert.equal(heavyTotals.size, 'Stadium');
+  assert.equal(heavyTotals.phoneFriendly, false);
+
+  // Control/bidi character stripping & __proto__ safety
+  const rawProto = JSON.parse(
+    JSON.stringify({
+      ...EASY_KITS.club,
+      name: '  \u202EDJ\u0007 \u2066NOVA\u2069\u0000  ',
+    }).replace('{', '{"__proto__":{"polluted":1},'),
+  );
+  const cleaned = parseEasyRecipe(rawProto);
+  assert.equal(cleaned.name, 'DJ NOVA');
+  assert.equal(({}).polluted, undefined);
+  assert.equal(Object.getPrototypeOf(cleaned), Object.prototype);
 });
