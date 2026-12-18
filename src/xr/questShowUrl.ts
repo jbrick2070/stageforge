@@ -1,9 +1,9 @@
 export const PUBLIC_XR_SHOW_URL = 'https://jbrick2070.github.io/stageforge/xr-show.html';
 export const QUEST_OPEN_URL = 'https://www.oculus.com/open_url/?url=';
 
-type PageAddress = { protocol: string; hostname: string; origin: string; pathname: string };
+export type PageAddress = { protocol: string; hostname: string; origin: string; pathname: string };
 
-function isLocalHost(rawHost: string): boolean {
+export function isLocalHost(rawHost: string): boolean {
   const host = rawHost.toLowerCase().replace(/\.$/, '');
   // A bare IPv6 address or a one-word name is never a public show page.
   if (host.startsWith('[') || !host.includes('.')) return true;

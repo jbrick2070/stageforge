@@ -356,14 +356,32 @@ function shouldOpenLdiSplashOnBoot(): boolean {
   return params.has('ldi') && !isViewerUrlSearch(window.location.search);
 }
 
+function stripUrlParams(...keys: string[]): void {
+  const params = new URLSearchParams(window.location.search);
+  let changed = false;
+  for (const k of keys) {
+    if (params.has(k)) {
+      params.delete(k);
+      changed = true;
+    }
+  }
+  if (!changed) return;
+  const qs = params.toString();
+  try {
+    window.history.replaceState(null, '', window.location.pathname + (qs ? `?${qs}` : '') + window.location.hash);
+  } catch { /* ignore */ }
+}
+
 function shouldOpenStartPanelOnBoot(): boolean {
   if (typeof window === 'undefined') return false;
-  const params = new URLSearchParams(window.location.search);
+  const s = window.location.search;
+  const params = new URLSearchParams(s);
   if (
     params.has('ldi')
     || params.has('probe')
-    || parseConcertUrlParams(window.location.search).showId === DETROIT_CONCERT_ID
-    || isViewerUrlSearch(window.location.search)
+    || params.has('build')
+    || parseConcertUrlParams(s).showId === DETROIT_CONCERT_ID
+    || isViewerUrlSearch(s)
     || Boolean(typeof navigator !== 'undefined' && navigator.webdriver)
   ) {
     return false;
@@ -781,6 +799,7 @@ export const App: React.FC = () => {
   const [webglContextLost, setWebglContextLost] = useState(false);
   const [captureOpen, setCaptureOpen] = useState(false);
   const [easyBuildOpen, setEasyBuildOpen] = useState(false);
+  const [remixReady, setRemixReady] = useState(false);
   const closeEasyBuild = () => setEasyBuildOpen(false);
   const toggleCinemaMode = () => {
     setEasyBuildOpen(false);
@@ -4900,17 +4919,7 @@ export const App: React.FC = () => {
       concertActIndexRef.current = clamped;
       setConcertActIndex(clamped);
       committed = true;
-      if (fromUrlBoot) {
-        const params = new URLSearchParams(window.location.search);
-        if (params.has('concert') || params.has('show') || params.has('act')) {
-          params.delete('concert');
-          params.delete('show');
-          params.delete('act');
-          const qs = params.toString();
-          const cleanUrl = window.location.pathname + (qs ? `?${qs}` : '') + window.location.hash;
-          try { window.history.replaceState(null, '', cleanUrl); } catch { /* ignore */ }
-        }
-      }
+      if (fromUrlBoot) stripUrlParams('concert', 'show', 'act');
       setActiveCueId(null);
       setShowState(opening);
       live.audio.set({
@@ -6242,6 +6251,7 @@ export const App: React.FC = () => {
     apcResetRig.current(mode !== 'edit', mode === 'document' || mode === 'transient' ||
       ((mode === 'preset' || mode === 'concert') && isSignalTower(next)));
     const replacing = mode === 'document' || mode === 'preset' || mode === 'replace' || mode === 'concert';
+    if (replacing) setRemixReady(false);
     if (replacing || !hasMainWall(next, nativeStage.current)) stopLiveWallRef.current();
     if (replacing) stopAllAvLiveRef.current();
     if (replacing) advanceInputDocument();
@@ -6898,13 +6908,7 @@ export const App: React.FC = () => {
     });
 
     // Strip `?view` from the URL bar without triggering a reload (preserving `?probe` etc.).
-    const params = new URLSearchParams(window.location.search);
-    if (params.has('view')) {
-      params.delete('view');
-      const qs = params.toString();
-      const nextUrl = window.location.pathname + (qs ? '?' + qs : '') + window.location.hash;
-      try { window.history.replaceState(null, '', nextUrl); } catch { /* ignore */ }
-    }
+    stripUrlParams('view');
 
     engineRef.current?.setOperatorBlackout(operatorBlackoutRef.current);
     viewerModeRef.current = false;
@@ -10768,6 +10772,43 @@ export const App: React.FC = () => {
     takeDesk();
     editDeskLook((s) => ({ ...s, atmo: { ...s.atmo, ...patch } }));
   };
+  const openSharedBuild = React.useEffectEvent(async (raw: string) => {
+    try {
+      const m = await import('./data/easyShare');
+      const shared = m.prepareSharedBuild(raw);
+      const ok = () =>
+        appMountedRef.current
+        && !viewerModeRef.current
+        && capabilitiesRef.current.edit
+        && !deskSnapshotRef.current
+        && concertActIndexRef.current === null;
+      if (!ok()) return;
+      const apply = () => {
+        if (!ok() || !changeRigFromBuilder(shared.rig, true, undefined, undefined, true)) return;
+        patchDeskState(shared.look);
+        patchDeskAtmo({ hazeLevel: shared.haze });
+        closeEasyBuild();
+        setDesignerRig(null);
+        setStartPanelOpen(false);
+        setCinemaMode(true);
+        setRemixReady(true);
+        showToast(m.SHARED_OPENED_MSG);
+      };
+      if (isPristinePreset(rigRef.current)) apply();
+      else showToast(m.SHARED_CONFIRM_MSG, { label: m.SHARED_CONFIRM_LABEL, onClick: apply }, 15000);
+    } catch (error) {
+      if (appMountedRef.current) showToast(error instanceof Error ? error.message : 'Could not open link.');
+    }
+  });
+  useEffect(() => {
+    const s = window.location.search;
+    const params = new URLSearchParams(s);
+    if (!params.has('build')) return;
+    const raw = params.get('build') ?? '';
+    stripUrlParams('build');
+    if (viewerModeRef.current || !capabilitiesRef.current.edit || parseConcertUrlParams(s).showId === DETROIT_CONCERT_ID) return;
+    void openSharedBuild(raw);
+  }, []);
   const patchDeskLed = (patch: Partial<ShowState['led']>) => {
     if (!capabilitiesRef.current.edit) return;
     if (patch.brightness !== undefined) apcLevelHolds.current.commit('wall');
@@ -11272,7 +11313,9 @@ export const App: React.FC = () => {
         uiDensity={uiDensity}
         onChangeUiDensity={handleChangeUiDensity}
         studioMode={easyBuildOpen || designerRig || linkedEnabled || rigDrawerOpen ? 'build' : 'light'}
+        remixReady={remixReady}
         onOpenEasyBuild={() => {
+          setRemixReady(false);
           setCinemaMode(false);
           setViewMode('perspective');
           setEasyBuildOpen(true);

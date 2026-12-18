@@ -183,6 +183,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   const [snapTwin, setSnapTwin] = useState<EasySlotRef | null>(null);
   const [slotMenu, setSlotMenu] = useState<SlotMenuState | null>(null);
   const [popKeys, setPopKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [shareFallbackUrl, setShareFallbackUrl] = useState<string | null>(null);
 
   const sliderGestureRef = useRef<symbol | undefined>(undefined);
   const projectedRef = useRef<ProjectedSlotCandidate[]>([]);
@@ -195,6 +196,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   const sheetRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const popTimerRef = useRef<number | null>(null);
+  const shareInputRef = useRef<HTMLInputElement | null>(null);
 
   recipeRef.current = recipe;
   mirrorRef.current = mirror;
@@ -247,12 +249,20 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     window.addEventListener('pointercancel', endSliderGesture, { once: true });
   };
 
+  useEffect(() => {
+    if (shareFallbackUrl && shareInputRef.current) {
+      shareInputRef.current.focus();
+      shareInputRef.current.select();
+    }
+  }, [shareFallbackUrl]);
+
   const applyRecipe = (next: EasyRecipe, gesture?: symbol, popped: readonly EasySlotRef[] = []): boolean => {
     const parsed = parseEasyRecipe(next);
     const ok = onApplyRig(buildRigFromRecipe(parsed), false, gesture);
     if (!ok) {
       setStatus('Stage change was declined or unavailable');
     } else {
+      setShareFallbackUrl(null);
       setStatus('');
       if (popped.length) triggerPop(popped);
     }
@@ -268,7 +278,44 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     }
     onPatchState(easyLookPatch(kit));
     onPatchAtmo({ hazeLevel: kit.haze });
+    setShareFallbackUrl(null);
     setStatus('');
+  };
+
+  const handleShare = async () => {
+    const curRecipe = recipeRef.current;
+    if (!curRecipe) return;
+    setSlotMenu(null);
+    let url: string;
+    try {
+      const { easyShareUrl } = await import('../data/easyShare');
+      url = easyShareUrl(curRecipe, window.location);
+    } catch {
+      setStatus('Could not create share link');
+      return;
+    }
+    if (phone && typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ title: 'My StageForge stage', url });
+        setShareFallbackUrl(null);
+        return;
+      } catch (err) {
+        if (err && typeof err === 'object' && 'name' in err && (err as { name?: string }).name === 'AbortError') {
+          return;
+        }
+      }
+    }
+    try {
+      if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+        throw new Error('Clipboard unavailable');
+      }
+      await navigator.clipboard.writeText(url);
+      setShareFallbackUrl(null);
+      setStatus('Link copied');
+    } catch {
+      setShareFallbackUrl(url);
+      setStatus('Copy this link');
+    }
   };
 
   const isPointInOpenStage = (clientX: number, clientY: number): boolean => {
@@ -1018,6 +1065,14 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
               </button>
               <button
                 type="button"
+                data-testid="easy-share"
+                className="easy-btn"
+                onClick={() => { void handleShare(); }}
+              >
+                Share
+              </button>
+              <button
+                type="button"
                 data-testid="easy-build-play"
                 className="easy-btn easy-btn--primary"
                 onClick={onPlay}
@@ -1068,6 +1123,28 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
             </div>
 
             <div className="easy-sheet-body">
+              {shareFallbackUrl && (
+                <input
+                  ref={shareInputRef}
+                  type="text"
+                  readOnly
+                  value={shareFallbackUrl}
+                  data-testid="easy-share-url"
+                  aria-label="Share link"
+                  className="easy-share-input"
+                  onFocus={(e) => e.currentTarget.select()}
+                />
+              )}
+              {phoneTab !== 'parts' && status && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  data-testid="easy-build-status"
+                  className="easy-status-line"
+                >
+                  {status}
+                </div>
+              )}
               {phoneTab === 'parts' && renderPartsContent()}
               {phoneTab === 'stage' && (
                 <>
@@ -1155,6 +1232,26 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
           </div>
 
           <div className="easy-bottom-group">
+            {shareFallbackUrl && (
+              <input
+                ref={shareInputRef}
+                type="text"
+                readOnly
+                value={shareFallbackUrl}
+                data-testid="easy-share-url"
+                aria-label="Share link"
+                className="easy-share-input"
+                onFocus={(e) => e.currentTarget.select()}
+              />
+            )}
+            <button
+              type="button"
+              data-testid="easy-share"
+              className="easy-btn"
+              onClick={() => { void handleShare(); }}
+            >
+              Share
+            </button>
             <button
               type="button"
               data-testid="easy-build-pro-designer"
