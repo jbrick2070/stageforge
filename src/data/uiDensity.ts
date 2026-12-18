@@ -14,7 +14,7 @@ export interface UiDensityEnv {
  * - Explicit URL params (`?ui=focused|full` or `?density=focused|full`) always win.
  * - Automation (`navigator.webdriver`), `?probe`, and `?view` default to `full`
  *   so existing test harnesses keep the legacy full toolbar unless they opt into `focused`.
- * - Real users default to the clean `focused` mode (Build · Light · Walk in VR + Pro Tools & I/O),
+ * - Real users default to the clean `focused` mode (Watch · Play · Build · Pro + Pro Tools & I/O),
  *   respecting their device-local preference in localStorage.
  */
 export function resolveInitialUiDensity(search: string, env: UiDensityEnv = {}): UiDensity {

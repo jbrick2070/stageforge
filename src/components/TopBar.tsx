@@ -634,9 +634,44 @@ export const TopBar: React.FC<TopBarProps> = ({
           <p>{blackout ? 'Master blackout' : openingNotice ??
             <>{fixtureCount} fixtures <i>·</i> {laserCount} lasers <i>·</i> <span className="transport-fps">{fps}</span> fps<span className="transport-res-indicator" data-testid="ui-resolution-indicator" title={`UI viewport ${viewportRes.width}×${viewportRes.height} CSS px (${viewportRes.renderWidth}×${viewportRes.renderHeight} physical px @ ${formatDprLabel(viewportRes.dpr)})`}> <i>·</i> {viewportRes.width}×{viewportRes.height}{viewportRes.dpr !== 1 ? ` @${formatDprLabel(viewportRes.dpr)}` : ''}</span></>}</p>
         </div>
+        {!focused && onChangeUiDensity && (
+          <button
+            type="button"
+            className="studio-mode-pill mode-easy-btn"
+            data-testid="mode-rail-easy"
+            aria-label="Easy"
+            title="Easy: back to Watch, Play and Build"
+            onClick={() => onChangeUiDensity('focused')}
+          >
+            <Sparkles aria-hidden="true" />
+            <span className="mode-pill-label">Easy</span>
+          </button>
+        )}
       </div>
       {focused && (
         <div className="studio-mode-rail" role="group" aria-label="Studio modes" data-testid="studio-mode-rail">
+          <button
+            type="button"
+            className="studio-mode-pill"
+            data-testid="mode-rail-watch"
+            aria-pressed={false}
+            title="Watch: just the show (H)"
+            onClick={onToggleCinemaMode}
+          >
+            <Eye aria-hidden="true" />
+            <span className="mode-pill-label">Watch</span>
+          </button>
+          <button
+            type="button"
+            className="studio-mode-pill"
+            data-testid="mode-rail-light"
+            aria-pressed={studioMode === 'light'}
+            title="Play: lighting desk, looks and cues"
+            onClick={() => onSelectLightMode?.()}
+          >
+            <Sparkles aria-hidden="true" />
+            <span className="mode-pill-label">Play</span>
+          </button>
           <button
             type="button"
             className="studio-mode-pill"
@@ -646,19 +681,21 @@ export const TopBar: React.FC<TopBarProps> = ({
             onClick={onDesignStage}
           >
             <DraftingCompass aria-hidden="true" />
-            <span>Build</span>
+            <span className="mode-pill-label">Build</span>
           </button>
-          <button
-            type="button"
-            className="studio-mode-pill"
-            data-testid="mode-rail-light"
-            aria-pressed={studioMode === 'light'}
-            title="Lighting desk, looks & cues"
-            onClick={() => onSelectLightMode?.()}
-          >
-            <Sparkles aria-hidden="true" />
-            <span>Light</span>
-          </button>
+          {onChangeUiDensity && (
+            <button
+              type="button"
+              className="studio-mode-pill"
+              data-testid="mode-rail-pro"
+              aria-pressed={false}
+              title="Pro: the full studio toolbar"
+              onClick={() => onChangeUiDensity('full')}
+            >
+              <Wrench aria-hidden="true" />
+              <span className="mode-pill-label">Pro</span>
+            </button>
+          )}
           <a
             href={xrHref}
             className="studio-mode-pill is-vr"
@@ -672,7 +709,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             }}
           >
             <Glasses aria-hidden="true" />
-            <span>Walk in VR</span>
+            <span className="mode-pill-label">Walk in VR</span>
           </a>
         </div>
       )}
