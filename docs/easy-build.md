@@ -30,3 +30,12 @@ Every Easy Build stage round-trips cleanly between a compact recipe (`EasyRecipe
 - **Undo / Redo** covers structural rig changes: kits, parts, room, truss shape, stage shape, truss height, stage width, truss rows, and crowd density. Dragging a slider records a single Undo step per drag gesture.
 - **Mood colours** and **Haze** update the live desk look immediately (including a one-click haze hint whenever beams or lasers are placed with low haze), matching standard desk look edits outside document history.
 - **Pro edits:** Opening **Stage designer** or editing any non-Easy rig property in Pro tools (platforms, pods, fixture poses, props, LED wall curve/wings/cabinets, PA/monitors, power settings, or stage name) converts the rig beyond the Easy Build slot grid. Returning to Easy Build detects the custom rig (`recipeFromRig` returns `null`) and offers the starter kit picker or **Stage designer** without overwriting custom work unprompted.
+
+
+## Snapping on the 3D Stage
+
+While Easy Build is open, every available mount position appears directly over the live 3D stage:
+
+- **Glowing rings and centre marker:** Empty truss and floor slots show as 18 px glowing rings, with a larger 26 px ring and centre dot at the middle slot of each row (`slot 4` on straight/V/floor, `slot 3` on a ring). Placed parts show their real equipment thumbnail on the stage.
+- **Drag and mirror preview:** Drag any part from the tray toward the stage to snap within 48 px of the nearest slot. The target slot lights up in mint, and when **Mirror** is on its symmetric twin lights up in cyan and lands together with a subtle pop (suppressed under `prefers-reduced-motion`). You can still orbit the open stage freely between markers.
+- **Move, remove, tap menu, and Space evenly:** Drag an occupied marker to another ring to move or swap that single unit, or drag it off the open stage (such as back over the tray) to remove it. Tapping an empty ring opens a quick picker to place a compatible part; tapping an occupied part offers **Remove** and **Mirror it**. **Space evenly** buttons in the Stage panel redistribute parts evenly across each truss row or the stage floor.

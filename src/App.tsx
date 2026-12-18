@@ -781,6 +781,11 @@ export const App: React.FC = () => {
   const [webglContextLost, setWebglContextLost] = useState(false);
   const [captureOpen, setCaptureOpen] = useState(false);
   const [easyBuildOpen, setEasyBuildOpen] = useState(false);
+  const closeEasyBuild = () => setEasyBuildOpen(false);
+  const toggleCinemaMode = () => {
+    setEasyBuildOpen(false);
+    setCinemaMode((v) => !v);
+  };
   const [captureRecordingActive, setCaptureRecordingActive] = useState(false);
   const captureRecordingActiveRef = useRef(false);
   captureRecordingActiveRef.current = captureRecordingActive;
@@ -9524,6 +9529,8 @@ export const App: React.FC = () => {
   const takeDurationMs = Math.max(timeline.timeline?.durationMs ?? 0, studioStage?.screenEvents.at(-1)?.atMs ?? 0);
   const hasTake = !!timeline.timeline && (timeline.timeline.events.length > 0 || timeline.timeline.durationMs > 0);
   const canStepHistory = !deskSnapshotRef.current && timeline.mode !== 'recording';
+  const undoHandler = canStepHistory && documentHistory.undoCount ? () => stepDocumentHistory('undo') : undefined;
+  const redoHandler = canStepHistory && documentHistory.redoCount ? () => stepDocumentHistory('redo') : undefined;
 
   const playTake = () => {
     if (!allows(clockModeRef.current, 'internal', 'take_play')) {
@@ -11066,7 +11073,7 @@ export const App: React.FC = () => {
             stop: stopTake,
           }}
           onSelectCamera={handleCamera}
-          onToggleCinemaMode={() => { setEasyBuildOpen(false); setCinemaMode((v) => !v); }}
+          onToggleCinemaMode={toggleCinemaMode}
           onTogglePlayback={handleViewerTogglePlayback}
           onGo={() => { if (timeline.mode !== 'playing' && nextCue) triggerCue(nextCue); }}
           onBack={() => { if (timeline.mode !== 'playing' && previousCue) triggerCue(previousCue); }}
@@ -11108,8 +11115,8 @@ export const App: React.FC = () => {
       <>
       {/* Top Transport, Audio, Cameras & Tools Bar */}
       <TopBar
-        onUndo={canStepHistory && documentHistory.undoCount ? () => stepDocumentHistory('undo') : undefined}
-        onRedo={canStepHistory && documentHistory.redoCount ? () => stepDocumentHistory('redo') : undefined}
+        onUndo={undoHandler}
+        onRedo={redoHandler}
         fpsStore={live.fps}
         fixtureCount={counts.fixtures}
         laserCount={counts.lasers}
@@ -11253,7 +11260,7 @@ export const App: React.FC = () => {
           setShowControlOpen((v) => !v);
         }}
         onToggleCostModal={() => { setCostInitialTab(undefined); setCostModalOpen((v) => !v); }}
-        onToggleCinemaMode={() => { setEasyBuildOpen(false); setCinemaMode((v) => !v); }}
+        onToggleCinemaMode={toggleCinemaMode}
         onToggleMeasure={toggleMeasureOverlay}
         onOpenPreflight={() => setPreflightOpen(true)}
         helpOpen={helpOpen}
@@ -11863,28 +11870,30 @@ export const App: React.FC = () => {
       {!viewerMode && easyBuildOpen && !cinemaMode && (
         <ErrorBoundary
           label="Easy Build"
-          onReset={() => setEasyBuildOpen(false)}
+          onReset={closeEasyBuild}
           {...recoveryExports}
         >
           <EasyBuildPanel
             rig={rig}
             look={showState}
             phone={phone}
-            onUndo={canStepHistory && documentHistory.undoCount ? () => stepDocumentHistory('undo') : undefined}
-            onRedo={canStepHistory && documentHistory.redoCount ? () => stepDocumentHistory('redo') : undefined}
+            onUndo={undoHandler}
+            onRedo={redoHandler}
             onApplyRig={(next, replace, gesture) => changeRigFromBuilder(next, replace, undefined, gesture, replace)}
             onPatchState={patchDeskState}
             onPatchAtmo={patchDeskAtmo}
             onSelectCamera={handleCamera}
             onOpenProDesigner={() => {
-              setEasyBuildOpen(false);
+              closeEasyBuild();
               setDesignerRig(rig);
             }}
             onPlay={() => {
-              setEasyBuildOpen(false);
+              closeEasyBuild();
               if (!audioDiscrete.playing) handlePrimaryTogglePlay();
             }}
-            onClose={() => setEasyBuildOpen(false)}
+            onClose={closeEasyBuild}
+            projectPoint={(x, y, z) => engineRef.current?.projectPreviewSpotlightPoint(x, y, z) ?? null}
+            getStageCameraPose={() => engineRef.current?.getCameraPose() ?? null}
           />
         </ErrorBoundary>
       )}

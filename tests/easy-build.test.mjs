@@ -37,6 +37,10 @@ const {
   setRowCount,
   easyTotals,
   easyLookPatch,
+  slotDepth,
+  nearestSlot,
+  easySlotsFor,
+  movePart,
 } = easyBuildMod;
 const { placeFixtures } = placementMod;
 const { buildDmxPatch } = dmxPatchMod;
@@ -405,4 +409,38 @@ test('Round 1 QA regressions: mismatched mirror removal, Pro rig edits returning
   assert.equal(cleaned.name, 'DJ NOVA');
   assert.equal(({}).polluted, undefined);
   assert.equal(Object.getPrototypeOf(cleaned), Object.prototype);
+});
+
+test('Sprint 113 helpers: slotDepth, nearestSlot tie-break, movePart move/swap/kind-guard, and easySlotsFor', () => {
+  const pose = { position: [0, 2, 10], target: [0, 2, 0] };
+  assert.ok(slotDepth(pose, { x: 0, y: 2, z: 4 }) > 0);
+  assert.ok(slotDepth(pose, { x: 0, y: 2, z: 15 }) < 0);
+
+  // nearestSlot skips depth < 0.5 and outside radius, and within 4 px picks smaller depth
+  const candidates = [
+    { ref: { kind: 'row', row: 0, slot: 0 }, sx: 100, sy: 100, depth: -2 },
+    { ref: { kind: 'row', row: 0, slot: 1 }, sx: 300, sy: 300, depth: 5 },
+    { ref: { kind: 'row', row: 0, slot: 2 }, sx: 110, sy: 100, depth: 12 },
+    { ref: { kind: 'row', row: 0, slot: 3 }, sx: 112, sy: 100, depth: 7 },
+  ];
+  assert.deepEqual(nearestSlot(candidates, 100, 100, 48), { kind: 'row', row: 0, slot: 3 });
+  assert.equal(nearestSlot(candidates, 500, 500, 48), null);
+
+  // movePart moves one slot (leaving twin alone), swaps occupied slots, and throws across truss/floor
+  const start = parseEasyRecipe({ ...EASY_KITS.empty, rows: ['..l...l..'], floor: 'k........' });
+  const moved = movePart(start, { kind: 'row', row: 0, slot: 2 }, { kind: 'row', row: 0, slot: 3 });
+  assert.equal(moved.rows[0], '...l..l..');
+
+  const withBeam = parseEasyRecipe({ ...EASY_KITS.empty, rows: ['..lb..l..'] });
+  const swapped = movePart(withBeam, { kind: 'row', row: 0, slot: 2 }, { kind: 'row', row: 0, slot: 3 });
+  assert.equal(swapped.rows[0], '..bl..l..');
+
+  assert.throws(() => movePart(start, { kind: 'row', row: 0, slot: 2 }, { kind: 'floor', slot: 0 }));
+
+  const trussSlots = easySlotsFor(EASY_KITS.festival, 'l');
+  assert.equal(trussSlots.length, 27);
+  assert.ok(trussSlots.every((s) => s.kind === 'row'));
+  const floorSlots = easySlotsFor(EASY_KITS.festival, 'k');
+  assert.equal(floorSlots.length, 9);
+  assert.ok(floorSlots.every((s) => s.kind === 'floor'));
 });

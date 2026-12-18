@@ -1,4 +1,5 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import type { HardwareType } from '../data/equipmentCatalog';
 import type { CameraPreset, RigConfig, ShowState } from '../types/show';
 import {
   buildRigFromRecipe,
@@ -8,20 +9,29 @@ import {
   EASY_KITS,
   EASY_ROOM_LIMITS,
   easyLookPatch,
+  easySlotsFor,
   easyTotals,
   maxSliderHeightForRoom,
+  mirrorSlot,
+  movePart,
+  nearestSlot,
   nextFreeSlots,
   parseEasyRecipe,
   placePart,
   recipeFromRig,
   removeOutermostPart,
+  removePart,
+  sameSlotRef,
   setRowCount,
+  spaceEvenly,
   type EasyRecipe,
   type EasyRoom,
+  type EasySlotRef,
   type EasyStage,
   type EasyTruss,
 } from '../data/easyBuild';
 import { COLOR_PALETTES } from '../data/showSeed';
+import { EasySlotLayer, slotKey, type ProjectedSlotCandidate } from './EasySlotLayer';
 import { EquipmentThumbnail } from './EquipmentThumbnail';
 import './EasyBuildPanel.css';
 
@@ -38,6 +48,8 @@ export interface EasyBuildPanelProps {
   onOpenProDesigner: () => void;
   onPlay: () => void;
   onClose: () => void;
+  projectPoint?: (x: number, y: number, z: number) => { x: number; y: number } | null | undefined;
+  getStageCameraPose?: () => { position: [number, number, number]; target: [number, number, number] } | null | undefined;
 }
 
 const ROOM_CARDS: ReadonlyArray<{ id: EasyRoom; label: string }> = [
@@ -69,6 +81,12 @@ const KIT_CARDS: ReadonlyArray<{
   { id: 'laser-dome', title: 'Laser dome', desc: 'Overhead ring of lasers & thrust stage' },
   { id: 'empty', title: 'Start empty', desc: 'Clean arena deck ready for your parts' },
 ];
+
+const ALL_PARTS = [...EASY_HUNG_PARTS, ...EASY_FLOOR_PARTS] as const;
+
+function typeForLetter(letter: string): HardwareType {
+  return ALL_PARTS.find((p) => p.letter === letter)?.type ?? 'beam';
+}
 
 function RoomIcon({ id }: { id: EasyRoom }) {
   return (
@@ -121,6 +139,25 @@ function recipeNeedsHaze(recipe: EasyRecipe): boolean {
   return recipe.floor.includes('f');
 }
 
+interface DragSession {
+  source: 'tray' | 'slot';
+  letter: string;
+  fromRef?: EasySlotRef;
+  pointerId: number;
+  startX: number;
+  startY: number;
+  active: boolean;
+  target: EasySlotRef | null;
+  capturedEl: HTMLButtonElement;
+}
+
+interface SlotMenuState {
+  ref: EasySlotRef;
+  letter: string;
+  x: number;
+  y: number;
+}
+
 export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   rig,
   look,
@@ -134,12 +171,72 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   onOpenProDesigner,
   onPlay,
   onClose,
+  projectPoint,
+  getStageCameraPose,
 }) => {
   const recipe = recipeFromRig(rig, look);
   const [mirror, setMirror] = useState(true);
   const [status, setStatus] = useState('');
   const [phoneTab, setPhoneTab] = useState<'parts' | 'stage' | 'mood'>('parts');
+  const [dragGhost, setDragGhost] = useState<{ letter: string; x: number; y: number } | null>(null);
+  const [snapTarget, setSnapTarget] = useState<EasySlotRef | null>(null);
+  const [snapTwin, setSnapTwin] = useState<EasySlotRef | null>(null);
+  const [slotMenu, setSlotMenu] = useState<SlotMenuState | null>(null);
+  const [popKeys, setPopKeys] = useState<ReadonlySet<string>>(() => new Set());
+
   const sliderGestureRef = useRef<symbol | undefined>(undefined);
+  const projectedRef = useRef<ProjectedSlotCandidate[]>([]);
+  const dragSessionRef = useRef<DragSession | null>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+  const draggedRef = useRef(false);
+  const recipeRef = useRef(recipe);
+  const mirrorRef = useRef(mirror);
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const sheetRef = useRef<HTMLDivElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const popTimerRef = useRef<number | null>(null);
+
+  recipeRef.current = recipe;
+  mirrorRef.current = mirror;
+
+  useEffect(() => {
+    return () => {
+      if (popTimerRef.current !== null) window.clearTimeout(popTimerRef.current);
+      dragCleanupRef.current?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!slotMenu) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (menuRef.current?.contains(target)) return;
+      if (target.closest('.easy-slot-marker')) return;
+      setSlotMenu(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSlotMenu(null);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [slotMenu]);
+
+  const triggerPop = (refs: readonly EasySlotRef[]) => {
+    if (!refs.length) return;
+    if (popTimerRef.current !== null) window.clearTimeout(popTimerRef.current);
+    setPopKeys(new Set(refs.map(slotKey)));
+    popTimerRef.current = window.setTimeout(() => {
+      setPopKeys(new Set());
+      popTimerRef.current = null;
+    }, 300);
+  };
 
   const endSliderGesture = () => {
     sliderGestureRef.current = undefined;
@@ -150,11 +247,15 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     window.addEventListener('pointercancel', endSliderGesture, { once: true });
   };
 
-  const applyRecipe = (next: EasyRecipe, gesture?: symbol): boolean => {
+  const applyRecipe = (next: EasyRecipe, gesture?: symbol, popped: readonly EasySlotRef[] = []): boolean => {
     const parsed = parseEasyRecipe(next);
     const ok = onApplyRig(buildRigFromRecipe(parsed), false, gesture);
-    if (!ok) setStatus('Stage change was declined or unavailable');
-    else setStatus('');
+    if (!ok) {
+      setStatus('Stage change was declined or unavailable');
+    } else {
+      setStatus('');
+      if (popped.length) triggerPop(popped);
+    }
     return ok;
   };
 
@@ -170,9 +271,162 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     setStatus('');
   };
 
+  const isPointInOpenStage = (clientX: number, clientY: number): boolean => {
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const topEdge = sectionRef.current?.getBoundingClientRect().top ?? 64;
+    if (clientY < topEdge || clientX < 0 || clientX > vw || clientY > vh) return false;
+    if (phone) {
+      const sheetTop = sheetRef.current?.getBoundingClientRect().top ?? vh;
+      return clientY < sheetTop;
+    }
+    return clientX >= 132 && clientX <= vw - 260 && clientY <= vh - 56;
+  };
+
+  const resolveDragTarget = (curRecipe: EasyRecipe, letter: string, clientX: number, clientY: number): EasySlotRef | null => {
+    if (!isPointInOpenStage(clientX, clientY)) return null;
+    const allowed = easySlotsFor(curRecipe, letter);
+    const matching = projectedRef.current.filter((cand) => allowed.some((a) => sameSlotRef(a, cand.ref)));
+    return nearestSlot(matching, clientX, clientY, 48);
+  };
+
+  const clearDragUi = () => {
+    dragCleanupRef.current?.();
+    dragCleanupRef.current = null;
+    const session = dragSessionRef.current;
+    if (session) {
+      try {
+        if (session.capturedEl.hasPointerCapture(session.pointerId)) {
+          session.capturedEl.releasePointerCapture(session.pointerId);
+        }
+      } catch {
+        // Ignore synthetic pointer release issues.
+      }
+    }
+    dragSessionRef.current = null;
+    setDragGhost(null);
+    setSnapTarget(null);
+    setSnapTwin(null);
+  };
+
+  const beginPointerDrag = (
+    e: React.PointerEvent<HTMLButtonElement>,
+    source: 'tray' | 'slot',
+    letter: string,
+    fromRef?: EasySlotRef,
+  ) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    if (!letter) return;
+    e.stopPropagation();
+    clearDragUi();
+    draggedRef.current = false;
+    setSlotMenu(null);
+    const capturedEl = e.currentTarget;
+    try {
+      capturedEl.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic events without an active pointer ID.
+    }
+    dragSessionRef.current = {
+      source,
+      letter,
+      fromRef,
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      active: false,
+      target: null,
+      capturedEl,
+    };
+
+    const onWindowMove = (ev: PointerEvent) => {
+      const session = dragSessionRef.current;
+      const curRecipe = recipeRef.current;
+      if (!session || session.pointerId !== ev.pointerId || !curRecipe) return;
+      if (!session.active) {
+        if (Math.hypot(ev.clientX - session.startX, ev.clientY - session.startY) <= 6) return;
+        session.active = true;
+        draggedRef.current = true;
+      }
+      const target = resolveDragTarget(curRecipe, session.letter, ev.clientX, ev.clientY);
+      session.target = target;
+      setDragGhost({ letter: session.letter, x: ev.clientX, y: ev.clientY });
+      setSnapTarget(target);
+      if (target && session.source === 'tray' && mirrorRef.current) {
+        const twin = mirrorSlot(curRecipe, target);
+        setSnapTwin(sameSlotRef(twin, target) ? null : twin);
+      } else {
+        setSnapTwin(null);
+      }
+    };
+
+    const onWindowUp = (ev: PointerEvent) => {
+      const session = dragSessionRef.current;
+      if (!session || session.pointerId !== ev.pointerId) return;
+      const curRecipe = recipeRef.current;
+      const curMirror = mirrorRef.current;
+      if (!session.active || !curRecipe) {
+        clearDragUi();
+        return;
+      }
+      draggedRef.current = true;
+      window.setTimeout(() => {
+        draggedRef.current = false;
+      }, 0);
+
+      const target = resolveDragTarget(curRecipe, session.letter, ev.clientX, ev.clientY);
+      clearDragUi();
+
+      if (session.source === 'tray') {
+        if (target) {
+          const next = placePart(curRecipe, target, session.letter, curMirror);
+          const popped = curMirror ? [target, mirrorSlot(curRecipe, target)] : [target];
+          applyRecipe(next, undefined, popped);
+        } else {
+          setStatus('Drop it on a glowing ring');
+        }
+        return;
+      }
+
+      if (session.fromRef) {
+        if (target) {
+          const next = movePart(curRecipe, session.fromRef, target);
+          applyRecipe(next, undefined, [target]);
+        } else {
+          const next = removePart(curRecipe, session.fromRef, false);
+          if (applyRecipe(next)) {
+            setStatus('Removed');
+          }
+        }
+      }
+    };
+
+    const onWindowCancel = (ev: PointerEvent) => {
+      const session = dragSessionRef.current;
+      if (!session || session.pointerId !== ev.pointerId) return;
+      if (session.active) {
+        draggedRef.current = true;
+        window.setTimeout(() => {
+          draggedRef.current = false;
+        }, 0);
+      }
+      clearDragUi();
+    };
+
+    window.addEventListener('pointermove', onWindowMove);
+    window.addEventListener('pointerup', onWindowUp);
+    window.addEventListener('pointercancel', onWindowCancel);
+    dragCleanupRef.current = () => {
+      window.removeEventListener('pointermove', onWindowMove);
+      window.removeEventListener('pointerup', onWindowUp);
+      window.removeEventListener('pointercancel', onWindowCancel);
+    };
+  };
+
   if (!recipe) {
     return (
       <section
+        ref={sectionRef}
         role="region"
         aria-label="Easy Build"
         data-testid="easy-build-panel"
@@ -229,6 +483,11 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   const showHazeHint = recipeNeedsHaze(recipe) && look.atmo.hazeLevel < 0.3;
 
   const handleAddPart = (letter: string) => {
+    if (draggedRef.current) {
+      draggedRef.current = false;
+      return;
+    }
+    setSlotMenu(null);
     const slots = nextFreeSlots(recipe, letter, mirror);
     if (!slots) {
       setStatus('No free slot for that part');
@@ -238,16 +497,29 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     for (const ref of slots) {
       next = placePart(next, ref, letter, false);
     }
-    if (applyRecipe(next)) {
-      setStatus('');
-    }
+    applyRecipe(next, undefined, slots);
   };
 
   const handleRemovePart = (letter: string) => {
+    setSlotMenu(null);
     const next = removeOutermostPart(recipe, letter, mirror);
-    if (next !== recipe && applyRecipe(next)) {
-      setStatus('');
+    if (next !== recipe) {
+      applyRecipe(next);
     }
+  };
+
+  const handleSlotClick = (ref: EasySlotRef, letter: string, sx: number, sy: number) => {
+    if (draggedRef.current) {
+      draggedRef.current = false;
+      return;
+    }
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+    const clampedX = Math.max(12, Math.min(vw - 164, sx + 14));
+    const clampedY = Math.max(68, Math.min(vh - 200, sy - 12));
+    setSlotMenu((prev) =>
+      prev && sameSlotRef(prev.ref, ref) ? null : { ref, letter, x: clampedX, y: clampedY },
+    );
   };
 
   const renderPartsContent = () => (
@@ -274,6 +546,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
                   type="button"
                   data-testid={`easy-part-${part.letter}`}
                   className="easy-part-btn"
+                  onPointerDown={(e) => beginPointerDrag(e, 'tray', part.letter)}
                   onClick={() => handleAddPart(part.letter)}
                 >
                   <EquipmentThumbnail type={part.type} className="w-10 h-10" />
@@ -309,6 +582,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
                   type="button"
                   data-testid={`easy-part-${part.letter}`}
                   className="easy-part-btn"
+                  onPointerDown={(e) => beginPointerDrag(e, 'tray', part.letter)}
                   onClick={() => handleAddPart(part.letter)}
                 >
                   <EquipmentThumbnail type={part.type} className="w-10 h-10" />
@@ -498,6 +772,31 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
           }
         />
       </label>
+
+      <div>
+        <p className="easy-group-title">Space evenly</p>
+        <div className="easy-space-list">
+          {recipe.rows.map((_, rowIdx) => (
+            <button
+              key={rowIdx}
+              type="button"
+              data-testid={`easy-space-row-${rowIdx}`}
+              className="easy-btn"
+              onClick={() => applyRecipe(spaceEvenly(recipe, { kind: 'row', row: rowIdx }))}
+            >
+              {recipe.rows.length > 1 ? `Truss ${rowIdx + 1}` : 'Truss'}
+            </button>
+          ))}
+          <button
+            type="button"
+            data-testid="easy-space-floor"
+            className="easy-btn"
+            onClick={() => applyRecipe(spaceEvenly(recipe, { kind: 'floor' }))}
+          >
+            Floor
+          </button>
+        </div>
+      </div>
     </>
   );
 
@@ -586,16 +885,253 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     </div>
   );
 
+  const renderOverlays = () => (
+    <>
+      <EasySlotLayer
+        recipe={recipe}
+        projectPoint={projectPoint}
+        getStageCameraPose={getStageCameraPose}
+        projectedRef={projectedRef}
+        snapTarget={snapTarget}
+        snapTwin={snapTwin}
+        popKeys={popKeys}
+        onSlotPointerDown={(e, ref, letter) => {
+          if (letter) beginPointerDrag(e, 'slot', letter, ref);
+          else draggedRef.current = false;
+        }}
+        onSlotClick={handleSlotClick}
+      />
+
+      {dragGhost && (
+        <div
+          data-testid="easy-drag-ghost"
+          className="easy-drag-ghost"
+          style={{
+            transform: `translate(${(dragGhost.x - 24).toFixed(1)}px, ${(dragGhost.y - 24).toFixed(1)}px)`,
+          }}
+        >
+          <EquipmentThumbnail type={typeForLetter(dragGhost.letter)} className="w-12 h-12" />
+        </div>
+      )}
+
+      {slotMenu && (
+        <div
+          ref={menuRef}
+          data-testid="easy-slot-menu"
+          className="easy-slot-menu"
+          style={{ left: `${slotMenu.x}px`, top: `${slotMenu.y}px` }}
+        >
+          {slotMenu.letter ? (
+            <>
+              <button
+                type="button"
+                data-testid="easy-slot-remove"
+                className="easy-slot-menu-btn"
+                onClick={() => {
+                  const next = removePart(recipe, slotMenu.ref, mirror);
+                  setSlotMenu(null);
+                  applyRecipe(next);
+                }}
+              >
+                Remove
+              </button>
+              <button
+                type="button"
+                data-testid="easy-slot-mirror"
+                className="easy-slot-menu-btn"
+                onClick={() => {
+                  const twin = mirrorSlot(recipe, slotMenu.ref);
+                  const next = placePart(recipe, twin, slotMenu.letter, false);
+                  setSlotMenu(null);
+                  applyRecipe(next, undefined, [twin]);
+                }}
+              >
+                Mirror it
+              </button>
+            </>
+          ) : (
+            (slotMenu.ref.kind === 'floor' ? EASY_FLOOR_PARTS : EASY_HUNG_PARTS).map((part) => (
+              <button
+                key={part.letter}
+                type="button"
+                data-testid={`easy-slot-add-${part.letter}`}
+                className="easy-slot-menu-btn"
+                onClick={() => {
+                  const next = placePart(recipe, slotMenu.ref, part.letter, mirror);
+                  const popped = mirror ? [slotMenu.ref, mirrorSlot(recipe, slotMenu.ref)] : [slotMenu.ref];
+                  setSlotMenu(null);
+                  applyRecipe(next, undefined, popped);
+                }}
+              >
+                <EquipmentThumbnail type={part.type} className="w-5 h-5" />
+                <span>{part.label}</span>
+              </button>
+            ))
+          )}
+        </div>
+      )}
+    </>
+  );
+
   if (phone) {
     return (
+      <>
+        {renderOverlays()}
+        <section
+          ref={sectionRef}
+          role="region"
+          aria-label="Easy Build"
+          data-testid="easy-build-panel"
+          className="easy-build-root easy-build-root--phone"
+        >
+          <div ref={sheetRef} data-testid="easy-build-sheet" className="easy-build-sheet">
+            <div className="easy-sheet-top">
+              <span data-testid="easy-totals" className="easy-totals-text">
+                {totalsText}
+              </span>
+              <span
+                data-testid="easy-phone-badge"
+                data-friendly={String(totals.phoneFriendly)}
+                className="easy-phone-badge"
+              >
+                {phoneBadgeText}
+              </span>
+              <button
+                type="button"
+                data-testid="easy-undo"
+                aria-label="Undo"
+                className="easy-btn"
+                disabled={!onUndo}
+                onClick={onUndo}
+              >
+                Undo
+              </button>
+              <button
+                type="button"
+                data-testid="easy-redo"
+                aria-label="Redo"
+                className="easy-btn"
+                disabled={!onRedo}
+                onClick={onRedo}
+              >
+                Redo
+              </button>
+              <button
+                type="button"
+                data-testid="easy-build-play"
+                className="easy-btn easy-btn--primary"
+                onClick={onPlay}
+              >
+                Play it
+              </button>
+              <button
+                type="button"
+                data-testid="easy-build-close"
+                className="easy-btn"
+                onClick={onClose}
+              >
+                Done
+              </button>
+            </div>
+
+            <div role="tablist" aria-label="Easy Build tabs" className="easy-sheet-tabs">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={phoneTab === 'parts'}
+                data-testid="easy-tab-parts"
+                className="easy-sheet-tab"
+                onClick={() => setPhoneTab('parts')}
+              >
+                Parts
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={phoneTab === 'stage'}
+                data-testid="easy-tab-stage"
+                className="easy-sheet-tab"
+                onClick={() => setPhoneTab('stage')}
+              >
+                Stage
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={phoneTab === 'mood'}
+                data-testid="easy-tab-mood"
+                className="easy-sheet-tab"
+                onClick={() => setPhoneTab('mood')}
+              >
+                Mood
+              </button>
+            </div>
+
+            <div className="easy-sheet-body">
+              {phoneTab === 'parts' && renderPartsContent()}
+              {phoneTab === 'stage' && (
+                <>
+                  {renderStageCardsAndSliders()}
+                  {renderViewButtons()}
+                  <button
+                    type="button"
+                    data-testid="easy-build-pro-designer"
+                    className="easy-btn"
+                    onClick={onOpenProDesigner}
+                  >
+                    Stage designer
+                  </button>
+                </>
+              )}
+              {phoneTab === 'mood' && renderMoodAndHaze()}
+            </div>
+          </div>
+        </section>
+      </>
+    );
+  }
+
+  return (
+    <>
+      {renderOverlays()}
       <section
+        ref={sectionRef}
         role="region"
         aria-label="Easy Build"
         data-testid="easy-build-panel"
-        className="easy-build-root easy-build-root--phone"
+        className="easy-build-root"
       >
-        <div data-testid="easy-build-sheet" className="easy-build-sheet">
-          <div className="easy-sheet-top">
+        <div className="easy-build-tray">{renderPartsContent()}</div>
+
+        <div className="easy-build-stage">
+          {renderStageCardsAndSliders()}
+          {renderMoodAndHaze()}
+        </div>
+
+        <div className="easy-build-bottom">
+          <div className="easy-bottom-group">
+            <button
+              type="button"
+              data-testid="easy-undo"
+              className="easy-btn"
+              disabled={!onUndo}
+              onClick={onUndo}
+            >
+              Undo
+            </button>
+            <button
+              type="button"
+              data-testid="easy-redo"
+              className="easy-btn"
+              disabled={!onRedo}
+              onClick={onRedo}
+            >
+              Redo
+            </button>
+            {renderViewButtons()}
+          </div>
+
+          <div className="easy-bottom-group">
             <span data-testid="easy-totals" className="easy-totals-text">
               {totalsText}
             </span>
@@ -606,25 +1142,26 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
             >
               {phoneBadgeText}
             </span>
+            {showHazeHint && (
+              <button
+                type="button"
+                data-testid="easy-haze-hint"
+                className="easy-btn easy-btn--hint"
+                onClick={() => onPatchAtmo({ hazeLevel: 0.55 })}
+              >
+                Beams need haze: add some
+              </button>
+            )}
+          </div>
+
+          <div className="easy-bottom-group">
             <button
               type="button"
-              data-testid="easy-undo"
-              aria-label="Undo"
+              data-testid="easy-build-pro-designer"
               className="easy-btn"
-              disabled={!onUndo}
-              onClick={onUndo}
+              onClick={onOpenProDesigner}
             >
-              Undo
-            </button>
-            <button
-              type="button"
-              data-testid="easy-redo"
-              aria-label="Redo"
-              className="easy-btn"
-              disabled={!onRedo}
-              onClick={onRedo}
-            >
-              Redo
+              Stage designer
             </button>
             <button
               type="button"
@@ -643,150 +1180,8 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
               Done
             </button>
           </div>
-
-          <div role="tablist" aria-label="Easy Build tabs" className="easy-sheet-tabs">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={phoneTab === 'parts'}
-              data-testid="easy-tab-parts"
-              className="easy-sheet-tab"
-              onClick={() => setPhoneTab('parts')}
-            >
-              Parts
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={phoneTab === 'stage'}
-              data-testid="easy-tab-stage"
-              className="easy-sheet-tab"
-              onClick={() => setPhoneTab('stage')}
-            >
-              Stage
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={phoneTab === 'mood'}
-              data-testid="easy-tab-mood"
-              className="easy-sheet-tab"
-              onClick={() => setPhoneTab('mood')}
-            >
-              Mood
-            </button>
-          </div>
-
-          <div className="easy-sheet-body">
-            {phoneTab === 'parts' && renderPartsContent()}
-            {phoneTab === 'stage' && (
-              <>
-                {renderStageCardsAndSliders()}
-                {renderViewButtons()}
-                <button
-                  type="button"
-                  data-testid="easy-build-pro-designer"
-                  className="easy-btn"
-                  onClick={onOpenProDesigner}
-                >
-                  Stage designer
-                </button>
-              </>
-            )}
-            {phoneTab === 'mood' && renderMoodAndHaze()}
-          </div>
         </div>
       </section>
-    );
-  }
-
-  return (
-    <section
-      role="region"
-      aria-label="Easy Build"
-      data-testid="easy-build-panel"
-      className="easy-build-root"
-    >
-      <div className="easy-build-tray">{renderPartsContent()}</div>
-
-      <div className="easy-build-stage">
-        {renderStageCardsAndSliders()}
-        {renderMoodAndHaze()}
-      </div>
-
-      <div className="easy-build-bottom">
-        <div className="easy-bottom-group">
-          <button
-            type="button"
-            data-testid="easy-undo"
-            className="easy-btn"
-            disabled={!onUndo}
-            onClick={onUndo}
-          >
-            Undo
-          </button>
-          <button
-            type="button"
-            data-testid="easy-redo"
-            className="easy-btn"
-            disabled={!onRedo}
-            onClick={onRedo}
-          >
-            Redo
-          </button>
-          {renderViewButtons()}
-        </div>
-
-        <div className="easy-bottom-group">
-          <span data-testid="easy-totals" className="easy-totals-text">
-            {totalsText}
-          </span>
-          <span
-            data-testid="easy-phone-badge"
-            data-friendly={String(totals.phoneFriendly)}
-            className="easy-phone-badge"
-          >
-            {phoneBadgeText}
-          </span>
-          {showHazeHint && (
-            <button
-              type="button"
-              data-testid="easy-haze-hint"
-              className="easy-btn easy-btn--hint"
-              onClick={() => onPatchAtmo({ hazeLevel: 0.55 })}
-            >
-              Beams need haze: add some
-            </button>
-          )}
-        </div>
-
-        <div className="easy-bottom-group">
-          <button
-            type="button"
-            data-testid="easy-build-pro-designer"
-            className="easy-btn"
-            onClick={onOpenProDesigner}
-          >
-            Stage designer
-          </button>
-          <button
-            type="button"
-            data-testid="easy-build-play"
-            className="easy-btn easy-btn--primary"
-            onClick={onPlay}
-          >
-            Play it
-          </button>
-          <button
-            type="button"
-            data-testid="easy-build-close"
-            className="easy-btn"
-            onClick={onClose}
-          >
-            Done
-          </button>
-        </div>
-      </div>
-    </section>
+    </>
   );
 };

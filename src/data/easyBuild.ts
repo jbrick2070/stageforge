@@ -1041,3 +1041,127 @@ export function easyTotals(recipe: Pick<EasyRecipe, 'rows' | 'floor'>): {
     phoneFriendly,
   };
 }
+
+export function sameSlotRef(a: EasySlotRef | null | undefined, b: EasySlotRef | null | undefined): boolean {
+  if (!a || !b || a.kind !== b.kind || a.slot !== b.slot) return false;
+  return a.kind === 'floor' || a.row === (b as { kind: 'row'; row: number; slot: number }).row;
+}
+
+export function slotOccupiedLetter(recipe: EasyRecipe, ref: EasySlotRef): string {
+  if (ref.kind === 'floor') {
+    const ch = recipe.floor[ref.slot];
+    return ch && ch !== '.' ? ch : '';
+  }
+  const ch = recipe.rows[ref.row]?.[ref.slot];
+  return ch && ch !== '.' ? ch : '';
+}
+
+export function slotDepth(
+  pose: { position: [number, number, number]; target: [number, number, number] },
+  point: { x: number; y: number; z: number },
+): number {
+  const fx = pose.target[0] - pose.position[0];
+  const fy = pose.target[1] - pose.position[1];
+  const fz = pose.target[2] - pose.position[2];
+  const len = Math.hypot(fx, fy, fz);
+  if (len <= 1e-9) return 0;
+  const dx = point.x - pose.position[0];
+  const dy = point.y - pose.position[1];
+  const dz = point.z - pose.position[2];
+  return (dx * fx + dy * fy + dz * fz) / len;
+}
+
+export function nearestSlot(
+  candidates: ReadonlyArray<{ ref: EasySlotRef; sx: number; sy: number; depth: number }>,
+  x: number,
+  y: number,
+  radiusPx = 48,
+): EasySlotRef | null {
+  const valid: Array<{ ref: EasySlotRef; dist: number; depth: number }> = [];
+  for (const c of candidates) {
+    if (!Number.isFinite(c.depth) || c.depth < 0.5) continue;
+    if (!Number.isFinite(c.sx) || !Number.isFinite(c.sy)) continue;
+    const dist = Math.hypot(c.sx - x, c.sy - y);
+    if (dist > radiusPx) continue;
+    valid.push({ ref: c.ref, dist, depth: c.depth });
+  }
+  if (!valid.length) return null;
+  let minDist = Infinity;
+  for (const v of valid) {
+    if (v.dist < minDist) minDist = v.dist;
+  }
+  let best = valid[0];
+  let haveBest = false;
+  for (const v of valid) {
+    if (v.dist - minDist > 4) continue;
+    if (!haveBest || v.depth < best.depth || (v.depth === best.depth && v.dist < best.dist)) {
+      best = v;
+      haveBest = true;
+    }
+  }
+  return best.ref;
+}
+
+export function easySlotsFor(recipe: EasyRecipe, letter: string): EasySlotRef[] {
+  if (isFloorLetter(letter)) {
+    return Array.from({ length: EASY_FLOOR_SLOTS }, (_, slot) => ({ kind: 'floor' as const, slot }));
+  }
+  if (isHungLetter(letter)) {
+    const slotCount = EASY_SLOT_COUNT[recipe.truss];
+    const out: EasySlotRef[] = [];
+    for (let row = 0; row < recipe.rows.length; row++) {
+      for (let slot = 0; slot < slotCount; slot++) {
+        out.push({ kind: 'row', row, slot });
+      }
+    }
+    return out;
+  }
+  return [];
+}
+
+export function movePart(recipe: EasyRecipe, from: EasySlotRef, to: EasySlotRef): EasyRecipe {
+  if (from.kind !== to.kind) {
+    throw new Error('Cannot move a truss part to the floor or a floor part to a truss.');
+  }
+  if (from.kind === 'floor' && to.kind === 'floor') {
+    if (
+      from.slot < 0 ||
+      from.slot >= EASY_FLOOR_SLOTS ||
+      to.slot < 0 ||
+      to.slot >= EASY_FLOOR_SLOTS
+    ) {
+      throw new Error('Floor slot is out of range.');
+    }
+    if (from.slot === to.slot) return recipe;
+    const a = recipe.floor[from.slot];
+    const b = recipe.floor[to.slot];
+    if (a === '.') return recipe;
+    let floor = setCharAt(recipe.floor, from.slot, b);
+    floor = setCharAt(floor, to.slot, a);
+    return { ...recipe, floor };
+  }
+  if (from.kind === 'row' && to.kind === 'row') {
+    const slotCount = EASY_SLOT_COUNT[recipe.truss];
+    if (
+      from.row < 0 ||
+      from.row >= recipe.rows.length ||
+      to.row < 0 ||
+      to.row >= recipe.rows.length ||
+      from.slot < 0 ||
+      from.slot >= slotCount ||
+      to.slot < 0 ||
+      to.slot >= slotCount
+    ) {
+      throw new Error('Truss slot is out of range.');
+    }
+    if (from.row === to.row && from.slot === to.slot) return recipe;
+    const a = recipe.rows[from.row][from.slot];
+    const b = recipe.rows[to.row][to.slot];
+    if (a === '.') return recipe;
+    const rows = [...recipe.rows];
+    rows[from.row] = setCharAt(rows[from.row], from.slot, b);
+    rows[to.row] = setCharAt(rows[to.row], to.slot, a);
+    return { ...recipe, rows };
+  }
+  return recipe;
+}
