@@ -375,6 +375,13 @@ function createAiHelperIpcHandlers(options = {}) {
     }
     if (run.cancelTimer === null && typeof run.finish === 'function') {
       run.cancelTimer = setTimeout(() => {
+        try {
+          if (run.child && typeof run.child.kill === 'function') {
+            run.child.kill('SIGKILL');
+          }
+        } catch {
+          // Child may already have exited.
+        }
         run.finish({ ok: false, error: 'It stopped with an error.' });
       }, CANCEL_FALLBACK_MS);
       if (typeof run.cancelTimer.unref === 'function') {
