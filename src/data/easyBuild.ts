@@ -364,6 +364,13 @@ function makeEmptyPods(recipe: EasyRecipe, W: number, D: number): TrussPodConfig
   }));
 }
 
+export function easySlotUnitId(ref: EasySlotRef): string {
+  if (ref.kind === 'row') {
+    return `ea51b11d-0000-4000-8000-${ref.row.toString(16).padStart(4, '0')}${ref.slot.toString(16).padStart(8, '0')}`;
+  }
+  return `ea51b11d-f100-4000-8000-0000${ref.slot.toString(16).padStart(8, '0')}`;
+}
+
 export function buildRigFromRecipe(rawRecipe: EasyRecipe): RigConfig {
   const recipe = parseEasyRecipe(rawRecipe);
   const base = createBlankDesign(RIG_TEMPLATES.blank_stage);
@@ -437,6 +444,7 @@ export function buildRigFromRecipe(rawRecipe: EasyRecipe): RigConfig {
       }
       const unitOverrides: FixtureUnitOverride[] = slots.map((slotIndex, index) => ({
         index,
+        unitId: easySlotUnitId({ kind: 'row', row: rowIdx, slot: slotIndex }),
         pose: slotPoses[slotIndex],
       }));
       const group: MountedFixtureGroup = {
@@ -474,6 +482,7 @@ export function buildRigFromRecipe(rawRecipe: EasyRecipe): RigConfig {
       const slotX = floorSlotX(W, slotIndex);
       return {
         index,
+        unitId: easySlotUnitId({ kind: 'floor', slot: slotIndex }),
         pose: {
           x: slotX,
           y: stageSurfaceHeight(rigSoFar, slotX, floorZ),
@@ -598,9 +607,11 @@ export function recipeFromRig(rig: RigConfig, look: ShowState): EasyRecipe | nul
     if (
       pod.id !== `easy-row-${rowIdx}` ||
       SHAPE_TO_TRUSS[pod.shape] !== truss ||
+      pod.path !== undefined ||
       pod.motorized ||
       pod.trussProfileId !== undefined ||
       pod.hoistId !== undefined ||
+      pod.hoistCount !== undefined ||
       Math.abs(pod.x) > 0.02 ||
       Math.abs(pod.rotationY) > 0.02 ||
       Math.abs(pod.baseY - heightM) > 0.02 ||
@@ -618,15 +629,34 @@ export function recipeFromRig(rig: RigConfig, look: ShowState): EasyRecipe | nul
       if (!letter || group.id !== `easy-r${rowIdx}-${group.type}` || seenTypes.has(group.type)) {
         return null;
       }
-      if (group.catalogId !== undefined || group.dmxMode !== undefined || group.dmxChannels !== undefined) {
+      if (
+        group.modelName !== FIXTURE_CATALOG[group.type].modelName ||
+        group.catalogId !== undefined ||
+        group.dmxMode !== undefined ||
+        group.dmxChannels !== undefined ||
+        group.optics !== undefined ||
+        group.circuitGroup !== undefined ||
+        group.phase !== undefined
+      ) {
         return null;
       }
       seenTypes.add(group.type);
       if (!group.unitOverrides || group.unitOverrides.length !== group.count || group.count < 1) {
         return null;
       }
-      for (const u of group.unitOverrides) {
-        if (!u.pose || u.label !== undefined || u.focusMarkId !== undefined) return null;
+      for (let uIdx = 0; uIdx < group.unitOverrides.length; uIdx++) {
+        const u = group.unitOverrides[uIdx];
+        if (
+          u.index !== uIdx ||
+          !u.pose ||
+          u.fixtureId !== undefined ||
+          u.label !== undefined ||
+          u.dmxUniverse !== undefined ||
+          u.dmxStartChannel !== undefined ||
+          u.focusMarkId !== undefined
+        ) {
+          return null;
+        }
         if (Math.abs(u.pose.y - mountY) > 0.02 || Math.abs(u.pose.yaw) > 0.02) return null;
         let matched = -1;
         for (let s = 0; s < slotPoses.length; s++) {
@@ -636,6 +666,12 @@ export function recipeFromRig(rig: RigConfig, look: ShowState): EasyRecipe | nul
           }
         }
         if (matched < 0 || chars[matched] !== '.') return null;
+        if (
+          u.unitId !== undefined &&
+          u.unitId.toLowerCase() !== easySlotUnitId({ kind: 'row', row: rowIdx, slot: matched })
+        ) {
+          return null;
+        }
         chars[matched] = letter;
       }
     }
@@ -650,7 +686,15 @@ export function recipeFromRig(rig: RigConfig, look: ShowState): EasyRecipe | nul
     if (!letter || group.id !== `easy-floor-${group.type}` || seenFloorTypes.has(group.type)) {
       return null;
     }
-    if (group.catalogId !== undefined || group.dmxMode !== undefined || group.dmxChannels !== undefined) {
+    if (
+      group.modelName !== FLOOR_FX_CATALOG[group.type].modelName ||
+      group.catalogId !== undefined ||
+      group.dmxMode !== undefined ||
+      group.dmxChannels !== undefined ||
+      group.optics !== undefined ||
+      group.circuitGroup !== undefined ||
+      group.phase !== undefined
+    ) {
       return null;
     }
     seenFloorTypes.add(group.type);
@@ -664,8 +708,19 @@ export function recipeFromRig(rig: RigConfig, look: ShowState): EasyRecipe | nul
     ) {
       return null;
     }
-    for (const u of group.unitOverrides) {
-      if (!u.pose || u.label !== undefined || u.focusMarkId !== undefined) return null;
+    for (let uIdx = 0; uIdx < group.unitOverrides.length; uIdx++) {
+      const u = group.unitOverrides[uIdx];
+      if (
+        u.index !== uIdx ||
+        !u.pose ||
+        u.fixtureId !== undefined ||
+        u.label !== undefined ||
+        u.dmxUniverse !== undefined ||
+        u.dmxStartChannel !== undefined ||
+        u.focusMarkId !== undefined
+      ) {
+        return null;
+      }
       if (Math.abs(u.pose.z) > 0.02 || Math.abs(u.pose.yaw) > 0.02) return null;
       const expectedY = stageSurfaceHeight(rig, u.pose.x, floorZ);
       if (Math.abs(u.pose.y - expectedY) > 0.02) return null;
@@ -677,6 +732,12 @@ export function recipeFromRig(rig: RigConfig, look: ShowState): EasyRecipe | nul
         }
       }
       if (matched < 0 || floorChars[matched] !== '.') return null;
+      if (
+        u.unitId !== undefined &&
+        u.unitId.toLowerCase() !== easySlotUnitId({ kind: 'floor', slot: matched })
+      ) {
+        return null;
+      }
       floorChars[matched] = letter;
     }
   }
@@ -695,7 +756,7 @@ export function recipeFromRig(rig: RigConfig, look: ShowState): EasyRecipe | nul
       : '';
 
   try {
-    return parseEasyRecipe({
+    const parsed = parseEasyRecipe({
       v: 1,
       room,
       truss,
@@ -709,6 +770,38 @@ export function recipeFromRig(rig: RigConfig, look: ShowState): EasyRecipe | nul
       haze: look.atmo?.hazeLevel ?? 0,
       name,
     });
+    const rebuilt = buildRigFromRecipe(parsed);
+    if (rebuilt.trussPods.length !== rig.trussPods.length || rebuilt.floorFx.length !== rig.floorFx.length) {
+      return null;
+    }
+    for (let r = 0; r < rebuilt.trussPods.length; r++) {
+      const rp = rebuilt.trussPods[r];
+      const ap = rig.trussPods[r];
+      if (rp.fixtures.length !== ap.fixtures.length) return null;
+      for (let g = 0; g < rp.fixtures.length; g++) {
+        const rg = rp.fixtures[g];
+        const ag = ap.fixtures[g];
+        if (
+          rg.id !== ag.id ||
+          rg.dmxUniverse !== ag.dmxUniverse ||
+          rg.dmxStartChannel !== ag.dmxStartChannel
+        ) {
+          return null;
+        }
+      }
+    }
+    for (let g = 0; g < rebuilt.floorFx.length; g++) {
+      const rg = rebuilt.floorFx[g];
+      const ag = rig.floorFx[g];
+      if (
+        rg.id !== ag.id ||
+        rg.dmxUniverse !== ag.dmxUniverse ||
+        rg.dmxStartChannel !== ag.dmxStartChannel
+      ) {
+        return null;
+      }
+    }
+    return parsed;
   } catch {
     return null;
   }

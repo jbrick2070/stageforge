@@ -11957,7 +11957,7 @@ export const App: React.FC = () => {
               if (!audioDiscrete.playing) handlePrimaryTogglePlay();
             }}
             onClose={closeEasyBuild}
-            projectPoint={(x, y, z) => engineRef.current?.projectPreviewSpotlightPoint(x, y, z) ?? null}
+            projectPoint={viewMode === 'perspective' ? (x, y, z) => engineRef.current?.projectPreviewSpotlightPoint(x, y, z) ?? null : undefined}
             getStageCameraPose={() => engineRef.current?.getCameraPose() ?? null}
           />
         </ErrorBoundary>

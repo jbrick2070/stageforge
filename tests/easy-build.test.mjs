@@ -444,3 +444,84 @@ test('Sprint 113 helpers: slotDepth, nearestSlot tie-break, movePart move/swap/k
   assert.equal(floorSlots.length, 9);
   assert.ok(floorSlots.every((s) => s.kind === 'floor'));
 });
+
+test('Wave Easy 1 Opus regressions (H1, M1, sameEasyRecipe): Pro DMX/identity/circuit edits return null and slot UUIDs preserve laser inhibits across removal', async () => {
+  const { easySlotUnitId, removePart, sameEasyRecipe } = easyBuildMod;
+  const { laserProjectorKeys, laserReferenceTransition } = await vite.ssrLoadModule('/src/data/laserProjectors.ts');
+
+  const uuidRe = /^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/;
+  const clubRig = buildRigFromRecipe(EASY_KITS.club);
+  const clubLook = { ...INITIAL_SHOW_STATE, ...easyLookPatch(EASY_KITS.club), atmo: { ...INITIAL_SHOW_STATE.atmo, hazeLevel: EASY_KITS.club.haze } };
+  assert.deepEqual(recipeFromRig(clubRig, clubLook), EASY_KITS.club);
+
+  for (const pod of clubRig.trussPods) {
+    for (const g of pod.fixtures) {
+      for (const u of g.unitOverrides ?? []) {
+        assert.match(u.unitId, uuidRe);
+      }
+    }
+  }
+
+  // H1: any Pro DMX patch, unit patch, fixtureId, custom unitId, circuitGroup, phase, optics, or hoistCount edit returns null
+  const repatchedGroup = structuredClone(clubRig);
+  repatchedGroup.trussPods[0].fixtures[0].dmxUniverse = 2;
+  repatchedGroup.trussPods[0].fixtures[0].dmxStartChannel = 201;
+  assert.equal(recipeFromRig(repatchedGroup, clubLook), null);
+
+  const repatchedUnit = structuredClone(clubRig);
+  repatchedUnit.trussPods[0].fixtures[0].unitOverrides[0].dmxStartChannel = 301;
+  assert.equal(recipeFromRig(repatchedUnit, clubLook), null);
+
+  const withFixtureId = structuredClone(clubRig);
+  withFixtureId.trussPods[0].fixtures[0].unitOverrides[0].fixtureId = '101';
+  assert.equal(recipeFromRig(withFixtureId, clubLook), null);
+
+  const withCustomUnitId = structuredClone(clubRig);
+  withCustomUnitId.trussPods[0].fixtures[0].unitOverrides[0].unitId = '11111111-2222-4333-8444-555555555555';
+  assert.equal(recipeFromRig(withCustomUnitId, clubLook), null);
+
+  const withCircuit = structuredClone(clubRig);
+  withCircuit.trussPods[0].fixtures[0].circuitGroup = 'A';
+  assert.equal(recipeFromRig(withCircuit, clubLook), null);
+
+  const withPhase = structuredClone(clubRig);
+  withPhase.floorFx[0].phase = 'L2';
+  assert.equal(recipeFromRig(withPhase, clubLook), null);
+
+  const withHoistCount = structuredClone(clubRig);
+  withHoistCount.trussPods[0].hoistCount = 3;
+  assert.equal(recipeFromRig(withHoistCount, clubLook), null);
+
+  // M1: inhibiting laser #2 (slot index of 2nd laser in Laser dome) and removing laser #1 keeps laser #2's key intact
+  const domeBefore = EASY_KITS['laser-dome'];
+  const rigBefore = buildRigFromRecipe(domeBefore);
+  const laserGroupBefore = rigBefore.trussPods[0].fixtures.find((g) => g.type === 'laser');
+  const laserSlots = [...domeBefore.rows[0]]
+    .map((ch, idx) => (ch === 'l' ? idx : -1))
+    .filter((idx) => idx >= 0);
+  assert.ok(laserSlots.length >= 2);
+  const firstLaserSlot = laserSlots[0];
+  const secondLaserSlot = laserSlots[1];
+
+  const inhibitedKeyBefore = laserProjectorKeys('easy-row-0', laserGroupBefore, 1).key;
+  assert.equal(inhibitedKeyBefore, `unit:${easySlotUnitId({ kind: 'row', row: 0, slot: secondLaserSlot }).toUpperCase()}`);
+
+  const domeAfter = removePart(domeBefore, { kind: 'row', row: 0, slot: firstLaserSlot }, false);
+  const rigAfter = buildRigFromRecipe(domeAfter);
+  const laserGroupAfter = rigAfter.trussPods[0].fixtures.find((g) => g.type === 'laser');
+
+  // After removing laser #1, the laser at secondLaserSlot is now index 0 in laserGroupAfter, and still holds the exact same unit key!
+  const firstRemainingKeyAfter = laserProjectorKeys('easy-row-0', laserGroupAfter, 0).key;
+  assert.equal(firstRemainingKeyAfter, inhibitedKeyBefore);
+
+  const transition = laserReferenceTransition(rigBefore, rigAfter);
+  assert.ok(transition instanceof Map);
+  assert.equal(transition.get(inhibitedKeyBefore), inhibitedKeyBefore);
+  const removedFirstKey = laserProjectorKeys('easy-row-0', laserGroupBefore, 0).key;
+  assert.equal(transition.has(removedFirstKey), false);
+
+  // sameEasyRecipe checks every field and row count
+  assert.equal(sameEasyRecipe(EASY_KITS.club, { ...EASY_KITS.club, rows: [...EASY_KITS.club.rows] }), true);
+  assert.equal(sameEasyRecipe(EASY_KITS.club, { ...EASY_KITS.club, widthM: 9 }), false);
+  assert.equal(sameEasyRecipe(EASY_KITS.club, { ...EASY_KITS.club, rows: ['w.b.w.b.w', '.........'] }), false);
+});

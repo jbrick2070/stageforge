@@ -271,6 +271,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     if (!ok) {
       setStatus('Stage change was declined or unavailable');
     } else {
+      recipeRef.current = parsed;
       setShareFallbackUrl(null);
       setStatus('');
       if (popped.length) triggerPop(popped);
