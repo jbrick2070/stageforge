@@ -57,6 +57,13 @@ export function applyDemoLighting(state: ShowState, pos: DemoPosition, signalTow
   const { phrase, primaryColor, accentColor } = resolved;
   const beamGroup = resolveHeadSpec(phrase.beamHead, primaryColor, accentColor, signalTower);
   const washGroup = resolveHeadSpec(phrase.washHead, accentColor, primaryColor, false);
+  const keepCustomTourText =
+    !phrase.tourTextOverride
+    && !signalTower
+    && state.led.visualMode === 'tour_text'
+    && Boolean(state.led.tourText.trim())
+    && state.led.tourText !== 'STAGEFORGE // WORLD TOUR';
+  const ledVisualMode = keepCustomTourText ? 'tour_text' : phrase.ledMode;
 
   if (pos.beforeDownbeat) {
     const openingTourText = phrase.tourTextOverride
@@ -108,7 +115,7 @@ export function applyDemoLighting(state: ShowState, pos: DemoPosition, signalTow
       led: {
         ...state.led,
         enabled: false,
-        visualMode: phrase.ledMode,
+        visualMode: ledVisualMode,
         brightness: 0,
         speed: 0.12,
         tourText: openingTourText,
@@ -188,7 +195,7 @@ export function applyDemoLighting(state: ShowState, pos: DemoPosition, signalTow
     led: {
       ...state.led,
       enabled: ledEnabled,
-      visualMode: phrase.ledMode,
+      visualMode: ledVisualMode,
       brightness: ledBrightness,
       speed: ledSpeed,
       tourText,

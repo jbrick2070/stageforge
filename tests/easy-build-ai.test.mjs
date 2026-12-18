@@ -11,14 +11,17 @@ const vite = await createServer({
 after(() => vite.close());
 
 const { EASY_KITS } = await vite.ssrLoadModule('/src/data/easyBuild.ts');
-const { AI_RECIPE_PARSE_ERROR, buildAiRecipePrompt, extractRecipeFromAiReply } =
+const { AI_RECIPE_PARSE_ERROR, buildAiRecipePrompt, cleanAiWish, extractRecipeFromAiReply } =
   await vite.ssrLoadModule('/src/data/easyBuildAi.ts');
 
-test('buildAiRecipePrompt stays <= 4000 chars with a 500-char wish and Festival kit, contains Festival JSON, and strips control/bidi chars', () => {
+test('buildAiRecipePrompt stays <= 4000 chars with a 500-char wish and Festival kit, preserves the full 500-char wish, contains Festival JSON, and strips control/bidi chars', () => {
   const longWish = `\u202E${'cyberpunk laser rave '.repeat(30)}\u0007`;
+  const cleanedWish = cleanAiWish(longWish);
+  assert.equal(cleanedWish.length, 500);
   const prompt = buildAiRecipePrompt(longWish, EASY_KITS.festival);
   assert.ok(prompt.length <= 4000, `prompt length ${prompt.length} exceeded 4000`);
   assert.ok(prompt.includes(JSON.stringify(EASY_KITS.festival)));
+  assert.ok(prompt.includes(cleanedWish), 'full 500-char wish must survive at the end of prompt');
   assert.equal(/[\u0000-\u0009\u000B-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/.test(prompt), false);
 });
 

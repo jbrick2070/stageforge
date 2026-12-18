@@ -25,6 +25,7 @@ const MAX_PROMPT_CHARS = 4000;
 const MAX_STDIO_CHARS = 262144;
 const MAX_JSON_REPLY_CHARS = 4096;
 const RUN_TIMEOUT_MS = 120000;
+const CANCEL_FALLBACK_MS = 1500;
 
 const BLOCKED_ENV_UPPER = new Set([
   'NODE_OPTIONS',
@@ -32,6 +33,9 @@ const BLOCKED_ENV_UPPER = new Set([
   'ELECTRON_NO_ATTACH_CONSOLE',
 ]);
 
+// Flags verified against Claude Code CLI 2.1.352 (`claude --help` on 2026-12-18):
+// `--safe-mode` disables hooks/plugins/customizations and `--disable-slash-commands`
+// disables skills/commands alongside `--tools ""` and `--strict-mcp-config`.
 const AI_TOOLS = Object.freeze([
   Object.freeze({
     id: 'claude',
@@ -57,9 +61,13 @@ const AI_TOOLS = Object.freeze([
 
 const TOOL_BY_ID = new Map(AI_TOOLS.map((t) => [t.id, t]));
 
+function stripDirQuotes(dir) {
+  if (typeof dir !== 'string') return '';
+  return dir.trim().replace(/^"+|"+$/g, '').trim();
+}
+
 function isSafeAbsoluteDir(dir, platform) {
-  if (typeof dir !== 'string') return false;
-  const trimmed = dir.trim();
+  const trimmed = stripDirQuotes(dir);
   if (!trimmed) return false;
   // Reject Windows/POSIX UNC network shares (`\\server\share` or `//server/share`).
   if (trimmed.startsWith('\\\\') || trimmed.startsWith('//')) return false;
@@ -91,7 +99,7 @@ function buildSearchDirs({ pathEnv, platform, homedir, localAppData }) {
   const out = [];
   for (const candidate of rawDirs) {
     if (!isSafeAbsoluteDir(candidate, platform)) continue;
-    const norm = pathImpl.normalize(candidate.trim());
+    const norm = pathImpl.normalize(stripDirQuotes(candidate));
     const key = platform === 'win32' ? norm.toLowerCase() : norm;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -253,6 +261,8 @@ function createAiHelperIpcHandlers(options = {}) {
         child: null,
         canceled: false,
         cleaned: false,
+        cancelTimer: null,
+        finish: null,
         donePromise,
       };
       activeRun = run;
@@ -260,6 +270,10 @@ function createAiHelperIpcHandlers(options = {}) {
       const finish = (result) => {
         if (settled) return;
         settled = true;
+        if (run.cancelTimer !== null) {
+          clearTimeout(run.cancelTimer);
+          run.cancelTimer = null;
+        }
         if (activeRun === run) {
           activeRun = null;
         }
@@ -270,6 +284,7 @@ function createAiHelperIpcHandlers(options = {}) {
         resolveDone();
         resolve(result);
       };
+      run.finish = finish;
 
       let child;
       try {
@@ -303,7 +318,10 @@ function createAiHelperIpcHandlers(options = {}) {
                 finish({ ok: false, error: "It isn't installed." });
                 return;
               }
-              if (err.killed || err.code === 'ETIMEDOUT') {
+              if (
+                err.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+                && (err.code === 'ETIMEDOUT' || err.killed)
+              ) {
                 finish({ ok: false, error: 'It took too long.' });
                 return;
               }
@@ -354,6 +372,14 @@ function createAiHelperIpcHandlers(options = {}) {
       }
     } catch {
       // Child may already have exited.
+    }
+    if (run.cancelTimer === null && typeof run.finish === 'function') {
+      run.cancelTimer = setTimeout(() => {
+        run.finish({ ok: false, error: 'It stopped with an error.' });
+      }, CANCEL_FALLBACK_MS);
+      if (typeof run.cancelTimer.unref === 'function') {
+        run.cancelTimer.unref();
+      }
     }
     return run.donePromise;
   }

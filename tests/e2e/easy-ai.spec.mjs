@@ -114,3 +114,28 @@ test('desktop two-click approval resets on wish edit and holds stale reply for e
   await page.getByTestId('easy-ai-apply').click();
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe.rig().trussPods[0]?.shape)).toBe('circle');
 });
+
+test('desktop AI run from a Pro stage (kit picker) always holds reply in easy-ai-paste for manual Apply', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/?probe&no-sw&ui=focused');
+  await expect(page.getByTestId('mode-rail-build')).toBeVisible();
+
+  await page.evaluate((json) => {
+    window.stageforgeDesktop = {
+      aiHelperFind: async () => [{ id: 'claude', label: 'Claude Code' }],
+      aiHelperRun: async () => ({ ok: true, text: json }),
+    };
+  }, JSON.stringify({ ...LASER_DOME_RECIPE, name: '' }));
+
+  await page.getByTestId('mode-rail-build').click();
+  await expect(page.getByTestId('easy-kit-club')).toBeVisible();
+  await page.getByTestId('easy-ai').click();
+  await page.getByTestId('easy-ai-run').click();
+  await page.getByTestId('easy-ai-approve').click();
+
+  await expect(page.getByTestId('easy-build-status')).toHaveText(
+    "Your AI's stage recipe is ready below. Click Apply to use it.",
+  );
+  // Still on Signal Tower Pro stage until Apply is clicked
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.rig().name)).toBe('Signal Tower Broadcast Rig');
+});

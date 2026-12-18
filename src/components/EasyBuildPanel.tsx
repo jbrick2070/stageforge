@@ -211,6 +211,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   const rigRef = useRef(rig);
   const lookRef = useRef(look);
   const mirrorRef = useRef(mirror);
+  const aiOpenRef = useRef(aiOpen);
   const mountedRef = useRef(true);
   const sectionRef = useRef<HTMLElement | null>(null);
   const sheetRef = useRef<HTMLDivElement | null>(null);
@@ -229,6 +230,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   rigRef.current = rig;
   lookRef.current = look;
   mirrorRef.current = mirror;
+  aiOpenRef.current = aiOpen;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -411,12 +413,13 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
 
   const applyAiRecipe = (nextRecipe: EasyRecipe): boolean => {
     const current = recipeFromRig(rigRef.current, lookRef.current);
+    const nameChanged = nextRecipe.name !== (current?.name ?? '');
     let lookedInsideHistory = false;
     const ok = onApplyRig(buildRigFromRecipe(nextRecipe), current === null, undefined, () => {
       lookedInsideHistory = true;
       onPatchState(easyLookPatch(nextRecipe));
       onPatchAtmo({ hazeLevel: nextRecipe.haze });
-      onPatchLed?.(easyNamePatch(nextRecipe.name));
+      if (nameChanged) onPatchLed?.(easyNamePatch(nextRecipe.name));
     });
     if (!ok) {
       setStatus('Stage change was declined or unavailable');
@@ -425,7 +428,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     if (!lookedInsideHistory) {
       onPatchState(easyLookPatch(nextRecipe));
       onPatchAtmo({ hazeLevel: nextRecipe.haze });
-      onPatchLed?.(easyNamePatch(nextRecipe.name));
+      if (nameChanged) onPatchLed?.(easyNamePatch(nextRecipe.name));
     }
     setShareFallbackUrl(null);
     setAiDeferredReady(false);
@@ -478,7 +481,12 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
         return;
       }
       const liveCurrent = recipeFromRig(rigRef.current, lookRef.current);
-      if (askedRecipe !== null && liveCurrent !== null && sameEasyRecipe(askedRecipe, liveCurrent)) {
+      if (
+        aiOpenRef.current
+        && askedRecipe !== null
+        && liveCurrent !== null
+        && sameEasyRecipe(askedRecipe, liveCurrent)
+      ) {
         applyAiRecipe(nextRecipe);
       } else {
         setAiPaste(JSON.stringify(nextRecipe, null, 2));

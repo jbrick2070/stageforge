@@ -2836,10 +2836,13 @@ async function executeOfflineFramePump(params: SharedOfflineFramePumpParams): Pr
       if (readCameraPose && camBindings) {
         const pose = readCameraPose(showMs);
         if (pose.hasPose) {
+          const frameFov = height > width
+            ? Math.max(pose.fov, Math.min(75, pose.fov * 1.3))
+            : pose.fov;
           applyEngineCameraShotPose(camBindings, {
             position: pose.position,
             target: pose.target,
-            fov: pose.fov,
+            fov: frameFov,
             projection: 'perspective',
             viewMode: 'perspective',
             zoom: 1,

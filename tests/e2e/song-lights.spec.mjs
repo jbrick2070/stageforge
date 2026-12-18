@@ -114,3 +114,43 @@ test('dropping an audio file onto the Studio window loads the track', async ({ p
 
   await expect(page.getByText('Loaded Track: drop-song')).toBeVisible({ timeout: 15_000 });
 });
+
+test('custom Easy Build stage name survives uploaded song Auto-LD and Share, and uploading during Detroit Concert does not attach a song map', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/?probe&no-sw&ui=focused');
+  page.on('dialog', (d) => void d.accept());
+
+  await page.getByTestId('mode-rail-build').click();
+  await page.getByTestId('easy-kit-club').click();
+  await page.getByTestId('easy-name').fill('DJ ANNA');
+  await page.getByTestId('easy-name').press('Enter');
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.showStateSummary().tourText)).toBe('DJ ANNA');
+
+  const wavBytes = Array.from(makeBeatGridWav(64, (bar) => (bar >= 16 && bar <= 31 ? 30000 : 6000)));
+  await page.evaluate((bytes) => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([new Uint8Array(bytes)], 'anna-set.wav', { type: 'audio/wav' }));
+    document.body.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+  }, wavBytes);
+
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.songMap()), { timeout: 30_000 }).not.toBeNull();
+  // Custom tourText and Easy Build name box survive Auto-LD
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.showStateSummary().tourText)).toBe('DJ ANNA');
+  await expect(page.getByTestId('easy-name')).toHaveValue('DJ ANNA');
+
+  // Now start Detroit Act 1 and drop an audio track -> songMap stays null (Opus H1)
+  await page.getByTestId('easy-build-close').click();
+  await page.evaluate(() => window.stageforgeProbe.startConcertAct(0));
+  await expect
+    .poll(() => page.evaluate(() => window.stageforgeProbe.graphicsProbe().detroitActId), { timeout: 30_000 })
+    .toBe('detroit-act-1');
+  await page.evaluate((bytes) => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([new Uint8Array(bytes)], 'mid-concert.wav', { type: 'audio/wav' }));
+    document.body.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+  }, wavBytes);
+  await expect(page.getByText('Loaded Track: mid-concert')).toBeVisible({ timeout: 15_000 });
+  await page.waitForTimeout(800);
+  expect(await page.evaluate(() => window.stageforgeProbe.songMap())).toBeNull();
+  expect(await page.evaluate(() => window.stageforgeProbe.graphicsProbe().detroitActId)).toBe('detroit-act-1');
+});

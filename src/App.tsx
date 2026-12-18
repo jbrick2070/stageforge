@@ -3698,6 +3698,7 @@ export const App: React.FC = () => {
           const activeActIdx = concertActIndexRef.current;
           if (
             metrics.demo
+            && audioEngineRef.current?.isDemoTrackActive()
             && activeActIdx !== null
             && concertAutoAdvanceRef.current
             && activeActIdx + 1 < DETROIT_CONCERT_ACTS.length
@@ -5213,6 +5214,7 @@ export const App: React.FC = () => {
       const abort = new AbortController();
       beatGridAbortRef.current = abort;
       const uploadBpm = bpmRef.current;
+      const uploadDirtyRev = sessionDirtyMutationRevRef.current;
       const uploadedName = file.name;
       setBeatGridStatus({ state: 'analyzing', trackName: name });
       void analyzeFileSong(file, abort.signal).then(({ status: result, envelope, durationMs }) => {
@@ -5236,7 +5238,7 @@ export const App: React.FC = () => {
           showToast(`Beat grid ready: ${result.grid.bpm} BPM`);
           if (envelope && durationMs !== undefined) {
             void import('./audio/songSections').then(({ detectSongSections, formatSongSectionsToast }) => {
-              if (!stillCurrent()) return;
+              if (!stillCurrent() || concertActIndexRef.current !== null) return;
               const activeGrid = audioEngineRef.current?.getBeatGrid();
               if (!activeGrid || Math.abs(activeGrid.bpm - result.grid.bpm) >= 0.05) return;
               const map = detectSongSections(envelope, SONG_ENVELOPE_HOP_MS, activeGrid, durationMs, uploadedName);
@@ -5246,7 +5248,9 @@ export const App: React.FC = () => {
                 const canAutoStartLd =
                   allows(clockModeRef.current, 'autoLD', 'auto_ld')
                   && timelineRef.current.mode === 'idle'
-                  && concertActIndexRef.current === null;
+                  && concertActIndexRef.current === null
+                  && !liveDmxRef.current.hasOutputActivity()
+                  && (autoDirRef.current || sessionDirtyMutationRevRef.current === uploadDirtyRev);
                 if (canAutoStartLd) {
                   if (!autoDirRef.current) toggleDirector();
                   else directorArmed.current = true;
