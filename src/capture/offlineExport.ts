@@ -352,7 +352,7 @@ function evaluateOfflineDimensionsLedger(
   });
   const notices: string[] = [];
   const origSettings = stillHost.getRenderSettings();
-  const is4k = width > 1920 || height > 1080;
+  const is4k = width * height > 1920 * 1080;
   let disableCinematicDepth = false;
 
   if (!report.allowed) {
@@ -400,7 +400,8 @@ export function evaluateOfflineResolutionLedger(
   preset: OfflineResolutionPreset,
 ): OfflineResolutionLedgerCheck {
   const dims = OFFLINE_RESOLUTION_DIMENSIONS[preset];
-  return evaluateOfflineDimensionsLedger(stillHost, dims.width, dims.height, preset.toUpperCase());
+  const label = preset === 'vertical' ? '9:16' : preset.toUpperCase();
+  return evaluateOfflineDimensionsLedger(stillHost, dims.width, dims.height, label);
 }
 
 function makeSilentAudioMetrics(trackName: string): AudioMetrics {
@@ -816,6 +817,7 @@ interface ExportViewportSnapshot {
   readonly origIsOrtho: boolean;
   readonly switchedOrthoToPersp: boolean;
   readonly origPerspAspect: number;
+  readonly origPerspFov: number | null;
   readonly origPerspPose: {
     readonly position: [number, number, number];
     readonly target: [number, number, number];
@@ -859,6 +861,7 @@ function configureExportViewportAndCamera(
   const origIsOrtho = 'isOrthographicCamera' in origCamera && Boolean((origCamera as THREE.OrthographicCamera).isOrthographicCamera);
   const perspCam = (camBindings?.perspectiveCamera ?? (!origIsOrtho ? origCamera : null)) as THREE.PerspectiveCamera | null;
   const origPerspAspect = perspCam ? perspCam.aspect : origCssWidth / Math.max(1, origCssHeight);
+  const origPerspFov = perspCam ? perspCam.fov : null;
   const origPerspPose = camBindings
     ? {
         position: [
@@ -912,6 +915,7 @@ function configureExportViewportAndCamera(
     origIsOrtho,
     switchedOrthoToPersp,
     origPerspAspect,
+    origPerspFov,
     origPerspPose,
     origOrthoLeft,
     origOrthoRight,
@@ -940,8 +944,12 @@ function configureExportViewportAndCamera(
     renderer.setPixelRatio(1);
     renderer.setSize(width, height, false);
     if (!exportIsOrtho) {
-      (exportCamera as THREE.PerspectiveCamera).aspect = width / height;
-      (exportCamera as THREE.PerspectiveCamera).updateProjectionMatrix();
+      const expPersp = exportCamera as THREE.PerspectiveCamera;
+      expPersp.aspect = width / height;
+      if (height > width && origPerspFov !== null) {
+        expPersp.fov = Math.min(75, origPerspFov * 1.3);
+      }
+      expPersp.updateProjectionMatrix();
     } else {
       const ortho = exportCamera as THREE.OrthographicCamera;
       const halfH = Math.abs(ortho.top - ortho.bottom) * 0.5;
@@ -987,6 +995,9 @@ function restoreExportViewportAndCamera(r: ExportViewportSnapshot): void {
     const perspCam = (r.camBindings?.perspectiveCamera ?? (!r.origIsOrtho ? r.origCamera : null)) as THREE.PerspectiveCamera | null;
     if (perspCam) {
       perspCam.aspect = r.origPerspAspect;
+      if (r.origPerspFov !== null) {
+        perspCam.fov = r.origPerspFov;
+      }
       perspCam.updateProjectionMatrix();
     }
     if (r.origIsOrtho) {
@@ -3105,8 +3116,8 @@ export async function runOfflineExport(
         },
       });
     } else {
-      // Web in-memory Blob fallback strictly capped at <= 1080p and <= 10 min (`EL10`).
-      if (codecCap.height > OFFLINE_WEB_BLOB_MAX_HEIGHT) {
+      // Web in-memory Blob fallback strictly capped at <= 1080p pixel count and <= 10 min (`EL10`).
+      if (codecCap.width * codecCap.height > 1920 * OFFLINE_WEB_BLOB_MAX_HEIGHT) {
         throw new Error(
           '4K offline export requires streaming disk output (StageForge Desktop or a browser supporting showSaveFilePicker). Choose 1080p or 720p for in-memory web export.',
         );

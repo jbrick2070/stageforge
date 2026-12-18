@@ -87,10 +87,30 @@ test('Easy Build kits, tap-to-place, undo/redo, sliders, room, mood and Stage de
   await page.getByTestId('mode-rail-easy').click();
   await expect(page.locator('header.stage-transport')).toHaveAttribute('data-ui-density', 'focused');
 
-  // Re-open Build (still Easy rig -> shows full builder, not kit picker), then jump to Stage designer
+  // Re-open Build (still Easy rig -> shows full builder, not kit picker), test easy-name, easy-make-clip, and Stage designer
   await page.getByTestId('mode-rail-build').click();
   await expect(page.getByTestId('easy-build-panel')).toBeVisible();
   await expect(page.getByTestId('easy-kit-club')).toHaveCount(0);
+
+  const easyName = page.getByTestId('easy-name');
+  await expect(easyName).toHaveValue('');
+  await easyName.fill('DJ ANNA');
+  await easyName.press('Enter');
+  await expect
+    .poll(() => page.evaluate(() => window.stageforgeProbe.showStateSummary().tourText))
+    .toBe('DJ ANNA');
+
+  await easyName.fill('');
+  await easyName.press('Enter');
+  await expect
+    .poll(() => page.evaluate(() => window.stageforgeProbe.showStateSummary().tourText))
+    .toBe('STAGEFORGE // WORLD TOUR');
+
+  await page.getByTestId('easy-make-clip').click();
+  await expect(page.getByTestId('offline-res-vertical')).toHaveAttribute('aria-checked', 'true');
+  await page.getByTestId('capture-close').click();
+
+  await page.getByTestId('mode-rail-build').click();
   await page.getByTestId('easy-build-pro-designer').click();
   const designer = page.getByRole('dialog', { name: 'Stage designer' });
   await expect(designer).toBeVisible();

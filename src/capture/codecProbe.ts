@@ -15,7 +15,7 @@ import { OFFLINE_FPS_PRESETS, type OfflineFpsPresetId } from './offlineClock';
  * Strictly capture-only (`0 B` in `xr-show.html` and `index.html` static closures).
  */
 
-export type OfflineResolutionPreset = '720p' | '1080p' | '4k';
+export type OfflineResolutionPreset = '720p' | '1080p' | '4k' | 'vertical';
 
 export const OFFLINE_RESOLUTION_DIMENSIONS: Readonly<
   Record<OfflineResolutionPreset, { readonly width: number; readonly height: number; readonly bitrate: number; readonly label: string }>
@@ -23,6 +23,7 @@ export const OFFLINE_RESOLUTION_DIMENSIONS: Readonly<
   '720p': Object.freeze({ width: 1280, height: 720, bitrate: 8_000_000, label: '720p (1280×720)' }),
   '1080p': Object.freeze({ width: 1920, height: 1080, bitrate: 14_000_000, label: '1080p (1920×1080)' }),
   '4k': Object.freeze({ width: 3840, height: 2160, bitrate: 35_000_000, label: '4K (3840×2160)' }),
+  'vertical': Object.freeze({ width: 1080, height: 1920, bitrate: 14_000_000, label: '9:16 phone (1080×1920)' }),
 });
 
 export const OFFLINE_DEFAULT_AUDIO_BITRATE = 192_000;
@@ -87,12 +88,12 @@ function defaultBitrateForDimensions(width: number, height: number): number {
 }
 
 /**
- * Select the H.264 High Profile AVC level string that covers both frame size AND frame rate
+ * Select the H.264 High Profile AVC level string that covers both macroblock count AND frame rate
  * per ITU-T H.264 Table A-1 (EL10):
- * - 4K60 (`3840x2160 @ >30 fps`): Level 5.2 (`avc1.640034`, 2,073,600 MB/s)
- * - 4K <=30 fps:                  Level 5.1 (`avc1.640033`,   983,040 MB/s)
- * - 1080p60 (`>720p @ >30 fps`):  Level 4.2 (`avc1.64002a`,   522,240 MB/s)
- * - <=1080p30 & 720p60:           Level 4.0 (`avc1.640028`,   245,760 MB/s)
+ * - >8,192 MBs (`3840x2160`) @ >30 fps:           Level 5.2 (`avc1.640034`, 2,073,600 MB/s)
+ * - >8,192 MBs (`3840x2160`) <=30 fps:            Level 5.1 (`avc1.640033`,   983,040 MB/s)
+ * - >3,600 MBs (`1920x1080` / `1080x1920`) >30fps: Level 4.2 (`avc1.64002a`,   522,240 MB/s)
+ * - <=8,192 MBs <=30 fps & <=3,600 MBs 60 fps:    Level 4.0 (`avc1.640028`,   245,760 MB/s)
  */
 export function selectH264CodecForDimensions(
   width: number,
@@ -100,10 +101,11 @@ export function selectH264CodecForDimensions(
   framerate = 30,
 ): 'avc1.640034' | 'avc1.640033' | 'avc1.64002a' | 'avc1.640028' {
   const highFps = Number.isFinite(framerate) && framerate > 30.5;
-  if (width > 1920 || height > 1080) {
+  const mbs = Math.ceil(width / 16) * Math.ceil(height / 16);
+  if (mbs > 8192) {
     return highFps ? 'avc1.640034' : 'avc1.640033';
   }
-  if ((width > 1280 || height > 720) && highFps) {
+  if (mbs > 3600 && highFps) {
     return 'avc1.64002a';
   }
   return 'avc1.640028';

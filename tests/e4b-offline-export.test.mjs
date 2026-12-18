@@ -127,6 +127,28 @@ describe('Sprint E4b: WebCodecs codecProbe & WAV sidecar serializer (EL10)', () 
     assert.equal(res1080p30.videoCodec, 'avc1.640028');
     assert.equal(res1080p30.audioMode, 'aac');
 
+    const mVert30 = makeMockWebCodecsEnv({
+      supportedVideo: ['avc1.640028'],
+      supportedAudio: ['mp4a.40.2'],
+    });
+    const resVert30 = await codecProbe.probeOfflineExportCodecs(
+      { width: 1080, height: 1920, fpsPreset: '30', includeAudio: true },
+      mVert30.env,
+    );
+    assert.equal(resVert30.available, true);
+    assert.equal(resVert30.videoCodec, 'avc1.640028');
+
+    const mVert60 = makeMockWebCodecsEnv({
+      supportedVideo: ['avc1.64002a'],
+      supportedAudio: ['mp4a.40.2'],
+    });
+    const resVert60 = await codecProbe.probeOfflineExportCodecs(
+      { width: 1080, height: 1920, fpsPreset: '60', includeAudio: true },
+      mVert60.env,
+    );
+    assert.equal(resVert60.available, true);
+    assert.equal(resVert60.videoCodec, 'avc1.64002a');
+
     const resBadFps = await codecProbe.probeOfflineExportCodecs(
       { width: 1280, height: 720, fpsPreset: '120', includeAudio: false },
       m1080p30.env,

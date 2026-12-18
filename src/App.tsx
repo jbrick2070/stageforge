@@ -31,6 +31,7 @@ import {
 import { detectRenderTier } from './engine/hardwareMaterials';
 import type { XrAudienceActions } from './xr/audienceScene';
 import type { XrQualityProfile } from './xr/audienceExperience';
+import type { OfflineResolutionPreset } from './capture/codecProbe';
 import { AudioEngine } from './audio/AudioEngine';
 import {
   analyzeFileSong,
@@ -799,6 +800,7 @@ export const App: React.FC = () => {
   const [fullRateStrobeOptIn, setFullRateStrobeOptIn] = useState(false);
   const [webglContextLost, setWebglContextLost] = useState(false);
   const [captureOpen, setCaptureOpen] = useState(false);
+  const [captureStart, setCaptureStart] = useState<{ tab: 'offline'; resolution: OfflineResolutionPreset } | null>(null);
   const [easyBuildOpen, setEasyBuildOpen] = useState(false);
   const [remixReady, setRemixReady] = useState(false);
   const closeEasyBuild = () => setEasyBuildOpen(false);
@@ -4048,7 +4050,10 @@ export const App: React.FC = () => {
         engine.setFullRateStrobePreview(eff);
       },
       getFullRateStrobePreview: () => engine.getFullRateStrobePreview(),
-      openCapture: () => setCaptureOpen(true),
+      openCapture: () => {
+        setCaptureStart(null);
+        setCaptureOpen(true);
+      },
       captureInterlockActive: () => captureInterlockRef.current,
       getCameraShotPose: () => {
         const b = engine.getCaptureBindings();
@@ -10808,7 +10813,19 @@ export const App: React.FC = () => {
     takeDesk();
     editDeskLook((s) => ({ ...s, atmo: { ...s.atmo, ...patch } }));
   };
-  const applySharedBuild = React.useEffectEvent((shared: { rig: RigConfig; look: Partial<ShowState>; haze: number }, openedMsg: string) => {
+  const patchDeskLed = (patch: Partial<ShowState['led']>) => {
+    if (!capabilitiesRef.current.edit) return;
+    if (patch.brightness !== undefined) apcLevelHolds.current.commit('wall');
+    takeDesk();
+    if (patch.visualMode !== undefined) stopLiveWallRef.current();
+    editDeskLook(s => ({
+      ...s,
+      led: { ...s.led, ...patch,
+        ...(patch.enabled && patch.brightness === undefined && s.led.brightness < 0.05 ? { brightness: 0.63 } : {}),
+      },
+    }));
+  };
+  const applySharedBuild = React.useEffectEvent((shared: { rig: RigConfig; look: Partial<ShowState>; haze: number; led: Partial<ShowState['led']> | null }, openedMsg: string) => {
     if (
       !appMountedRef.current
       || viewerModeRef.current
@@ -10821,6 +10838,7 @@ export const App: React.FC = () => {
     const ok = changeRigFromBuilder(shared.rig, true, undefined, undefined, true, () => {
       patchDeskState(shared.look);
       patchDeskAtmo({ hazeLevel: shared.haze });
+      if (shared.led) patchDeskLed(shared.led);
     });
     if (!ok) return;
     closeEasyBuild();
@@ -10865,18 +10883,6 @@ export const App: React.FC = () => {
     if (viewerModeRef.current || !capabilitiesRef.current.edit || parseConcertUrlParams(s).showId === DETROIT_CONCERT_ID) return;
     void openSharedBuild(raw);
   }, []);
-  const patchDeskLed = (patch: Partial<ShowState['led']>) => {
-    if (!capabilitiesRef.current.edit) return;
-    if (patch.brightness !== undefined) apcLevelHolds.current.commit('wall');
-    takeDesk();
-    if (patch.visualMode !== undefined) stopLiveWallRef.current();
-    editDeskLook(s => ({
-      ...s,
-      led: { ...s.led, ...patch,
-        ...(patch.enabled && patch.brightness === undefined && s.led.brightness < 0.05 ? { brightness: 0.63 } : {}),
-      },
-    }));
-  };
   return (
     <CapabilitiesProvider value={capabilities}>
     <main data-phone={phone} data-apc-desk={apcDeskOpen} data-cinema={cinemaMode} data-viewer={viewerMode} data-demo-blackout={demoOpeningBlack} data-file-dirty={fileDirty} data-session-recovery={sessionStatus} className="stage-workstation relative w-screen h-screen bg-black overflow-hidden">
@@ -11364,7 +11370,10 @@ export const App: React.FC = () => {
         onToggleHelp={toggleHelp}
         captureOpen={captureOpen}
         captureRecording={captureRecordingActive}
-        onToggleCapture={() => setCaptureOpen((v) => !v)}
+        onToggleCapture={() => {
+          setCaptureStart(null);
+          setCaptureOpen((v) => !v);
+        }}
         audioOpenRequest={audioOpenRequest}
         uiDensity={uiDensity}
         onChangeUiDensity={handleChangeUiDensity}
@@ -11981,10 +11990,20 @@ export const App: React.FC = () => {
             onApplyRig={(next, replace, gesture, onLook) => changeRigFromBuilder(next, replace, undefined, gesture, replace, onLook)}
             onPatchState={patchDeskState}
             onPatchAtmo={patchDeskAtmo}
+            onPatchLed={patchDeskLed}
             onSelectCamera={handleCamera}
             onOpenProDesigner={() => {
               closeEasyBuild();
               setDesignerRig(rig);
+            }}
+            onMakeClip={() => {
+              if (captureRecordingActiveRef.current) {
+                showToast('Finish the recording first.');
+                return;
+              }
+              closeEasyBuild();
+              setCaptureStart({ tab: 'offline', resolution: 'vertical' });
+              setCaptureOpen(true);
             }}
             onPlay={() => {
               closeEasyBuild();
@@ -12379,7 +12398,12 @@ export const App: React.FC = () => {
           minimized={!captureOpen && captureRecordingActive}
           onMinimize={() => setCaptureOpen(false)}
           onExpand={() => setCaptureOpen(true)}
-          onClose={() => setCaptureOpen(false)}
+          onClose={() => {
+            setCaptureStart(null);
+            setCaptureOpen(false);
+          }}
+          initialCaptureTab={captureStart?.tab}
+          initialOfflineResolution={captureStart?.resolution}
           onRecordingActiveChange={(active) => {
             if (active && !captureRecordingActiveRef.current) {
               sessionDirtyMutationRevRef.current++;

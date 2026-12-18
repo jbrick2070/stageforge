@@ -525,3 +525,28 @@ test('Wave Easy 1 Opus regressions (H1, M1, sameEasyRecipe): Pro DMX/identity/ci
   assert.equal(sameEasyRecipe(EASY_KITS.club, { ...EASY_KITS.club, widthM: 9 }), false);
   assert.equal(sameEasyRecipe(EASY_KITS.club, { ...EASY_KITS.club, rows: ['w.b.w.b.w', '.........'] }), false);
 });
+
+test('Sprint 116 easyNamePatch round-trips custom tour text and empty default wall through recipeFromRig', () => {
+  const { easyNamePatch } = easyBuildMod;
+  assert.deepEqual(easyNamePatch('DJ ANNA'), {
+    enabled: true,
+    visualMode: 'tour_text',
+    tourText: 'DJ ANNA',
+  });
+  assert.deepEqual(easyNamePatch(''), {
+    visualMode: 'tunnel',
+    tourText: 'STAGEFORGE // WORLD TOUR',
+  });
+
+  const rig = buildRigFromRecipe(EASY_KITS.club);
+  const baseLook = {
+    ...INITIAL_SHOW_STATE,
+    ...easyLookPatch(EASY_KITS.club),
+    atmo: { ...INITIAL_SHOW_STATE.atmo, hazeLevel: EASY_KITS.club.haze },
+  };
+  const namedLook = { ...baseLook, led: { ...baseLook.led, ...easyNamePatch('DJ ANNA') } };
+  assert.equal(recipeFromRig(rig, namedLook)?.name, 'DJ ANNA');
+
+  const clearedLook = { ...namedLook, led: { ...namedLook.led, ...easyNamePatch('') } };
+  assert.equal(recipeFromRig(rig, clearedLook)?.name, '');
+});

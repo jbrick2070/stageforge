@@ -175,6 +175,17 @@ export function sanitizeEasyName(raw: string): string {
   return raw.replace(CONTROL_AND_BIDI_RE, '').trim().slice(0, 40);
 }
 
+export function easyNamePatch(name: string): Partial<ShowState['led']> {
+  const cleaned = sanitizeEasyName(name);
+  if (cleaned) {
+    return { enabled: true, visualMode: 'tour_text', tourText: cleaned };
+  }
+  return {
+    visualMode: INITIAL_SHOW_STATE.led.visualMode,
+    tourText: INITIAL_SHOW_STATE.led.tourText,
+  };
+}
+
 export function parseEasyRecipe(raw: unknown): EasyRecipe {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new Error('Easy Build recipe must be an object.');

@@ -12,7 +12,7 @@ const FESTIVAL_KIT = {
   crowd: 0.9,
   mood: 4,
   haze: 0.6,
-  name: '',
+  name: 'DJ ANNA',
 };
 
 const FESTIVAL_ENC = Buffer.from(JSON.stringify(FESTIVAL_KIT)).toString('base64url');
@@ -31,6 +31,9 @@ test('opening a ?build= share link enters Watch with Remix, applies the 3-pod Fe
   await expect
     .poll(() => page.evaluate(() => window.stageforgeProbe?.rig()?.trussPods?.length ?? 0))
     .toBe(3);
+  await expect
+    .poll(() => page.evaluate(() => window.stageforgeProbe?.showStateSummary()?.tourText))
+    .toBe('DJ ANNA');
 
   await remixBtn.click();
   await expect(page.getByTestId('easy-build-panel')).toBeVisible();

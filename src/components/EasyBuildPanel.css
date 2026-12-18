@@ -686,3 +686,25 @@
   color: #e8f0f8;
   font: 500 11px/1 'JetBrains Mono', monospace;
 }
+
+.easy-name-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.easy-name-input {
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid #383e47;
+  background: #171a20;
+  color: #eef2f7;
+  font: 600 11.5px/1 'Inter', system-ui, sans-serif;
+}
+
+.easy-name-input::placeholder {
+  color: #707987;
+  font-weight: 500;
+}

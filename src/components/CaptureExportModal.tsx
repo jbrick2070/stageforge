@@ -68,6 +68,8 @@ export interface CaptureExportModalProps {
   readonly defaultOfflineDurationSec?: number;
   readonly hasShowCameraTrack?: boolean;
   readonly offlineAudioSummary?: string;
+  readonly initialCaptureTab?: 'capture' | 'offline';
+  readonly initialOfflineResolution?: OfflineResolutionPreset;
 }
 
 function formatDurationClock(ms: number): string {
@@ -100,6 +102,7 @@ const OFFLINE_RESOLUTION_OPTIONS: readonly { readonly id: OfflineResolutionPrese
   { id: '720p', label: '720p (1280×720)' },
   { id: '1080p', label: '1080p (1920×1080)' },
   { id: '4k', label: '4K (3840×2160)' },
+  { id: 'vertical', label: '9:16 phone (1080×1920)' },
 ];
 
 const OFFLINE_FPS_OPTIONS: readonly { readonly id: OfflineFpsPresetId; readonly label: string }[] = [
@@ -129,6 +132,8 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
   defaultOfflineDurationSec = 10,
   hasShowCameraTrack = false,
   offlineAudioSummary = 'Program audio (auto)',
+  initialCaptureTab,
+  initialOfflineResolution,
 }) => {
   // Saved camera shots (bound to current documentId, up to 12 local poses).
   const [shots, setShots] = useState<SavedShot[]>(() => loadSavedShots(documentId));
@@ -166,8 +171,8 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
   const [videoError, setVideoError] = useState<string | null>(null);
 
   // Wave E4b (EL10): Offline Export tab state (WebCodecs probed lazily on tab entry).
-  const [activeTab, setActiveTab] = useState<'capture' | 'offline'>('capture');
-  const [offlineResolution, setOfflineResolution] = useState<OfflineResolutionPreset>('1080p');
+  const [activeTab, setActiveTab] = useState<'capture' | 'offline'>(initialCaptureTab ?? 'capture');
+  const [offlineResolution, setOfflineResolution] = useState<OfflineResolutionPreset>(initialOfflineResolution ?? '1080p');
   const [offlineFps, setOfflineFps] = useState<OfflineFpsPresetId>('30');
   const [offlineDurationSec, setOfflineDurationSec] = useState<string>(() =>
     String(Math.max(1, Math.min(3600, Math.round(defaultOfflineDurationSec)))),
@@ -920,7 +925,7 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <span className="text-[11px] font-medium text-zinc-300">Resolution</span>
-                <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Offline export resolution">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5" role="radiogroup" aria-label="Offline export resolution">
                   {OFFLINE_RESOLUTION_OPTIONS.map((opt) => (
                     <button
                       key={opt.id}
@@ -936,7 +941,7 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
                           : 'border-white/10 bg-black/40 text-zinc-300 hover:bg-white/10'
                       }`}
                     >
-                      {opt.id.toUpperCase()}
+                      {opt.id === 'vertical' ? '9:16' : opt.id.toUpperCase()}
                     </button>
                   ))}
                 </div>

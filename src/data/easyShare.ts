@@ -1,4 +1,4 @@
-import { buildRigFromRecipe, easyLookPatch, parseEasyRecipe, type EasyRecipe } from './easyBuild';
+import { buildRigFromRecipe, easyLookPatch, easyNamePatch, parseEasyRecipe, type EasyRecipe } from './easyBuild';
 import { isLocalHost, type PageAddress } from '../xr/questShowUrl';
 
 export const EASY_SHARE_MAX = 2048;
@@ -112,6 +112,7 @@ export function prepareSharedBuild(raw: string) {
     rig: buildRigFromRecipe(recipe),
     look: easyLookPatch(recipe),
     haze: recipe.haze,
+    led: recipe.name ? easyNamePatch(recipe.name) : null,
   };
 }
 

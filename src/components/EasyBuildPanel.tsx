@@ -9,6 +9,7 @@ import {
   EASY_KITS,
   EASY_ROOM_LIMITS,
   easyLookPatch,
+  easyNamePatch,
   easySlotsFor,
   easyTotals,
   maxSliderHeightForRoom,
@@ -23,6 +24,7 @@ import {
   removePart,
   sameEasyRecipe,
   sameSlotRef,
+  sanitizeEasyName,
   setRowCount,
   spaceEvenly,
   type EasyRecipe,
@@ -45,8 +47,10 @@ export interface EasyBuildPanelProps {
   onApplyRig: (next: RigConfig, replace: boolean, gesture?: symbol, onReplacedLook?: () => void) => boolean;
   onPatchState: (patch: Partial<ShowState>) => void;
   onPatchAtmo: (patch: Partial<ShowState['atmo']>) => void;
+  onPatchLed?: (patch: Partial<ShowState['led']>) => void;
   onSelectCamera: (cam: CameraPreset) => void;
   onOpenProDesigner: () => void;
+  onMakeClip?: () => void;
   onPlay: () => void;
   onClose: () => void;
   projectPoint?: (x: number, y: number, z: number) => { x: number; y: number } | null | undefined;
@@ -168,8 +172,10 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   onApplyRig,
   onPatchState,
   onPatchAtmo,
+  onPatchLed,
   onSelectCamera,
   onOpenProDesigner,
+  onMakeClip,
   onPlay,
   onClose,
   projectPoint,
@@ -185,6 +191,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   const [slotMenu, setSlotMenu] = useState<SlotMenuState | null>(null);
   const [popKeys, setPopKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [shareFallbackUrl, setShareFallbackUrl] = useState<string | null>(null);
+  const [nameDraft, setNameDraft] = useState(recipe?.name ?? '');
 
   const sliderGestureRef = useRef<symbol | undefined>(undefined);
   const projectedRef = useRef<ProjectedSlotCandidate[]>([]);
@@ -253,6 +260,10 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     window.addEventListener('pointerup', endSliderGesture, { once: true });
     window.addEventListener('pointercancel', endSliderGesture, { once: true });
   };
+
+  useEffect(() => {
+    setNameDraft(recipe?.name ?? '');
+  }, [recipe?.name]);
 
   useEffect(() => {
     if (shareFallbackUrl && shareInputRef.current) {
@@ -868,6 +879,37 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
           </button>
         </div>
       </div>
+
+      <label className="easy-name-field">
+        <span className="easy-group-title">Name on the big screen</span>
+        <input
+          type="text"
+          data-testid="easy-name"
+          aria-label="Name on the big screen"
+          maxLength={40}
+          placeholder="YOUR NAME // WORLD TOUR"
+          value={nameDraft}
+          className="easy-name-input"
+          onChange={(e) => setNameDraft(e.target.value)}
+          onBlur={(e) => {
+            const cleaned = sanitizeEasyName(e.currentTarget.value);
+            setNameDraft(cleaned);
+            if (cleaned !== recipe.name) {
+              onPatchLed?.(easyNamePatch(cleaned));
+            }
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              const cleaned = sanitizeEasyName(e.currentTarget.value);
+              setNameDraft(cleaned);
+              if (cleaned !== recipe.name) {
+                onPatchLed?.(easyNamePatch(cleaned));
+              }
+            }
+          }}
+        />
+      </label>
     </>
   );
 
@@ -1095,6 +1137,16 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
               >
                 Share
               </button>
+              {onMakeClip && (
+                <button
+                  type="button"
+                  data-testid="easy-make-clip"
+                  className="easy-btn"
+                  onClick={onMakeClip}
+                >
+                  Make a phone clip
+                </button>
+              )}
               <button
                 type="button"
                 data-testid="easy-build-play"
@@ -1276,6 +1328,16 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
             >
               Share
             </button>
+            {onMakeClip && (
+              <button
+                type="button"
+                data-testid="easy-make-clip"
+                className="easy-btn"
+                onClick={onMakeClip}
+              >
+                Make a phone clip
+              </button>
+            )}
             <button
               type="button"
               data-testid="easy-build-pro-designer"
