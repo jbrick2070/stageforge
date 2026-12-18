@@ -426,5 +426,10 @@ interface Window {
       type: 'abort';
       handleId: string;
     }): Promise<{ ok: true }>;
+    aiHelperFind(): Promise<Array<{ id: 'claude'; label: string }>>;
+    aiHelperRun(
+      toolId: 'claude',
+      prompt: string,
+    ): Promise<{ ok: true; text: string } | { ok: false; error: string }>;
   };
 }

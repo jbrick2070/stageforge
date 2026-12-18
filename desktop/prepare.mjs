@@ -290,6 +290,7 @@ export async function prepareDesktop(app = path.join(source, 'build', 'app')) {
     copyFile(path.join(source, 'ai-bridge-tools.cjs'), path.join(app, 'ai-bridge-tools.cjs')),
     copyFile(path.join(source, 'ai-bridge-service.cjs'), path.join(app, 'ai-bridge-service.cjs')),
     copyFile(path.join(source, 'ai-bridge-ipc.cjs'), path.join(app, 'ai-bridge-ipc.cjs')),
+    copyFile(path.join(source, 'ai-helper.cjs'), path.join(app, 'ai-helper.cjs')),
     copyFile(path.join(source, 'schema-registry.cjs'), path.join(app, 'schema-registry.cjs')),
     ...SHOW_SCHEMA_FILES.map((file) => copyFile(path.join(schemaDir, file), path.join(app, file))),
     copyFile(path.join(source, 'preload.cjs'), path.join(app, 'preload.cjs')),

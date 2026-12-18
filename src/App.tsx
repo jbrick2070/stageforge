@@ -10801,8 +10801,8 @@ export const App: React.FC = () => {
         clearRigInterchange();
       }
       applyRig(next, replacing && !isPristinePreset(next), replacing ? (isPristinePreset(next) ? 'preset' : 'replace') : 'edit');
-      if (replacing && onReplacedLook) onReplacedLook();
-    }, { replaceLook: replacing, gesture });
+      if (onReplacedLook) onReplacedLook();
+    }, { replaceLook: replacing || Boolean(onReplacedLook), gesture });
     return true;
   };
   const patchDeskState = (patch: Partial<ShowState>) => {

@@ -200,6 +200,8 @@ test('preload enforces command/payload whitelist, DMX validation, replays pendin
     'onRecentFiles',
     'desktopDiagnostics',
     'exportStream',
+    'aiHelperFind',
+    'aiHelperRun',
   ]);
   const fire = ipcHandlers.get('stageforge:rig-command');
   const fireStatus = ipcHandlers.get('stageforge:dmx-status');
@@ -420,6 +422,16 @@ test('preload enforces command/payload whitelist, DMX validation, replays pendin
   assert.equal(seenAiReqs.length, 1);
   unsubAiReq();
   assert.throws(() => exposedApi.onAiBridgeRequest('nope'), TypeError);
+
+  await exposedApi.aiHelperFind();
+  assert.deepEqual(invokedMessages.at(-1), ['stageforge:ai-helper-find']);
+  await assert.rejects(() => exposedApi.aiHelperRun('agy', 'hello'), TypeError);
+  await assert.rejects(() => exposedApi.aiHelperRun('evil', 'hello'), TypeError);
+  await assert.rejects(() => exposedApi.aiHelperRun('claude', ''), TypeError);
+  await assert.rejects(() => exposedApi.aiHelperRun('claude', 123), TypeError);
+  await assert.rejects(() => exposedApi.aiHelperRun('claude', 'x'.repeat(4001)), TypeError);
+  await exposedApi.aiHelperRun('claude', 'dark techno stage');
+  assert.deepEqual(invokedMessages.at(-1), ['stageforge:ai-helper-run', 'claude', 'dark techno stage']);
 });
 
 test('serial port helpers prioritize FTDI devices, cap at 8, and desktop/prepare.mjs stages every local main.cjs require', async () => {
@@ -483,6 +495,7 @@ test('serial port helpers prioritize FTDI devices, cap at 8, and desktop/prepare
   assert.ok(localRequires.includes('ai-bridge-tools.cjs'));
   assert.ok(localRequires.includes('ai-bridge-service.cjs'));
   assert.ok(localRequires.includes('ai-bridge-ipc.cjs'));
+  assert.ok(localRequires.includes('ai-helper.cjs'));
   for (const mod of localRequires) {
     assert.ok(
       prepareSource.includes(generatedEntries[mod] ?? `'${mod}'`),

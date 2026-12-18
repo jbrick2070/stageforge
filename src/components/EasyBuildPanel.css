@@ -716,3 +716,78 @@
   color: #707987;
   font-weight: 500;
 }
+
+.easy-ai-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px;
+  border-radius: 8px;
+  border: 1px solid #39414d;
+  background: rgba(15, 18, 23, 0.96);
+}
+
+.easy-ai-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.easy-ai-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.easy-ai-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: #cbd5e1;
+}
+
+.easy-ai-textarea {
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid #383e47;
+  background: #14171d;
+  color: #eef2f7;
+  font: 500 11.5px/1.35 'Inter', system-ui, sans-serif;
+  resize: vertical;
+}
+
+.easy-ai-textarea--mono {
+  font: 500 10.5px/1.35 'JetBrains Mono', monospace;
+}
+
+.easy-ai-note {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.35;
+  color: #d6dde8;
+}
+
+.easy-ai-desktop,
+.easy-ai-web,
+.easy-ai-approval {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.easy-ai-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.easy-ai-radio {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #e4e8ee;
+  cursor: pointer;
+}

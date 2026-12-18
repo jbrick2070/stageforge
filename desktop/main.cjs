@@ -34,6 +34,7 @@ const { createCapturePermissionController } = require('./capture-permissions.cjs
 const { createOutputInterlock, sameAuthority } = require('./output-interlock.cjs');
 const { createAiBridgeService } = require('./ai-bridge-service.cjs');
 const { createAiBridgeIpcHandlers } = require('./ai-bridge-ipc.cjs');
+const { createAiHelperIpcHandlers } = require('./ai-helper.cjs');
 const { formatShowSchemaRange } = require('./schema-registry.cjs');
 const {
   assertNotProtectedTemplatePath,
@@ -142,6 +143,7 @@ let mvrXchange = null;
 let showControl = null;
 let outputInterlock = null;
 let aiBridge = null;
+let aiHelper = null;
 let docSession = null;
 let exportStream = null;
 let appReady = false;
@@ -554,6 +556,7 @@ function createWindow(initialBounds) {
   wc.on('did-start-navigation', (details) => {
     if (details?.isMainFrame && isViewerUrl(details.url)) {
       capturePermissions.invalidateWindow(wcId);
+      void aiHelper?.cancel(wcId);
       void mvrXchange?.stopForWindow();
     }
     if (details?.isMainFrame && details.isSameDocument && URL.canParse(details.url) &&
@@ -561,6 +564,7 @@ function createWindow(initialBounds) {
     if (details && details.isMainFrame && !details.isSameDocument) {
       replacingRenderer = true;
       capturePermissions.invalidateWindow(wcId);
+      void aiHelper?.cancel(wcId);
       loadedWebContents.delete(wcId);
       mvrBlockedWindows.add(wcId);
       extendedPatchWindows.delete(wcId);
@@ -584,6 +588,7 @@ function createWindow(initialBounds) {
   wc.on('did-navigate-in-page', (_event, url, isMainFrame) => {
     if (isMainFrame && isViewerUrl(url)) {
       capturePermissions.invalidateWindow(wcId);
+      void aiHelper?.cancel(wcId);
       void mvrXchange?.stopForWindow();
     }
   });
@@ -620,6 +625,7 @@ function createWindow(initialBounds) {
     if (outputInterlock) outputInterlock.clearWindowClaims(wcId);
     const shutdowns = [
       stopDesktopInputs(wcId, true),
+      aiHelper ? aiHelper.cancel(wcId) : Promise.resolve(),
       exportStream ? exportStream.abortWindow(wcId) : Promise.resolve(),
       dmx && dmx.ownerId === wcId ? dmx.shutdown('renderer-crash') : Promise.resolve(),
       showControl && showControl.ownerId === wcId ? showControl.shutdown() : Promise.resolve(),
@@ -678,6 +684,7 @@ function createWindow(initialBounds) {
     syncMenuForWindow();
     if (outputInterlock) outputInterlock.clearWindowClaims(wcId);
     void stopDesktopInputs(wcId, true);
+    void aiHelper?.cancel(wcId);
     if (dmx && dmx.ownerId === wcId) void dmx.shutdown('window-destroyed');
     if (showControl && showControl.ownerId === wcId) void showControl.shutdown();
     if (aiBridge && aiBridge.ownerId === wcId) void aiBridge.disable('window-destroyed', { skipQuiesceWait: true });
@@ -708,6 +715,7 @@ function createWindow(initialBounds) {
   });
   win.on('closed', () => {
     capturePermissions.invalidateWindow(wcId);
+    void aiHelper?.cancel(wcId);
     loadedWebContents.delete(wcId);
     dirtyWindows.delete(wcId);
     confirmedCloseWindows.delete(wcId);
@@ -724,6 +732,7 @@ function createWindow(initialBounds) {
   });
   win.on('session-end', () => {
     capturePermissions.invalidateAll();
+    aiHelper?.closeAdmissions();
     psnInput?.closeAdmissions();
     mvrXchange?.closeAdmissions();
     revokeDesktopInputsForLifecycle('desktop session ended');
@@ -1027,10 +1036,14 @@ function registerDesktopIpc() {
   ipcMain.handle('stageforge:ai-bridge-control', onAiBridgeControl);
   ipcMain.handle('stageforge:ai-bridge-reply', onAiBridgeReply);
   ipcMain.handle('stageforge:output-claim', onOutputClaim);
+  aiHelper = createAiHelperIpcHandlers({ isRestricted });
+  ipcMain.handle('stageforge:ai-helper-find', aiHelper.onFind);
+  ipcMain.handle('stageforge:ai-helper-run', aiHelper.onRun);
   const onSetViewerMode = createViewerIpcHandler({
     tracker: viewerTracker,
     onEnterViewer: async (wcId) => {
       capturePermissions.invalidateWindow(wcId);
+      void aiHelper?.cancel(wcId);
       docSession.invalidatePendingOpens(wcId);
       // The renderer can still be draining the USB port after synchronous detach.
       // Restrict its authority now and leave that reservation for its scoped release.
@@ -1149,15 +1162,17 @@ if (!hasLock) {
     },
     closeAdmissions: () => {
       capturePermissions.invalidateAll();
+      aiHelper?.closeAdmissions();
       outputInterlock?.closeAdmissions();
       psnInput?.closeAdmissions();
       mvrXchange?.closeAdmissions();
     },
     hasWork: () => Boolean(artnetInput?.active || psnInput?.active || mvrXchange?.active ||
-      dmx?.discovering || dmx?.active || showControl?.active || aiBridge?.active || exportStream?.activeCount()),
+      dmx?.discovering || dmx?.active || showControl?.active || aiBridge?.active || exportStream?.activeCount() || aiHelper?.hasWork()),
     drain: () => Promise.allSettled([
       stopDesktopInputs(),
       exportStream?.abortAll(),
+      aiHelper?.drain(),
       dmx?.active ? dmx.shutdown('quit') : undefined,
       showControl?.active ? showControl.shutdown() : undefined,
       aiBridge?.active ? aiBridge.disable('quit', { skipQuiesceWait: true }) : undefined,

@@ -34,6 +34,7 @@ import {
   type EasyTruss,
 } from '../data/easyBuild';
 import { COLOR_PALETTES } from '../data/showSeed';
+import { AI_RECIPE_PARSE_ERROR, buildAiRecipePrompt, extractRecipeFromAiReply } from '../data/easyBuildAi';
 import { EasySlotLayer, slotKey, type ProjectedSlotCandidate } from './EasySlotLayer';
 import { EquipmentThumbnail } from './EquipmentThumbnail';
 import './EasyBuildPanel.css';
@@ -192,6 +193,14 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   const [popKeys, setPopKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [shareFallbackUrl, setShareFallbackUrl] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState(recipe?.name ?? '');
+  const [aiOpen, setAiOpen] = useState(false);
+  const [aiWish, setAiWish] = useState('');
+  const [aiPaste, setAiPaste] = useState('');
+  const [aiTools, setAiTools] = useState<ReadonlyArray<{ id: 'claude'; label: string }> | null>(null);
+  const [aiToolId, setAiToolId] = useState<'claude' | null>(null);
+  const [aiApproved, setAiApproved] = useState(false);
+  const [aiRunning, setAiRunning] = useState(false);
+  const [aiDeferredReady, setAiDeferredReady] = useState(false);
 
   const sliderGestureRef = useRef<symbol | undefined>(undefined);
   const projectedRef = useRef<ProjectedSlotCandidate[]>([]);
@@ -199,7 +208,10 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   const dragCleanupRef = useRef<(() => void) | null>(null);
   const draggedRef = useRef(false);
   const recipeRef = useRef(recipe);
+  const rigRef = useRef(rig);
+  const lookRef = useRef(look);
   const mirrorRef = useRef(mirror);
+  const mountedRef = useRef(true);
   const sectionRef = useRef<HTMLElement | null>(null);
   const sheetRef = useRef<HTMLDivElement | null>(null);
   const trayRef = useRef<HTMLDivElement | null>(null);
@@ -208,14 +220,21 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   const menuRef = useRef<HTMLDivElement | null>(null);
   const popTimerRef = useRef<number | null>(null);
   const shareInputRef = useRef<HTMLInputElement | null>(null);
+  const aiPanelRef = useRef<HTMLDivElement | null>(null);
+  const aiWishRef = useRef<HTMLTextAreaElement | null>(null);
+  const aiPromptRef = useRef<HTMLTextAreaElement | null>(null);
   const lastCommittedNameRef = useRef(recipe?.name ?? '');
 
   recipeRef.current = recipe;
+  rigRef.current = rig;
+  lookRef.current = look;
   mirrorRef.current = mirror;
 
   useEffect(() => {
+    mountedRef.current = true;
     void import('../data/easyShare').catch(() => {});
     return () => {
+      mountedRef.current = false;
       if (popTimerRef.current !== null) window.clearTimeout(popTimerRef.current);
       dragCleanupRef.current?.();
     };
@@ -356,6 +375,284 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
       setShareFallbackUrl(url);
       setStatus('Copy this link');
     }
+  };
+
+  const hasDesktopAi =
+    typeof window !== 'undefined' && typeof window.stageforgeDesktop?.aiHelperFind === 'function';
+
+  const handleToggleAi = () => {
+    setSlotMenu(null);
+    const nextOpen = !aiOpen;
+    setAiOpen(nextOpen);
+    setAiApproved(false);
+    if (!nextOpen) return;
+    if (phone) setPhoneTab('stage');
+    if (hasDesktopAi) {
+      setAiTools(null);
+      void window.stageforgeDesktop!
+        .aiHelperFind()
+        .then((list) => {
+          if (!mountedRef.current) return;
+          const safeList = Array.isArray(list) ? list : [];
+          setAiTools(safeList);
+          setAiToolId(safeList[0]?.id ?? null);
+        })
+        .catch(() => {
+          if (!mountedRef.current) return;
+          setAiTools([]);
+          setAiToolId(null);
+        });
+    }
+    window.requestAnimationFrame(() => {
+      aiPanelRef.current?.scrollIntoView({ block: 'nearest' });
+      aiWishRef.current?.focus();
+    });
+  };
+
+  const applyAiRecipe = (nextRecipe: EasyRecipe): boolean => {
+    const current = recipeFromRig(rigRef.current, lookRef.current);
+    let lookedInsideHistory = false;
+    const ok = onApplyRig(buildRigFromRecipe(nextRecipe), current === null, undefined, () => {
+      lookedInsideHistory = true;
+      onPatchState(easyLookPatch(nextRecipe));
+      onPatchAtmo({ hazeLevel: nextRecipe.haze });
+      onPatchLed?.(easyNamePatch(nextRecipe.name));
+    });
+    if (!ok) {
+      setStatus('Stage change was declined or unavailable');
+      return false;
+    }
+    if (!lookedInsideHistory) {
+      onPatchState(easyLookPatch(nextRecipe));
+      onPatchAtmo({ hazeLevel: nextRecipe.haze });
+      onPatchLed?.(easyNamePatch(nextRecipe.name));
+    }
+    setShareFallbackUrl(null);
+    setAiDeferredReady(false);
+    setStatus('Your AI changed the stage. Undo puts it back.');
+    return true;
+  };
+
+  const handleCopyAiPrompt = async (promptText: string) => {
+    try {
+      if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+        throw new Error('Clipboard unavailable');
+      }
+      await navigator.clipboard.writeText(promptText);
+      setStatus('Prompt copied');
+    } catch {
+      aiPromptRef.current?.focus();
+      aiPromptRef.current?.select();
+      setStatus('Select and copy this prompt');
+    }
+  };
+
+  const handleApplyAiPaste = () => {
+    try {
+      const nextRecipe = extractRecipeFromAiReply(aiPaste);
+      applyAiRecipe(nextRecipe);
+    } catch (err) {
+      setStatus(err instanceof Error && err.message ? err.message : AI_RECIPE_PARSE_ERROR);
+    }
+  };
+
+  const handleRunDesktopAi = async () => {
+    if (aiRunning || !hasDesktopAi || !window.stageforgeDesktop?.aiHelperRun) return;
+    const selectedTool = aiTools?.find((t) => t.id === aiToolId) ?? aiTools?.[0] ?? null;
+    if (!selectedTool) return;
+    const askedRecipe = recipeRef.current;
+    const promptText = buildAiRecipePrompt(aiWish, askedRecipe);
+    setAiRunning(true);
+    try {
+      const res = await window.stageforgeDesktop.aiHelperRun(selectedTool.id, promptText);
+      if (!mountedRef.current) return;
+      if (!res.ok) {
+        setStatus(res.error || 'It stopped with an error.');
+        return;
+      }
+      let nextRecipe: EasyRecipe;
+      try {
+        nextRecipe = extractRecipeFromAiReply(res.text);
+      } catch {
+        setStatus(AI_RECIPE_PARSE_ERROR);
+        return;
+      }
+      const liveCurrent = recipeFromRig(rigRef.current, lookRef.current);
+      if (askedRecipe !== null && liveCurrent !== null && sameEasyRecipe(askedRecipe, liveCurrent)) {
+        applyAiRecipe(nextRecipe);
+      } else {
+        setAiPaste(JSON.stringify(nextRecipe, null, 2));
+        setAiDeferredReady(true);
+        setStatus("Your AI's stage recipe is ready below. Click Apply to use it.");
+      }
+    } catch {
+      if (mountedRef.current) {
+        setStatus('It stopped with an error.');
+      }
+    } finally {
+      if (mountedRef.current) {
+        setAiRunning(false);
+        setAiApproved(false);
+      }
+    }
+  };
+
+  const renderAiSection = (includeOwnStatus: boolean) => {
+    if (!aiOpen) return null;
+    const aiPrompt = buildAiRecipePrompt(aiWish, recipe);
+    const selectedTool = aiTools?.find((t) => t.id === aiToolId) ?? aiTools?.[0] ?? null;
+    const showWebPath = !hasDesktopAi || (aiTools !== null && aiTools.length === 0) || aiDeferredReady;
+
+    return (
+      <div ref={aiPanelRef} data-testid="easy-ai-panel" className="easy-ai-panel">
+        <div className="easy-ai-head">
+          <span className="easy-group-title">Ask your AI</span>
+          <button
+            type="button"
+            className="easy-btn"
+            onClick={() => {
+              setAiOpen(false);
+              setAiApproved(false);
+            }}
+          >
+            Close
+          </button>
+        </div>
+
+        <label className="easy-ai-field">
+          <span className="easy-ai-label">Describe the stage you want</span>
+          <textarea
+            ref={aiWishRef}
+            rows={2}
+            maxLength={500}
+            data-testid="easy-ai-wish"
+            aria-label="Describe the stage you want"
+            placeholder="dark techno stage with lots of lasers"
+            value={aiWish}
+            className="easy-ai-textarea"
+            onChange={(e) => {
+              setAiWish(e.target.value);
+              setAiApproved(false);
+            }}
+          />
+        </label>
+
+        {hasDesktopAi && aiTools === null && (
+          <div className="easy-ai-note">Checking installed AI tools…</div>
+        )}
+
+        {hasDesktopAi && aiTools !== null && aiTools.length === 0 && (
+          <div className="easy-ai-note">No AI tool found on this computer</div>
+        )}
+
+        {hasDesktopAi && aiTools !== null && aiTools.length > 0 && selectedTool && (
+          <div className="easy-ai-desktop">
+            <div className="easy-ai-tools" role="radiogroup" aria-label="Installed AI tools">
+              {aiTools.map((tool) => (
+                <label key={tool.id} className="easy-ai-radio">
+                  <input
+                    type="radio"
+                    name="easy-ai-tool"
+                    data-testid={`easy-ai-tool-${tool.id}`}
+                    checked={selectedTool.id === tool.id}
+                    onChange={() => {
+                      setAiToolId(tool.id);
+                      setAiApproved(false);
+                    }}
+                  />
+                  <span>{tool.label}</span>
+                </label>
+              ))}
+            </div>
+
+            {!aiApproved ? (
+              <button
+                type="button"
+                data-testid="easy-ai-run"
+                className="easy-btn easy-btn--primary"
+                disabled={aiRunning}
+                onClick={() => setAiApproved(true)}
+              >
+                {`Ask ${selectedTool.label}`}
+              </button>
+            ) : (
+              <div className="easy-ai-approval">
+                <p className="easy-ai-note">
+                  {`This sends your wish and this stage's picks, no files, to ${selectedTool.label} on this computer. It uses your own account.`}
+                </p>
+                <button
+                  type="button"
+                  data-testid="easy-ai-approve"
+                  className="easy-btn easy-btn--primary"
+                  disabled={aiRunning}
+                  onClick={() => { void handleRunDesktopAi(); }}
+                >
+                  {aiRunning ? 'Asking…' : 'Yes, ask it'}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {showWebPath && (
+          <div className="easy-ai-web">
+            <label className="easy-ai-field">
+              <span className="easy-ai-label">1. Copy this prompt into any AI chat</span>
+              <textarea
+                ref={aiPromptRef}
+                rows={3}
+                readOnly
+                value={aiPrompt}
+                data-testid="easy-ai-prompt"
+                aria-label="Prompt to copy into your AI chat"
+                className="easy-ai-textarea easy-ai-textarea--mono"
+                onFocus={(e) => e.currentTarget.select()}
+              />
+            </label>
+            <button
+              type="button"
+              data-testid="easy-ai-copy"
+              className="easy-btn"
+              onClick={() => { void handleCopyAiPrompt(aiPrompt); }}
+            >
+              Copy prompt
+            </button>
+
+            <label className="easy-ai-field">
+              <span className="easy-ai-label">2. Paste the AI&apos;s JSON answer</span>
+              <textarea
+                rows={3}
+                value={aiPaste}
+                data-testid="easy-ai-paste"
+                aria-label="Paste the AI answer here"
+                placeholder='{"v":1,"room":"club",...}'
+                className="easy-ai-textarea easy-ai-textarea--mono"
+                onChange={(e) => setAiPaste(e.target.value)}
+              />
+            </label>
+            <button
+              type="button"
+              data-testid="easy-ai-apply"
+              className="easy-btn easy-btn--primary"
+              onClick={handleApplyAiPaste}
+            >
+              Apply
+            </button>
+          </div>
+        )}
+
+        {includeOwnStatus && status && (
+          <div
+            role="status"
+            aria-live="polite"
+            data-testid="easy-build-status"
+            className="easy-status-line"
+          >
+            {status}
+          </div>
+        )}
+      </div>
+    );
   };
 
   const isPointInsideWindow = (clientX: number, clientY: number): boolean =>
@@ -556,6 +853,15 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
             <div className="easy-kits-foot">
               <button
                 type="button"
+                data-testid="easy-ai"
+                className="easy-btn"
+                aria-expanded={aiOpen}
+                onClick={handleToggleAi}
+              >
+                Ask your AI
+              </button>
+              <button
+                type="button"
                 data-testid="easy-build-pro-designer"
                 className="easy-btn"
                 onClick={onOpenProDesigner}
@@ -563,6 +869,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
                 Stage designer
               </button>
             </div>
+            {renderAiSection(true)}
           </div>
         </div>
       </section>
@@ -1133,6 +1440,15 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
               </button>
               <button
                 type="button"
+                data-testid="easy-ai"
+                className="easy-btn"
+                aria-expanded={aiOpen}
+                onClick={handleToggleAi}
+              >
+                Ask your AI
+              </button>
+              <button
+                type="button"
                 data-testid="easy-share"
                 className="easy-btn"
                 onClick={() => { void handleShare(); }}
@@ -1226,6 +1542,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
               {phoneTab === 'parts' && renderPartsContent()}
               {phoneTab === 'stage' && (
                 <>
+                  {renderAiSection(false)}
                   {renderStageCardsAndSliders()}
                   {renderViewButtons()}
                   <button
@@ -1261,6 +1578,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
         <div ref={stagePanelRef} className="easy-build-stage">
           {renderStageCardsAndSliders()}
           {renderMoodAndHaze()}
+          {renderAiSection(false)}
         </div>
 
         <div ref={bottomBarRef} className="easy-build-bottom">
@@ -1322,6 +1640,15 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
                 onFocus={(e) => e.currentTarget.select()}
               />
             )}
+            <button
+              type="button"
+              data-testid="easy-ai"
+              className="easy-btn"
+              aria-expanded={aiOpen}
+              onClick={handleToggleAi}
+            >
+              Ask your AI
+            </button>
             <button
               type="button"
               data-testid="easy-share"

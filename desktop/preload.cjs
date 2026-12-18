@@ -529,4 +529,13 @@ contextBridge.exposeInMainWorld('stageforgeDesktop', {
     }
     return ipcRenderer.invoke('stageforge:export-stream', command);
   },
+  aiHelperFind() {
+    return ipcRenderer.invoke('stageforge:ai-helper-find');
+  },
+  aiHelperRun(toolId, prompt) {
+    if (toolId !== 'claude' || typeof prompt !== 'string' || prompt.length < 1 || prompt.length > 4000) {
+      return Promise.reject(new TypeError('Expected a valid AI helper tool and prompt'));
+    }
+    return ipcRenderer.invoke('stageforge:ai-helper-run', toolId, prompt);
+  },
 });
