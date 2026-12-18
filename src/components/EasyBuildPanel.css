@@ -437,6 +437,14 @@
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
+  z-index: 32;
+}
+
+.easy-sheet-top .easy-totals-text {
+  white-space: normal;
+  min-width: 118px;
+  max-width: 152px;
+  font-size: 10.5px;
 }
 
 .easy-build-sheet {

@@ -1135,7 +1135,7 @@ export function easyTotals(recipe: Pick<EasyRecipe, 'rows' | 'floor'>): {
   const allParts = trussParts + floorTotal;
   const size: 'Club' | 'Arena' | 'Stadium' =
     allParts <= 12 ? 'Club' : allParts <= 24 ? 'Arena' : 'Stadium';
-  const phoneFriendly = trussParts <= 18 && lasers <= 6;
+  const phoneFriendly = trussParts <= 8 && lasers <= 2 && floorTotal <= 0;
   void floorNonLaser;
   return {
     lights,

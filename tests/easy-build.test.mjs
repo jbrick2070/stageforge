@@ -388,9 +388,13 @@ test('Round 1 QA regressions: mismatched mirror removal, Pro rig edits returning
   assert.equal(ringToStraight.truss, 'straight');
   assert.equal(ringToStraight.rows[0], 'lllllllll');
 
-  // easyTotals & phoneFriendly thresholds
+  // easyTotals & phoneFriendly thresholds (Sprint 117 measured: trussParts <= 8, lasers <= 2, floor <= 0)
+  const emptyTotals = easyTotals(EASY_KITS.empty);
+  assert.deepEqual(emptyTotals, { lights: 0, lasers: 0, floor: 0, size: 'Club', phoneFriendly: true });
+  const lightTrussOnly = easyTotals({ rows: ['w.b.l.b.w'], floor: '.........' });
+  assert.deepEqual(lightTrussOnly, { lights: 4, lasers: 1, floor: 0, size: 'Club', phoneFriendly: true });
   const clubTotals = easyTotals(EASY_KITS.club);
-  assert.deepEqual(clubTotals, { lights: 5, lasers: 0, floor: 3, size: 'Club', phoneFriendly: true });
+  assert.deepEqual(clubTotals, { lights: 5, lasers: 0, floor: 3, size: 'Club', phoneFriendly: false });
   const heavyTotals = easyTotals({
     rows: ['bbbbbbbbb', 'bbbbbbbbb', 'lllllllll'],
     floor: 'fffffffff',
