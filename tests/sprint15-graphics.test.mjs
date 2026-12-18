@@ -757,6 +757,7 @@ describe('Sprint 15: safety wording over-claim guard', () => {
       join(root, 'desktop', 'ai-bridge-tools.cjs'),
       join(root, 'src', 'aiBridge', 'aiBridgeProtocol.ts'),
       join(root, 'src', 'components', 'DisplaySettingsPopover.tsx'),
+      join(root, 'src', 'components', 'DisplaySettingsPanel.tsx'),
     ];
     const forbidden = [
       /\bseizure[- ]safe\b/i,
