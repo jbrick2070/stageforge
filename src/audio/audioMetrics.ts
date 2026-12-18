@@ -32,6 +32,7 @@ export interface AudioMetricsContext {
   readonly playbackMs: number;
   readonly demo?: AudioMetrics['demo'];
   readonly trackMap?: DemoTrackMap;
+  readonly trackMapDetected?: boolean;
   readonly audibleStep?: number;
   readonly demoStarted?: boolean;
   readonly beatGrid?: BeatGrid | null;
@@ -90,7 +91,7 @@ export function computeAudioMetrics(
     return {
       playing: false,
       demo: ctx.demo,
-      demoTrackTitle: ctx.trackMap?.title,
+      demoTrackTitle: ctx.trackMapDetected ? undefined : ctx.trackMap?.title,
       source: ctx.source,
       liveInput: ctx.source === 'mic' ? ctx.liveInput : undefined,
       trackName: ctx.trackName,
@@ -219,7 +220,7 @@ export function computeAudioMetrics(
     playing: true,
     musicClock: { beat: beatPosition, bpm, sectionEnergy, revision: state.musicClockRevision },
     demo,
-    demoTrackTitle: ctx.trackMap?.title,
+    demoTrackTitle: ctx.trackMapDetected ? undefined : ctx.trackMap?.title,
     source: ctx.source,
     liveInput: ctx.source === 'mic' ? ctx.liveInput : undefined,
     trackName: ctx.trackName,

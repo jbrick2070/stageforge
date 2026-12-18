@@ -180,6 +180,7 @@ export class AudioEngine {
 
   // Offline beat grid (loaded file path only) & live BPM analyzer
   private beatGrid: BeatGrid | null = null;
+  private songMapDetected = false;
   private liveBpmEnabled = false;
   private liveBpmGen = 0;
   private liveBpmHandle: LiveBpmHandle | null = null;
@@ -222,6 +223,7 @@ export class AudioEngine {
       playbackMs,
       demo,
       trackMap,
+      trackMapDetected: this.songMapDetected,
       audibleStep,
       demoStarted,
       beatGrid: this.source === 'file' && this.activeFile ? this.beatGrid : null,
@@ -313,6 +315,7 @@ export class AudioEngine {
     this.trackName = 'No Audio Loaded';
     resetAudioMetricsState(this.ms);
     this.beatGrid = null;
+    this.songMapDetected = false;
     this.releaseScore();
     this.heldStep = 0;
     if (this.activeFile) releaseFile(this.activeFile);
@@ -486,6 +489,7 @@ export class AudioEngine {
   }
 
   private commitFileState(generation: number, trackName: string, playing: boolean, demoTrack?: DemoTrackMap) {
+    this.songMapDetected = false;
     this.activeSourceGeneration = generation;
     this.source = 'file';
     this.trackName = trackName;
@@ -576,11 +580,11 @@ export class AudioEngine {
   }
 
   public isDemoTrackActive(): boolean {
-    return this.source === 'file' && !!this.activeFile?.demoTrack;
+    return this.source === 'file' && !this.songMapDetected && !!this.activeFile?.demoTrack;
   }
 
   public getActiveDemoTrackMap(): DemoTrackMap | null {
-    return this.source === 'file' ? (this.activeFile?.demoTrack ?? null) : null;
+    return this.source === 'file' && !this.songMapDetected ? (this.activeFile?.demoTrack ?? null) : null;
   }
 
   private async openAudioFile(
@@ -695,6 +699,10 @@ export class AudioEngine {
   }
 
   public setBeatGrid(grid: BeatGrid | null) {
+    if (this.songMapDetected) {
+      if (this.activeFile) this.activeFile.demoTrack = undefined;
+      this.songMapDetected = false;
+    }
     if (this.beatGrid && !grid) {
       const now = this.getPlaybackMs();
       this.fileTempoOffsetMs = now - (now - this.beatGrid.offsetMs) * this.beatGrid.bpm / this.bpm;
@@ -706,6 +714,24 @@ export class AudioEngine {
 
   public getBeatGrid(): BeatGrid | null {
     return this.beatGrid;
+  }
+
+  public attachSongMap(map: DemoTrackMap): boolean {
+    if (this.source !== 'file' || !this.activeFile || this.activeFile.demoTrack !== undefined) {
+      return false;
+    }
+    this.setBeatGrid({ bpm: map.bpm, offsetMs: map.firstDownbeatMs, source: 'offline' });
+    this.activeFile.demoTrack = map;
+    this.songMapDetected = true;
+    return true;
+  }
+
+  public getDetectedSongMap(): { title: string; bpm: number; roles: string[] } | null {
+    if (this.source !== 'file' || !this.songMapDetected || !this.activeFile?.demoTrack) {
+      return null;
+    }
+    const m = this.activeFile.demoTrack;
+    return { title: m.title, bpm: m.bpm, roles: m.sections.map((s) => s.role) };
   }
 
   public isSeeking(): boolean {
@@ -839,7 +865,7 @@ export class AudioEngine {
     }
     const started = performance.now();
     const position = () => (ref.offsetSeconds ?? 0) + (ref.playing ? late + (performance.now() - started) / 1000 : 0);
-    if (active?.file !== selected || active?.demoTrack !== demoTrack) {
+    if (active?.file !== selected || (this.songMapDetected ? undefined : active?.demoTrack) !== demoTrack) {
       this.stopAll();
       return this.openAudioFile(selected, ref.playing, position, { demoTrack, signal });
     }
@@ -938,7 +964,7 @@ export class AudioEngine {
         element.pause();
         this.playing = false;
       } else {
-        if (element.ended || (demoTrack && demoTrackStepAtMs(demoTrack, element.currentTime * 1000) >= demoTrack.timeline.totalSteps)) {
+        if (element.ended || (demoTrack && !this.songMapDetected && demoTrackStepAtMs(demoTrack, element.currentTime * 1000) >= demoTrack.timeline.totalSteps)) {
           element.currentTime = 0;
           this.ms.lastGridBeatIndex = null;
         }
@@ -1127,7 +1153,7 @@ export class AudioEngine {
   }
 
   public getStatus() {
-    const activeTrack = this.source === 'file' ? this.activeFile?.demoTrack : undefined;
+    const activeTrack = this.source === 'file' && !this.songMapDetected ? this.activeFile?.demoTrack : undefined;
     const demoTrackFinished = !!activeTrack && !this.playing && !!this.activeFile && (
       this.activeFile.element.ended ||
       demoTrackStepAtMs(activeTrack, this.activeFile.element.currentTime * 1000) >= activeTrack.timeline.totalSteps

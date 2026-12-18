@@ -33,7 +33,7 @@ import type { XrAudienceActions } from './xr/audienceScene';
 import type { XrQualityProfile } from './xr/audienceExperience';
 import { AudioEngine } from './audio/AudioEngine';
 import {
-  analyzeFileBeatGrid,
+  analyzeFileSong,
   doubleTimeBpm,
   foldBpm,
   halfTimeBpm,
@@ -41,6 +41,7 @@ import {
   nudgeBeatGrid,
   retimeBeatGrid,
   setBeatGridDownbeat,
+  SONG_ENVELOPE_HOP_MS,
   TapTempoTracker,
   type BeatGridStatus,
   type LiveBpmStatus,
@@ -3951,6 +3952,7 @@ export const App: React.FC = () => {
       lightClockOffsetMs: () => engine.getLightClockOffsetMs(),
       lightingBeat: () => engine.lightingBeatForTest(),
       beatGrid: () => audio.getBeatGrid(),
+      songMap: () => audio.getDetectedSongMap(),
       audioPlaybackTime: () => (audioEngineRef.current?.getPlaybackMs() ?? 0) / 1000,
       renderedPlaybackTime: () => renderedPlaybackTime,
       previewTiming: () => ({ controlTime: framePlaybackTime, renderedTime: renderedPlaybackTime, musicBeat: frameMusicBeat }),
@@ -5208,10 +5210,15 @@ export const App: React.FC = () => {
       const uploadBpm = bpmRef.current;
       const uploadedName = file.name;
       setBeatGridStatus({ state: 'analyzing', trackName: name });
-      void analyzeFileBeatGrid(file, abort.signal).then((result) => {
-        if (abort.signal.aborted || beatGridAbortRef.current !== abort || epoch !== sessionEpochRef.current || !capabilitiesRef.current.edit) return;
-        const currentMusic = audioEngineRef.current?.timelineMusic();
-        if (!currentMusic || currentMusic.kind !== 'file' || currentMusic.name !== uploadedName) return;
+      void analyzeFileSong(file, abort.signal).then(({ status: result, envelope, durationMs }) => {
+        const stillCurrent = () =>
+          !abort.signal.aborted
+          && beatGridAbortRef.current === abort
+          && epoch === sessionEpochRef.current
+          && capabilitiesRef.current.edit
+          && audioEngineRef.current?.timelineMusic().kind === 'file'
+          && audioEngineRef.current?.timelineMusic().name === uploadedName;
+        if (!stillCurrent()) return;
         setBeatGridStatus(result);
         if (result.state === 'ready') {
           const grid = bpmRef.current === uploadBpm ? result.grid : { ...result.grid, bpm: bpmRef.current };
@@ -5222,6 +5229,21 @@ export const App: React.FC = () => {
             applyDeskBpm(result.grid.bpm, undefined, false);
           }
           showToast(`Beat grid ready: ${result.grid.bpm} BPM`);
+          if (envelope && durationMs !== undefined) {
+            void import('./audio/songSections').then(({ detectSongSections, formatSongSectionsToast }) => {
+              if (!stillCurrent()) return;
+              const activeGrid = audioEngineRef.current?.getBeatGrid();
+              if (!activeGrid || Math.abs(activeGrid.bpm - result.grid.bpm) >= 0.05) return;
+              const map = detectSongSections(envelope, SONG_ENVELOPE_HOP_MS, activeGrid, durationMs, uploadedName);
+              if (map && audioEngineRef.current?.attachSongMap(map)) {
+                const attachedGrid = audioEngineRef.current?.getBeatGrid();
+                if (attachedGrid) setBeatGridStatus({ state: 'ready', grid: attachedGrid });
+                if (!autoDirRef.current) toggleDirector();
+                else directorArmed.current = true;
+                showToast(formatSongSectionsToast(map.sections.length));
+              }
+            }).catch(() => {});
+          }
         }
       }).catch(() => {
         if (!abort.signal.aborted && beatGridAbortRef.current === abort && epoch === sessionEpochRef.current) {
@@ -9082,6 +9104,13 @@ export const App: React.FC = () => {
       showToast(error instanceof Error ? error.message : 'Could not open the dropped file.');
     }
   });
+  const dropAudioFile = React.useEffectEvent((file: File) => {
+    if (viewerModeRef.current || !capabilitiesRef.current.edit) return;
+    if (designerOpenRef.current || captureRecordingActiveRef.current || timelineRef.current.isRecording()) return;
+    if (filesOpen || captureOpen || pendingMvrRef.current || pendingLooseShowRef.current) return;
+    setStartPanelOpen(false);
+    void handleUploadAudio(file);
+  });
   useEffect(() => {
     if (viewerMode) return;
     const onDragOver = (e: DragEvent) => {
@@ -9094,6 +9123,11 @@ export const App: React.FC = () => {
       const file = e.dataTransfer?.files?.[0];
       if (!file) return;
       const lower = file.name.toLowerCase();
+      if (/\.(mp3|m4a|ogg|wav|aac|flac)$/.test(lower)) {
+        e.preventDefault();
+        dropAudioFile(file);
+        return;
+      }
       if (
         lower.endsWith('.sfshow')
         || lower.endsWith('.stageforge.template.zip')

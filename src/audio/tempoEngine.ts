@@ -210,8 +210,12 @@ export class LiveBpmStabilizer {
 
 // --- Offline Beat Grid Analysis (web-audio-beat-detector) ---
 
+export const SONG_ENVELOPE_HOP_MS = 50;
+
 const gridCache = new Map<string, BeatGrid>();
 const MAX_GRID_CACHE = 32;
+const songCache = new Map<string, { envelope: Float32Array; durationMs: number }>();
+const MAX_SONG_CACHE = 8;
 
 function cacheKeyForFile(file: File): string {
   return `${file.name}:${file.size}:${file.lastModified}`;
@@ -254,18 +258,23 @@ function probeAudioDurationSeconds(file: File, signal?: AbortSignal): Promise<nu
   });
 }
 
-/**
- * Compute an offline beat grid (`{ bpm, offsetMs }`) for an uploaded audio File using
- * `web-audio-beat-detector`. Enforces 64 MiB and 15-minute caps BEFORE `decodeAudioData`
- * and decodes into a mono 24 kHz OfflineAudioContext to limit PCM memory usage.
- */
-export async function analyzeFileBeatGrid(file: File, signal?: AbortSignal): Promise<BeatGridStatus> {
+export async function analyzeFileSong(
+  file: File,
+  signal?: AbortSignal,
+): Promise<{ status: BeatGridStatus; envelope?: Float32Array; durationMs?: number }> {
   const key = cacheKeyForFile(file);
-  const cached = gridCache.get(key);
-  if (cached) return { state: 'ready', grid: { ...cached } };
+  const cachedGrid = gridCache.get(key);
+  const cachedSong = songCache.get(key);
+  if (cachedGrid && cachedSong) {
+    return {
+      status: { state: 'ready', grid: { ...cachedGrid } },
+      envelope: cachedSong.envelope,
+      durationMs: cachedSong.durationMs,
+    };
+  }
 
   if (file.size > MAX_OFFLINE_AUDIO_BYTES) {
-    return { state: 'too_long', reason: 'Track exceeds 64 MiB beat-grid limit.' };
+    return { status: { state: 'too_long', reason: 'Track exceeds 64 MiB beat-grid limit.' } };
   }
 
   let durationSec: number;
@@ -273,19 +282,19 @@ export async function analyzeFileBeatGrid(file: File, signal?: AbortSignal): Pro
     durationSec = await probeAudioDurationSeconds(file, signal);
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') throw err;
-    return { state: 'unavailable', reason: 'Could not read track metadata for beat grid.' };
+    return { status: { state: 'unavailable', reason: 'Could not read track metadata for beat grid.' } };
   }
 
   if (!Number.isFinite(durationSec) || durationSec <= 0) {
-    return { state: 'unavailable', reason: 'Track duration is unavailable.' };
+    return { status: { state: 'unavailable', reason: 'Track duration is unavailable.' } };
   }
   if (durationSec > MAX_OFFLINE_AUDIO_SECONDS) {
-    return { state: 'too_long', reason: 'Track exceeds 15-minute beat-grid limit.' };
+    return { status: { state: 'too_long', reason: 'Track exceeds 15-minute beat-grid limit.' } };
   }
   if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
 
   if (typeof OfflineAudioContext === 'undefined') {
-    return { state: 'unavailable', reason: 'OfflineAudioContext unavailable in this browser.' };
+    return { status: { state: 'unavailable', reason: 'OfflineAudioContext unavailable in this browser.' } };
   }
 
   let buffer: AudioBuffer | null = null;
@@ -299,33 +308,55 @@ export async function analyzeFileBeatGrid(file: File, signal?: AbortSignal): Pro
     // Re-check decoded duration in case container metadata header lied (L3).
     if (!Number.isFinite(buffer.duration) || buffer.duration > MAX_OFFLINE_AUDIO_SECONDS) {
       buffer = null;
-      return { state: 'too_long', reason: 'Decoded audio exceeds 15-minute beat-grid limit.' };
+      return { status: { state: 'too_long', reason: 'Decoded audio exceeds 15-minute beat-grid limit.' } };
     }
 
-    const { guess } = await import('web-audio-beat-detector');
+    const [{ guess }, { computeSongEnvelope }] = await Promise.all([
+      import('web-audio-beat-detector'),
+      import('./songSections'),
+    ]);
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    const envelope = computeSongEnvelope(buffer, SONG_ENVELOPE_HOP_MS);
+    const durationMs = buffer.duration * 1000;
     const result = await guess(buffer, { minTempo: 90, maxTempo: 180 });
     buffer = null; // Release PCM reference immediately.
 
     const folded = foldBpm(result.bpm);
     if (folded === null) {
-      return { state: 'unavailable', reason: 'Could not determine a stable tempo.' };
+      return { status: { state: 'unavailable', reason: 'Could not determine a stable tempo.' } };
     }
     const beatMs = 60000 / folded;
     const rawOffsetMs = Number.isFinite(result.offset) ? result.offset * 1000 : 0;
     const offsetMs = Math.round((((rawOffsetMs % beatMs) + beatMs) % beatMs) * 10) / 10;
     const grid: BeatGrid = { bpm: folded, offsetMs, source: 'offline' };
 
-    if (gridCache.size >= MAX_GRID_CACHE) {
+    if (!gridCache.has(key) && gridCache.size >= MAX_GRID_CACHE) {
       const oldest = gridCache.keys().next().value;
       if (oldest !== undefined) gridCache.delete(oldest);
     }
     gridCache.set(key, grid);
-    return { state: 'ready', grid };
+
+    if (!songCache.has(key) && songCache.size >= MAX_SONG_CACHE) {
+      const oldestSong = songCache.keys().next().value;
+      if (oldestSong !== undefined) songCache.delete(oldestSong);
+    }
+    songCache.set(key, { envelope, durationMs });
+
+    return { status: { state: 'ready', grid }, envelope, durationMs };
   } catch (err) {
     buffer = null;
     if (err instanceof DOMException && err.name === 'AbortError') throw err;
-    return { state: 'unavailable', reason: 'No clear beat grid detected in this track.' };
+    return { status: { state: 'unavailable', reason: 'No clear beat grid detected in this track.' } };
   }
+}
+
+/**
+ * Compute an offline beat grid (`{ bpm, offsetMs }`) for an uploaded audio File using
+ * `web-audio-beat-detector`. Enforces 64 MiB and 15-minute caps BEFORE `decodeAudioData`
+ * and decodes into a mono 24 kHz OfflineAudioContext to limit PCM memory usage.
+ */
+export function analyzeFileBeatGrid(file: File, signal?: AbortSignal): Promise<BeatGridStatus> {
+  return analyzeFileSong(file, signal).then((r) => r.status);
 }
 
 // --- Live Tempo Analyzer Adapter (realtime-bpm-analyzer) ---
