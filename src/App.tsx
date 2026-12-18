@@ -274,6 +274,7 @@ const MvrXchangePanel = deferredComponent(() => import('./components/MvrXchangeP
 const MvrXchangeReviewHost = deferredComponent(() => import('./components/MvrXchangePanel').then(m => m.MvrXchangeReviewHost));
 const CueListEditor = deferredComponent(() => import('./components/CueListEditor').then((m) => m.CueListEditor));
 const StageDesigner = deferredComponent(() => import('./components/StageDesigner').then((m) => m.StageDesigner));
+const EasyBuildPanel = deferredComponent(() => import('./components/EasyBuildPanel').then((m) => m.EasyBuildPanel));
 const PHONE_LAYOUT = '(pointer: coarse) and (max-width: 700px), (pointer: coarse) and (max-height: 500px)';
 
 const RigBuilderDrawer = deferredComponent(() => import('./components/RigBuilderDrawer').then((m) => m.RigBuilderDrawer));
@@ -779,6 +780,7 @@ export const App: React.FC = () => {
   const [fullRateStrobeOptIn, setFullRateStrobeOptIn] = useState(false);
   const [webglContextLost, setWebglContextLost] = useState(false);
   const [captureOpen, setCaptureOpen] = useState(false);
+  const [easyBuildOpen, setEasyBuildOpen] = useState(false);
   const [captureRecordingActive, setCaptureRecordingActive] = useState(false);
   const captureRecordingActiveRef = useRef(false);
   captureRecordingActiveRef.current = captureRecordingActive;
@@ -10697,6 +10699,79 @@ export const App: React.FC = () => {
       </ErrorBoundary>
     </LayerViewportMenu>
   );
+  const changeRigFromBuilder = (
+    next: RigConfig,
+    replacing?: boolean,
+    modelChange?: { podId?: string; groupId: string },
+    gesture?: symbol,
+    clearShowcase = false,
+  ): boolean => {
+    if (!capabilitiesRef.current.edit) return false;
+    if (replacing && (!confirmDiscardStage(deskSnapshotRef.current) || !restoreStageFromConcert())) return false;
+    const current = rigRef.current;
+    if (!replacing && !checkLayerEdit(next, nativeStage.current)) return false;
+    const crowdError = !replacing && crowdLayoutResizeError(current, next, crowdRef.current);
+    if (crowdError) {
+      showToast(crowdError);
+      return false;
+    }
+    applyDocumentEdit('Rig or patch changed', () => {
+      if (modelChange) {
+        interchangeRef.current = pruneInterchangeFixtureSpecs(interchangeRef.current, modelChange.podId, modelChange.groupId);
+      }
+      if (replacing) {
+        updatePresetCues(current, next);
+        const stock = isPristinePreset(next);
+        const showcase = stock && isSignalTower(next);
+        installStage(showcase ? structuredClone(SIGNAL_TOWER_STAGE) : undefined, next);
+        if (showcase) {
+          takeDesk();
+          activeCueIdRef.current = null;
+          setActiveCueId(null);
+          setFollow(null);
+          const look = presetLook(next);
+          look.bpm = audioEngineRef.current?.getActiveDemoTrackMap()?.bpm ?? look.bpm;
+          editDeskLook(() => look);
+          setScreen(NO_SCREEN);
+        } else if ((stock || clearShowcase) && isSignalTower(current)) {
+          clearShowcaseLookDefaults();
+        }
+        installCrowd();
+        installCableBook(undefined);
+        clearRigInterchange();
+      }
+      applyRig(next, replacing && !isPristinePreset(next), replacing ? (isPristinePreset(next) ? 'preset' : 'replace') : 'edit');
+    }, { replaceLook: replacing, gesture });
+    return true;
+  };
+  const patchDeskState = (patch: Partial<ShowState>) => {
+    if (!capabilitiesRef.current.edit) return;
+    if (patch.beamIntensity !== undefined) apcLevelHolds.current.commit('beamIntensity');
+    if (patch.washIntensity !== undefined) apcLevelHolds.current.commit('washIntensity');
+    if (patch.movementSpeed !== undefined) apcLevelHolds.current.commit('movementSpeed');
+    if (patch.beamZoom !== undefined) apcLevelHolds.current.commit('beamZoom');
+    if (showcaseOpeningBlack() || Object.keys(patch).some(key => key !== 'masterDimmer' && key !== 'bloomStrength')) takeDesk();
+    else { previewRig(); setCueModified(true); }
+    editDeskLook((s) => applyDeskPatch(s, patch));
+  };
+  const patchDeskAtmo = (patch: Partial<ShowState['atmo']>) => {
+    if (!capabilitiesRef.current.edit) return;
+    if (patch.hazeLevel !== undefined) apcLevelHolds.current.commit('haze');
+    takeDesk();
+    editDeskLook((s) => ({ ...s, atmo: { ...s.atmo, ...patch } }));
+  };
+  const patchDeskLed = (patch: Partial<ShowState['led']>) => {
+    if (!capabilitiesRef.current.edit) return;
+    if (patch.brightness !== undefined) apcLevelHolds.current.commit('wall');
+    takeDesk();
+    if (patch.visualMode !== undefined) stopLiveWallRef.current();
+    editDeskLook(s => ({
+      ...s,
+      led: { ...s.led, ...patch,
+        ...(patch.enabled && patch.brightness === undefined && s.led.brightness < 0.05 ? { brightness: 0.63 } : {}),
+      },
+    }));
+  };
   return (
     <CapabilitiesProvider value={capabilities}>
     <main data-phone={phone} data-apc-desk={apcDeskOpen} data-cinema={cinemaMode} data-viewer={viewerMode} data-demo-blackout={demoOpeningBlack} data-file-dirty={fileDirty} data-session-recovery={sessionStatus} className="stage-workstation relative w-screen h-screen bg-black overflow-hidden">
@@ -10990,7 +11065,7 @@ export const App: React.FC = () => {
             stop: stopTake,
           }}
           onSelectCamera={handleCamera}
-          onToggleCinemaMode={() => setCinemaMode((v) => !v)}
+          onToggleCinemaMode={() => { setEasyBuildOpen(false); setCinemaMode((v) => !v); }}
           onTogglePlayback={handleViewerTogglePlayback}
           onGo={() => { if (timeline.mode !== 'playing' && nextCue) triggerCue(nextCue); }}
           onBack={() => { if (timeline.mode !== 'playing' && previousCue) triggerCue(previousCue); }}
@@ -11177,7 +11252,7 @@ export const App: React.FC = () => {
           setShowControlOpen((v) => !v);
         }}
         onToggleCostModal={() => { setCostInitialTab(undefined); setCostModalOpen((v) => !v); }}
-        onToggleCinemaMode={() => setCinemaMode((v) => !v)}
+        onToggleCinemaMode={() => { setEasyBuildOpen(false); setCinemaMode((v) => !v); }}
         onToggleMeasure={toggleMeasureOverlay}
         onOpenPreflight={() => setPreflightOpen(true)}
         helpOpen={helpOpen}
@@ -11188,8 +11263,14 @@ export const App: React.FC = () => {
         audioOpenRequest={audioOpenRequest}
         uiDensity={uiDensity}
         onChangeUiDensity={handleChangeUiDensity}
-        studioMode={designerRig || linkedEnabled || rigDrawerOpen ? 'build' : 'light'}
+        studioMode={easyBuildOpen || designerRig || linkedEnabled || rigDrawerOpen ? 'build' : 'light'}
+        onOpenEasyBuild={() => {
+          setCinemaMode(false);
+          setViewMode('perspective');
+          setEasyBuildOpen(true);
+        }}
         onSelectLightMode={() => {
+          setEasyBuildOpen(false);
           setDesignerRig(null);
           setCinemaMode(false);
           if (phone || window.matchMedia('(max-width: 779px)').matches) {
@@ -11532,44 +11613,7 @@ export const App: React.FC = () => {
               }
               applyDocumentEdit('Fixture patch changed', () => applyRig(next));
             }}
-            onChangeRig={(next, replacing, modelChange, gesture) => {
-              if (!capabilitiesRef.current.edit) return;
-              if (replacing && (!confirmDiscardStage(deskSnapshotRef.current) || !restoreStageFromConcert())) return;
-              const current = rigRef.current;
-              if (!replacing && !checkLayerEdit(next, nativeStage.current)) return;
-              const crowdError = !replacing && crowdLayoutResizeError(current, next, crowdRef.current);
-              if (crowdError) {
-                showToast(crowdError);
-                return;
-              }
-              applyDocumentEdit('Rig or patch changed', () => {
-                if (modelChange) {
-                  interchangeRef.current = pruneInterchangeFixtureSpecs(interchangeRef.current, modelChange.podId, modelChange.groupId);
-                }
-                if (replacing) {
-                  updatePresetCues(current, next);
-                  const stock = isPristinePreset(next);
-                  const showcase = stock && isSignalTower(next);
-                  installStage(showcase ? structuredClone(SIGNAL_TOWER_STAGE) : undefined, next);
-                  if (showcase) {
-                    takeDesk();
-                    activeCueIdRef.current = null;
-                    setActiveCueId(null);
-                    setFollow(null);
-                    const look = presetLook(next);
-                    look.bpm = audioEngineRef.current?.getActiveDemoTrackMap()?.bpm ?? look.bpm;
-                    editDeskLook(() => look);
-                    setScreen(NO_SCREEN);
-                  } else if (stock && isSignalTower(current)) {
-                    clearShowcaseLookDefaults();
-                  }
-                  installCrowd();
-                  installCableBook(undefined);
-                  clearRigInterchange();
-                }
-                applyRig(next, replacing && !isPristinePreset(next), replacing ? (isPristinePreset(next) ? 'preset' : 'replace') : 'edit');
-              }, { replaceLook: replacing, gesture });
-            }}
+            onChangeRig={changeRigFromBuilder}
             onChangeStage={(next) => {
               if (!capabilitiesRef.current.edit || !checkLayerEdit(rigRef.current, next)) return;
               next = pruneOrganization(rigRef.current, next);
@@ -11815,6 +11859,34 @@ export const App: React.FC = () => {
           />
         </ErrorBoundary>
       )}
+      {!viewerMode && easyBuildOpen && !cinemaMode && (
+        <ErrorBoundary
+          label="Easy Build"
+          onReset={() => setEasyBuildOpen(false)}
+          {...recoveryExports}
+        >
+          <EasyBuildPanel
+            rig={rig}
+            look={showState}
+            phone={phone}
+            onUndo={canStepHistory && documentHistory.undoCount ? () => stepDocumentHistory('undo') : undefined}
+            onRedo={canStepHistory && documentHistory.redoCount ? () => stepDocumentHistory('redo') : undefined}
+            onApplyRig={(next, replace, gesture) => changeRigFromBuilder(next, replace, undefined, gesture, replace)}
+            onPatchState={patchDeskState}
+            onPatchAtmo={patchDeskAtmo}
+            onSelectCamera={handleCamera}
+            onOpenProDesigner={() => {
+              setEasyBuildOpen(false);
+              setDesignerRig(rig);
+            }}
+            onPlay={() => {
+              setEasyBuildOpen(false);
+              if (!audioDiscrete.playing) handlePrimaryTogglePlay();
+            }}
+            onClose={() => setEasyBuildOpen(false)}
+          />
+        </ErrorBoundary>
+      )}
       {startPanelOpen && !ldiSplashOpen && !helpOpen && !helpOutputActive && !viewerMode && (
         <ErrorBoundary
           label="Start StageForge"
@@ -11849,6 +11921,12 @@ export const App: React.FC = () => {
                   document.querySelector<HTMLElement>('[data-help-play="true"]')?.focus();
                 });
               }
+            }}
+            onBuildStage={() => {
+              dismissStartPanel();
+              setCinemaMode(false);
+              setViewMode('perspective');
+              setEasyBuildOpen(true);
             }}
             onNewShow={() => {
               if (handleNewShow()) dismissStartPanel();
@@ -11941,7 +12019,7 @@ export const App: React.FC = () => {
       )}
 
       {/* Bottom FOH DMX Console & Laser Visuals Deck */}
-      {!cinemaMode && (
+      {!cinemaMode && !easyBuildOpen && (
         <BottomConsole
           phone={phone}
           hidden={phone && apcDeskOpen}
@@ -11955,16 +12033,7 @@ export const App: React.FC = () => {
           cues={cues}
           activeCueId={activeCueId}
           cueModified={cueModified}
-          onPatchState={(patch) => {
-            if (!capabilitiesRef.current.edit) return;
-            if (patch.beamIntensity !== undefined) apcLevelHolds.current.commit('beamIntensity');
-            if (patch.washIntensity !== undefined) apcLevelHolds.current.commit('washIntensity');
-            if (patch.movementSpeed !== undefined) apcLevelHolds.current.commit('movementSpeed');
-            if (patch.beamZoom !== undefined) apcLevelHolds.current.commit('beamZoom');
-            if (showcaseOpeningBlack() || Object.keys(patch).some(key => key !== 'masterDimmer' && key !== 'bloomStrength')) takeDesk();
-            else { previewRig(); setCueModified(true); }
-            editDeskLook((s) => applyDeskPatch(s, patch));
-          }}
+          onPatchState={patchDeskState}
           onPatchLaser={(patch) => {
             if (!capabilitiesRef.current.edit) return;
             if (patch.intensity !== undefined) apcLevelHolds.current.commit('laser');
@@ -11989,24 +12058,8 @@ export const App: React.FC = () => {
               ...s, motors: { ...s.motors, ...(podTargets ? { podTargets } : {}), ...patch },
             }));
           }}
-          onPatchAtmo={(patch) => {
-            if (!capabilitiesRef.current.edit) return;
-            if (patch.hazeLevel !== undefined) apcLevelHolds.current.commit('haze');
-            takeDesk();
-            editDeskLook((s) => ({ ...s, atmo: { ...s.atmo, ...patch } }));
-          }}
-          onPatchLed={(patch) => {
-            if (!capabilitiesRef.current.edit) return;
-            if (patch.brightness !== undefined) apcLevelHolds.current.commit('wall');
-            takeDesk();
-            if (patch.visualMode !== undefined) stopLiveWallRef.current();
-            editDeskLook(s => ({
-              ...s,
-              led: { ...s.led, ...patch,
-                ...(patch.enabled && patch.brightness === undefined && s.led.brightness < 0.05 ? { brightness: 0.63 } : {}),
-              },
-            }));
-          }}
+          onPatchAtmo={patchDeskAtmo}
+          onPatchLed={patchDeskLed}
           onSetPodMotor={(podId, height, tilt) => {
             if (!capabilitiesRef.current.edit) return;
             if (podId === apcRig.lift?.id) apcLevelHolds.current.commit('lift');

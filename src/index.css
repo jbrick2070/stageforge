@@ -858,6 +858,7 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
 .transport-btn:disabled, .transport-btn[aria-busy="true"], .audio-tempo button:disabled { opacity: 0.45; cursor: not-allowed; }
 .transport-btn[aria-expanded="true"], .transport-btn[aria-pressed="true"] { color: var(--mint); border-color: #568e80; background: #233933; }
 .transport-btn > svg, .camera-select svg, .audio-source > svg { width: 14px; height: 14px; flex: none; }
+.cinema-build { position: fixed; left: 12px; bottom: 10px; z-index: 40; min-height: 44px; }
 .transport-btn.help-btn {
   border-color: rgba(56, 189, 248, 0.55);
   background: linear-gradient(180deg, rgba(16, 42, 56, 0.92), rgba(14, 30, 42, 0.92));
@@ -1265,7 +1266,7 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
 .stage-dock .bump-btn { min-height: 24px; touch-action: none; border-radius: 4px; }
 .stage-dock input.console-slider::-webkit-slider-thumb { width: 10px; height: 13px; border-radius: 2px; box-shadow: 0 1px 3px #0009; }
 .stage-dock input.vertical-fader::-webkit-slider-thumb { box-shadow: 0 2px 4px #000a; }
-.stage-dock button:focus-visible, .stage-dock input:focus-visible, .stage-transport :focus-visible, .cinema-tools button:focus-visible {
+.stage-dock button:focus-visible, .stage-dock input:focus-visible, .stage-transport :focus-visible, .cinema-tools button:focus-visible, .cinema-build:focus-visible {
   outline: 2px solid #a1f5df; outline-offset: -2px;
 }
 .stage-workstation .rig-builder-panel, .stage-workstation .dmx-monitor-panel {
@@ -1388,6 +1389,8 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
   .shows-picker-wrap > .shows-picker-btn .shows-caret { display: none; }
   .cinema-tools .play-demo-primary { padding-inline: 11px; }
   .cinema-tools .help-btn { min-width: 44px; justify-content: center; }
+  .cinema-build { left: 8px; min-width: 44px; padding-inline: 0; justify-content: center; }
+  .cinema-build-label { display: none; }
   .display-settings { position: static; }
   .stage-transport :is(#sound-settings, .display-settings-panel) {
     top: 100%; right: 8px; max-height: calc(100dvh - var(--transport-height, 128px) - 12px);
@@ -3199,7 +3202,7 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
 }
 .start-panel-actions-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
   gap: 8px;
 }
 .start-action-tile {

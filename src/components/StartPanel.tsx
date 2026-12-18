@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
   Clock,
+  DraftingCompass,
   FilePlus2,
   FolderOpen,
   Glasses,
@@ -32,6 +33,7 @@ export interface StartPanelProps {
   onChangeDontShowOnStartup: (dontShow: boolean) => void;
   onWatchDetroit: () => void;
   onPlaySignalTower: () => void;
+  onBuildStage?: () => void;
   onNewShow: () => void;
   onOpenShow: (file?: File) => Promise<void> | void;
   onImportMvr: (file?: File) => Promise<void> | void;
@@ -66,6 +68,7 @@ export const StartPanel: React.FC<StartPanelProps> = ({
   onChangeDontShowOnStartup,
   onWatchDetroit,
   onPlaySignalTower,
+  onBuildStage,
   onNewShow,
   onOpenShow,
   onImportMvr,
@@ -218,6 +221,19 @@ export const StartPanel: React.FC<StartPanelProps> = ({
 
           {/* Workspace & File Actions */}
           <div className="start-panel-actions-grid" role="group" aria-label="Show workspace actions">
+            {onBuildStage && (
+              <button
+                type="button"
+                className="start-action-tile"
+                data-testid="start-easy-build"
+                disabled={busy}
+                onClick={onBuildStage}
+              >
+                <DraftingCompass size={18} aria-hidden="true" />
+                <span>Build a stage</span>
+                <small>Pick parts, drop them on the truss</small>
+              </button>
+            )}
             <button
               type="button"
               className="start-action-tile"

@@ -1,0 +1,310 @@
+import assert from 'node:assert/strict';
+import { after, test } from 'node:test';
+import { createServer } from 'vite';
+
+const vite = await createServer({
+  configFile: false,
+  server: { middlewareMode: true, hmr: false, ws: false },
+  appType: 'custom',
+  optimizeDeps: { noDiscovery: true },
+});
+after(() => vite.close());
+
+const easyBuildMod = await vite.ssrLoadModule('/src/data/easyBuild.ts');
+const placementMod = await vite.ssrLoadModule('/src/data/fixturePlacement.ts');
+const dmxPatchMod = await vite.ssrLoadModule('/src/data/dmxPatch.ts');
+const presetsMod = await vite.ssrLoadModule('/src/data/presets.ts');
+const showSeedMod = await vite.ssrLoadModule('/src/data/showSeed.ts');
+const stageDesignMod = await vite.ssrLoadModule('/src/data/stageDesign.ts');
+const stageEquipmentMod = await vite.ssrLoadModule('/src/data/stageEquipment.ts');
+
+const {
+  EASY_KITS,
+  EASY_ROOM_LIMITS,
+  EASY_SLOT_COUNT,
+  EASY_FLOOR_SLOTS,
+  parseEasyRecipe,
+  buildRigFromRecipe,
+  recipeFromRig,
+  easySlotPoints,
+  mirrorSlot,
+  placePart,
+  nextFreeSlots,
+  spaceEvenly,
+  easyLookPatch,
+} = easyBuildMod;
+const { placeFixtures } = placementMod;
+const { buildDmxPatch } = dmxPatchMod;
+const { RIG_TEMPLATES } = presetsMod;
+const { INITIAL_SHOW_STATE } = showSeedMod;
+const { stageSurfaceHeight } = stageDesignMod;
+const { GRID_HEIGHT } = stageEquipmentMod;
+
+function lookFor(recipe) {
+  const patch = easyLookPatch(recipe);
+  return {
+    ...INITIAL_SHOW_STATE,
+    ...patch,
+    atmo: {
+      ...INITIAL_SHOW_STATE.atmo,
+      hazeLevel: recipe.haze,
+    },
+    led: recipe.name
+      ? {
+          ...INITIAL_SHOW_STATE.led,
+          visualMode: 'tour_text',
+          tourText: recipe.name,
+        }
+      : { ...INITIAL_SHOW_STATE.led },
+  };
+}
+
+function makePrng(seed) {
+  let state = seed >>> 0;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 0x100000000;
+  };
+}
+
+test('every starter kit parses to itself and builds a fully patched rig', () => {
+  for (const [id, kit] of Object.entries(EASY_KITS)) {
+    const parsed = parseEasyRecipe(kit);
+    assert.deepEqual(parsed, kit, `Kit ${id} did not parse to itself`);
+    assert.equal(kit.heightM % 0.5, 0, `Kit ${id} height must sit on 0.5 m step`);
+    const rig = buildRigFromRecipe(kit);
+    const units = placeFixtures(rig);
+    const patch = buildDmxPatch(rig);
+    assert.equal(units.length, patch.units.length);
+    for (const u of units) {
+      assert.equal(u.patched, true, `Kit ${id} unit ${u.unitId} was not patched`);
+    }
+  }
+});
+
+test('full 3-row laser truss + full 9-slot floor laser rig fits cleanly in 2 DMX universes (648 ch)', () => {
+  const fullLasers = parseEasyRecipe({
+    v: 1,
+    room: 'festival',
+    truss: 'straight',
+    stage: 'runway',
+    heightM: 11,
+    widthM: 20,
+    rows: ['lllllllll', 'lllllllll', 'lllllllll'],
+    floor: 'fffffffff',
+    crowd: 0.85,
+    mood: 3,
+    haze: 0.65,
+    name: 'LASER MAX',
+  });
+  const rig = buildRigFromRecipe(fullLasers);
+  const units = placeFixtures(rig);
+  assert.equal(units.length, 36);
+  for (const u of units) {
+    assert.equal(u.patched, true);
+  }
+  assert.deepEqual(recipeFromRig(rig, lookFor(fullLasers)), fullLasers);
+});
+
+test('recipeFromRig round-trips every kit and 50 seeded random recipes, and easySlotPoints match placeFixtures within 0.01 m', () => {
+  for (const kit of Object.values(EASY_KITS)) {
+    const rig = buildRigFromRecipe(kit);
+    assert.deepEqual(recipeFromRig(rig, lookFor(kit)), kit);
+  }
+
+  const rand = makePrng(112_2026);
+  const rooms = ['club', 'warehouse', 'arena', 'festival'];
+  const trusses = ['straight', 'v', 'ring'];
+  const stages = ['plain', 'runway', 'thrust'];
+  const hungAlphabet = ['.', '.', 'b', 'w', 'l', 's'];
+  const floorAlphabet = ['.', '.', 'f', 'k', 'h', 'p'];
+
+  for (let n = 0; n < 50; n++) {
+    const room = rooms[Math.floor(rand() * rooms.length)];
+    const truss = trusses[Math.floor(rand() * trusses.length)];
+    const stage = stages[Math.floor(rand() * stages.length)];
+    const limits = EASY_ROOM_LIMITS[room];
+    const maxStepH = Math.floor((limits.maxHeight + 1e-9) / 0.5) * 0.5;
+    const hSteps = Math.round((maxStepH - limits.minHeight) / 0.5);
+    const heightM = Number((limits.minHeight + Math.floor(rand() * (hSteps + 1)) * 0.5).toFixed(2));
+    const widthM = limits.minWidth + Math.floor(rand() * (limits.maxWidth - limits.minWidth + 1));
+    const rowCount = truss === 'ring' ? 1 : 1 + Math.floor(rand() * 3);
+    const slotCount = EASY_SLOT_COUNT[truss];
+    const rows = Array.from({ length: rowCount }, () =>
+      Array.from({ length: slotCount }, () => hungAlphabet[Math.floor(rand() * hungAlphabet.length)]).join(''),
+    );
+    const floor = Array.from(
+      { length: EASY_FLOOR_SLOTS },
+      () => floorAlphabet[Math.floor(rand() * floorAlphabet.length)],
+    ).join('');
+    const crowd = Number((Math.floor(rand() * 21) * 0.05).toFixed(2));
+    const haze = Number((Math.floor(rand() * 21) * 0.05).toFixed(2));
+    const mood = Math.floor(rand() * 8);
+    const name = rand() > 0.5 ? `DJ Set ${n}` : '';
+
+    const recipe = parseEasyRecipe({
+      v: 1,
+      room,
+      truss,
+      stage,
+      heightM,
+      widthM,
+      rows,
+      floor,
+      crowd,
+      mood,
+      haze,
+      name,
+    });
+
+    const rig = buildRigFromRecipe(recipe);
+    const recovered = recipeFromRig(rig, lookFor(recipe));
+    assert.deepEqual(recovered, recipe, `Round-trip mismatch on random recipe #${n}`);
+
+    const slotPts = easySlotPoints(recipe);
+    const placed = placeFixtures(rig);
+    const occupiedPts = slotPts.filter((pt) =>
+      pt.ref.kind === 'row'
+        ? recipe.rows[pt.ref.row][pt.ref.slot] !== '.'
+        : recipe.floor[pt.ref.slot] !== '.',
+    );
+    assert.equal(occupiedPts.length, placed.length);
+    for (const pt of occupiedPts) {
+      const match = placed.find(
+        (u) =>
+          u.floor === (pt.ref.kind === 'floor') &&
+          Math.hypot(u.position.x - pt.x, u.position.y - pt.y, u.position.z - pt.z) <= 0.01,
+      );
+      assert.ok(match, `Occupied slot ${JSON.stringify(pt.ref)} had no matching placed unit within 0.01 m`);
+    }
+  }
+});
+
+test('mirrorSlot, nextFreeSlots, spaceEvenly, room heights, runway height, and non-Easy rigs behave strictly', () => {
+  assert.deepEqual(mirrorSlot({ truss: 'straight' }, { kind: 'row', row: 0, slot: 2 }), {
+    kind: 'row',
+    row: 0,
+    slot: 6,
+  });
+  assert.deepEqual(mirrorSlot({ truss: 'straight' }, { kind: 'row', row: 0, slot: 4 }), {
+    kind: 'row',
+    row: 0,
+    slot: 4,
+  });
+  assert.deepEqual(mirrorSlot({ truss: 'ring' }, { kind: 'row', row: 0, slot: 1 }), {
+    kind: 'row',
+    row: 0,
+    slot: 5,
+  });
+  assert.deepEqual(mirrorSlot({ truss: 'straight' }, { kind: 'floor', slot: 0 }), {
+    kind: 'floor',
+    slot: 8,
+  });
+
+  // Straight row progression with mirror on: [4], [3, 5], [2, 6], moves to row 1, then null when full
+  let r = parseEasyRecipe({ ...EASY_KITS.empty, rows: ['.........', '.........'] });
+  const g1 = nextFreeSlots(r, 'b', true);
+  assert.deepEqual(g1, [{ kind: 'row', row: 0, slot: 4 }]);
+  r = placePart(r, g1[0], 'b', true);
+  const g2 = nextFreeSlots(r, 'b', true);
+  assert.deepEqual(g2, [
+    { kind: 'row', row: 0, slot: 3 },
+    { kind: 'row', row: 0, slot: 5 },
+  ]);
+  r = placePart(r, g2[0], 'b', true);
+  const g3 = nextFreeSlots(r, 'b', true);
+  assert.deepEqual(g3, [
+    { kind: 'row', row: 0, slot: 2 },
+    { kind: 'row', row: 0, slot: 6 },
+  ]);
+
+  const row0Full = parseEasyRecipe({ ...EASY_KITS.empty, rows: ['bbbbbbbbb', '.........'] });
+  assert.deepEqual(nextFreeSlots(row0Full, 'b', true), [{ kind: 'row', row: 1, slot: 4 }]);
+
+  const allFull = parseEasyRecipe({ ...EASY_KITS.empty, rows: ['bbbbbbbbb', 'bbbbbbbbb'] });
+  assert.equal(nextFreeSlots(allFull, 'b', true), null);
+
+  // Ring progression with mirror on: [3], then [2, 4]
+  let ring = parseEasyRecipe({ ...EASY_KITS['laser-dome'], rows: ['............'] });
+  const rg1 = nextFreeSlots(ring, 'l', true);
+  assert.deepEqual(rg1, [{ kind: 'row', row: 0, slot: 3 }]);
+  ring = placePart(ring, rg1[0], 'l', true);
+  assert.deepEqual(nextFreeSlots(ring, 'l', true), [
+    { kind: 'row', row: 0, slot: 2 },
+    { kind: 'row', row: 0, slot: 4 },
+  ]);
+
+  // Mirror off: [4], then [3]
+  let unmirrored = parseEasyRecipe({ ...EASY_KITS.empty });
+  assert.deepEqual(nextFreeSlots(unmirrored, 'w', false), [{ kind: 'row', row: 0, slot: 4 }]);
+  unmirrored = placePart(unmirrored, { kind: 'row', row: 0, slot: 4 }, 'w', false);
+  assert.deepEqual(nextFreeSlots(unmirrored, 'w', false), [{ kind: 'row', row: 0, slot: 3 }]);
+
+  // Mirror on and only slot 0 free -> falls back to [0]
+  const onlyZeroFree = parseEasyRecipe({ ...EASY_KITS.empty, rows: ['.bbbbbbbb'] });
+  assert.deepEqual(nextFreeSlots(onlyZeroFree, 'b', true), [{ kind: 'row', row: 0, slot: 0 }]);
+
+  // Club height 4.4 clamps to 4.0 (last 0.5 m step <= 4.4)
+  const clubClamped = parseEasyRecipe({ ...EASY_KITS.club, heightM: 4.4 });
+  assert.equal(clubClamped.heightM, 4);
+
+  // spaceEvenly
+  const spaced3 = spaceEvenly(
+    parseEasyRecipe({ ...EASY_KITS.empty, rows: ['bwl......'] }),
+    { kind: 'row', row: 0 },
+  );
+  assert.equal(spaced3.rows[0], 'b...w...l');
+  const spaced1 = spaceEvenly(
+    parseEasyRecipe({ ...EASY_KITS.empty, rows: ['b........'] }),
+    { kind: 'row', row: 0 },
+  );
+  assert.equal(spaced1.rows[0], '....b....');
+
+  // Hostile input rejection & clamping
+  assert.throws(() => parseEasyRecipe(null));
+  assert.throws(() => parseEasyRecipe({ ...EASY_KITS.club, v: 2 }));
+  assert.throws(() => parseEasyRecipe({ ...EASY_KITS.club, room: 'stadium' }));
+  assert.throws(() => parseEasyRecipe({ ...EASY_KITS.club, rows: ['w.b'] }));
+  assert.throws(() => parseEasyRecipe({ ...EASY_KITS.club, rows: ['x........'] }));
+  assert.throws(() =>
+    parseEasyRecipe({
+      ...EASY_KITS.club,
+      rows: ['.........', '.........', '.........', '.........'],
+    }),
+  );
+  assert.throws(() =>
+    parseEasyRecipe({
+      ...EASY_KITS['laser-dome'],
+      rows: ['............', '............'],
+    }),
+  );
+
+  const clamped = parseEasyRecipe({
+    ...EASY_KITS.arena ?? EASY_KITS.empty,
+    widthM: 99,
+    name: 'A'.repeat(10_000),
+  });
+  assert.equal(clamped.widthM, EASY_ROOM_LIMITS.arena.maxWidth);
+  assert.equal(clamped.name.length, 40);
+
+  // Non-Easy rig returns null; default Signal Tower tour text reads back empty name
+  assert.equal(recipeFromRig(RIG_TEMPLATES.arena_mainstage, INITIAL_SHOW_STATE), null);
+  const clubRig = buildRigFromRecipe(EASY_KITS.club);
+  const defaultWallLook = {
+    ...lookFor(EASY_KITS.club),
+    led: {
+      ...INITIAL_SHOW_STATE.led,
+      visualMode: 'tour_text',
+      tourText: 'STAGEFORGE // WORLD TOUR',
+    },
+  };
+  assert.equal(recipeFromRig(clubRig, defaultWallLook)?.name, '');
+
+  // Room height ceiling & runway deck height
+  for (const [room, limit] of Object.entries(EASY_ROOM_LIMITS)) {
+    assert.ok(limit.maxHeight <= GRID_HEIGHT[room] - 0.8 + 1e-6, `Room ${room} exceeds GRID_HEIGHT - 0.8`);
+  }
+  const festRig = buildRigFromRecipe(EASY_KITS.festival);
+  const D = Math.min(12, Math.max(4.8, EASY_KITS.festival.widthM / 2));
+  assert.equal(stageSurfaceHeight(festRig, 0, D / 2 + 3), EASY_ROOM_LIMITS.festival.stageHeight);
+});

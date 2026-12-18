@@ -49,8 +49,10 @@ test('focused mode defaults for real users, exposes Build·Light·Walk in VR, op
   await expect(page.getByRole('button', { name: 'Show control', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Gear, cost and crew', exact: true })).toHaveCount(0);
 
-  // Clicking Build opens Stage Designer cleanly
+  // Clicking Build opens Easy Build, and Stage designer opens from there cleanly
   await rail.getByTestId('mode-rail-build').click();
+  await expect(page.getByTestId('easy-build-panel')).toBeVisible();
+  await page.getByTestId('easy-build-pro-designer').click();
   const designer = page.getByRole('dialog', { name: 'Stage designer' });
   await expect(designer).toBeVisible();
   await designer.getByRole('button', { name: 'Close designer' }).click();

@@ -144,6 +144,7 @@ interface TopBarProps {
   uiDensity?: UiDensity;
   onChangeUiDensity?: (density: UiDensity) => void;
   studioMode?: 'build' | 'light';
+  onOpenEasyBuild?: () => void;
   onSelectLightMode?: () => void;
   onWalkInVr?: () => void;
 }
@@ -170,7 +171,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onTogglePlay, onStartDemo, onStartDemoTrack, onJumpDemoSection, onUndo, onRedo, layerMenu, linkedViews, onDesignStage, onShowFiles, onUploadAudio, onToggleMic, onToggleSystemAudio, onVolumeChange, onBpmChange,
   onToggleAutoDirector, onToggleAudioReactive, onSelectCamera, onToggleRigDrawer,
   onToggleDmxDrawer, onTogglePsnPanel, onToggleShowControl, onToggleCostModal, onToggleCinemaMode, onToggleMeasure, onOpenPreflight, helpOpen = false, onToggleHelp, captureOpen = false, captureRecording = false, onToggleCapture, audioOpenRequest, displaySettings,
-  uiDensity = 'full', onChangeUiDensity, studioMode = 'light', onSelectLightMode, onWalkInVr,
+  uiDensity = 'full', onChangeUiDensity, studioMode = 'light', onOpenEasyBuild, onSelectLightMode, onWalkInVr,
 }) => {
   const fps = useLive(fpsStore);
   const audio = useLive(audioStore);
@@ -550,34 +551,49 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   if (cinemaMode) {
     return (
-      <div className="cinema-tools">
-        {playButton}
-        {showsPicker}
-        <button
-          type="button"
-          data-help-cinema-desk="true"
-          data-hud-toggle="true"
-          data-hud-state="hidden"
-          onClick={onToggleCinemaMode}
-          className="transport-btn hud-eye-btn"
-          title="Show desk (H)"
-        >
-          <Eye aria-hidden="true" /> Show desk
-        </button>
-        {onToggleHelp && (
+      <>
+        <div className="cinema-tools">
+          {playButton}
+          {showsPicker}
           <button
             type="button"
-            className="transport-btn help-btn"
-            data-help-trigger="cinema"
-            aria-label="Help and tutorial"
-            aria-expanded={helpOpen}
-            title="Help & interactive workflow guide"
-            onClick={(e) => onToggleHelp(e.currentTarget)}
+            data-help-cinema-desk="true"
+            data-hud-toggle="true"
+            data-hud-state="hidden"
+            onClick={onToggleCinemaMode}
+            className="transport-btn hud-eye-btn"
+            title="Show desk (H)"
           >
-            <CircleHelp aria-hidden="true" /><span className="help-label">Help</span>
+            <Eye aria-hidden="true" /> Show desk
+          </button>
+          {onToggleHelp && (
+            <button
+              type="button"
+              className="transport-btn help-btn"
+              data-help-trigger="cinema"
+              aria-label="Help and tutorial"
+              aria-expanded={helpOpen}
+              title="Help & interactive workflow guide"
+              onClick={(e) => onToggleHelp(e.currentTarget)}
+            >
+              <CircleHelp aria-hidden="true" /><span className="help-label">Help</span>
+            </button>
+          )}
+        </div>
+        {onOpenEasyBuild && !helpOpen && (
+          <button
+            type="button"
+            data-testid="cinema-build"
+            className="transport-btn cinema-build"
+            aria-label="Build"
+            title="Build: make your own stage"
+            onClick={onOpenEasyBuild}
+          >
+            <DraftingCompass aria-hidden="true" />
+            <span className="cinema-build-label">Build</span>
           </button>
         )}
-      </div>
+      </>
     );
   }
 
@@ -678,7 +694,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             data-testid="mode-rail-build"
             aria-pressed={studioMode === 'build'}
             title="Build stages, trusses, fixtures & custom 3D models"
-            onClick={onDesignStage}
+            onClick={onOpenEasyBuild ?? onDesignStage}
           >
             <DraftingCompass aria-hidden="true" />
             <span className="mode-pill-label">Build</span>

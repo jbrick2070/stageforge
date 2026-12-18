@@ -245,6 +245,7 @@ test('one-tap Walk in VR hands off a custom stage + custom GLB via IndexedDB, sw
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/?ui=focused');
   await page.getByTestId('mode-rail-build').click();
+  await page.getByTestId('easy-build-pro-designer').click();
   await placeCustomModel(page, 'My Custom Arena');
 
   // 2. Click Walk in VR directly on the mode rail -> lands on xr-show.html?walk=<id>
