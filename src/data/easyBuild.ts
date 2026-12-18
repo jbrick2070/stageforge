@@ -1119,6 +1119,29 @@ export function easySlotsFor(recipe: EasyRecipe, letter: string): EasySlotRef[] 
   return [];
 }
 
+export function sameEasyRecipe(a: EasyRecipe, b: EasyRecipe): boolean {
+  if (
+    a.v !== b.v
+    || a.room !== b.room
+    || a.truss !== b.truss
+    || a.stage !== b.stage
+    || a.heightM !== b.heightM
+    || a.widthM !== b.widthM
+    || a.floor !== b.floor
+    || a.crowd !== b.crowd
+    || a.mood !== b.mood
+    || a.haze !== b.haze
+    || a.name !== b.name
+    || a.rows.length !== b.rows.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < a.rows.length; i++) {
+    if (a.rows[i] !== b.rows[i]) return false;
+  }
+  return true;
+}
+
 export function movePart(recipe: EasyRecipe, from: EasySlotRef, to: EasySlotRef): EasyRecipe {
   if (from.kind !== to.kind) {
     throw new Error('Cannot move a truss part to the floor or a floor part to a truss.');

@@ -33,7 +33,11 @@ export function encodeEasyRecipe(recipe: EasyRecipe): string {
   for (let i = 0; i < bytes.length; i++) {
     bin += String.fromCharCode(bytes[i]);
   }
-  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const encoded = btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  if (encoded.length > EASY_SHARE_MAX) {
+    throw new Error(BROKEN_SHARE_MESSAGE);
+  }
+  return encoded;
 }
 
 export function decodeEasyRecipe(param: string): EasyRecipe {

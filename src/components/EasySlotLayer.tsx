@@ -75,61 +75,81 @@ export const EasySlotLayer: React.FC<EasySlotLayerProps> = ({
   const recipeRef = useRef(recipe);
   const projectRef = useRef(projectPoint);
   const poseRef = useRef(getStageCameraPose);
+  const lastPoseKeyRef = useRef('');
 
   pointsRef.current = points;
   recipeRef.current = recipe;
   projectRef.current = projectPoint;
   poseRef.current = getStageCameraPose;
 
-  const updatePositions = () => {
+  const updatePositions = (force = false) => {
     const pts = pointsRef.current;
     const getPose = poseRef.current;
     const project = projectRef.current;
     const pose = getPose?.() ?? null;
     const curRecipe = recipeRef.current;
-    const nextProjected: ProjectedSlotCandidate[] = new Array(pts.length);
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
     const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
 
+    const poseKey = pose
+      ? `${pose.position[0].toFixed(4)},${pose.position[1].toFixed(4)},${pose.position[2].toFixed(4)}|${pose.target[0].toFixed(4)},${pose.target[1].toFixed(4)},${pose.target[2].toFixed(4)}|${vw}x${vh}|${pts.length}`
+      : `none|${vw}x${vh}|${pts.length}`;
+    if (!force && poseKey === lastPoseKeyRef.current) return;
+    lastPoseKeyRef.current = poseKey;
+
+    const nextProjected: ProjectedSlotCandidate[] = new Array(pts.length);
+    const transforms: Array<string | null> = new Array(pts.length);
+
+    // Phase 1: reads & projections only (zero DOM writes in this loop).
     for (let i = 0; i < pts.length; i++) {
       const pt = pts[i];
-      const el = btnRefs.current[i];
       if (!pose || !project) {
-        if (el) el.style.display = 'none';
         nextProjected[i] = { ref: pt.ref, sx: -9999, sy: -9999, depth: -1 };
+        transforms[i] = null;
         continue;
       }
       const depth = slotDepth(pose, pt);
       if (depth < 0.5) {
-        if (el) el.style.display = 'none';
         nextProjected[i] = { ref: pt.ref, sx: -9999, sy: -9999, depth };
+        transforms[i] = null;
         continue;
       }
       const proj = project(pt.x, pt.y, pt.z);
       if (!proj || !Number.isFinite(proj.x) || !Number.isFinite(proj.y) || proj.x < 0 || proj.x > vw || proj.y < 0 || proj.y > vh) {
-        if (el) el.style.display = 'none';
         nextProjected[i] = { ref: pt.ref, sx: -9999, sy: -9999, depth: -1 };
+        transforms[i] = null;
         continue;
       }
       const occupied = Boolean(slotOccupiedLetter(curRecipe, pt.ref));
       const r = markerRadius(pt, occupied);
-      if (el) {
-        el.style.display = 'inline-flex';
-        el.style.transform = `translate(${(proj.x - r).toFixed(1)}px, ${(proj.y - r).toFixed(1)}px)`;
-      }
       nextProjected[i] = { ref: pt.ref, sx: proj.x, sy: proj.y, depth };
+      transforms[i] = `translate(${(proj.x - r).toFixed(1)}px, ${(proj.y - r).toFixed(1)}px)`;
     }
+
+    // Phase 2: DOM style writes only.
+    for (let i = 0; i < pts.length; i++) {
+      const el = btnRefs.current[i];
+      if (!el) continue;
+      const t = transforms[i];
+      if (t === null) {
+        if (el.style.display !== 'none') el.style.display = 'none';
+      } else {
+        if (el.style.display !== 'inline-flex') el.style.display = 'inline-flex';
+        el.style.transform = t;
+      }
+    }
+
     projectedRef.current = nextProjected;
   };
 
   useLayoutEffect(() => {
-    updatePositions();
+    updatePositions(true);
   });
 
   useEffect(() => {
     let rafId = 0;
     const tick = () => {
-      updatePositions();
+      updatePositions(false);
       rafId = window.requestAnimationFrame(tick);
     };
     rafId = window.requestAnimationFrame(tick);

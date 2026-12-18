@@ -126,23 +126,59 @@ test('Share button shows selected read-only easy-share-url input when clipboard 
   const val = await shareInput.inputValue();
   expect(val.startsWith('https://jbrick2070.github.io/stageforge/?build=')).toBe(true);
 
-  // Now reload into the saved non-pristine Club stage with a Festival ?build= link: should ask first via toast
-  await page.goto(`/?probe&no-sw&build=${FESTIVAL_ENC}`);
-  await expect(page.getByText('Open the shared stage? It replaces yours, and Undo brings yours back.')).toBeVisible();
-  await expect
-    .poll(() => page.evaluate(() => window.stageforgeProbe?.rig()?.trussPods?.length ?? 0))
-    .toBe(1);
-
-  await page.getByRole('button', { name: 'Open it', exact: true }).click();
+  // Pick Festival (3 pods; reload boots with default 0.6 haze), then reload with a Club ?build= link (1 pod, 0.45 haze)
+  const clubEnc = Buffer.from(
+    JSON.stringify({
+      v: 1,
+      room: 'club',
+      truss: 'straight',
+      stage: 'plain',
+      heightM: 4,
+      widthM: 8,
+      rows: ['w.b.w.b.w'],
+      floor: 'k...h...k',
+      crowd: 0.7,
+      mood: 2,
+      haze: 0.45,
+      name: '',
+    }),
+  ).toString('base64url');
+  // Switch to 3-row Festival room so saved non-pristine rig has 3 pods
+  await page.getByTestId('easy-room-festival').click();
+  await page.getByTestId('easy-rows').fill('3');
+  await page.getByTestId('easy-rows').dispatchEvent('change');
   await expect
     .poll(() => page.evaluate(() => window.stageforgeProbe?.rig()?.trussPods?.length ?? 0))
     .toBe(3);
 
-  // Click Remix and press Undo once -> restores 1-pod Club stage
-  await page.getByTestId('cinema-build').click();
-  await page.getByTestId('easy-undo').click();
+  // Wait >300ms for queued local design autosave to flush before reload
+  await page.waitForTimeout(400);
+
+  await page.goto(`/?probe&no-sw&build=${clubEnc}`);
+  await expect(page.getByText('Open the shared stage? It replaces yours, and Undo brings yours back.')).toBeVisible();
+  await expect
+    .poll(() => page.evaluate(() => window.stageforgeProbe?.rig()?.trussPods?.length ?? 0))
+    .toBe(3);
+
+  await page.getByRole('button', { name: 'Open it', exact: true }).click();
   await expect
     .poll(() => page.evaluate(() => window.stageforgeProbe?.rig()?.trussPods?.length ?? 0))
     .toBe(1);
+
+  // Click Remix: shared Club haze is 0.45. Press Undo once -> restores BOTH 3-pod rig AND 0.6 pre-share haze!
+  await page.getByTestId('cinema-build').click();
+  await expect(page.getByTestId('easy-haze')).toHaveValue('0.45');
+  await page.getByTestId('easy-undo').click();
+  await expect
+    .poll(() => page.evaluate(() => window.stageforgeProbe?.rig()?.trussPods?.length ?? 0))
+    .toBe(3);
+  await expect(page.getByTestId('easy-haze')).toHaveValue('0.6');
+
+  // Redo once -> restores BOTH 1-pod Club rig AND 0.45 Club haze!
+  await page.getByTestId('easy-redo').click();
+  await expect
+    .poll(() => page.evaluate(() => window.stageforgeProbe?.rig()?.trussPods?.length ?? 0))
+    .toBe(1);
+  await expect(page.getByTestId('easy-haze')).toHaveValue('0.45');
 });
 

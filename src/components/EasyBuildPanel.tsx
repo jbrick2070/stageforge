@@ -21,6 +21,7 @@ import {
   recipeFromRig,
   removeOutermostPart,
   removePart,
+  sameEasyRecipe,
   sameSlotRef,
   setRowCount,
   spaceEvenly,
@@ -41,7 +42,7 @@ export interface EasyBuildPanelProps {
   phone: boolean;
   onUndo?: () => void;
   onRedo?: () => void;
-  onApplyRig: (next: RigConfig, replace: boolean, gesture?: symbol) => boolean;
+  onApplyRig: (next: RigConfig, replace: boolean, gesture?: symbol, onReplacedLook?: () => void) => boolean;
   onPatchState: (patch: Partial<ShowState>) => void;
   onPatchAtmo: (patch: Partial<ShowState['atmo']>) => void;
   onSelectCamera: (cam: CameraPreset) => void;
@@ -194,6 +195,9 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   const mirrorRef = useRef(mirror);
   const sectionRef = useRef<HTMLElement | null>(null);
   const sheetRef = useRef<HTMLDivElement | null>(null);
+  const trayRef = useRef<HTMLDivElement | null>(null);
+  const stagePanelRef = useRef<HTMLDivElement | null>(null);
+  const bottomBarRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const popTimerRef = useRef<number | null>(null);
   const shareInputRef = useRef<HTMLInputElement | null>(null);
@@ -202,6 +206,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   mirrorRef.current = mirror;
 
   useEffect(() => {
+    void import('../data/easyShare').catch(() => {});
     return () => {
       if (popTimerRef.current !== null) window.clearTimeout(popTimerRef.current);
       dragCleanupRef.current?.();
@@ -258,6 +263,10 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
 
   const applyRecipe = (next: EasyRecipe, gesture?: symbol, popped: readonly EasySlotRef[] = []): boolean => {
     const parsed = parseEasyRecipe(next);
+    if (recipeRef.current && sameEasyRecipe(parsed, recipeRef.current)) {
+      setStatus('');
+      return false;
+    }
     const ok = onApplyRig(buildRigFromRecipe(parsed), false, gesture);
     if (!ok) {
       setStatus('Stage change was declined or unavailable');
@@ -271,13 +280,20 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
 
   const handlePickKit = (kitId: keyof typeof EASY_KITS) => {
     const kit = EASY_KITS[kitId];
-    const ok = onApplyRig(buildRigFromRecipe(kit), true);
+    let replacedInsideHistory = false;
+    const ok = onApplyRig(buildRigFromRecipe(kit), true, undefined, () => {
+      replacedInsideHistory = true;
+      onPatchState(easyLookPatch(kit));
+      onPatchAtmo({ hazeLevel: kit.haze });
+    });
     if (!ok) {
       setStatus('Stage change was declined or unavailable');
       return;
     }
-    onPatchState(easyLookPatch(kit));
-    onPatchAtmo({ hazeLevel: kit.haze });
+    if (!replacedInsideHistory) {
+      onPatchState(easyLookPatch(kit));
+      onPatchAtmo({ hazeLevel: kit.haze });
+    }
     setShareFallbackUrl(null);
     setStatus('');
   };
@@ -318,16 +334,22 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     }
   };
 
+  const isPointInsideWindow = (clientX: number, clientY: number): boolean =>
+    clientX >= 0 && clientX <= window.innerWidth && clientY >= 0 && clientY <= window.innerHeight;
+
   const isPointInOpenStage = (clientX: number, clientY: number): boolean => {
-    const vw = window.innerWidth;
+    if (!isPointInsideWindow(clientX, clientY)) return false;
     const vh = window.innerHeight;
     const topEdge = sectionRef.current?.getBoundingClientRect().top ?? 64;
-    if (clientY < topEdge || clientX < 0 || clientX > vw || clientY > vh) return false;
+    if (clientY < topEdge) return false;
     if (phone) {
       const sheetTop = sheetRef.current?.getBoundingClientRect().top ?? vh;
       return clientY < sheetTop;
     }
-    return clientX >= 132 && clientX <= vw - 260 && clientY <= vh - 56;
+    const leftEdge = trayRef.current?.getBoundingClientRect().right ?? 132;
+    const rightEdge = stagePanelRef.current?.getBoundingClientRect().left ?? window.innerWidth - 260;
+    const bottomEdge = bottomBarRef.current?.getBoundingClientRect().top ?? vh - 56;
+    return clientX >= leftEdge && clientX <= rightEdge && clientY <= bottomEdge;
   };
 
   const resolveDragTarget = (curRecipe: EasyRecipe, letter: string, clientX: number, clientY: number): EasySlotRef | null => {
@@ -437,9 +459,10 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
 
       if (session.fromRef) {
         if (target) {
+          if (sameSlotRef(session.fromRef, target)) return;
           const next = movePart(curRecipe, session.fromRef, target);
           applyRecipe(next, undefined, [target]);
-        } else {
+        } else if (isPointInsideWindow(ev.clientX, ev.clientY)) {
           const next = removePart(curRecipe, session.fromRef, false);
           if (applyRecipe(next)) {
             setStatus('Removed');
@@ -1178,14 +1201,14 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
         data-testid="easy-build-panel"
         className="easy-build-root"
       >
-        <div className="easy-build-tray">{renderPartsContent()}</div>
+        <div ref={trayRef} className="easy-build-tray">{renderPartsContent()}</div>
 
-        <div className="easy-build-stage">
+        <div ref={stagePanelRef} className="easy-build-stage">
           {renderStageCardsAndSliders()}
           {renderMoodAndHaze()}
         </div>
 
-        <div className="easy-build-bottom">
+        <div ref={bottomBarRef} className="easy-build-bottom">
           <div className="easy-bottom-group">
             <button
               type="button"

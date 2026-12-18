@@ -10717,6 +10717,7 @@ export const App: React.FC = () => {
     modelChange?: { podId?: string; groupId: string },
     gesture?: symbol,
     clearShowcase = false,
+    onReplacedLook?: () => void,
   ): boolean => {
     if (!capabilitiesRef.current.edit) return false;
     if (replacing && (!confirmDiscardStage(deskSnapshotRef.current) || !restoreStageFromConcert())) return false;
@@ -10753,6 +10754,7 @@ export const App: React.FC = () => {
         clearRigInterchange();
       }
       applyRig(next, replacing && !isPristinePreset(next), replacing ? (isPristinePreset(next) ? 'preset' : 'replace') : 'edit');
+      if (replacing && onReplacedLook) onReplacedLook();
     }, { replaceLook: replacing, gesture });
     return true;
   };
@@ -10772,30 +10774,50 @@ export const App: React.FC = () => {
     takeDesk();
     editDeskLook((s) => ({ ...s, atmo: { ...s.atmo, ...patch } }));
   };
+  const applySharedBuild = React.useEffectEvent((shared: { rig: RigConfig; look: Partial<ShowState>; haze: number }, openedMsg: string) => {
+    if (
+      !appMountedRef.current
+      || viewerModeRef.current
+      || !capabilitiesRef.current.edit
+      || deskSnapshotRef.current
+      || concertActIndexRef.current !== null
+    ) {
+      return;
+    }
+    const ok = changeRigFromBuilder(shared.rig, true, undefined, undefined, true, () => {
+      patchDeskState(shared.look);
+      patchDeskAtmo({ hazeLevel: shared.haze });
+    });
+    if (!ok) return;
+    closeEasyBuild();
+    setDesignerRig(null);
+    setStartPanelOpen(false);
+    setCinemaMode(true);
+    setRemixReady(true);
+    showToast(openedMsg);
+  });
   const openSharedBuild = React.useEffectEvent(async (raw: string) => {
     try {
       const m = await import('./data/easyShare');
       const shared = m.prepareSharedBuild(raw);
-      const ok = () =>
-        appMountedRef.current
-        && !viewerModeRef.current
-        && capabilitiesRef.current.edit
-        && !deskSnapshotRef.current
-        && concertActIndexRef.current === null;
-      if (!ok()) return;
-      const apply = () => {
-        if (!ok() || !changeRigFromBuilder(shared.rig, true, undefined, undefined, true)) return;
-        patchDeskState(shared.look);
-        patchDeskAtmo({ hazeLevel: shared.haze });
-        closeEasyBuild();
-        setDesignerRig(null);
-        setStartPanelOpen(false);
-        setCinemaMode(true);
-        setRemixReady(true);
-        showToast(m.SHARED_OPENED_MSG);
-      };
-      if (isPristinePreset(rigRef.current)) apply();
-      else showToast(m.SHARED_CONFIRM_MSG, { label: m.SHARED_CONFIRM_LABEL, onClick: apply }, 15000);
+      if (
+        !appMountedRef.current
+        || viewerModeRef.current
+        || !capabilitiesRef.current.edit
+        || deskSnapshotRef.current
+        || concertActIndexRef.current !== null
+      ) {
+        return;
+      }
+      if (isPristinePreset(rigRef.current)) {
+        applySharedBuild(shared, m.SHARED_OPENED_MSG);
+      } else {
+        showToast(
+          m.SHARED_CONFIRM_MSG,
+          { label: m.SHARED_CONFIRM_LABEL, onClick: () => applySharedBuild(shared, m.SHARED_OPENED_MSG) },
+          15000,
+        );
+      }
     } catch (error) {
       if (appMountedRef.current) showToast(error instanceof Error ? error.message : 'Could not open link.');
     }
@@ -11922,7 +11944,7 @@ export const App: React.FC = () => {
             phone={phone}
             onUndo={undoHandler}
             onRedo={redoHandler}
-            onApplyRig={(next, replace, gesture) => changeRigFromBuilder(next, replace, undefined, gesture, replace)}
+            onApplyRig={(next, replace, gesture, onLook) => changeRigFromBuilder(next, replace, undefined, gesture, replace, onLook)}
             onPatchState={patchDeskState}
             onPatchAtmo={patchDeskAtmo}
             onSelectCamera={handleCamera}

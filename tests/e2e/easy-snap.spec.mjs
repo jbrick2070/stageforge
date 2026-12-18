@@ -82,11 +82,43 @@ test('3D stage snapping: drag from tray with twin preview, no double tap-to-plac
   await expect(slot2).toHaveAttribute('data-occupied', '');
   await expect(page.getByTestId('easy-slot-r0-6')).toHaveAttribute('data-occupied', 'l');
 
-  // Drag easy-slot-r0-3 off-stage over the tray (x=40, y=400) -> removes that unit, laser count = 1
+  // M1 & L4 regressions: same-slot drop (> 6 px and back onto slot 3) adds zero Undo steps,
+  // and releasing outside the browser window cancels without deleting the part.
   await waitForCameraSettled(page);
   const s3After = await slot3.boundingBox();
   expect(s3After).not.toBeNull();
-  await page.mouse.move(s3After.x + s3After.width / 2, s3After.y + s3After.height / 2);
+  const s3cx = s3After.x + s3After.width / 2;
+  const s3cy = s3After.y + s3After.height / 2;
+
+  await page.mouse.move(s3cx, s3cy);
+  await page.mouse.down();
+  await page.mouse.move(s3cx + 14, s3cy, { steps: 6 });
+  await page.mouse.move(s3cx + 4, s3cy, { steps: 6 });
+  await page.mouse.up();
+  await expect(slot3).toHaveAttribute('data-occupied', 'l');
+
+  // Dispatching a window pointerup outside viewport bounds (-20, 300) cancels instead of removing
+  await page.mouse.move(s3cx, s3cy);
+  await page.mouse.down();
+  await page.mouse.move(s3cx + 18, s3cy, { steps: 6 });
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new PointerEvent('pointerup', { bubbles: true, pointerId: 1, clientX: -20, clientY: 300, pointerType: 'mouse' }),
+    );
+  });
+  await page.mouse.up();
+  await expect(slot3).toHaveAttribute('data-occupied', 'l');
+
+  // Verify only 2 Undo steps exist so far (1: tray drag to slot 2+6, 2: move slot 2 -> slot 3; 0 from same-slot or outside-window):
+  // pressing Undo once moves slot 3 back to slot 2 immediately!
+  await page.getByTestId('easy-undo').click();
+  await expect(slot2).toHaveAttribute('data-occupied', 'l');
+  await expect(slot3).toHaveAttribute('data-occupied', '');
+  await page.getByTestId('easy-redo').click();
+  await expect(slot3).toHaveAttribute('data-occupied', 'l');
+
+  // Drag easy-slot-r0-3 off-stage over the tray (x=40, y=400) -> removes that unit, laser count = 1
+  await page.mouse.move(s3cx, s3cy);
   await page.mouse.down();
   await page.mouse.move(40, 400, { steps: 12 });
   await page.mouse.up();

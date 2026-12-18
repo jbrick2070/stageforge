@@ -67,6 +67,21 @@ test('decodeEasyRecipe rejects oversized, malformed, invalid UTF-8, wrong versio
   const sneakyJson = `${JSON.stringify(EASY_KITS.club).slice(0, -1)},"__proto__":{"polluted":1}}`;
   expectBroken(Buffer.from(sneakyJson).toString('base64url'), 'valid recipe with extra __proto__ own property');
   assert.equal(({}).polluted, undefined);
+
+  // Maximal 40-char multi-byte Unicode name round-trips well below EASY_SHARE_MAX, and extra unknown keys are stripped
+  const maxUnicode = {
+    ...EASY_KITS.festival,
+    name: '舞台照明デザイン★StageForgeネオン'.repeat(3).slice(0, 40),
+  };
+  const maxEnc = encodeEasyRecipe(maxUnicode);
+  assert.ok(maxEnc.length <= EASY_SHARE_MAX, `encoded length ${maxEnc.length} <= ${EASY_SHARE_MAX}`);
+  assert.deepEqual(decodeEasyRecipe(maxEnc), maxUnicode);
+
+  const extraFieldsEnc = Buffer.from(
+    JSON.stringify({ ...EASY_KITS.club, extraNested: { __proto__: { bad: 1 }, foo: 'bar' } }),
+  ).toString('base64url');
+  assert.deepEqual(decodeEasyRecipe(extraFieldsEnc), EASY_KITS.club);
+  assert.equal(({}).bad, undefined);
 });
 
 test('easyShareUrl uses page origin+pathname on public https hosts and PUBLIC_STUDIO_URL on localhost, LAN IPs, and file URLs', () => {
