@@ -5667,6 +5667,18 @@ export const App: React.FC = () => {
     editDeskLook(s => manualDirectorLook(s, opening));
   };
   takeDeskRef.current = takeDesk;
+  const resumeAutoLights = () => {
+    if (autoDirRef.current) return;
+    if (timelineRef.current.mode !== 'idle') {
+      showToast('Stop the take first.');
+      return;
+    }
+    if (liveDmxRef.current.hasOutputActivity()) {
+      showToast('Live output is on. Turn it off in Pro to let the lights follow the music.');
+      return;
+    }
+    toggleDirector();
+  };
   const installCues = (next: ShowCue[]) => {
     cuesRef.current = next;
     setCues(next);
@@ -10890,10 +10902,10 @@ export const App: React.FC = () => {
     takeDesk();
     editDeskLook((s) => ({ ...s, atmo: { ...s.atmo, ...patch } }));
   };
-  const patchDeskLed = (patch: Partial<ShowState['led']>) => {
+  const patchDeskLed = (patch: Partial<ShowState['led']>, opts?: { keepDirector?: boolean }) => {
     if (!capabilitiesRef.current.edit) return;
     if (patch.brightness !== undefined) apcLevelHolds.current.commit('wall');
-    takeDesk();
+    if (!opts?.keepDirector) takeDesk();
     if (patch.visualMode !== undefined) stopLiveWallRef.current();
     editDeskLook(s => ({
       ...s,
@@ -12073,7 +12085,9 @@ export const App: React.FC = () => {
             onApplyRig={(next, replace, gesture, onLook) => changeRigFromBuilder(next, replace, undefined, gesture, replace, onLook)}
             onPatchState={patchDeskState}
             onPatchAtmo={patchDeskAtmo}
-            onPatchLed={patchDeskLed}
+            onPatchLed={(p) => patchDeskLed(p, { keepDirector: true })}
+            autoLights={showState.autoDirector}
+            onResumeAutoLights={resumeAutoLights}
             onSelectCamera={handleCamera}
             onOpenProDesigner={() => {
               closeEasyBuild();

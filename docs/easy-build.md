@@ -9,6 +9,10 @@ StageForge offers four clear studio levels in the top mode rail so newcomers and
 
 In **Watch**, **Lights**, and **Build**, **Space** plays and pauses the music, while **K** toggles operator blackout at every level (in **Pro**, **Space** stays operator blackout).
 
+## Who's Driving the Lights
+
+Easy Build always shows a status pill reading **Lights follow the music** when Auto-LD is running, or **Manual lights · Resume** after you adjust a look (haze or mood). Tapping **Manual lights · Resume** hands lighting back to the music (unless a take is playing or live output is active). Typing a stage name for the big screen in Easy Build keeps automatic lights running.
+
 ## Starter Kits
 
 When the active rig was not made by Easy Build (such as Signal Tower or a custom Stage Designer layout), Easy Build opens with four starter kits:

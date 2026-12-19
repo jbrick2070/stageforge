@@ -49,6 +49,8 @@ export interface EasyBuildPanelProps {
   onPatchState: (patch: Partial<ShowState>) => void;
   onPatchAtmo: (patch: Partial<ShowState['atmo']>) => void;
   onPatchLed?: (patch: Partial<ShowState['led']>) => void;
+  autoLights?: boolean;
+  onResumeAutoLights?: () => void;
   onSelectCamera: (cam: CameraPreset) => void;
   onOpenProDesigner: () => void;
   onMakeClip?: () => void;
@@ -174,6 +176,8 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   onPatchState,
   onPatchAtmo,
   onPatchLed,
+  autoLights = false,
+  onResumeAutoLights,
   onSelectCamera,
   onOpenProDesigner,
   onMakeClip,
@@ -1426,6 +1430,22 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     </>
   );
 
+  const renderLightsDriverChip = () => autoLights ? (
+    <span data-testid="easy-lights-driver" data-auto="true" className="easy-lights-driver">
+      Lights follow the music
+    </span>
+  ) : (
+    <button
+      type="button"
+      data-testid="easy-lights-driver"
+      data-auto="false"
+      className="easy-lights-driver"
+      onClick={onResumeAutoLights}
+    >
+      Manual lights · Resume
+    </button>
+  );
+
   if (phone) {
     return (
       <>
@@ -1439,6 +1459,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
         >
           <div ref={sheetRef} data-testid="easy-build-sheet" className="easy-build-sheet">
             <div className="easy-sheet-top">
+              {renderLightsDriverChip()}
               <span data-testid="easy-totals" className="easy-totals-text">
                 {totalsText}
               </span>
@@ -1636,6 +1657,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
           </div>
 
           <div className="easy-bottom-group">
+            {renderLightsDriverChip()}
             <span data-testid="easy-totals" className="easy-totals-text">
               {totalsText}
             </span>
