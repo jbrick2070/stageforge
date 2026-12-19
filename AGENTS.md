@@ -1,4 +1,4 @@
-# StageForge Agent Rules (Codex / GPT-6.2 Sol)
+# StageForge Agent Rules (all agents: Codex, Claude, Gemini / Antigravity)
 
 ## Model Roles
 - **Main coder (`gpt-6.2-sol`, Codex):** Owns all feature implementation, refactors, tests, gates, and local commits.
@@ -15,4 +15,4 @@
 - **Startup bundle budget:** Preserve the +1,536 B `/stageforge/` limit (`scripts\check-sprint.ps1` verifies it automatically); keep new UI, importers, codecs, and render features in lazy chunks.
 - **Quest 3S budget:** ≤165 calls and ≤420,000 triangles/eye; gate decorative/heavy geometry off when `xrShowLighting` or WebXR is active.
 - **Safety & Desktop security:** Loopback/mocks only; never arm real DMX/laser output. Preserve `stopLiveOutputBeforeStructuralChange`, Electron sandbox/CSP, preload whitelist, and Pitch Viewer read-only boundaries.
-- **Git & process hygiene:** Never push, bypass pre-push hooks, use `--no-verify`, or rewrite history. Leave zero stray Vite/Playwright/Electron processes.
+- **Git & process hygiene:** Push `main` after every round that passes QA (the owner always wants work pushed; nothing left only on the PC). Never bypass pre-push hooks or guards, never use `--no-verify`, and never rewrite history. Leave zero stray Vite/Playwright/Electron processes.

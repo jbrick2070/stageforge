@@ -344,7 +344,7 @@ WORKFLOW:
 4. FINALIZE & COMMIT LOCALLY:
    - Only if fixes invalidate checks, re-run ``scripts\check-sprint.ps1`` (with ``-From <step>`` if only a tail step was invalidated) on the final code and commit cleanly on local ``main``.
    - Append a concise Overnight log entry (10–15 lines max: scope/SHAs, advisor if any, Sonnet QA verdict, gate + bundle delta, pending witnesses) to ``HANDOFF.md``. Keep at most 5 Overnight log entries in ``HANDOFF.md`` — move any older entry to ``docs/archive/handoff-history.md`` in the same log commit so ``HANDOFF.md`` never bloats again.
-   - NEVER push, NEVER bypass/remove push guards, NEVER use ``--no-verify``, NEVER rewrite history.
+   - Push main after the round passes QA (standing owner approval); NEVER bypass/remove push guards, NEVER use ``--no-verify``, NEVER rewrite history.
    - Reply with a single final line: ``DONE`` (plus short SHA), or ``BLOCKED: <reason>``.
 "@
 
