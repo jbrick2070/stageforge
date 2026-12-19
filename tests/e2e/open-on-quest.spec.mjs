@@ -23,9 +23,15 @@ for (const show of Object.keys(SHOWS)) {
     await expect(block).toContainText('Or scan this with your phone to open the show there');
     const qr = block.getByTestId('xr-quest-qr');
     await expect(qr).toBeVisible();
-    await expect(qr).toHaveAttribute('data-url', PUBLIC);
+    await expect(qr).toHaveAttribute('data-url', SHOWS[show].url);
+    await expect(block.getByTestId('xr-quest-qr-dest')).toHaveText(
+      show === 'detroit' ? 'Opens: Detroit · Act 3' : 'Opens: Signal Tower',
+    );
     expect((await qr.boundingBox()).width).toBeGreaterThanOrEqual(132);
     expect((await qr.locator('path').getAttribute('d')).length).toBeGreaterThan(1000);
+    if (show === 'detroit') {
+      await qr.screenshot({ path: test.info().outputPath('sprint131-quest-qr-detroit3.png') });
+    }
 
     const copy = block.getByRole('button', { name: 'Copy link' });
     await copy.click();

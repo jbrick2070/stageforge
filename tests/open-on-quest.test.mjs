@@ -62,12 +62,29 @@ test('the headset link wraps the encoded show address', () => {
   assert.ok(questOpenLink(show).endsWith('%3Fconcert%3Ddetroit%26act%3D2'));
 });
 
-test('the block is a lazy file the headset page can load offline, with a QR code for the public address', () => {
+test('the block is a lazy file the headset page can load offline, and qrPath encodes the exact show URL', async () => {
   assert.ok(XR_LAZY_PRECACHE_MODULES.some((m) => m.facadeSuffix === '/src/xr/OpenOnQuest.tsx'));
   const app = readFileSync(new URL('../src/xr/XrShowApp.tsx', import.meta.url), 'utf8');
   assert.ok(app.includes("import('./OpenOnQuest')"));
   assert.ok(!/^import .*OpenOnQuest/m.test(app), 'must stay lazy');
   const block = readFileSync(new URL('../src/xr/OpenOnQuest.tsx', import.meta.url), 'utf8');
-  assert.match(block, /const QR_SIZE = 41;/);
-  assert.match(block, /const QR_PATH = 'M4 4h7v1h-7z/);
+  assert.match(block, /from 'qrcode-generator'/);
+
+  const { createServer } = await import('vite');
+  const vite = await createServer({
+    configFile: false,
+    server: { middlewareMode: true, hmr: false, ws: false },
+    appType: 'custom',
+    optimizeDeps: { noDiscovery: true },
+  });
+  try {
+    const { qrPath } = await vite.ssrLoadModule('/src/xr/OpenOnQuest.tsx');
+    const plain = qrPath(PUBLIC_XR_SHOW_URL);
+    const detroit3 = qrPath(`${PUBLIC_XR_SHOW_URL}?concert=detroit&act=3`);
+    assert.ok(detroit3.size >= 33, `expected size >= 33, got ${detroit3.size}`);
+    assert.ok(detroit3.d.startsWith('M4 4h'), `expected path to start with M4 4h, got ${detroit3.d.slice(0, 16)}`);
+    assert.notEqual(detroit3.d, plain.d);
+  } finally {
+    await vite.close();
+  }
 });

@@ -6,7 +6,7 @@ StageForge includes an experimental, browser-only WebXR audience preview. It is 
 
 1. Open **Display → Immersive VR audience preview (experimental)**. The setting is stored only in this browser under `stageforge.render.v1`.
 2. Use a secure page:
-   - **Standalone Meta Quest:** open the [StageForge HTTPS site](https://jbrick2070.github.io/stageforge/) in Meta Quest Browser.
+   - **Standalone Meta Quest:** open the [StageForge HTTPS site](https://jbrick2070.github.io/stageforge/) in Meta Quest Browser (the QR code on the headset page without VR opens the same show and act as the **Open on my Quest** link).
    - **PC-linked headset:** connect the headset through its PC link/runtime, then open the same HTTPS URL in a Chromium browser that exposes WebXR `immersive-vr` for that headset.
 3. StageForge shows **Enter VR** only when `navigator.xr.isSessionSupported('immersive-vr')` succeeds. Browser and headset support changes, so this runtime check—not a browser name or user-agent string—is authoritative.
 4. Select **Enter VR**, read the flashing-light, moving-beam, motion-sickness, and simulated-laser warning, then select **I understand — enter VR**. The immersive session request is made from that confirmation action and requires `local-floor`.
