@@ -16,8 +16,9 @@ after(() => compiler.close());
 
 const { XrVisibilityPauseController } = await compiler.ssrLoadModule('/src/xr/xrVisibility.ts');
 const {
-  CONCERT_MEDIA_CACHE_NAME,
+  concertMediaCacheName,
   PWA_CACHE_PREFIX,
+  scopedPwaCacheName,
   isDetroitAudioAssetPath,
   matchesIfRange,
   serveCachedAudioResponse,
@@ -138,7 +139,7 @@ test('concertMediaCache verifies shipped tracks, preserves partial progress on c
   assert.equal(initial.ready, false);
   assert.equal(initial.cachedCount, 0);
   // Inspecting never creates an empty cache
-  assert.equal(cacheStorage.buckets.has(CONCERT_MEDIA_CACHE_NAME), false);
+  assert.equal(cacheStorage.buckets.has(concertMediaCacheName(base)), false);
 
   // Quota guard rejects when free < remaining + 8 MiB
   const lowQuota = await downloadDetroitOfflineCache('./', base, {
@@ -204,7 +205,7 @@ test('concertMediaCache verifies shipped tracks, preserves partial progress on c
   assert.equal(full.ready, true);
   assert.equal(full.cachedCount, 7);
 
-  const cache = await cacheStorage.open(CONCERT_MEDIA_CACHE_NAME);
+  const cache = await cacheStorage.open(concertMediaCacheName(base));
   const first = tracks[0];
   const incorrect = Uint8Array.from(shipped.get(first.url));
   incorrect[0] ^= 1;
@@ -231,7 +232,7 @@ test('concertMediaCache verifies shipped tracks, preserves partial progress on c
   assert.equal(badRes.ready, false);
 
   // Remove deletes the cache bucket cleanly
-  assert.equal(await removeDetroitOfflineCache({ cacheStorage }), true);
+  assert.equal(await removeDetroitOfflineCache({ cacheStorage }, { baseUrl: './', baseHref: base }), true);
   assert.equal((await inspectDetroitOfflineCache('./', base, { cacheStorage })).cachedCount, 0);
 });
 
@@ -293,7 +294,7 @@ test('serveCachedAudioResponse honors Range 206/416 and If-Range, and kill-switc
   );
   assert.equal(mismatch.status, 200);
 
-  // Kill-switch worker deletes BOTH stageforge-pwa-* AND stageforge-concert-media-v1
+  // Kill-switch worker deletes only its own scope's shell and concert caches
   const deleted = [];
   const listeners = new Map();
   const fakeSelf = {
@@ -305,14 +306,14 @@ test('serveCachedAudioResponse honors Range 206/416 and If-Range, and kill-switc
   runInNewContext(generateKillSwitchWorker(), {
     self: fakeSelf,
     caches: {
-      keys: async () => [PWA_CACHE_PREFIX + 'old', CONCERT_MEDIA_CACHE_NAME, 'unrelated'],
+      keys: async () => [scopedPwaCacheName(fakeSelf.registration.scope, PWA_CACHE_PREFIX + 'old'), concertMediaCacheName(fakeSelf.registration.scope), scopedPwaCacheName('https://stageforge.example/other/', PWA_CACHE_PREFIX + 'old'), concertMediaCacheName('https://stageforge.example/other/'), 'unrelated'],
       delete: async (name) => { deleted.push(name); return true; },
     },
     Request,
     URL,
   });
   await new Promise((resolve) => listeners.get('activate')({ waitUntil: resolve }));
-  assert.deepEqual(deleted, [PWA_CACHE_PREFIX + 'old', CONCERT_MEDIA_CACHE_NAME]);
+  assert.deepEqual(deleted, [scopedPwaCacheName(fakeSelf.registration.scope, PWA_CACHE_PREFIX + 'old'), concertMediaCacheName(fakeSelf.registration.scope)]);
 });
 
 test('ConcertOpticsDirector L19: hysteretic step-up ignores hidden frames, respects 600-frame & 1800-frame cooldown, skips XR sparkle fan, and latches oscillating features', () => {

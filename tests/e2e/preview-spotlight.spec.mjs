@@ -44,7 +44,7 @@ const patchStart = (page, id) => page.evaluate(id =>
   window.stageforgeProbe.patchOccupancy('resolved').units.find(unit => unit.unitId === id).effectiveStart, id);
 const deck = [[2.7, 0.82, 0.4], [4.4, 0.82, 1.5]];
 
-test('Spotlight picks one mounted beam, drags across the stage, sweeps and releases to its moving cue @safety', async ({ page }, info) => {
+test('Spotlight picks one mounted beam, drags across the stage, sweeps and releases to its moving cue @safety @dev-probe', async ({ page }, info) => {
   test.skip(process.env.PW_PRODUCTION === '1', 'Precise spotlight pick and projection coordinates require development probes.');
   test.setTimeout(120_000);
   await page.clock.install();
@@ -249,7 +249,7 @@ test('Spotlight keyboard aim leaves U3 SIM, wire and recorded show state unchang
   await expect(button(page, 'Play demo')).toBeVisible();
 });
 
-test('Spotlight keyboard aim leaves the full extended SIM and serial buffers unchanged @safety', async ({ page }) => {
+test('Spotlight keyboard aim leaves the full extended SIM and serial buffers unchanged @safety @dev-probe', async ({ page }) => {
   test.skip(process.env.PW_PRODUCTION === '1', 'Full extended SIM and serial snapshots require development probes.');
   test.setTimeout(120_000);
   const { baseline, changed, id } = await aimSpotlightWhileRecording(page);

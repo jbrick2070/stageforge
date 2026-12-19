@@ -1,9 +1,9 @@
 /// <reference lib="webworker" />
 
 import {
-  CONCERT_MEDIA_CACHE_NAME, EDITOR_SHELL_PATH, PWA_CACHE_PREFIX, XR_SHELL_PATH, XR_TRACK_PATH,
-  htmlAssetReferences, isDetroitAudioAssetPath, isHtmlNavigation, networkFirstNavigation,
-  serveCachedAudioResponse,
+  EDITOR_SHELL_PATH, XR_SHELL_PATH, XR_TRACK_PATH,
+  concertMediaCacheName, htmlAssetReferences, isDetroitAudioAssetPath, isHtmlNavigation, networkFirstNavigation,
+  purgeLegacyScopeEntries, scopedPwaCacheName, scopedPwaCachePrefix, serveCachedAudioResponse,
 } from './swLogic';
 
 declare const STAGEFORGE_PWA: {
@@ -14,7 +14,10 @@ declare const STAGEFORGE_PWA: {
 
 const worker = self as unknown as ServiceWorkerGlobalScope;
 const scope = new URL(worker.registration.scope);
-const cacheName = STAGEFORGE_PWA.cacheName;
+// Cache storage is shared by every deployment on this origin, so every name carries this registration's path.
+const cacheName = scopedPwaCacheName(scope.href, STAGEFORGE_PWA.cacheName);
+const cachePrefix = scopedPwaCachePrefix(scope.href);
+const concertCacheName = concertMediaCacheName(scope.href);
 const scopedUrl = (path: string) => new URL(path, scope).href;
 const xrUrl = new URL(XR_SHELL_PATH, scope);
 const xrShell = xrUrl.href;
@@ -121,8 +124,11 @@ worker.addEventListener('install', (event) => {
 
 worker.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
-    const obsolete = (await caches.keys()).filter((name) => name.startsWith(PWA_CACHE_PREFIX) && name !== cacheName);
+    const obsolete = (await caches.keys()).filter((name) => name.startsWith(cachePrefix) && name !== cacheName);
     await Promise.all(obsolete.map((name) => caches.delete(name)));
+    // Legacy caches were origin-wide: take over only this scope's entries and leave other deployments intact.
+    await purgeLegacyScopeEntries(caches, scope.href, { migrate: true })
+      .catch((error) => console.warn('[StageForge PWA] Legacy cache migration failed', error));
     await worker.clients.claim();
   })());
 });
@@ -163,7 +169,7 @@ async function cacheFirst(request: Request): Promise<Response> {
 }
 
 async function concertMediaCacheFirst(request: Request, canonicalUrl: string): Promise<Response> {
-  const cached = await caches.match(canonicalUrl, { cacheName: CONCERT_MEDIA_CACHE_NAME });
+  const cached = await caches.match(canonicalUrl, { cacheName: concertCacheName });
   if (!cached) {
     // Strictly on-demand: never write-through unrequested tracks or cache 206 partial responses.
     return fetch(request);

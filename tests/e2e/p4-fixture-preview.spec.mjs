@@ -1,6 +1,9 @@
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { P4_CAMERA, p4Rehearsal } from '../support/p4-rehearsal.mjs';
+import { recordFirstFailure, waitForInstalledRig } from '../support/fixture-ready.mjs';
+
+recordFirstFailure(test);
 
 const button = (scope, name) => scope.getByRole('button', { name, exact: true });
 const files = page => page.getByRole('dialog', { name: 'Show files', exact: true });
@@ -79,8 +82,8 @@ async function openShow(page, show) {
     name: 'p4.stageforge.show.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(show)),
   });
   await expect(files(page)).toBeHidden();
-  // Allow the rig and patch to load under sustained full-suite load.
-  await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.rig().name), { timeout: 15_000 }).toBe(show.rig.name);
+  // Wait for the installed rig (not a delay), then for the patch derived from it.
+  await waitForInstalledRig(page, show.rig.name);
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.patchOccupancy('resolved').units.filter(unit => unit.groupId === 'preview-blinders').length), { timeout: 15_000 }).toBe(2);
   await page.evaluate(camera => {
     window.stageforgeProbe.setRenderSettings({ bloom: 'half', trueColour: false });
@@ -211,7 +214,7 @@ async function cueDeskDuringExternalPreview(page) {
   return { show, initial, right, left, cued };
 }
 
-test('P4 Desk serial and extended SIM buffers retain their cue levels in External Levels @safety', async ({ page }) => {
+test('P4 Desk serial and extended SIM buffers retain their cue levels in External Levels @safety @dev-probe', async ({ page }) => {
   test.skip(process.env.PW_PRODUCTION === '1', 'Direct serial and extended SIM snapshots require development probes.');
   test.setTimeout(120_000);
   const { initial, cued } = await cueDeskDuringExternalPreview(page);

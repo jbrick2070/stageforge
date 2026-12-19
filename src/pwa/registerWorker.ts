@@ -1,5 +1,5 @@
 import type { StageForgePwaStatus } from './register';
-import { CONCERT_MEDIA_CACHE_NAME, PWA_CACHE_PREFIX } from './swLogic';
+import { concertMediaCacheName, purgeLegacyScopeEntries, scopedPwaCachePrefix } from './swLogic';
 
 const STATUS_MESSAGE = 'stageforge-pwa-status';
 const STATUS_REPLY_TIMEOUT_MS = 3000;
@@ -30,12 +30,14 @@ async function resetPwa(container: ServiceWorkerContainer, scope: string): Promi
     if (registration?.scope === scope) await registration.unregister();
   } finally {
     if ('caches' in window) {
+      // Only this registration path's caches: another deployment on the origin keeps working offline.
+      const prefix = scopedPwaCachePrefix(scope);
+      const concert = concertMediaCacheName(scope);
       const names = await window.caches.keys();
       await Promise.all(
-        names
-          .filter((name) => name.startsWith(PWA_CACHE_PREFIX) || name === CONCERT_MEDIA_CACHE_NAME)
-          .map((name) => window.caches.delete(name)),
+        names.filter((name) => name.startsWith(prefix) || name === concert).map((name) => window.caches.delete(name)),
       );
+      await purgeLegacyScopeEntries(window.caches, scope, { migrate: false });
     }
   }
 }

@@ -1,11 +1,15 @@
 import { playSynthDemo } from '../support/play-synth-demo.mjs';
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
+import { openReadyPanel, recordFirstFailure, waitForInstalledRig } from '../support/fixture-ready.mjs';
+
+recordFirstFailure(test);
 
 // The legacy arena supplies the deliberately unassessed projectors in these scenarios.
 async function openLegacyArena(page) {
   await page.getByRole('button', { name: 'Rig builder', exact: true }).click();
   await page.getByRole('button', { name: /Arena World Tour Rig/ }).click();
+  await waitForInstalledRig(page, 'Arena World Tour Rig');
   await page.getByRole('button', { name: 'Close Rig Builder', exact: true }).click();
 }
 
@@ -340,11 +344,11 @@ test('Pre-flight gate enforces acknowledgements, never skips lasers, marks stale
 
   // 4. Editing a fixture/truss in Rig Builder marks status STALE and disables Arm output,
   //    while STILL preserving session-inhibited lasers (C1)!
-  await sacnPage.getByRole('button', { name: 'Rig builder', exact: true }).click();
   const rigDrawer = sacnPage.getByRole('complementary', { name: 'Rig Builder' });
-  await expect(rigDrawer).toBeVisible();
+  const sideWings = rigDrawer.getByRole('button', { name: /IMAG Side Wings/i });
+  await openReadyPanel(sacnPage.getByRole('button', { name: 'Rig builder', exact: true }), rigDrawer, sideWings);
   // Add a fixture unit or toggle side wings / truss geometry to mutate the rig cleanly
-  await rigDrawer.getByRole('button', { name: /IMAG Side Wings/i }).click();
+  await sideWings.click();
   await expect(badge).toContainText(/Not checked/i);
   await expect(sacnPage.evaluate(() => window.stageforgeProbe.preflightReport().stale)).resolves.toBe(true);
   await expect(sacnPage.evaluate(() => window.stageforgeProbe.preflightReport().canArm)).resolves.toBe(false);

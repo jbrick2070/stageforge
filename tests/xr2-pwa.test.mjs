@@ -14,7 +14,7 @@ const loader = await createServer({
   optimizeDeps: { noDiscovery: true },
 });
 const {
-  NETWORK_NAVIGATION_TIMEOUT_MS, PWA_CACHE_PREFIX, htmlAssetReferences,
+  NETWORK_NAVIGATION_TIMEOUT_MS, PWA_CACHE_PREFIX, htmlAssetReferences, scopedPwaCacheName,
   isHtmlNavigation, networkFirstNavigation, sliceAudioRange,
 } = await loader.ssrLoadModule('/src/pwa/swLogic.ts');
 const { shouldRegisterPwa } = await loader.ssrLoadModule('/src/pwa/register.ts');
@@ -90,7 +90,7 @@ test('production builds emit a relative manifest and scoped precache under /stag
     }, {
       async has() { return false; },
       async open(name) {
-        assert.equal(name, settings.cacheName);
+        assert.equal(name, scopedPwaCacheName(scope, settings.cacheName));
         return { put: async (request) => { requests.push(request.url); } };
       },
     }, {
@@ -180,7 +180,7 @@ test('production builds emit a relative manifest and scoped precache under /stag
         {
           async has() { return false; },
           async open(name) {
-            assert.equal(name, settings.cacheName);
+            assert.equal(name, scopedPwaCacheName(scope, settings.cacheName));
             return {
               put: async (req) => { stored.push(req.url); },
               addAll: async () => { assert.fail('Expected bounded cache.put pool when cache.put is available'); },
@@ -265,7 +265,7 @@ test('production builds emit a relative manifest and scoped precache under /stag
         },
       );
       await assert.rejects(() => dispatchFail('install'), /Precache failed/);
-      assert.equal(failDeleted, settings.cacheName);
+      assert.equal(failDeleted, scopedPwaCacheName(scope, settings.cacheName));
       assert.equal(failCachePuts, 0, `Expected first failed fetch to abort all sibling cache.put calls even after fetch settles, got ${failCachePuts}`);
       assert.equal(failFetchCalls, 6, `Expected 5 initial pool calls and 1 retry before siblings stop, got ${failFetchCalls}`);
 
@@ -431,8 +431,11 @@ test('cached MP3 supports open, bounded, mid-stream, and suffix byte ranges', as
 });
 
 test('kill-switch skips waiting, deletes the StageForge cache family, unregisters and notifies its scope', async () => {
-  const names = [PWA_CACHE_PREFIX + 'a', PWA_CACHE_PREFIX + 'b', 'other-app'];
   const scope = 'https://stageforge.example/stageforge/';
+  const names = [
+    scopedPwaCacheName(scope, PWA_CACHE_PREFIX + 'a'), scopedPwaCacheName(scope, PWA_CACHE_PREFIX + 'b'),
+    scopedPwaCacheName('https://stageforge.example/other/', PWA_CACHE_PREFIX + 'a'), 'other-app',
+  ];
   const calls = [];
   const dispatch = workerEvents(generateKillSwitchWorker(), {
     skipWaiting: async () => { calls.push('skip'); },

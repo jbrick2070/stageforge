@@ -95,7 +95,7 @@ async function checkPlanSymbols(page) {
   await expect(designer).toBeHidden();
 }
 
-test('P1 scoped fixture symbols do not emit duplicate React key diagnostics', async ({ page }) => {
+test('P1 scoped fixture symbols do not emit duplicate React key diagnostics @dev-probe', async ({ page }) => {
   test.skip(process.env.PW_PRODUCTION === '1', 'React emits duplicate-key diagnostics only in development.');
   const duplicateKeys = [];
   page.on('console', message => {
@@ -144,7 +144,7 @@ test('P1 valid scoped ETC heads sustain independent preview and delivered RGB go
   }
 });
 
-test('P1 scoped ETC heads deliver the same governed RGB to serial and wire buffers @safety', async ({ page }) => {
+test('P1 scoped ETC heads deliver the same governed RGB to serial and wire buffers @safety @dev-probe', async ({ page }) => {
   test.skip(process.env.PW_PRODUCTION === '1', 'Direct serial buffer snapshots require the development probe.');
   for (const frame of await readGovernorFrames(page)) {
     expect(frame.serial).toEqual(frame.physical);

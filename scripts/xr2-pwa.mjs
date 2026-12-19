@@ -13,22 +13,48 @@ const PUBLIC_FILES = [
   'demo/track.json', 'demo/track.mp3', 'ldi-vegas-backdrop.webp',
 ];
 
+/**
+ * Retirement worker for one registration path. Cache names and cleanup mirror src/pwa/swLogic.ts
+ * (scopeCacheKey, scopedPwaCachePrefix, concertMediaCacheName, purgeLegacyScopeEntries): another
+ * deployment's caches on the same origin are never touched.
+ */
 export function generateKillSwitchWorker() {
-  return `self.addEventListener('install', (event) => {
+  return `const CACHE_PREFIX = ${JSON.stringify(CACHE_PREFIX)};
+const LEGACY_CONCERT_CACHE = ${JSON.stringify(CONCERT_MEDIA_CACHE)};
+const LEGACY_SHELL_CACHE = /^stageforge-pwa-[0-9a-f]{64}$/;
+const DETROIT_AUDIO_PATH = /^demo\\/detroit\\/\\d{2}-[a-z-]+\\.mp3$/;
+self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());
 });
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
+    const scope = self.registration.scope;
+    const scopePath = new URL(scope).pathname;
+    const key = encodeURIComponent(scopePath.endsWith('/') ? scopePath : scopePath + '/');
     try {
       const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
       for (const client of clients) {
-        if (client.url.startsWith(self.registration.scope)) client.postMessage({ type: 'stageforge-sw-killswitch' });
+        if (client.url.startsWith(scope)) client.postMessage({ type: 'stageforge-sw-killswitch' });
       }
     } catch (error) {
       console.warn('[StageForge PWA] Kill switch notification failed', error);
     }
-    const names = (await caches.keys()).filter((name) => name.startsWith(${JSON.stringify(CACHE_PREFIX)}) || name === ${JSON.stringify(CONCERT_MEDIA_CACHE)});
-    await Promise.all(names.map((name) => caches.delete(name)));
+    const shellPrefix = CACHE_PREFIX + key + ':';
+    const concertName = LEGACY_CONCERT_CACHE + ':' + key;
+    const names = await caches.keys();
+    await Promise.all(names.filter((name) => name.startsWith(shellPrefix) || name === concertName).map((name) => caches.delete(name)));
+    // Pre-scoping caches were shared by the whole origin: remove only this scope's entries.
+    for (const name of names) {
+      const concert = name === LEGACY_CONCERT_CACHE;
+      if (!concert && !LEGACY_SHELL_CACHE.test(name)) continue;
+      const legacy = await caches.open(name);
+      for (const request of await legacy.keys()) {
+        if (!request.url.startsWith(scope)) continue;
+        if (concert && !DETROIT_AUDIO_PATH.test(new URL(request.url).pathname.slice(scopePath.length))) continue;
+        await legacy.delete(request);
+      }
+      if ((await legacy.keys()).length === 0) await caches.delete(name);
+    }
     await self.registration.unregister();
   })());
 });

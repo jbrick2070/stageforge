@@ -990,3 +990,52 @@ test('Sprint 41: docs/release-checklist.md matches real desktop UI labels and co
     assert.ok(md.includes(requiredToken), `release-checklist.md missing token: ${requiredToken}`);
   }
 });
+
+test('Q1/Q4: lane resolution is env-driven and every packaging job proves the packaged app before upload', () => {
+  const doc = parseWorkflowYaml(readFileSync(workflowPath, 'utf8'));
+  const resolve = doc.jobs['resolve-lane'];
+  const mode = resolve.steps.find((step) => step.id === 'mode');
+  assert.equal(mode.run.trim(), 'node scripts/release-tag.mjs');
+  assert.deepEqual(mode.env, {
+    EVENT_NAME: '${{ github.event_name }}',
+    REF_TYPE: '${{ github.ref_type }}',
+    REF_NAME: '${{ github.ref_name }}',
+    INPUT_LANE: '${{ inputs.lane }}',
+  });
+  for (const step of resolve.steps) {
+    if (typeof step.run === 'string') assert.ok(!step.run.includes('${{'), `resolve-lane step "${step.name}" interpolates an expression in run:`);
+  }
+
+  for (const jobId of ['build-windows', 'build-macos']) {
+    const steps = doc.jobs[jobId].steps;
+    const proof = steps.findIndex((step) => step.run?.includes('scripts/run-packaged-startup.mjs'));
+    const upload = steps.findIndex((step) => step.uses?.startsWith('actions/upload-artifact@'));
+    const packageStep = steps.findIndex((step) => /npm run desktop:(win|mac)/.test(step.run ?? ''));
+    assert.ok(packageStep >= 0 && proof > packageStep, `${jobId} must run the packaged startup proof after packaging`);
+    assert.ok(upload > proof, `${jobId} must upload only after the packaged startup proof passed`);
+    assert.equal(steps[proof]['continue-on-error'], undefined);
+  }
+  assert.match(doc.jobs['build-windows'].steps.find((s) => s.run?.includes('run-packaged-startup')).run, /win-unpacked\/StageForge\.exe/);
+  assert.match(doc.jobs['build-macos'].steps.find((s) => s.run?.includes('run-packaged-startup')).run, /StageForge\.app\/Contents\/MacOS\/StageForge/);
+
+  const pages = readFileSync(path.join(root, '.github', 'workflows', 'pages.yml'), 'utf8').replace(/\r\n/g, '\n');
+  const smoke = pages.indexOf('node scripts/pages-smoke.mjs dist "${PAGES_BASE_PATH%/}/"');
+  assert.ok(smoke > pages.indexOf('check-bundle.mjs dist'), 'the Pages smoke runs on the exact base-path build');
+  assert.ok(smoke > 0 && smoke < pages.indexOf('actions/upload-pages-artifact'), 'the Pages smoke runs before upload');
+});
+
+test('Q8: wave and ship gates run the development probe, supplied QA checks and safety accounting in order', () => {
+  const list = (gate) => JSON.parse(spawnSync(process.execPath, ['scripts/run-gate.mjs', gate, '--list'], {
+    cwd: root, encoding: 'utf8', env: { ...process.env, npm_execpath: 'unused' },
+  }).stdout);
+  for (const gate of ['wave', 'ship']) {
+    const steps = list(gate);
+    const at = (name) => steps.indexOf(name);
+    assert.ok(at('browser') > at('build') && at('dev-probe') > at('browser'), `${gate}: dev-probe follows the production browser pass`);
+    assert.ok(at('qa-browser') > at('build'), `${gate}: browser QA checks need the production build`);
+    assert.ok(at('safety-accounting') === steps.length - 1, `${gate}: accounting runs last`);
+    for (const name of ['desktop', 'qa-browser']) assert.ok(at(name) >= 0 && at(name) < at('safety-accounting'), name);
+  }
+  assert.ok(list('fast').includes('safety-dev-probe'));
+  assert.deepEqual(list('parity'), ['parity-4-workers', 'parity-1-worker', 'parity-compare']);
+});

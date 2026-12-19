@@ -118,7 +118,7 @@ laser-projectors.spec.mjs > deleting and regrowing a projector retires legacy an
 laser-projectors.spec.mjs > per-projector beams, pattern resolution and two independent colors survive a saved cue @safety
 laser-projectors.spec.mjs > preset rig swaps publish the new desk look as they retire projector settings @safety
 laser-projectors.spec.mjs > projector settings drive individual WebGL surfaces, color uniforms and simulated DMX counts @safety
-live-wall.spec.mjs > AI desk snapshots omit the live feed and restore an old marker as no media @safety
+live-wall.spec.mjs > AI desk snapshots omit the live feed and restore an old marker as no media @safety @dev-probe
 live-wall.spec.mjs > APC40 wall pads and the strobe bars button stop the live feed @safety
 live-wall.spec.mjs > Live camera names every camera once one is allowed, switches the wall to the one picked and remembers it @safety
 live-wall.spec.mjs > Stop wins over a pending window and live playback errors release the feed @safety
@@ -158,7 +158,7 @@ operator-blackout.spec.mjs > Pitch Viewer plays the authored look and the editor
 operator-blackout.spec.mjs > first held control tick and immediate re-arm deliver dark ETC intensity to a mock listener @safety
 operator-blackout.spec.mjs > focused GO consumes Space once and the operator hold survives Follow and authored cue recall @safety
 operator-blackout.spec.mjs > replay pause and idle seeks clear replay holds while preserving live owners @safety
-p1-scoped-patch.spec.mjs > P1 scoped ETC heads deliver the same governed RGB to serial and wire buffers @safety
+p1-scoped-patch.spec.mjs > P1 scoped ETC heads deliver the same governed RGB to serial and wire buffers @safety @dev-probe
 p1-scoped-patch.spec.mjs > P1 valid scoped ETC heads sustain independent preview and delivered RGB governor history @safety
 p2-universes.spec.mjs > AI Revert restores the authored wall look and releases its live camera @safety
 p2-universes.spec.mjs > AI Stop commits a recording once and clears the abandoned redo branch @safety
@@ -170,7 +170,7 @@ p2-universes.spec.mjs > P2 adopts fixture edits after a protected Show open and 
 p2-universes.spec.mjs > P2 applies Stage Designer edits from a v15 show and a saved design without changing the extended patch @safety
 p2-universes.spec.mjs > P2 authored extended patch hard-blocks both existing transports before their mock claim or chooser @safety
 p2-universes.spec.mjs > P2 browser Web Serial keeps the live lease when Advanced collapses and stops with the final black frame @safety
-p2-universes.spec.mjs > P2 extended SIM U3 and U16 honor blackout, conflicts and Viewer import @safety
+p2-universes.spec.mjs > P2 extended SIM U3 and U16 honor blackout, conflicts and Viewer import @safety @dev-probe
 p2-universes.spec.mjs > P2 manual adoption during AI Revert keeps the later save until explicit Retry @safety
 p2-universes.spec.mjs > P2 network authority survives pending-revocation only while its exact Go claim is current @safety
 p2-universes.spec.mjs > P2 network authority survives push-first only while its exact Go claim is current @safety
@@ -179,7 +179,7 @@ p2-universes.spec.mjs > P2 opens and saves three equal addresses, monitors the p
 p2-universes.spec.mjs > P2 preserves corrupt and newer local drafts through editing and pagehide @safety
 p3-artnet-input.spec.mjs > the web desk keeps SIM and WIRE controls and has no desktop Art-Net receive surface @safety
 p4-fixture-preview.spec.mjs > P4 Art-Net External Levels renders independently while Desk buffers and cue ownership remain separate @safety
-p4-fixture-preview.spec.mjs > P4 Desk serial and extended SIM buffers retain their cue levels in External Levels @safety
+p4-fixture-preview.spec.mjs > P4 Desk serial and extended SIM buffers retain their cue levels in External Levels @safety @dev-probe
 p4-fixture-preview.spec.mjs > P4 Reduced renders anti-phase input within the shared flash ceiling and honors blackout @safety
 p4-fixture-preview.spec.mjs > P4 a co-timed full-rate Desk sibling cannot exempt a newly External lens from its local history @safety
 p4-fixture-preview.spec.mjs > P4 a live patch and its reversal wait for a fresh frame at the resolved address @safety
@@ -205,11 +205,11 @@ pixel-fixtures.spec.mjs > B2: Touring multi-cell pixel fixtures drive governed f
 preview-spotlight.spec.mjs > Spotlight aim leaves an admitted Art-Net External Levels blinder and its receiver unchanged @safety
 preview-spotlight.spec.mjs > Spotlight follows the moving cue, sweeps and releases through desk controls @safety
 preview-spotlight.spec.mjs > Spotlight keyboard aim leaves U3 SIM, wire and recorded show state unchanged @safety
-preview-spotlight.spec.mjs > Spotlight keyboard aim leaves the full extended SIM and serial buffers unchanged @safety
-preview-spotlight.spec.mjs > Spotlight picks one mounted beam, drags across the stage, sweeps and releases to its moving cue @safety
+preview-spotlight.spec.mjs > Spotlight keyboard aim leaves the full extended SIM and serial buffers unchanged @safety @dev-probe
+preview-spotlight.spec.mjs > Spotlight picks one mounted beam, drags across the stage, sweeps and releases to its moving cue @safety @dev-probe
 preview-spotlight.spec.mjs > Spotlight releases pointer capture and revokes selection during XR and Viewer replacement @safety
 quest-asset-profile.spec.mjs > @safety Quest asset profile reports Quest OK and Over the Quest budget with exact excesses, warns without blocking placement, and updates cumulative XR draw-call totals
-realism7-zoom.spec.mjs > Realism 7 MegaPointe square-law preview composes mapped audio, demo and strobe @safety
+realism7-zoom.spec.mjs > Realism 7 MegaPointe square-law preview composes mapped audio, demo and strobe @safety @dev-probe
 realism7-zoom.spec.mjs > Realism 7 MegaPointe square-law preview preserves addressed colour and limits flashes @safety
 render-budget.spec.mjs > frozen-frame pixel parity: instanced beams match unbatched rendering within 1% on Arena Rock and Laser Tunnel @safety
 responsive-desk.spec.mjs > Measure and mock live or stopped output stay below the actual desk header @safety

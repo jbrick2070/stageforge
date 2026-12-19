@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { cpus } from 'node:os';
 import { performance } from 'node:perf_hooks';
 import setupBrowserSources from '../tests/support/browser-source-setup.mjs';
@@ -53,11 +53,14 @@ if (!npm) {
   process.exit(1);
 }
 
+let listOnly = false;
 function parseFromFlag(args) {
   let fromStep = null;
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
-    if (arg === '--from') {
+    if (arg === '--list') {
+      listOnly = true;
+    } else if (arg === '--from') {
       fromStep = args[i + 1] ?? '';
       i += 1;
     } else if (arg.startsWith('--from=')) {
@@ -129,7 +132,15 @@ function runNode(scriptPath, args = [], env = process.env) {
 
 const productionHardware = { ...process.env, PW_PRODUCTION: '1', PW_HARDWARE: '1' };
 const developmentSwiftShader = { ...process.env, PW_PRODUCTION: '0', PW_HARDWARE: '0' };
+// Probe-only cases skip in production builds, so the same candidate also runs in development with a hardware GPU.
+const developmentHardware = (env) => ({ ...env, PW_PRODUCTION: '0', PW_HARDWARE: '1' });
 const browser = ['exec', '--', 'playwright', 'test'];
+
+// Every Playwright step also writes a JSON report so skips and per-mode outcomes can be accounted for afterwards.
+const REPORT_DIR = 'test-results/gate';
+const reportFile = (name) => `${REPORT_DIR}/${name}.json`;
+const withReport = (env, name) => ({ ...env, PLAYWRIGHT_JSON_OUTPUT_NAME: reportFile(name) });
+const reporters = ['--reporter=list,json'];
 
 async function runPipeline(steps, fromStep) {
   let startIndex = 0;
@@ -143,6 +154,9 @@ async function runPipeline(steps, fromStep) {
   }
 
   const activeSteps = steps.slice(startIndex);
+  // Stale reports from an earlier run would let a skipped step look executed.
+  if (fromStep === null) rmSync(REPORT_DIR, { recursive: true, force: true });
+  mkdirSync(REPORT_DIR, { recursive: true });
   const timings = [];
   const totalStart = performance.now();
   let cleanupSharedSources = null;
@@ -224,6 +238,15 @@ const checkBundleStep = {
   },
 };
 
+const devProbeStep = {
+  name: 'dev-probe',
+  usesSharedBrowserSources: true,
+  run: (env) => runNpm(
+    [...browser, '--grep', '@dev-probe', '--workers=4', ...reporters],
+    withReport(developmentHardware(env), 'dev-probe'),
+  ),
+};
+
 const unifiedShipSteps = [
   { name: 'typecheck', run: (env) => runNpm(['run', 'typecheck'], env) },
   { name: 'unit', run: (env) => runNpm(['test'], env) },
@@ -232,31 +255,48 @@ const unifiedShipSteps = [
   {
     name: 'browser',
     usesSharedBrowserSources: true,
-    run: (env) => runNpm([...browser, '--grep-invert', '@serial-perf', '--workers=4'], env),
+    run: (env) => runNpm([...browser, '--grep-invert', '@serial-perf', '--workers=4', ...reporters], withReport(env, 'browser')),
   },
+  // Probe-only cases skip in the production build above; they execute here, selected by the shared tag.
+  devProbeStep,
   {
     name: 'perf',
     usesSharedBrowserSources: true,
     run: (env) => {
       const other = runSerialBrowser([
-        ...browser, '--grep', '@serial-perf', '--grep-invert', '@phone-benchmark', '--workers=1',
-      ], env);
+        ...browser, '--grep', '@serial-perf', '--grep-invert', '@phone-benchmark', '--workers=1', ...reporters,
+      ], withReport(env, 'perf'));
       // Use a fresh Chrome process after the heavier serial scenes. Keep the
       // paired phone measurements and the deliberate regression together.
       const phone = runSerialBrowser([
         ...browser, '--grep', '(?=.*@serial-perf)(?=.*@phone-benchmark)', '--workers=1',
-        '--output=test-results/phone-benchmark',
-      ], env);
+        '--output=test-results/phone-benchmark', ...reporters,
+      ], withReport(env, 'phone'));
       return other || phone;
     },
+  },
+  {
+    name: 'qa-browser',
+    // Supplied audit checks (node:test) against the production preview built by the `build` step.
+    run: (env) => runNode('--test', ['tests/qa/browser-checks.mjs'], env),
   },
   {
     name: 'desktop',
     run: (env) => {
       const prepCode = runNpm(['run', 'desktop:prepare:built'], env);
       if (prepCode !== 0) return prepCode;
-      return runNpm(['run', 'test:desktop'], env);
+      const suite = runNpm(['run', 'test:desktop', '--', ...reporters], withReport(env, 'desktop'));
+      // The supplied desktop checks drive the staged app that desktop:prepare:built just produced.
+      return suite || runNode('--test', ['tests/qa/desktop-checks.mjs'], env);
     },
+  },
+  {
+    name: 'safety-accounting',
+    // Packaged-executable cases run in the CI packaging jobs (scripts/run-packaged-startup.mjs); the staged-app gate defers them.
+    run: (env) => runNode('scripts/check-executed-safety.mjs', [
+      ...['browser', 'dev-probe', 'perf', 'phone', 'desktop'].map((name) => `--report=${name}=${reportFile(name)}`),
+      '--defer-packaged',
+    ], env),
   },
 ];
 
@@ -270,6 +310,9 @@ const fastSteps = [
     usesSharedBrowserSources: true,
     run: (env) => runNpm([...browser, '--grep', '@safety', '--grep-invert', '@serial-perf', '--workers=4'], env),
   },
+  { ...devProbeStep, name: 'safety-dev-probe', run: (env) => runNpm(
+    [...browser, '--grep', '(?=.*@safety)(?=.*@dev-probe)', '--workers=4'], developmentHardware(env),
+  ) },
   {
     name: 'safety-serial',
     usesSharedBrowserSources: true,
@@ -285,7 +328,28 @@ const nightlySteps = [
   },
 ];
 
+// Same candidate, four workers then one: any test whose outcome differs between the runs is reported by name.
+const parityHeld = [...browser, '--grep-invert', '@serial-perf', ...reporters];
+const parityMatrixSteps = [
+  { name: 'parity-4-workers', usesSharedBrowserSources: true, run: (env) => runNpm([...parityHeld, '--workers=4'], withReport(env, 'parity-4')) },
+  { name: 'parity-1-worker', usesSharedBrowserSources: true, run: (env) => runNpm([...parityHeld, '--workers=1'], withReport(env, 'parity-1')) },
+  {
+    name: 'parity-compare',
+    run: (env) => runNode('scripts/compare-worker-runs.mjs', [reportFile('parity-4'), reportFile('parity-1')], env),
+  },
+];
+
 const fromStep = parseFromFlag(extraArgs);
+if (listOnly) {
+  // Dry run: print the ordered step names so gate composition can be verified without running anything.
+  const pipelines = { fast: fastSteps, wave: unifiedShipSteps, ship: unifiedShipSteps, nightly: nightlySteps, parity: parityMatrixSteps };
+  if (!pipelines[gate]) {
+    console.error(`Unknown gate: ${gate ?? '(missing)'}`);
+    process.exit(1);
+  }
+  console.log(JSON.stringify(pipelines[gate].map((step) => step.name)));
+  process.exit(0);
+}
 if (gate === 'wave' || gate === 'fast' || gate === 'ship') {
   const inventory = runNode('scripts/check-safety-inventory.mjs');
   if (inventory !== 0) process.exit(inventory);
@@ -301,6 +365,9 @@ switch (gate) {
     break;
   case 'nightly':
     await runPipeline(nightlySteps, fromStep);
+    break;
+  case 'parity':
+    await runPipeline(parityMatrixSteps, fromStep);
     break;
   default:
     console.error(`Unknown gate: ${gate ?? '(missing)'}`);

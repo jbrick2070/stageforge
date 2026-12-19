@@ -1059,10 +1059,10 @@ siteTest('Detroit only publishes offline readiness for the seven shipped MP3s @s
   });
   await expect(page.getByText('Download cancelled.')).toBeVisible();
   await remove.click();
-  await expect.poll(() => page.evaluate(() => caches.has('stageforge-concert-media-v1')), pollOptions).toBe(false);
+  await expect.poll(() => page.evaluate(() => caches.has('stageforge-concert-media-v1:' + encodeURIComponent(new URL('./', location.href).pathname))), pollOptions).toBe(false);
   site.stallSecondTrack(false);
   await page.evaluate(async () => {
-    const cache = await caches.open('stageforge-concert-media-v1');
+    const cache = await caches.open('stageforge-concert-media-v1:' + encodeURIComponent(new URL('./', location.href).pathname));
     await cache.put('demo/detroit/01-intro.mp3', new Response('corrupt', { headers: { 'Content-Type': 'audio/mpeg' } }));
   });
   await save.click();
@@ -1088,7 +1088,7 @@ siteTest('A plain address offline opens Signal Tower with a notice, unless Detro
   });
   await context.setOffline(false);
   await page.evaluate(async () => {
-    const cache = await caches.open('stageforge-concert-media-v1');
+    const cache = await caches.open('stageforge-concert-media-v1:' + encodeURIComponent(new URL('./', location.href).pathname));
     await cache.put('demo/detroit/01-intro.mp3', new Response('x', { headers: { 'Content-Type': 'audio/mpeg' } }));
   });
   await context.setOffline(true);
@@ -1168,7 +1168,7 @@ siteTest('An explicit PWA reset clears offline caches even when registration loo
   await page.goto(site.url + xrUrl);
   await expectOnlineShowReady(page);
   await page.evaluate(async () => {
-    await caches.open('stageforge-concert-media-v1');
+    await caches.open('stageforge-concert-media-v1:' + encodeURIComponent(new URL('./', location.href).pathname));
     await caches.open('unrelated-e2e-cache');
   });
   await page.goto(`${site.url}${xrUrl}&sw-reset=1`);
@@ -1181,7 +1181,7 @@ siteTest('PWA reset loads the deployed shell when the old worker is still active
   await page.goto(site.url + xrUrl);
   await expectOnlineShowReady(page);
   await page.evaluate(async () => {
-    await caches.open('stageforge-concert-media-v1');
+    await caches.open('stageforge-concert-media-v1:' + encodeURIComponent(new URL('./', location.href).pathname));
     await caches.open('unrelated-e2e-cache');
   });
   site.deploy('B');

@@ -1,6 +1,6 @@
 import { clampConcertActIndex, DETROIT_CONCERT_ACTS, DETROIT_CONCERT_AUDIO_DIR, DETROIT_CONCERT_ID, parseConcertUrlParams } from '../data/concertSetlist';
 import type { ParsedConcertParams } from '../data/concertSetlist';
-import { CONCERT_MEDIA_CACHE_NAME } from '../pwa/swLogic';
+import { concertMediaCacheName } from '../pwa/swLogic';
 
 export const OFFLINE_SIGNAL_TOWER_NOTICE = "You're offline, so here is Signal Tower. Detroit needs a connection the first time.";
 export const UNREACHABLE_SIGNAL_TOWER_NOTICE = "Couldn't reach Detroit's music, so here is Signal Tower. Detroit needs a connection the first time.";
@@ -41,7 +41,7 @@ export async function isDetroitAct1Saved(baseUrl: string, baseHref: string, actI
     if (new URL(baseHref).protocol === 'stageforge:') return true;
     if (typeof caches === 'undefined') return false;
     const url = detroitActAudioUrl(baseUrl, baseHref, actIndex);
-    return Boolean(await caches.match(url, { cacheName: CONCERT_MEDIA_CACHE_NAME }));
+    return Boolean(await caches.match(url, { cacheName: concertMediaCacheName(new URL(baseUrl, baseHref).href) }));
   } catch {
     return false;
   }

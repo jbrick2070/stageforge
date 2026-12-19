@@ -1,10 +1,74 @@
 export const PWA_CACHE_PREFIX = 'stageforge-pwa-';
-export const CONCERT_MEDIA_CACHE_NAME = 'stageforge-concert-media-v1';
+/** Pre-scoping concert media cache, shared by every deployment on an origin. Only read to migrate. */
+export const LEGACY_CONCERT_MEDIA_CACHE_NAME = 'stageforge-concert-media-v1';
+export const CONCERT_MEDIA_CACHE_PREFIX = `${LEGACY_CONCERT_MEDIA_CACHE_NAME}:`;
+/** Pre-scoping shell caches were `stageforge-pwa-<64 hex>` with no scope segment. */
+export const LEGACY_PWA_CACHE_RE = /^stageforge-pwa-[0-9a-f]{64}$/;
 export const NETWORK_NAVIGATION_TIMEOUT_MS = 3000;
 export const XR_SHELL_PATH = 'xr-show.html';
 export const EDITOR_SHELL_PATH = 'index.html';
 export const XR_TRACK_PATH = 'demo/track.mp3';
 export const DETROIT_AUDIO_PATH_RE = /^demo\/detroit\/\d{2}-[a-z-]+\.mp3$/;
+
+/**
+ * Cache storage is per origin, so two deployments under different base paths share one namespace.
+ * The normalized registration path is fully percent-encoded (including `/` and `:`), so a `:` after
+ * it is an unambiguous delimiter and one scope's prefix can never match another scope's names.
+ */
+export function scopeCacheKey(scopeHref: string): string {
+  const path = new URL(scopeHref).pathname;
+  return encodeURIComponent(path.endsWith('/') ? path : `${path}/`);
+}
+
+export function scopedPwaCachePrefix(scopeHref: string): string {
+  return `${PWA_CACHE_PREFIX}${scopeCacheKey(scopeHref)}:`;
+}
+
+/** `buildCacheName` is the build-wide `stageforge-pwa-<hash>` generation identifier. */
+export function scopedPwaCacheName(scopeHref: string, buildCacheName: string): string {
+  const generation = buildCacheName.startsWith(PWA_CACHE_PREFIX) ? buildCacheName.slice(PWA_CACHE_PREFIX.length) : buildCacheName;
+  return scopedPwaCachePrefix(scopeHref) + generation;
+}
+
+export function concertMediaCacheName(scopeHref: string): string {
+  return CONCERT_MEDIA_CACHE_PREFIX + scopeCacheKey(scopeHref);
+}
+
+function isInScope(url: string, scopeHref: string): boolean {
+  return url.startsWith(scopeHref);
+}
+
+/**
+ * Remove only this scope's entries from the shared legacy caches. Detroit tracks that match the
+ * scope's exact track path are copied into the scoped concert cache first when `migrate` is set.
+ */
+export async function purgeLegacyScopeEntries(
+  store: CacheStorage,
+  scopeHref: string,
+  { migrate }: { migrate: boolean },
+): Promise<void> {
+  const scopePath = new URL(scopeHref).pathname;
+  const names = await store.keys();
+  for (const name of names) {
+    const isConcert = name === LEGACY_CONCERT_MEDIA_CACHE_NAME;
+    if (!isConcert && !LEGACY_PWA_CACHE_RE.test(name)) continue;
+    const legacy = await store.open(name);
+    for (const request of await legacy.keys()) {
+      if (!isInScope(request.url, scopeHref)) continue;
+      if (isConcert) {
+        // A nested deployment's tracks (`<scope>b/demo/detroit/...`) belong to that deployment.
+        const relative = new URL(request.url).pathname.slice(scopePath.length);
+        if (!isDetroitAudioAssetPath(relative)) continue;
+        if (migrate) {
+          const entry = await legacy.match(request);
+          if (entry?.status === 200) await (await store.open(concertMediaCacheName(scopeHref))).put(request, entry);
+        }
+      }
+      await legacy.delete(request);
+    }
+    if ((await legacy.keys()).length === 0) await store.delete(name);
+  }
+}
 
 export function isDetroitAudioAssetPath(assetPath: string): boolean {
   return DETROIT_AUDIO_PATH_RE.test(assetPath);
@@ -62,10 +126,11 @@ export async function networkFirstNavigation(
   return response;
 }
 
-/** Serve a single byte range from a full cached representation. */
+/** Serve a single byte range from a full cached representation without copying it into JS memory. */
 export async function sliceAudioRange(response: Response, range: string): Promise<Response> {
-  const data = await response.arrayBuffer();
-  const size = data.byteLength;
+  // A Blob is a handle: the browser keeps cache-backed bytes outside the JS heap and slice() is lazy.
+  const blob = await response.blob();
+  const size = blob.size;
   const match = /^bytes=(\d*)-(\d*)$/i.exec(range.trim());
   const headers = new Headers(response.headers);
   headers.delete('Content-Encoding');
@@ -77,7 +142,7 @@ export async function sliceAudioRange(response: Response, range: string): Promis
     if (start <= end) {
       headers.set('Content-Range', `bytes ${start}-${end}/${size}`);
       headers.set('Content-Length', String(end - start + 1));
-      return new Response(data.slice(start, end + 1), { status: 206, headers });
+      return new Response(blob.slice(start, end + 1), { status: 206, headers });
     }
   }
   headers.set('Content-Range', `bytes */${size}`);

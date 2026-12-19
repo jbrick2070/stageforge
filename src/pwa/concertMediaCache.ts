@@ -1,9 +1,9 @@
 import { sha256 } from '../data/bundleAssets';
 import { DETROIT_CONCERT_ACTS, DETROIT_CONCERT_AUDIO_DIR } from '../data/concertSetlist';
 import { DETROIT_TRACK_INTEGRITY } from './detroitTrackIntegrity';
-import { CONCERT_MEDIA_CACHE_NAME, DETROIT_AUDIO_PATH_RE } from './swLogic';
+import { DETROIT_AUDIO_PATH_RE, concertMediaCacheName } from './swLogic';
 
-export { CONCERT_MEDIA_CACHE_NAME } from './swLogic';
+export { concertMediaCacheName } from './swLogic';
 export const MAX_CONCERT_TRACK_BYTES = 16 * 1024 * 1024;
 export const MAX_CONCERT_TOTAL_BYTES = 48 * 1024 * 1024;
 export const CONCERT_QUOTA_HEADROOM_BYTES = 8 * 1024 * 1024;
@@ -61,6 +61,10 @@ export function resolveDetroitOfflineTracks(baseUrl: string, baseHref: string): 
       ...integrity,
     };
   });
+}
+
+function scopeOf(baseUrl: string, baseHref: string): string {
+  return new URL(baseUrl, baseHref).href;
 }
 
 function defaultCacheStorage(): CacheStorage | undefined {
@@ -159,7 +163,7 @@ export async function inspectDetroitOfflineCache(
   const empty = { supported: !!store, cachedCount: 0, totalCount: tracks.length, totalBytes: 0, ready: false };
   if (!store) return empty;
   try {
-    const { verified, totalBytes } = await verifiedTracks((url) => store.match(url, { cacheName: CONCERT_MEDIA_CACHE_NAME }), tracks);
+    const { verified, totalBytes } = await verifiedTracks((url) => store.match(url, { cacheName: concertMediaCacheName(scopeOf(baseUrl, baseHref)) }), tracks);
     return { ...empty, cachedCount: verified.size, totalBytes, ready: verified.size === tracks.length };
   } catch {
     return { ...empty, supported: false };
@@ -193,7 +197,7 @@ export async function downloadDetroitOfflineCache(
     signal?.throwIfAborted();
     await storage?.persist?.().catch(() => false);
     signal?.throwIfAborted();
-    const cache = await store.open(CONCERT_MEDIA_CACHE_NAME);
+    const cache = await store.open(concertMediaCacheName(scopeOf(baseUrl, baseHref)));
     const existing = await verifiedTracks((url) => cache.match(url), tracks, signal);
     cachedCount = existing.verified.size;
     totalBytes = existing.totalBytes;
@@ -244,10 +248,13 @@ export async function downloadDetroitOfflineCache(
 }
 
 /** Delete the opt-in Detroit concert media cache. */
-export async function removeDetroitOfflineCache(deps?: Pick<DetroitOfflineDeps, 'cacheStorage'>): Promise<boolean> {
+export async function removeDetroitOfflineCache(
+  deps?: Pick<DetroitOfflineDeps, 'cacheStorage'>,
+  scope: { baseUrl: string; baseHref: string } = { baseUrl: import.meta.env.BASE_URL, baseHref: globalThis.location?.href ?? 'http://localhost/' },
+): Promise<boolean> {
   const store = deps?.cacheStorage ?? defaultCacheStorage();
   try {
-    return await store?.delete(CONCERT_MEDIA_CACHE_NAME) ?? false;
+    return await store?.delete(concertMediaCacheName(scopeOf(scope.baseUrl, scope.baseHref))) ?? false;
   } catch {
     return false;
   }

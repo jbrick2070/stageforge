@@ -27,40 +27,16 @@ jobs:
       signed: ${{ steps.mode.outputs.signed }}
     steps:
       - uses: actions/checkout@v4
-      - name: Verify monotonic semver & tag match
-        if: github.event_name == 'push'
-        shell: bash
-        run: |
-          node -e '
-            const pkgVer = require("./package.json").version;
-            const tag = (process.env.GITHUB_REF_NAME || "").replace(/^v/, "");
-            const tagBase = tag.split("-")[0];
-            const [maj, min] = pkgVer.split(".").map(Number);
-            if (!(maj > 1 || (maj === 1 && min >= 3))) {
-              console.error("package.json version regressed below 1.3.0:", pkgVer);
-              process.exit(1);
-            }
-            if (tagBase !== pkgVer) {
-              console.error(`Tag ${process.env.GITHUB_REF_NAME} does not match package.json version ${pkgVer}`);
-              process.exit(1);
-            }
-          '
       - id: mode
+        name: Resolve lane from the exact release tag
         shell: bash
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            LANE="${{ inputs.lane }}"
-          elif [[ "${{ github.ref_name }}" == *"-preview"* ]]; then
-            LANE="preview"
-          else
-            LANE="signed-release"
-          fi
-          echo "lane=${LANE}" >> "$GITHUB_OUTPUT"
-          if [ "${LANE}" = "signed-release" ]; then
-            echo "signed=1" >> "$GITHUB_OUTPUT"
-          else
-            echo "signed=0" >> "$GITHUB_OUTPUT"
-          fi
+        env:
+          # The ref and the manual input are data; they are never interpolated into the script below.
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_LANE: ${{ inputs.lane }}
+        run: node scripts/release-tag.mjs
 
   build-windows:
     needs: resolve-lane
@@ -108,6 +84,12 @@ jobs:
             $env:CSC_IDENTITY_AUTO_DISCOVERY = 'false'
           }
           npm run desktop:win:package
+
+      - name: Packaged startup proof (fails on skip)
+        shell: pwsh
+        run: |
+          $exe = Join-Path $PWD 'desktop/build/release/win-unpacked/StageForge.exe'
+          node scripts/run-packaged-startup.mjs $exe
 
       - uses: actions/upload-artifact@v4
         with:
@@ -176,6 +158,18 @@ jobs:
             npm run desktop:mac:x64:package
           fi
 
+      - name: Packaged startup proof (fails on skip)
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          apps=( desktop/build/release/mac*/StageForge.app/Contents/MacOS/StageForge )
+          if [ "${#apps[@]}" -ne 1 ]; then
+            echo "Expected exactly one packaged StageForge executable, found ${#apps[@]}: ${apps[*]:-none}" >&2
+            exit 1
+          fi
+          node scripts/run-packaged-startup.mjs "${apps[0]}"
+
       - uses: actions/upload-artifact@v4
         with:
           name: stageforge-mac-${{ matrix.arch }}-${{ needs.resolve-lane.outputs.lane }}
@@ -209,15 +203,14 @@ jobs:
             echo "Refusing to create draft pre-release outside a tag push (event=$EVENT_NAME, ref_type=$REF_TYPE)." >&2
             exit 1
           fi
-          case "$TAG" in
-            v*-preview*) ;;
-            *)
-              echo "Refusing to create draft pre-release for non-preview tag: $TAG" >&2
-              exit 1
-              ;;
-          esac
           if [[ "$TAG" =~ [[:cntrl:][:space:]] ]]; then
             echo "Refusing to create draft pre-release for tag with whitespace or control characters." >&2
+            exit 1
+          fi
+          # Same grammar as scripts/release-tag.mjs: vX.Y.Z-preview or vX.Y.Z-preview.N, nothing else.
+          preview_re='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-preview(\.(0|[1-9][0-9]*))?$'
+          if ! [[ "$TAG" =~ $preview_re ]]; then
+            echo "Refusing to create draft pre-release for non-preview tag: $TAG" >&2
             exit 1
           fi
           if [ "$LANE" != "preview" ] || [ "$SIGNED" != "0" ]; then

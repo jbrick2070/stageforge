@@ -862,7 +862,7 @@ test('desktop window sharing opens capture when allowed and leaves the wall unch
   expect(await lastTrack(page)).toBe('ended');
 });
 
-test('AI desk snapshots omit the live feed and restore an old marker as no media @safety', async ({ page }) => {
+test('AI desk snapshots omit the live feed and restore an old marker as no media @safety @dev-probe', async ({ page }) => {
   test.skip(production, 'AI snapshot and restore probes are development-only.');
   test.setTimeout(120_000);
   await openWallControls(page);

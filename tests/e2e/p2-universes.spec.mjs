@@ -126,7 +126,7 @@ test('P2 opens and saves three equal addresses, monitors the patch and preserves
   await checkExtendedShow(page, false);
 });
 
-test('P2 extended SIM U3 and U16 honor blackout, conflicts and Viewer import @safety', async ({ page }) => {
+test('P2 extended SIM U3 and U16 honor blackout, conflicts and Viewer import @safety @dev-probe', async ({ page }) => {
   test.skip(process.env.PW_PRODUCTION === '1', 'Immediate extended SIM buffer snapshots require the development probe.');
   await checkExtendedShow(page, true);
 });

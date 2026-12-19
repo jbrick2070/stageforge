@@ -109,6 +109,6 @@ test('C5 360° Detroit landing only offers offline audio as an explicit download
   await expect(page.getByRole('button', { name: 'Enter 360° Cinema Show', exact: true })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole('button', { name: 'Save Detroit audio offline' })).toBeVisible();
   await expect(page.getByText('Detroit Offline Ready', { exact: true })).toHaveCount(0);
-  expect(await page.evaluate(() => caches.has('stageforge-concert-media-v1'))).toBe(false);
+  expect(await page.evaluate(() => caches.has('stageforge-concert-media-v1:' + encodeURIComponent(new URL('./', location.href).pathname)))).toBe(false);
   expect(errors).toEqual([]);
 });
