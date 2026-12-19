@@ -1,0 +1,70 @@
+import { expect, test } from '@playwright/test';
+
+function makeBeatGridWav(durationSec, amplitudeForBar = () => 30000) {
+  const sampleRate = 22050;
+  const samples = durationSec * sampleRate;
+  const wav = Buffer.alloc(44 + samples * 2);
+  wav.write('RIFF', 0);
+  wav.writeUInt32LE(wav.length - 8, 4);
+  wav.write('WAVEfmt ', 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(sampleRate, 24);
+  wav.writeUInt32LE(sampleRate * 2, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write('data', 36);
+  wav.writeUInt32LE(samples * 2, 40);
+  for (let i = 0; i < samples; i++) {
+    const sec = i / sampleRate;
+    const phase = sec % 0.5;
+    if (phase < 0.08) {
+      const bar = Math.floor(sec / 2);
+      const amp = amplitudeForBar(bar);
+      const kick = Math.sin(2 * Math.PI * 90 * phase) * (1 - phase / 0.08);
+      wav.writeInt16LE(Math.round(amp * kick), 44 + i * 2);
+    }
+  }
+  return wav;
+}
+
+test('Easy Build Make a phone clip opens highlight clip box and exports 10s 9:16 clip from drop', async ({ page }) => {
+  test.setTimeout(150_000);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/?probe&no-sw&ui=focused');
+
+  await page.evaluate(() => {
+    window.showSaveFilePicker = async (opts) => ({
+      name: opts?.suggestedName || 'clip.mp4',
+      createWritable: async () => ({
+        write: async () => {},
+        seek: async () => {},
+        close: async () => {},
+        abort: async () => {},
+      }),
+    });
+  });
+
+  await page.getByTestId('mode-rail-build').click();
+  await page.getByTestId('easy-kit-club').click();
+
+  const wav = makeBeatGridWav(128, (bar) => (bar >= 16 && bar <= 31 ? 30000 : 6000));
+  await page.getByTestId('easy-use-song-input').setInputFiles({
+    name: 'drop-song.wav',
+    mimeType: 'audio/wav',
+    buffer: wav,
+  });
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.songMap()), { timeout: 30_000 }).not.toBeNull();
+
+  await page.getByTestId('easy-make-clip').click();
+  await expect(page.getByTestId('easy-clip-panel')).toBeVisible();
+  await expect(page.getByTestId('easy-clip-len-15')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByTestId('easy-clip-start-drop')).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('sprint128-clip-panel-1280.png') });
+
+  await page.getByTestId('easy-clip-len-10').click();
+  await expect(page.getByTestId('easy-clip-export')).toBeEnabled({ timeout: 25_000 });
+  await page.getByTestId('easy-clip-export').click();
+  await expect(page.getByTestId('offline-export-result')).toContainText(/1080×1920 · (240|300) frames/, { timeout: 120_000 });
+});

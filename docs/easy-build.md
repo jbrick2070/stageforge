@@ -82,4 +82,8 @@ When your uploaded song has its parts detected, **Audio settings** shows a colou
 
 ## Set a part's mood
 
-Tap any part on the timeline strip to pick its lighting mood underneath: **Big drop**, **Build up**, **Groove**, or **Quiet breakdown**. **Automatic** restores every part to what StageForge detected. Mood changes last until the song or its tempo changes, are not saved to show files, and Auto-LD never strobes. *(Calm lights from the original Sprint 127 card was omitted because XR startup only had 63 B of headroom under the +1,536 B cap vs the 120 B calm-mode budget.)*
+Tap any part on the timeline strip to pick its lighting mood underneath: **Big drop**, **Build up**, **Groove**, or **Quiet breakdown**. **Automatic** restores every part to what StageForge detected. Mood changes last until the song or its tempo changes, are not saved to show files, apply to exported clips, and Auto-LD never strobes.
+
+## Phone clip box
+
+Clicking **Make a phone clip** in Easy Build opens a quick 9:16 highlight clip box: pick **10**, **15**, or **30 seconds** (15 by default), start **From the drop** (when your song's parts are detected) or **From the start**, confirm the sound summary, and press **Export clip**. Choose **More settings** to open the full offline export controls.

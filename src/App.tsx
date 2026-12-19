@@ -803,7 +803,11 @@ export const App: React.FC = () => {
   const [fullRateStrobeOptIn, setFullRateStrobeOptIn] = useState(false);
   const [webglContextLost, setWebglContextLost] = useState(false);
   const [captureOpen, setCaptureOpen] = useState(false);
-  const [captureStart, setCaptureStart] = useState<{ tab: 'offline'; resolution: OfflineResolutionPreset } | null>(null);
+  const [captureStart, setCaptureStart] = useState<{
+    tab: 'offline';
+    resolution: OfflineResolutionPreset;
+    easyClip?: { dropMs: number | null; songMs: number | null };
+  } | null>(null);
   const [easyBuildOpen, setEasyBuildOpen] = useState(false);
   const [remixReady, setRemixReady] = useState(false);
   const closeEasyBuild = () => setEasyBuildOpen(false);
@@ -12201,7 +12205,13 @@ export const App: React.FC = () => {
               }
               setCoachClipOpened(true);
               closeEasyBuild();
-              setCaptureStart({ tab: 'offline', resolution: 'vertical' });
+              const info = audioEngineRef.current?.getOfflineAudioInfo();
+              const map = info?.demoTrackMap;
+              const dropSec = map?.timeline.sections.find((s) => s.role === 'drop')
+                ?? map?.timeline.sections.find((s) => s.role === 'finale');
+              const dropMs = map && dropSec ? demoTrackMsForStep(map, dropSec.startStep) : null;
+              const songMs = info?.durationSec && Number.isFinite(info.durationSec) ? Math.round(info.durationSec * 1000) : null;
+              setCaptureStart({ tab: 'offline', resolution: 'vertical', easyClip: { dropMs, songMs } });
               setCaptureOpen(true);
             }}
             onPlay={() => {
@@ -12612,6 +12622,7 @@ export const App: React.FC = () => {
           }}
           initialCaptureTab={captureStart?.tab}
           initialOfflineResolution={captureStart?.resolution}
+          easyClip={captureStart?.easyClip}
           onRecordingActiveChange={(active) => {
             if (active && !captureRecordingActiveRef.current) {
               sessionDirtyMutationRevRef.current++;

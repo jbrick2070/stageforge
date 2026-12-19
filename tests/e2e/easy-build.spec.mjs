@@ -107,6 +107,7 @@ test('Easy Build kits, tap-to-place, undo/redo, sliders, room, mood and Stage de
     .toBe('STAGEFORGE // WORLD TOUR');
 
   await page.getByTestId('easy-make-clip').click();
+  await page.getByTestId('easy-clip-more').click();
   await expect(page.getByTestId('offline-res-vertical')).toHaveAttribute('aria-checked', 'true');
   await page.getByTestId('capture-close').click();
 

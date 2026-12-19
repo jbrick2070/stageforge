@@ -70,6 +70,7 @@ export interface CaptureExportModalProps {
   readonly offlineAudioSummary?: string;
   readonly initialCaptureTab?: 'capture' | 'offline';
   readonly initialOfflineResolution?: OfflineResolutionPreset;
+  readonly easyClip?: { readonly dropMs: number | null; readonly songMs: number | null };
 }
 
 function formatDurationClock(ms: number): string {
@@ -134,6 +135,7 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
   offlineAudioSummary = 'Program audio (auto)',
   initialCaptureTab,
   initialOfflineResolution,
+  easyClip,
 }) => {
   // Saved camera shots (bound to current documentId, up to 12 local poses).
   const [shots, setShots] = useState<SavedShot[]>(() => loadSavedShots(documentId));
@@ -177,6 +179,10 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
   const [offlineDurationSec, setOfflineDurationSec] = useState<string>(() =>
     String(Math.max(1, Math.min(3600, Math.round(defaultOfflineDurationSec)))),
   );
+  const [offlineStartMs, setOfflineStartMs] = useState<number>(0);
+  const [easyView, setEasyView] = useState<boolean>(Boolean(easyClip));
+  const [easyLengthSec, setEasyLengthSec] = useState<number>(15);
+  const [easyFromDrop, setEasyFromDrop] = useState<boolean>(easyClip?.dropMs != null);
   const [offlineIncludeAudio, setOfflineIncludeAudio] = useState(true);
   const [offlineUseCameraTrack, setOfflineUseCameraTrack] = useState(hasShowCameraTrack);
   const [offlineProbing, setOfflineProbing] = useState(false);
@@ -330,7 +336,7 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
           setOfflineLedger(null);
         }
         const audioSpec = offlineIncludeAudio
-          ? (offlineHostRef.current?.getAudioSourceSpec() ?? { kind: 'none' as const })
+          ? (offlineHostRef.current?.getAudioSourceSpec(offlineStartMs) ?? { kind: 'none' as const })
           : ({ kind: 'none' as const });
         const wantAudio = audioSpec.kind !== 'none';
         const cap = await probeMod.probeOfflineExportCodecs({
@@ -359,7 +365,7 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [activeTab, offlineResolution, offlineFps, offlineIncludeAudio, offlineAudioSummary]);
+  }, [activeTab, offlineResolution, offlineFps, offlineIncludeAudio, offlineAudioSummary, offlineStartMs]);
 
   // Escape closes when idle, minimizes when recording, and is blocked while starting/exporting (H1).
   useEffect(() => {
@@ -680,10 +686,11 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
     activeRecorderRef.current?.cancel();
   }, []);
 
-  const handleStartOfflineExport = useCallback(async () => {
+  const handleStartOfflineExport = useCallback(async (override?: { durationSec?: number; startMs?: number }) => {
     const host = offlineHostRef.current;
     if (!host || offlineBusyRef.current || stillBusyRef.current || startingRecordingRef.current || recording) return;
-    const parsedSec = Number(offlineDurationSec);
+    const parsedSec = override?.durationSec ?? Number(offlineDurationSec);
+    const effectiveStartMs = override?.startMs ?? offlineStartMs;
     if (!Number.isFinite(parsedSec) || parsedSec < 0.5 || parsedSec > 3600) {
       setOfflineError('Duration must be between 0.5 and 3600 seconds.');
       return;
@@ -735,6 +742,7 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
         resolution: offlineResolution,
         fpsPreset: offlineFps,
         durationMs: Math.round(parsedSec * 1000),
+        startMs: effectiveStartMs,
         showTitle,
         includeAudio: offlineIncludeAudio,
         useShowCameraTrack: offlineUseCameraTrack,
@@ -782,6 +790,7 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
   }, [
     recording,
     offlineDurationSec,
+    offlineStartMs,
     offlineCodecCap,
     offlineResolution,
     offlineFps,
@@ -974,6 +983,113 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
               </div>
             )}
 
+            {easyView ? (
+              <section data-testid="easy-clip-panel" className="space-y-4">
+                <div className="space-y-1.5">
+                  <span className="text-[11px] font-medium text-zinc-300">Clip length (9:16 phone)</span>
+                  <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Highlight clip length">
+                    {[10, 15, 30].map((len) => (
+                      <button
+                        key={len}
+                        type="button"
+                        role="radio"
+                        aria-checked={easyLengthSec === len}
+                        disabled={offlineExporting}
+                        data-testid={`easy-clip-len-${len}`}
+                        onClick={() => setEasyLengthSec(len)}
+                        className={`rounded-lg border px-3 py-2 text-xs font-medium transition cursor-pointer disabled:opacity-45 ${
+                          easyLengthSec === len
+                            ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-100'
+                            : 'border-white/10 bg-black/40 text-zinc-300 hover:bg-white/10'
+                        }`}
+                      >
+                        {len} seconds
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="text-[11px] font-medium text-zinc-300">Start</span>
+                  <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Highlight clip start">
+                    {easyClip?.dropMs != null && (
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={easyFromDrop}
+                        disabled={offlineExporting}
+                        data-testid="easy-clip-start-drop"
+                        onClick={() => setEasyFromDrop(true)}
+                        className={`rounded-lg border px-3 py-2 text-xs transition cursor-pointer disabled:opacity-45 ${
+                          easyFromDrop
+                            ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-100'
+                            : 'border-white/10 bg-black/40 text-zinc-300 hover:bg-white/10'
+                        }`}
+                      >
+                        From the drop ({Math.floor(easyClip.dropMs / 60000)}:{String(Math.floor((easyClip.dropMs % 60000) / 1000)).padStart(2, '0')})
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={!easyFromDrop}
+                      disabled={offlineExporting}
+                      data-testid="easy-clip-start-0"
+                      onClick={() => setEasyFromDrop(false)}
+                      className={`rounded-lg border px-3 py-2 text-xs transition cursor-pointer disabled:opacity-45 ${
+                        !easyFromDrop
+                          ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-100'
+                          : 'border-white/10 bg-black/40 text-zinc-300 hover:bg-white/10'
+                      }`}
+                    >
+                      From the start
+                    </button>
+                  </div>
+                </div>
+
+                <p data-testid="easy-clip-sound" className="text-xs text-zinc-300">
+                  Sound: {offlineAudioSummary}
+                </p>
+
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    data-testid="easy-clip-more"
+                    onClick={() => setEasyView(false)}
+                    className="text-xs text-zinc-400 underline hover:text-zinc-200 cursor-pointer"
+                  >
+                    More settings
+                  </button>
+                  {!offlineExporting && (
+                    <button
+                      type="button"
+                      data-testid="easy-clip-export"
+                      disabled={
+                        offlineProbing
+                        || Boolean(captureBlockedReason)
+                        || Boolean(offlineLiveBlock)
+                        || !offlineCodecCap?.available
+                        || Boolean(offlineLedger && !offlineLedger.allowed)
+                      }
+                      onClick={() => {
+                        const lengthMs = easyLengthSec * 1000;
+                        const clampedStart = easyFromDrop && easyClip?.dropMs != null
+                          ? Math.min(easyClip.dropMs, Math.max(0, (easyClip.songMs ?? Number.POSITIVE_INFINITY) - lengthMs))
+                          : 0;
+                        setOfflineDurationSec(String(easyLengthSec));
+                        setOfflineStartMs(clampedStart);
+                        void handleStartOfflineExport({ durationSec: easyLengthSec, startMs: clampedStart });
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-xs font-semibold text-white cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                      Export clip
+                    </button>
+                  )}
+                </div>
+              </section>
+            ) : (
+            <>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <span className="text-[11px] font-medium text-zinc-300">Resolution</span>
@@ -1079,6 +1195,8 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
                 {offlineCodecCap.audioNotice}
               </p>
             )}
+            </>
+            )}
 
             {!offlineProbing && offlineCodecCap && !offlineCodecCap.available && (
               <div className="rounded-lg bg-amber-950/50 border border-amber-500/40 px-3 py-2 text-xs text-amber-200 space-y-2" data-testid="offline-unavailable">
@@ -1127,7 +1245,7 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
                   </button>
                 </div>
               </div>
-            ) : (
+            ) : !easyView ? (
               <div className="flex items-center justify-end">
                 <button
                   type="button"
@@ -1146,7 +1264,7 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
                   Export Offline Video
                 </button>
               </div>
-            )}
+            ) : null}
 
             {offlineError && (
               <p className="text-xs text-rose-300" role="alert" data-testid="offline-export-error">
