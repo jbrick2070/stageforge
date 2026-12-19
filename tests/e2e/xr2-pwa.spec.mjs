@@ -1098,7 +1098,7 @@ siteTest('A plain address offline opens Signal Tower with a notice, unless Detro
   // VR 2 M2: when navigator.onLine stays true on a dead uplink or captive portal with no saved Detroit music,
   // a plain address must still fall back to precached Signal Tower with sound instead of hanging or going silent.
   await context.setOffline(false);
-  await page.evaluate(() => caches.delete('stageforge-concert-media-v1'));
+  await page.evaluate(() => caches.delete('stageforge-concert-media-v1:' + encodeURIComponent(new URL('./', location.href).pathname)));
   try {
     site.failDetroitAudio('html');
     await page.goto(plain);
@@ -1143,19 +1143,22 @@ siteTest('XR2 PWA stable worker URL tears down its registration and every projec
   });
   await page.goto(site.url + xrUrl);
   await expectOnlineShowReady(page);
-  await page.evaluate(async () => {
-    await caches.open('stageforge-pwa-retired');
+  // Caches are scoped per deployment path: this scope's retired generation goes, another deployment's stays.
+  const foreignCache = 'stageforge-pwa-' + encodeURIComponent('/other-deployment/') + ':retired';
+  await page.evaluate(async (foreign) => {
+    await caches.open('stageforge-pwa-' + encodeURIComponent(new URL('./', location.href).pathname) + ':retired');
+    await caches.open(foreign);
     await caches.open('unrelated-e2e-cache');
-  });
-  expect(await projectCaches(page)).toHaveLength(2);
+  }, foreignCache);
+  expect(await projectCaches(page)).toHaveLength(3);
 
   site.deployKillSwitch();
   await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
   await expect.poll(site.workerRequests, pollOptions).toContain('kill');
   await expect.poll(() => page.evaluate(() => sessionStorage.getItem('stageforge-killswitch-witness')), pollOptions).toBe('received');
   await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length), pollOptions).toBe(0);
-  await expect.poll(() => projectCaches(page), pollOptions).toEqual([]);
-  expect(await page.evaluate(() => caches.keys())).toEqual(['unrelated-e2e-cache']);
+  await expect.poll(() => projectCaches(page), pollOptions).toEqual([foreignCache]);
+  expect((await page.evaluate(() => caches.keys())).sort()).toEqual([foreignCache, 'unrelated-e2e-cache'].sort());
   expect((await readShow(page)).pwaStatus).toBe('disabled');
 });
 
