@@ -164,6 +164,14 @@ function createExportStreamManager({ showSaveDialog, getWindowForWebContents, te
     generations.set(wcId, generationOf(wcId) + 1);
   }
 
+  /** Drop a window's generation entry once nothing in flight can still compare against it. */
+  function pruneGeneration(wcId) {
+    if (!generations.has(wcId) || pendingOpensByWindow.has(wcId)) return;
+    for (const entry of streams.values()) if (entry.wcId === wcId) return;
+    for (const c of commits) if (c.wcId === wcId) return;
+    generations.delete(wcId);
+  }
+
   function countForWindow(wcId) {
     let count = pendingOpensByWindow.get(wcId) || 0;
     for (const entry of streams.values()) {
@@ -279,6 +287,7 @@ function createExportStreamManager({ showSaveDialog, getWindowForWebContents, te
           const prev = (pendingOpensByWindow.get(wcId) || 1) - 1;
           if (prev <= 0) pendingOpensByWindow.delete(wcId);
           else pendingOpensByWindow.set(wcId, prev);
+          if (prev <= 0) pruneGeneration(wcId);
         }
       }
 
@@ -441,6 +450,7 @@ function createExportStreamManager({ showSaveDialog, getWindowForWebContents, te
       const left = (pendingOpensByWindow.get(wcId) || 1) - 1;
       if (left <= 0) pendingOpensByWindow.delete(wcId);
       else pendingOpensByWindow.set(wcId, left);
+      if (left <= 0) pruneGeneration(wcId);
     }
   }
 
@@ -453,6 +463,7 @@ function createExportStreamManager({ showSaveDialog, getWindowForWebContents, te
     await Promise.all(targets.map((entry) => cleanupEntry(entry, true)));
     // A commit already past the point of no return finishes on its own; wait for it so quit cannot cut it short.
     await Promise.all([...commits].filter((c) => c.wcId === wcId).map((c) => c.promise));
+    pruneGeneration(wcId);
   }
 
   async function abortAll() {
@@ -462,6 +473,7 @@ function createExportStreamManager({ showSaveDialog, getWindowForWebContents, te
     const targets = [...streams.values()];
     await Promise.all(targets.map((entry) => cleanupEntry(entry, true)));
     await Promise.all([...commits].map((c) => c.promise));
+    for (const wcId of [...generations.keys()]) pruneGeneration(wcId);
   }
 
   function activeCount() {
@@ -477,6 +489,8 @@ function createExportStreamManager({ showSaveDialog, getWindowForWebContents, te
     abortWindow,
     abortAll,
     activeCount,
+    /** Windows with a retained generation entry (diagnostics/tests; must not grow without bound). */
+    trackedGenerationCount: () => generations.size,
   };
 }
 

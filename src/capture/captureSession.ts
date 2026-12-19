@@ -263,20 +263,27 @@ export async function saveCaptureBlob(blob: Blob, filename: string): Promise<Cap
     });
     if (opened.canceled) return { status: 'canceled' };
     const handleId = opened.handleId;
+    let writtenBytes = 0;
     try {
       for (let offset = 0; offset < blob.size; offset += DESKTOP_SAVE_SLICE_BYTES) {
         const slice = new Uint8Array(await blob.slice(offset, Math.min(blob.size, offset + DESKTOP_SAVE_SLICE_BYTES)).arrayBuffer());
         await stream({ type: 'writeAt', handleId, offset, chunk: slice });
+        writtenBytes += slice.byteLength;
       }
-      const done = await stream({ type: 'finalize', handleId });
-      if (done.totalBytes !== blob.size) {
-        throw new Error(`Saved file size ${done.totalBytes} does not match the recording (${blob.size} bytes).`);
+      // Verify BEFORE finalize: once finalize commits the file it can no longer be aborted.
+      if (writtenBytes !== blob.size) {
+        throw new Error(`Wrote ${writtenBytes} bytes but the recording is ${blob.size} bytes.`);
       }
-      return { status: 'saved', displayName: done.displayName || opened.displayName, totalBytes: done.totalBytes };
     } catch (err) {
       await stream({ type: 'abort', handleId }).catch(() => {});
       throw err;
     }
+    const done = await stream({ type: 'finalize', handleId });
+    if (done.totalBytes !== blob.size) {
+      // The file is already committed: never report failure or abort; surface a warning instead.
+      console.warn(`Capture saved but the reported size ${done.totalBytes} differs from the recording (${blob.size} bytes).`);
+    }
+    return { status: 'saved', displayName: done.displayName || opened.displayName, totalBytes: done.totalBytes };
   }
   const editorKind = lower.endsWith('.png') ? 'png' : lower.endsWith('.stageforge-controller.json') ? 'controller-preset' : null;
   if (bridge?.saveEditorFile && editorKind) {

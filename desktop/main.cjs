@@ -556,6 +556,17 @@ function createWindow(initialBounds) {
   const wc = win.webContents;
   const wcId = wc.id;
   let replacingRenderer = false;
+  let closeInFlight = false;
+  let unloadPromptPending = false;
+  let unloadConfirmedOnce = false;
+  // will-prevent-unload carries no target URL and Electron raises no navigation event before beforeunload is
+  // resolved, so the page records its own pending cross-document target (Navigation API) for us to re-issue.
+  wc.on('dom-ready', () => {
+    void wc.executeJavaScript(
+      `(() => { if (!globalThis.navigation || globalThis.__sfNavHook) return; globalThis.__sfNavHook = true;
+        globalThis.navigation.addEventListener('navigate', (e) => { if (!e.hashChange && e.destination.url !== location.href) globalThis.__sfNavTarget = e.destination.url; }); })()`,
+    ).catch(() => {});
+  });
   wc.on('will-navigate', (event, url) => {
     if (!isAppPage(url)) event.preventDefault();
   });
@@ -569,6 +580,7 @@ function createWindow(initialBounds) {
         new URL(details.url).searchParams.has('view')) void psnInput?.stopForWindow(wcId);
     if (details && details.isMainFrame && !details.isSameDocument) {
       replacingRenderer = true;
+      closeInFlight = false;
       capturePermissions.invalidateWindow(wcId);
       void aiHelper?.cancel(wcId);
       loadedWebContents.delete(wcId);
@@ -698,8 +710,10 @@ function createWindow(initialBounds) {
     if (aiBridge && aiBridge.ownerId === wcId) void aiBridge.disable('window-destroyed', { skipQuiesceWait: true });
   });
   win.on('close', (event) => {
+    closeInFlight = true;
     // Prompt before closing a dirty editor window and BEFORE blocking or stopping admissions (DL9).
     if (!confirmCloseWindowIfDirty(win)) {
+      closeInFlight = false;
       event.preventDefault();
       return;
     }
@@ -715,28 +729,50 @@ function createWindow(initialBounds) {
   wc.on('will-prevent-unload', (event) => {
     // The renderer arms beforeunload only while the desk has changes without a matching recovery checkpoint.
     // Electron stays on the page by default and never shows Chromium's prompt, so ask natively here.
-    // preventDefault() means "ignore the handler and unload". A window already confirmed for closing has had
-    // its discard prompt and must not be asked twice.
-    let leave = confirmedCloseWindows.has(wcId);
-    if (!leave) {
-      leave = dialog.showMessageBoxSync(win, {
-        type: 'warning',
-        buttons: ['Stay in editor', 'Leave without saving'],
-        defaultId: 0,
-        cancelId: 0,
-        title: 'Unsaved show changes',
-        message: 'This show has changes that were not safely saved.',
-        detail: 'Stay to keep editing, or leave and discard the changes that have no recovery checkpoint.',
-      }) === 1;
-    }
-    if (leave) {
+    // preventDefault() means "ignore the handler and unload". A window already confirmed for closing (or for this
+    // navigation) has had its discard prompt and must not be asked twice.
+    if (confirmedCloseWindows.has(wcId) || unloadConfirmedOnce) {
+      unloadConfirmedOnce = false;
       event.preventDefault();
       return;
     }
-    // Close or navigation refused: keep the open session usable.
-    mvrBlockedWindows.delete(wcId);
-    psnBlockedWindows.delete(wcId);
-    confirmedCloseWindows.delete(wcId);
+    // Veto now (default) and ask asynchronously: a synchronous box would freeze DMX, timecode and IPC.
+    if (unloadPromptPending) return;
+    unloadPromptPending = true;
+    const closeRequested = closeInFlight;
+    const targetRead = wc.executeJavaScript('(() => { const t = globalThis.__sfNavTarget ?? null; globalThis.__sfNavTarget = null; return t; })()')
+      .then((t) => (typeof t === 'string' && isAppPage(t) ? t : null), () => null);
+    void dialog.showMessageBox(win, {
+      type: 'warning',
+      buttons: ['Stay in editor', 'Leave without saving'],
+      defaultId: 0,
+      cancelId: 0,
+      title: 'Unsaved show changes',
+      message: 'This show has changes that were not safely saved.',
+      detail: 'Stay to keep editing, or leave and discard the changes that have no recovery checkpoint.',
+    }).then(async ({ response }) => {
+      unloadPromptPending = false;
+      if (win.isDestroyed()) return;
+      const navUrl = await targetRead;
+      if (response === 1) {
+        // Re-issue what the veto interrupted; the confirmation lets beforeunload through exactly once.
+        if (closeRequested) {
+          confirmedCloseWindows.add(wcId);
+          win.close();
+        } else if (navUrl) {
+          unloadConfirmedOnce = true;
+          void win.loadURL(navUrl);
+        }
+        return;
+      }
+      // Close or navigation refused: keep the open session usable.
+      closeInFlight = false;
+      mvrBlockedWindows.delete(wcId);
+      psnBlockedWindows.delete(wcId);
+      confirmedCloseWindows.delete(wcId);
+    }).catch(() => {
+      unloadPromptPending = false;
+    });
   });
   wc.on('destroyed', () => {
     capturePermissions.invalidateWindow(wcId);

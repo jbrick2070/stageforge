@@ -76,9 +76,9 @@ test('Electron turns an armed beforeunload into a native Stay/Leave choice befor
     await app.evaluate(({ dialog }) => {
       globalThis.__unloadChoices = [];
       globalThis.__unloadAnswer = 0;
-      dialog.showMessageBoxSync = (_win, options) => {
+      dialog.showMessageBox = async (_win, options) => {
         globalThis.__unloadChoices.push(options.buttons);
-        return globalThis.__unloadAnswer;
+        return { response: globalThis.__unloadAnswer };
       };
     });
     // Sticky user activation is required for Chromium to honour beforeunload.
@@ -99,7 +99,7 @@ test('Electron turns an armed beforeunload into a native Stay/Leave choice befor
     void page.evaluate(() => { location.href = 'stageforge://app/xr-show.html'; }).catch(() => {});
     await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getURL()), { timeout: 15_000 }).toMatch(/xr-show\.html/);
   } finally {
-    await app.evaluate(({ dialog }) => { dialog.showMessageBoxSync = () => 1; }).catch(() => {});
+    await app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 1 }); }).catch(() => {});
     await app.close();
     await fs.rm(userDataDir, { recursive: true, force: true }).catch(() => {});
   }

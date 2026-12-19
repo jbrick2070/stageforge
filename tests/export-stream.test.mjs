@@ -72,6 +72,20 @@ describe('export stream window generations (R3)', () => {
     assert.deepEqual(await fs.readdir(dir), []);
   });
 
+  it('abortWindow prunes the generation entry once nothing is in flight, but keeps it for a pending open', async () => {
+    const dialogGate = deferred();
+    const mgr = makeManager(() => dialogGate.promise);
+    const open = mgr.handleCommand(5, { type: 'open', extension: 'mp4' });
+    await tick();
+    await mgr.abortWindow(5);
+    assert.equal(mgr.trackedGenerationCount(), 1, 'kept while the open is still in flight');
+    dialogGate.resolve({ canceled: false, filePath: path.join(dir, 'late.mp4') });
+    assert.deepEqual(await open, { canceled: true }, 'late open still cancelled');
+    assert.equal(mgr.trackedGenerationCount(), 0, 'pruned after the open settles');
+    for (let id = 100; id < 120; id++) await mgr.abortWindow(id);
+    assert.equal(mgr.trackedGenerationCount(), 0);
+  });
+
   it('abortWindow does not disturb other windows and a later open on the same window works', async () => {
     const mgr = makeManager(async (_w, opts) => ({ canceled: false, filePath: path.join(dir, opts.defaultPath) }));
     const other = await mgr.handleCommand(9, { type: 'open', extension: 'mp4', suggestedName: 'other' });

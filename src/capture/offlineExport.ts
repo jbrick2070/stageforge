@@ -656,8 +656,9 @@ const MEMORY_SINK_PAGE_BYTES = 4 * 1024 * 1024;
 /**
  * Bounded in-memory sink for the web fallback. Muxers write through a positional `StreamTarget`
  * into lazily allocated 4 MiB pages, and every write is checked against `maxBytes` BEFORE any
- * page is allocated, so peak memory is the real file size plus at most one page (no doubling
- * backing store and no final full-size slice copy).
+ * page is allocated, so the write phase holds the real file size plus at most one page (no doubling
+ * backing store). Finalizing wraps pages into Blobs in groups and frees each group right after, so the
+ * copy `Blob` makes of its parts is bounded to one group rather than doubling the whole file.
  */
 export function createBoundedMemoryBlobSink(
   displayName: string,
@@ -713,12 +714,19 @@ export function createBoundedMemoryBlobSink(
         throw new Error('Offline export muxer produced an empty video buffer.');
       }
       const lastPage = Math.floor((maxEnd - 1) / pageBytes);
-      const parts: Uint8Array<ArrayBuffer>[] = [];
-      for (let i = 0; i <= lastPage; i++) {
-        const page = (pages.get(i) ?? new Uint8Array(pageBytes)) as Uint8Array<ArrayBuffer>;
-        parts.push(i === lastPage ? (page.subarray(0, maxEnd - i * pageBytes) as Uint8Array<ArrayBuffer>) : page);
+      const groupPages = 16;
+      const groups: Blob[] = [];
+      for (let start = 0; start <= lastPage; start += groupPages) {
+        const parts: Uint8Array<ArrayBuffer>[] = [];
+        const stop = Math.min(lastPage, start + groupPages - 1);
+        for (let i = start; i <= stop; i++) {
+          const page = (pages.get(i) ?? new Uint8Array(pageBytes)) as Uint8Array<ArrayBuffer>;
+          parts.push(i === lastPage ? (page.subarray(0, maxEnd - i * pageBytes) as Uint8Array<ArrayBuffer>) : page);
+          pages.delete(i);
+        }
+        groups.push(new Blob(parts));
       }
-      const blob = new Blob(parts, { type: mimeType });
+      const blob = new Blob(groups, { type: mimeType });
       pages.clear();
       return { totalBytes: blob.size, blob };
     },
@@ -3319,6 +3327,9 @@ export async function runOfflineExport(
     let finalizeMuxer: () => void;
 
     if (codecCap.container === 'mp4') {
+      if (activeSink.kind === 'memory-blob') {
+        notices.push('Web fallback MP4 is not fast-start (index at the end of the file): download it fully before streaming or uploading it for progressive playback.');
+      }
       const target = activeSink.createMp4Target();
       const muxer = new Mp4Muxer.Muxer({
         target,
