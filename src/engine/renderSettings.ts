@@ -224,25 +224,6 @@ export function resolveEffectiveLookOutput(
   tier: RenderTier,
   prefersReducedMotion: boolean,
 ): EffectiveLookOutputPolicy {
-  // The policy depends only on these four flags plus tier and reduced motion, so steady-state callers
-  // (per show-state update, media bind, probe) reuse one frozen object instead of allocating each time.
-  const key = (settings.lookOutput ? 1 : 0) | (settings.trueColour ? 2 : 0) | (settings.reducedEffects ? 4 : 0) |
-    (settings.videoSrgbDecode ? 8 : 0) | (prefersReducedMotion ? 16 : 0) | (tier === 'low' ? 32 : 0);
-  let policy = lookOutputPolicyCache.get(key);
-  if (!policy) {
-    policy = Object.freeze(computeEffectiveLookOutput(settings, tier, prefersReducedMotion));
-    lookOutputPolicyCache.set(key, policy);
-  }
-  return policy;
-}
-
-const lookOutputPolicyCache = new Map<number, Readonly<EffectiveLookOutputPolicy>>();
-
-function computeEffectiveLookOutput(
-  settings: RenderSettings,
-  tier: RenderTier,
-  prefersReducedMotion: boolean,
-): EffectiveLookOutputPolicy {
   if (!settings.lookOutput) {
     return {
       enabled: false,
