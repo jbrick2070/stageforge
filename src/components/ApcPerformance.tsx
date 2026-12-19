@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type InputHTMLAttributes, type ReactNode } from 'react';
 import { Grid3x3 } from 'lucide-react';
-import { downloadStageFile } from '../data/rigImport';
+import { stageDownloadFilename } from '../data/rigImport';
 import {
   APC_BUTTON_GROUPS, APC_FADERS, APC_KNOBS, APC_ROWS, APC_SCENES, APC_STOPS, apcButtonLit, apcCue, apcFaderValue, apcPadSelected, apcTempoBpm,
   type ApcAction, type ApcButton, type ApcDeskState, type ApcDial, type ApcFader, type ApcRig,
@@ -107,6 +107,7 @@ export function ApcPerformance({ open, phone, toggle, look, rig, cues, cueId, av
   const [moreOpen, setMoreOpen] = useState(false);
   const [draftName, setDraftName] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [exportNote, setExportNote] = useState<string | null>(null);
   const importPicker = useRef<HTMLInputElement>(null);
   const blocked = !available({ kind: 'blackout' });
   const suspended = !blocked && !available({ kind: 'fader', fader: 'masterDimmer', value: 0 });
@@ -392,8 +393,17 @@ export function ApcPerformance({ open, phone, toggle, look, rig, cues, cueId, av
                   map.remove();
                 }}>{confirmDelete ? 'Confirm delete' : 'Delete preset'}</button>
               </>}
-              <button type="button" className="transport-btn" onClick={() => downloadStageFile(map.active.name, 'stageforge-controller.json',
-                new Blob([map.exportText()], { type: 'application/json' }))}>Export preset</button>
+              <button type="button" className="transport-btn" onClick={() => {
+                const blob = new Blob([map.exportText()], { type: 'application/json' });
+                const filename = stageDownloadFilename(map.active.name, 'stageforge-controller.json');
+                setExportNote(null);
+                // Lazy chunk: desktop saves confirm completion, the browser anchor only confirms initiation.
+                void import('../capture/captureSession').then((mod) => mod.saveCaptureBlob(blob, filename)).then((outcome) => {
+                  setExportNote(outcome.status === 'saved' ? `Saved ${outcome.displayName}`
+                    : outcome.status === 'canceled' ? 'Preset export canceled.'
+                      : `Download started: ${filename}`);
+                }, (err) => setExportNote(`Preset export failed: ${err instanceof Error ? err.message : String(err)}`));
+              }}>Export preset</button>
               <button type="button" className="transport-btn" disabled={blocked} onClick={() => importPicker.current?.click()}>Import preset</button>
               <input type="file" hidden ref={importPicker} accept=".json,application/json" aria-label="Import controller preset" onChange={event => {
                 const file = event.target.files?.[0];
@@ -402,6 +412,7 @@ export function ApcPerformance({ open, phone, toggle, look, rig, cues, cueId, av
               }} />
               {!map.builtIn && !map.canMap && <p>Connect your controller to edit this preset’s mapping.</p>}
               {map.note && <p role="status">{map.note}</p>}
+              {exportNote && <p role="status">{exportNote}</p>}
             </div>
           </details>
         </div>

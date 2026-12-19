@@ -29,6 +29,28 @@ export const OFFLINE_RESOLUTION_DIMENSIONS: Readonly<
 export const OFFLINE_DEFAULT_AUDIO_BITRATE = 192_000;
 export const OFFLINE_WEB_BLOB_MAX_HEIGHT = 1080;
 export const OFFLINE_WEB_BLOB_MAX_DURATION_MS = 10 * 60 * 1000; // 10 min
+/** Hard cap on in-memory web output bytes (actual offsets are checked before any allocation). */
+export const OFFLINE_WEB_BLOB_MAX_BYTES = 512 * 1024 * 1024;
+/** Safety factor applied to target bitrate when projecting output size (encoders overshoot on busy scenes). */
+export const OFFLINE_WEB_BLOB_BITRATE_OVERSHOOT = 1.25;
+
+/** Projected output bytes for a target bitrate and duration, including the VBR overshoot allowance. */
+export function projectOfflineOutputBytes(
+  videoBitrate: number,
+  audioBitrate: number,
+  durationMs: number,
+): number {
+  const bitsPerSecond = Math.max(0, videoBitrate) + Math.max(0, audioBitrate);
+  return Math.ceil((bitsPerSecond / 8) * (Math.max(0, durationMs) / 1000) * OFFLINE_WEB_BLOB_BITRATE_OVERSHOOT);
+}
+
+/** Longest in-memory web export (ms) whose projected size fits the byte cap and the duration cap. */
+export function maxWebBlobDurationMs(videoBitrate: number, audioBitrate: number): number {
+  const bytesPerSecond = ((Math.max(0, videoBitrate) + Math.max(0, audioBitrate)) / 8) * OFFLINE_WEB_BLOB_BITRATE_OVERSHOOT;
+  if (bytesPerSecond <= 0) return OFFLINE_WEB_BLOB_MAX_DURATION_MS;
+  const byBytes = Math.floor((OFFLINE_WEB_BLOB_MAX_BYTES / bytesPerSecond) * 1000);
+  return Math.max(0, Math.min(OFFLINE_WEB_BLOB_MAX_DURATION_MS, byBytes));
+}
 
 export type OfflineContainer = 'mp4' | 'webm';
 export type OfflineVideoCodecString =

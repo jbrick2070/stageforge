@@ -32,6 +32,8 @@ export interface RealtimeRecordingResult {
   readonly durationMs: number;
   readonly byteLength: number;
   readonly hasAudio: boolean;
+  /** Human-readable failure detail when `reason` is `error` (for example the size limit). */
+  readonly error?: string;
 }
 
 export interface RealtimeRecorderHost {
@@ -259,6 +261,7 @@ export function startRealtimeRecording(
   let stopReason: RecordingStopReason = 'user';
   let stopping = false;
   let cleanedUp = false;
+  let failureMessage: string | null = null;
   const chunks: Blob[] = [];
   let actualMime = capability.mimeType || 'video/webm';
   let hasAudio = false;
@@ -315,16 +318,18 @@ export function startRealtimeRecording(
       if (recorder && recorder.state !== 'inactive') {
         recorder.stop();
       } else {
+        const failed = failureMessage !== null;
         settleFinished?.({
-          cancelled: reason === 'cancel',
+          cancelled: reason === 'cancel' || failed,
           reason,
-          blob: reason === 'cancel' || chunks.length === 0 ? null : new Blob(chunks, { type: actualMime }),
+          ...(failed ? { error: failureMessage as string } : {}),
+          blob: reason === 'cancel' || failed || chunks.length === 0 ? null : new Blob(chunks, { type: actualMime }),
           mimeType: actualMime,
           extension: extensionForVideoMime(actualMime),
           width,
           height,
           durationMs: Math.max(0, performance.now() - startedAt),
-          byteLength: reason === 'cancel' ? 0 : encodedBytes,
+          byteLength: reason === 'cancel' || failureMessage ? 0 : encodedBytes,
           hasAudio,
         });
       }
@@ -361,12 +366,18 @@ export function startRealtimeRecording(
     onDataHandler = (ev) => {
       if (!ev.data || ev.data.size <= 0) return;
       if (ev.data.type) actualMime = ev.data.type;
-      if (stopReason === 'cancel') return;
-      // Accept complete chunks cleanly without slicing mid-cluster; trigger clean stop at soft cap (L2).
-      if (encodedBytes + ev.data.size <= maxBytes || stopping) {
-        chunks.push(ev.data);
-        encodedBytes += ev.data.size;
+      if (stopReason === 'cancel' || failureMessage) return;
+      // Every chunk, including the final flush after stop(), must fit the hard cap. A chunk that does
+      // not fit would leave a truncated container, so fail once and discard the partial recording.
+      if (encodedBytes + ev.data.size > maxBytes) {
+        failureMessage = `Recording exceeded the ${Math.round(maxBytes / (1024 * 1024))} MiB size limit and was discarded.`;
+        chunks.length = 0;
+        encodedBytes = 0;
+        triggerStop('error');
+        return;
       }
+      chunks.push(ev.data);
+      encodedBytes += ev.data.size;
       if (!stopping && encodedBytes >= softStopBytes) {
         triggerStop('max-bytes');
       }
@@ -409,6 +420,22 @@ export function startRealtimeRecording(
           durationMs,
           byteLength: 0,
           hasAudio,
+        });
+        return;
+      }
+      if (failureMessage) {
+        settle({
+          cancelled: true,
+          reason: 'error',
+          blob: null,
+          mimeType: actualMime,
+          extension: extensionForVideoMime(actualMime),
+          width,
+          height,
+          durationMs,
+          byteLength: 0,
+          hasAudio,
+          error: failureMessage,
         });
         return;
       }

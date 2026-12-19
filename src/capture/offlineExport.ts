@@ -25,7 +25,9 @@ import { OFFLINE_FPS_PRESETS, OfflineClock, type OfflineFpsPresetId } from './of
 import { beginOfflineRenderSession, type OfflineSessionHost, type OfflineSpectacleSessionHook } from './offlineSession';
 import {
   OFFLINE_RESOLUTION_DIMENSIONS,
-  OFFLINE_WEB_BLOB_MAX_DURATION_MS,
+  OFFLINE_WEB_BLOB_MAX_BYTES,
+  maxWebBlobDurationMs,
+  projectOfflineOutputBytes,
   OFFLINE_WEB_BLOB_MAX_HEIGHT,
   encodePcmChunkToInt16Bytes,
   encodePcmTrackToWavBytes,
@@ -124,7 +126,7 @@ export type OfflineAudioSourceSpec =
     };
 
 export interface OfflineExportProgress {
-  readonly phase: 'preparing' | 'rendering' | 'encoding-audio' | 'finalizing';
+  readonly phase: 'preparing' | 'rendering' | 'encoding-audio' | 'finalizing' | 'committing';
   readonly frameIndex: number;
   readonly totalFrames: number;
   readonly percent: number;
@@ -168,6 +170,8 @@ export interface OfflineExportOptions {
   readonly webExpectedContainer?: OfflineContainer;
   /** Suppress automatic browser blob download trigger (useful in automated tests inspecting the Blob). */
   readonly skipAutoDownload?: boolean;
+  /** Upper bound for each encoder flush and for draining queued disk writes before commit (default 60 s). */
+  readonly finalizeTimeoutMs?: number;
 }
 
 export interface OfflineExportResult {
@@ -539,11 +543,45 @@ interface OutputSink {
   readonly createWebmTarget: () => WebmMuxer.ArrayBufferTarget | WebmMuxer.StreamTarget;
   readonly waitBackpressure: (signal?: AbortSignal) => Promise<void>;
   readonly getFatalError: () => Error | null;
+  /** Wait (abortable, bounded) for queued writes to land. After this resolves only `finalize` remains. */
+  readonly drain: (signal?: AbortSignal, timeoutMs?: number) => Promise<void>;
   readonly finalize: (mimeType: string) => Promise<{ readonly totalBytes: number; readonly blob?: Blob }>;
   readonly abort: () => Promise<void>;
 }
 
-function createSerializedStreamSink(params: {
+const SINK_ABORT_SETTLE_MS = 5_000;
+
+/** Race a promise against abort and a timeout so a stuck encoder or disk write can never hang finalization. */
+export function raceAbortOrTimeout<T>(
+  work: Promise<T>,
+  signal: AbortSignal | undefined,
+  timeoutMs: number,
+  label: string,
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let done = false;
+    const cleanup = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+    };
+    const finish = (fn: () => void) => {
+      if (done) return;
+      done = true;
+      cleanup();
+      fn();
+    };
+    const onAbort = () => finish(() => reject(new DOMException('Offline export canceled.', 'AbortError')));
+    const timer = setTimeout(
+      () => finish(() => reject(new Error(`${label} did not finish within ${Math.round(timeoutMs / 1000)} s. The export was stopped and nothing was saved.`))),
+      timeoutMs,
+    );
+    if (signal?.aborted) { onAbort(); return; }
+    signal?.addEventListener('abort', onAbort, { once: true });
+    work.then((v) => finish(() => resolve(v)), (e) => finish(() => reject(e)));
+  });
+}
+
+export function createSerializedStreamSink(params: {
   readonly kind: 'desktop-stream' | 'web-fs-stream';
   readonly displayName: string;
   readonly writeChunkAt: (offset: number, chunk: Uint8Array) => Promise<void>;
@@ -592,6 +630,10 @@ function createSerializedStreamSink(params: {
       if (fatalError) throw fatalError;
     },
     getFatalError: () => fatalError,
+    drain: async (signal, timeoutMs = 60_000) => {
+      await raceAbortOrTimeout(chain, signal, timeoutMs, 'Writing the export to disk');
+      if (fatalError) throw fatalError;
+    },
     finalize: async () => {
       await chain;
       if (fatalError) throw fatalError;
@@ -602,38 +644,87 @@ function createSerializedStreamSink(params: {
     abort: async () => {
       if (finalized || aborted) return;
       aborted = true;
-      await chain.catch(() => {});
+      // A hung write must not block cleanup forever: give queued writes a bounded chance to settle.
+      await raceAbortOrTimeout(chain.catch(() => {}), undefined, SINK_ABORT_SETTLE_MS, 'Stopping disk writes').catch(() => {});
       await params.abortStream().catch(() => {});
     },
   };
 }
 
-function createMemoryBlobSink(displayName: string): OutputSink {
-  let mp4Target: Mp4Muxer.ArrayBufferTarget | null = null;
-  let webmTarget: WebmMuxer.ArrayBufferTarget | null = null;
+const MEMORY_SINK_PAGE_BYTES = 4 * 1024 * 1024;
+
+/**
+ * Bounded in-memory sink for the web fallback. Muxers write through a positional `StreamTarget`
+ * into lazily allocated 4 MiB pages, and every write is checked against `maxBytes` BEFORE any
+ * page is allocated, so peak memory is the real file size plus at most one page (no doubling
+ * backing store and no final full-size slice copy).
+ */
+export function createBoundedMemoryBlobSink(
+  displayName: string,
+  maxBytes: number = OFFLINE_WEB_BLOB_MAX_BYTES,
+  pageBytes: number = MEMORY_SINK_PAGE_BYTES,
+): OutputSink & { readonly getAllocatedBytes: () => number } {
+  const pages = new Map<number, Uint8Array>();
+  let maxEnd = 0;
+  let fatalError: Error | null = null;
+  const onData = (data: Uint8Array, position: number) => {
+    if (fatalError || data.byteLength === 0) return;
+    const end = position + data.byteLength;
+    if (!Number.isSafeInteger(end) || end > maxBytes) {
+      fatalError = new Error(
+        `In-memory export exceeded its ${Math.round(maxBytes / (1024 * 1024))} MiB limit. Choose a shorter duration or a lower resolution, or use StageForge Desktop or a file-picker browser.`,
+      );
+      pages.clear();
+      return;
+    }
+    let cursor = 0;
+    while (cursor < data.byteLength) {
+      const abs = position + cursor;
+      const pageIndex = Math.floor(abs / pageBytes);
+      const inPage = abs - pageIndex * pageBytes;
+      const n = Math.min(pageBytes - inPage, data.byteLength - cursor);
+      let page = pages.get(pageIndex);
+      if (!page) {
+        page = new Uint8Array(pageBytes);
+        pages.set(pageIndex, page);
+      }
+      page.set(data.subarray(cursor, cursor + n), inPage);
+      cursor += n;
+    }
+    if (end > maxEnd) maxEnd = end;
+  };
   return {
     kind: 'memory-blob',
     displayName,
-    getWrittenBytes: () => mp4Target?.buffer?.byteLength ?? webmTarget?.buffer?.byteLength ?? 0,
-    createMp4Target: () => {
-      mp4Target = new Mp4Muxer.ArrayBufferTarget();
-      return mp4Target;
+    getWrittenBytes: () => maxEnd,
+    getAllocatedBytes: () => pages.size * pageBytes,
+    createMp4Target: () => new Mp4Muxer.StreamTarget({ onData, chunked: true, chunkSize: 2 * 1024 * 1024 }),
+    createWebmTarget: () => new WebmMuxer.StreamTarget({ onData, chunked: true, chunkSize: 2 * 1024 * 1024 }),
+    waitBackpressure: async () => {
+      if (fatalError) throw fatalError;
     },
-    createWebmTarget: () => {
-      webmTarget = new WebmMuxer.ArrayBufferTarget();
-      return webmTarget;
+    getFatalError: () => fatalError,
+    drain: async () => {
+      if (fatalError) throw fatalError;
     },
-    waitBackpressure: async () => {},
-    getFatalError: () => null,
     finalize: async (mimeType: string) => {
-      const buf = mp4Target?.buffer ?? webmTarget?.buffer;
-      if (!buf || buf.byteLength === 0) {
+      if (fatalError) throw fatalError;
+      if (maxEnd === 0) {
         throw new Error('Offline export muxer produced an empty video buffer.');
       }
-      const blob = new Blob([buf], { type: mimeType });
+      const lastPage = Math.floor((maxEnd - 1) / pageBytes);
+      const parts: Uint8Array<ArrayBuffer>[] = [];
+      for (let i = 0; i <= lastPage; i++) {
+        const page = (pages.get(i) ?? new Uint8Array(pageBytes)) as Uint8Array<ArrayBuffer>;
+        parts.push(i === lastPage ? (page.subarray(0, maxEnd - i * pageBytes) as Uint8Array<ArrayBuffer>) : page);
+      }
+      const blob = new Blob(parts, { type: mimeType });
+      pages.clear();
       return { totalBytes: blob.size, blob };
     },
-    abort: async () => {},
+    abort: async () => {
+      pages.clear();
+    },
   };
 }
 
@@ -3125,12 +3216,17 @@ export async function runOfflineExport(
           '4K offline export requires streaming disk output (StageForge Desktop or a browser supporting showSaveFilePicker). Choose 1080p or 720p for in-memory web export.',
         );
       }
-      if (durationMs > OFFLINE_WEB_BLOB_MAX_DURATION_MS) {
+      const audioBitrateForBudget = codecCap.audioMode === 'aac' || codecCap.audioMode === 'opus' ? codecCap.audioBitrate : 0;
+      const projectedBytes = projectOfflineOutputBytes(codecCap.videoBitrate, audioBitrateForBudget, durationMs);
+      const allowedMs = maxWebBlobDurationMs(codecCap.videoBitrate, audioBitrateForBudget);
+      if (durationMs > allowedMs) {
+        const projectedMiB = Math.round(projectedBytes / (1024 * 1024));
+        const limitMiB = Math.round(OFFLINE_WEB_BLOB_MAX_BYTES / (1024 * 1024));
         throw new Error(
-          'In-memory web offline export is capped at 10 minutes. Use StageForge Desktop or a streaming file-picker browser for longer exports.',
+          `In-memory web export is limited to about ${Math.max(1, Math.floor(allowedMs / 1000))} s at this resolution (projected ${projectedMiB} MiB exceeds the ${limitMiB} MiB limit). Choose a shorter duration or a lower resolution, or use StageForge Desktop or a file-picker browser for longer exports.`,
         );
       }
-      sink = createMemoryBlobSink(suggestedFileName);
+      sink = createBoundedMemoryBlobSink(suggestedFileName);
     }
 
     const activeSink = sink;
@@ -3241,7 +3337,7 @@ export async function runOfflineExport(
               },
             }
           : {}),
-        fastStart: activeSink.kind === 'memory-blob' ? 'in-memory' : false,
+        fastStart: false,
         firstTimestampBehavior: 'strict',
       });
       addVideoChunk = (chunk, meta) => muxer.addVideoChunk(chunk, meta);
@@ -3429,11 +3525,19 @@ export async function runOfflineExport(
     // 10. Flush encoders, finalize muxer, flush disk stream (fsync + atomic rename).
     emitProgress('finalizing', totalFrames, durationMs, 'Finalizing container…');
     throwIfAborted(signal);
-    await videoEncoder.flush();
-    if (audioEncoder) await audioEncoder.flush();
+    const finalizeTimeoutMs = Math.max(1, options.finalizeTimeoutMs ?? 60_000);
+    // Each flush is abortable and bounded; a stuck encoder is closed by the `finally` below.
+    await raceAbortOrTimeout(videoEncoder.flush(), signal, finalizeTimeoutMs, 'The video encoder flush');
+    if (audioEncoder) await raceAbortOrTimeout(audioEncoder.flush(), signal, finalizeTimeoutMs, 'The audio encoder flush');
     if (encoderFatalError) throw encoderFatalError;
+    throwIfAborted(signal);
 
     finalizeMuxer();
+    // Let queued disk writes land (abortable), then recheck cancel before the point of no return.
+    await activeSink.drain(signal, finalizeTimeoutMs);
+    throwIfAborted(signal);
+    // Committing: Cancel is refused from here until the file is renamed into place.
+    emitProgress('committing', totalFrames, durationMs, 'Saving file…');
     const finalSink = await activeSink.finalize(codecCap.mimeType);
     finalizedOk = true;
 

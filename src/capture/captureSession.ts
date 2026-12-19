@@ -220,6 +220,79 @@ export class CaptureSessionCoordinator {
   }
 }
 
+const DESKTOP_SAVE_SLICE_BYTES = 4 * 1024 * 1024;
+
+export type CaptureSaveOutcome =
+  | { readonly status: 'saved'; readonly displayName: string; readonly totalBytes: number }
+  | { readonly status: 'canceled' }
+  /** Browser anchor download: initiation only, the browser gives no completion signal. */
+  | { readonly status: 'download-started' };
+
+interface DesktopSaveBridge {
+  readonly exportStream?: NonNullable<Window['stageforgeDesktop']>['exportStream'];
+  /** Single-shot editor save route for small files (PNG stills, controller presets). */
+  readonly saveEditorFile?: (command: {
+    readonly kind: 'png' | 'controller-preset';
+    readonly suggestedName: string;
+    readonly bytes: Uint8Array;
+  }) => Promise<{ readonly canceled: true } | { readonly canceled: false; readonly displayName: string; readonly totalBytes: number }>;
+}
+
+function desktopBridge(): DesktopSaveBridge | null {
+  return typeof window === 'undefined'
+    ? null
+    : ((window.stageforgeDesktop ?? null) as unknown as DesktopSaveBridge | null);
+}
+
+/**
+ * Save a captured file. In Electron, MP4/WebM go through the audited stream writer in bounded
+ * slices (with finish/abort) and PNG/controller presets use the editor save route, so success is
+ * reported only after confirmed completion. In a plain browser it falls back to an anchor download.
+ */
+export async function saveCaptureBlob(blob: Blob, filename: string): Promise<CaptureSaveOutcome> {
+  const bridge = desktopBridge();
+  const lower = filename.toLowerCase();
+  const videoExt = lower.endsWith('.mp4') ? 'mp4' : lower.endsWith('.webm') ? 'webm' : null;
+  if (bridge?.exportStream && videoExt) {
+    const stream = bridge.exportStream;
+    const opened = await stream({
+      type: 'open',
+      extension: videoExt,
+      suggestedName: filename,
+      title: 'Save Real-Time Recording',
+    });
+    if (opened.canceled) return { status: 'canceled' };
+    const handleId = opened.handleId;
+    try {
+      for (let offset = 0; offset < blob.size; offset += DESKTOP_SAVE_SLICE_BYTES) {
+        const slice = new Uint8Array(await blob.slice(offset, Math.min(blob.size, offset + DESKTOP_SAVE_SLICE_BYTES)).arrayBuffer());
+        await stream({ type: 'writeAt', handleId, offset, chunk: slice });
+      }
+      const done = await stream({ type: 'finalize', handleId });
+      if (done.totalBytes !== blob.size) {
+        throw new Error(`Saved file size ${done.totalBytes} does not match the recording (${blob.size} bytes).`);
+      }
+      return { status: 'saved', displayName: done.displayName || opened.displayName, totalBytes: done.totalBytes };
+    } catch (err) {
+      await stream({ type: 'abort', handleId }).catch(() => {});
+      throw err;
+    }
+  }
+  const editorKind = lower.endsWith('.png') ? 'png' : lower.endsWith('.stageforge-controller.json') ? 'controller-preset' : null;
+  if (bridge?.saveEditorFile && editorKind) {
+    const res = await bridge.saveEditorFile({
+      kind: editorKind,
+      suggestedName: filename,
+      bytes: new Uint8Array(await blob.arrayBuffer()),
+    });
+    return res.canceled
+      ? { status: 'canceled' }
+      : { status: 'saved', displayName: res.displayName, totalBytes: res.totalBytes };
+  }
+  triggerBlobDownload(blob, filename);
+  return { status: 'download-started' };
+}
+
 export function triggerBlobDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   try {

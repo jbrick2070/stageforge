@@ -121,18 +121,58 @@ export function parseSavedShotsStore(raw: unknown): PersistedSavedShotsStore {
   return { version: 1, byDocument };
 }
 
-function readStore(storage?: Pick<Storage, 'getItem'> | null): PersistedSavedShotsStore {
-  const store = storage === undefined
-    ? (typeof localStorage !== 'undefined' ? localStorage : null)
-    : storage;
-  if (!store) return { version: 1, byDocument: {} };
+export type SavedShotsReadState = 'ok' | 'missing' | 'unreadable' | 'malformed' | 'unavailable';
+
+export interface SavedShotsReadResult {
+  readonly state: SavedShotsReadState;
+  readonly store: PersistedSavedShotsStore;
+  /** Raw stored text, kept only for `malformed` so a deliberate rewrite can back it up first. */
+  readonly raw: string | null;
+}
+
+export type SavedShotsPersistResult =
+  | { readonly ok: true }
+  | {
+    readonly ok: false;
+    readonly reason: 'invalid-document' | 'unavailable' | 'unreadable' | 'write-failed';
+    readonly error: string;
+  };
+
+const MAX_STORE_TEXT_LENGTH = 131_072;
+const EMPTY_STORE: PersistedSavedShotsStore = { version: 1, byDocument: {} };
+export const SAVED_SHOTS_CORRUPT_BACKUP_KEY = `${SAVED_SHOTS_STORAGE_KEY}.corrupt`;
+
+function resolveStorage<T>(storage: T | null | undefined): T | null {
+  if (storage !== undefined) return storage;
+  return typeof localStorage !== 'undefined' ? (localStorage as unknown as T) : null;
+}
+
+/** Distinguishes a missing store from an unreadable or malformed one so callers never treat a failed read as empty. */
+export function readSavedShotsStore(storage?: Pick<Storage, 'getItem'> | null): SavedShotsReadResult {
+  const store = resolveStorage(storage);
+  if (!store) return { state: 'unavailable', store: EMPTY_STORE, raw: null };
+  let raw: string | null;
   try {
-    const raw = store.getItem(SAVED_SHOTS_STORAGE_KEY);
-    if (!raw || raw.length > 131_072) return { version: 1, byDocument: {} };
-    return parseSavedShotsStore(JSON.parse(raw));
+    raw = store.getItem(SAVED_SHOTS_STORAGE_KEY);
   } catch {
-    return { version: 1, byDocument: {} };
+    return { state: 'unreadable', store: EMPTY_STORE, raw: null };
   }
+  if (raw === null || raw === undefined || raw === '') return { state: 'missing', store: EMPTY_STORE, raw: null };
+  if (typeof raw !== 'string' || raw.length > MAX_STORE_TEXT_LENGTH) {
+    return { state: 'malformed', store: EMPTY_STORE, raw: typeof raw === 'string' ? raw : null };
+  }
+  let json: unknown;
+  try {
+    json = JSON.parse(raw);
+  } catch {
+    return { state: 'malformed', store: EMPTY_STORE, raw };
+  }
+  const obj = json as Record<string, unknown> | null;
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj) || obj.version !== 1
+    || !obj.byDocument || typeof obj.byDocument !== 'object' || Array.isArray(obj.byDocument)) {
+    return { state: 'malformed', store: EMPTY_STORE, raw };
+  }
+  return { state: 'ok', store: parseSavedShotsStore(json), raw };
 }
 
 export function loadSavedShots(
@@ -140,26 +180,43 @@ export function loadSavedShots(
   storage?: Pick<Storage, 'getItem'> | null,
 ): SavedShot[] {
   if (!documentId) return [];
-  const store = readStore(storage);
+  const { store } = readSavedShotsStore(storage);
   const existing = store.byDocument[documentId];
   return existing ? existing.map((s) => ({ ...s, position: [...s.position], target: [...s.target] })) : [];
 }
 
-export function saveSavedShots(
+/**
+ * The single result-aware persistence path for add, rename and delete. It refuses to rewrite the
+ * whole store after a failed read (which would erase every other show's shots). Malformed data is
+ * backed up under a `.corrupt` key before it is replaced.
+ */
+export function persistSavedShots(
   documentId: string,
   shots: readonly SavedShot[],
   storage?: Pick<Storage, 'getItem' | 'setItem'> | null,
-): boolean {
-  if (!documentId) return false;
-  const store = storage === undefined
-    ? (typeof localStorage !== 'undefined' ? localStorage : null)
-    : storage;
-  if (!store) return false;
+): SavedShotsPersistResult {
+  if (!documentId) {
+    return { ok: false, reason: 'invalid-document', error: 'No show is open, so camera shots cannot be saved.' };
+  }
+  const store = resolveStorage(storage);
+  if (!store) {
+    return { ok: false, reason: 'unavailable', error: 'Browser storage is unavailable, so camera shots cannot be saved.' };
+  }
+  const prev = readSavedShotsStore(store);
+  if (prev.state === 'unreadable') {
+    return {
+      ok: false,
+      reason: 'unreadable',
+      error: 'Saved camera shots could not be read, so nothing was changed to protect other shows. Try again.',
+    };
+  }
   try {
-    const prev = readStore(store);
+    if (prev.state === 'malformed' && prev.raw !== null) {
+      try { store.setItem(SAVED_SHOTS_CORRUPT_BACKUP_KEY, prev.raw.slice(0, MAX_STORE_TEXT_LENGTH)); } catch { /* best effort */ }
+    }
     const nextByDoc: Record<string, SavedShot[]> = {};
     // Keep existing other documents, newest last, capped to MAX_SAVED_SHOT_DOCUMENTS - 1.
-    const otherEntries = Object.entries(prev.byDocument)
+    const otherEntries = Object.entries(prev.store.byDocument)
       .filter(([key]) => key !== documentId)
       .slice(-(MAX_SAVED_SHOT_DOCUMENTS - 1));
     for (const [key, list] of otherEntries) {
@@ -173,10 +230,22 @@ export function saveSavedShots(
       nextByDoc[documentId] = clean;
     }
     store.setItem(SAVED_SHOTS_STORAGE_KEY, JSON.stringify({ version: 1, byDocument: nextByDoc }));
-    return true;
+    return { ok: true };
   } catch {
-    return false;
+    return {
+      ok: false,
+      reason: 'write-failed',
+      error: 'Camera shots could not be saved (browser storage is full or blocked). Your change was not kept.',
+    };
   }
+}
+
+export function saveSavedShots(
+  documentId: string,
+  shots: readonly SavedShot[],
+  storage?: Pick<Storage, 'getItem' | 'setItem'> | null,
+): boolean {
+  return persistSavedShots(documentId, shots, storage).ok;
 }
 
 export function addSavedShot(

@@ -19,7 +19,7 @@ import {
   loadSavedShots,
   MAX_SAVED_SHOTS,
   renameSavedShot,
-  saveSavedShots,
+  persistSavedShots,
   type SavedShot,
   type ShotViewMode,
 } from '../data/savedShots';
@@ -185,6 +185,7 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
   const [offlineExporting, setOfflineExporting] = useState(false);
   const [offlineProgress, setOfflineProgress] = useState<OfflineExportProgress | null>(null);
   const [offlineResult, setOfflineResult] = useState<string | null>(null);
+  const [offlineNotices, setOfflineNotices] = useState<readonly string[]>([]);
   const [offlineError, setOfflineError] = useState<string | null>(null);
   const offlineBusyRef = useRef(false);
   const offlineHostRef = useRef(offlineExportHost);
@@ -398,6 +399,23 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
     }
   }, []);
 
+  /**
+   * One result-aware persistence path for add, rename and delete. A failed read blocks the change
+   * (storage may hold other shows' shots); a failed write keeps the change for this session only and says so.
+   */
+  const commitShots = useCallback((next: SavedShot[]): { applied: boolean; persisted: boolean; error: string } => {
+    const result = persistSavedShots(documentId, next);
+    if (!result.ok && result.reason === 'unreadable') {
+      setShotError(result.error);
+      return { applied: false, persisted: false, error: result.error };
+    }
+    setShots(next);
+    setShotError(null);
+    return result.ok
+      ? { applied: true, persisted: true, error: '' }
+      : { applied: true, persisted: false, error: result.error };
+  }, [documentId]);
+
   const handleSaveCurrentShot = useCallback(() => {
     setShotError(null);
     const bindings = getEngineBindingsRef.current();
@@ -435,11 +453,11 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
       setShotError(res.error);
       return;
     }
-    const saved = saveSavedShots(documentId, res.shots);
-    setShots(res.shots);
+    const outcome = commitShots(res.shots);
+    if (!outcome.applied) return;
     setNewShotName('');
-    onToast(saved ? `Saved shot "${res.added.name}"` : `Saved shot "${res.added.name}" (session only — storage unavailable)`);
-  }, [shots, newShotName, documentId, onToast]);
+    onToast(outcome.persisted ? `Saved shot "${res.added.name}"` : `Saved shot "${res.added.name}" (this session only: ${outcome.error})`);
+  }, [shots, newShotName, documentId, onToast, commitShots]);
 
   const handleJumpShot = useCallback((shot: SavedShot) => {
     const bindings = getEngineBindingsRef.current();
@@ -465,20 +483,22 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
   const handleCommitRename = useCallback(() => {
     if (!editingShotId) return;
     const next = renameSavedShot(shots, editingShotId, editingShotName);
-    saveSavedShots(documentId, next);
-    setShots(next);
+    const outcome = commitShots(next);
+    if (!outcome.applied) return;
     setEditingShotId(null);
     setEditingShotName('');
-  }, [editingShotId, editingShotName, shots, documentId]);
+    if (!outcome.persisted) onToast(`Renamed for this session only: ${outcome.error}`);
+  }, [editingShotId, editingShotName, shots, commitShots, onToast]);
 
   const handleDeleteShot = useCallback((shot: SavedShot) => {
     const next = deleteSavedShot(shots, shot.id);
-    saveSavedShots(documentId, next);
-    setShots(next);
-    setShotError(null);
+    const outcome = commitShots(next);
+    if (!outcome.applied) return;
     if (editingShotId === shot.id) setEditingShotId(null);
-    onToast(`Deleted shot "${shot.name}"`);
-  }, [shots, documentId, editingShotId, onToast]);
+    onToast(outcome.persisted
+      ? `Deleted shot "${shot.name}"`
+      : `Deleted shot "${shot.name}" for this session only: ${outcome.error}`);
+  }, [shots, editingShotId, onToast, commitShots]);
 
   const handlePromoteShot = useCallback((shot: SavedShot) => {
     if (!onPromoteShotToShow) return;
@@ -521,8 +541,15 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
       const res = await coordinator.runStillCapture(host, stillPreset);
       const base = mod.sanitizeCaptureFilenameBase(showTitle);
       const filename = `${base}-${res.width}x${res.height}.png`;
-      mod.triggerBlobDownload(res.blob, filename);
-      const summary = `Exported ${res.width}×${res.height} PNG · ${formatByteSize(res.byteLength)}`;
+      const stillOutcome = await mod.saveCaptureBlob(res.blob, filename);
+      if (stillOutcome.status === 'canceled') {
+        setStillResult('Save canceled (still not saved).');
+        return;
+      }
+      const stillDetail = `${res.width}×${res.height} PNG · ${formatByteSize(res.byteLength)}`;
+      const summary = stillOutcome.status === 'saved'
+        ? `Saved ${stillOutcome.displayName} · ${stillDetail}`
+        : `Download started: ${filename} · ${stillDetail}`;
       if (mountedRef.current) setStillResult(summary);
       onToast(summary);
     } catch (err) {
@@ -597,7 +624,7 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
         setRecordingProgress(null);
         if (result.cancelled || !result.blob || result.byteLength <= 0) {
           if (result.reason === 'error') {
-            setVideoError('Real-Time Recording stopped due to an encoder error.');
+            setVideoError(result.error ?? 'Real-Time Recording stopped due to an encoder error.');
             onToast('Real-Time Recording failed.');
           } else {
             setVideoResult('Recording cancelled (nothing saved).');
@@ -607,15 +634,29 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
         }
         const base = mod.sanitizeCaptureFilenameBase(showTitle);
         const filename = `${base}-realtime-${result.width}x${result.height}.${result.extension}`;
-        mod.triggerBlobDownload(result.blob, filename);
         const capReason = result.reason === 'max-duration'
           ? ' · 2 min cap reached'
           : result.reason === 'max-bytes'
             ? ' · 256 MiB cap reached'
             : '';
-        const summary = `Saved ${result.width}×${result.height} ${result.extension.toUpperCase()} · ${formatByteSize(result.byteLength)} (${(result.durationMs / 1000).toFixed(1)} s)${capReason}`;
-        setVideoResult(summary);
-        onToast(summary);
+        const describe = (name: string) => `${name} · ${result.width}×${result.height} ${result.extension.toUpperCase()} · ${formatByteSize(result.byteLength)} (${(result.durationMs / 1000).toFixed(1)} s)${capReason}`;
+        void mod.saveCaptureBlob(result.blob, filename).then((outcome) => {
+          if (!mountedRef.current) return;
+          if (outcome.status === 'canceled') {
+            setVideoResult('Save canceled (recording not saved).');
+            onToast('Recording not saved.');
+            return;
+          }
+          const summary = outcome.status === 'saved'
+            ? `Saved ${describe(outcome.displayName)}`
+            : `Download started: ${describe(filename)}`;
+          setVideoResult(summary);
+          onToast(summary);
+        }, (err) => {
+          const msg = `Recording could not be saved: ${err instanceof Error ? err.message : String(err)}`;
+          if (mountedRef.current) setVideoError(msg);
+          onToast(msg);
+        });
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to start Real-Time Recording.';
@@ -657,6 +698,7 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
     setOfflineExporting(true);
     setOfflineError(null);
     setOfflineResult(null);
+    setOfflineNotices([]);
     setOfflineProgress(null);
     onRecordingActiveChangeRef.current(true);
 
@@ -704,14 +746,24 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
         },
       });
       if (!mountedRef.current) return;
+      setOfflineNotices(result.notices);
       if (result.canceled) {
         setOfflineResult('Offline export canceled.');
         onToast('Offline export canceled.');
       } else {
-        const wavNote = result.wavSidecarDisplayName ? ` + ${result.wavSidecarDisplayName}` : '';
-        const summary = `Exported ${result.displayName}${wavNote} · ${result.width}×${result.height} · ${result.frameCount} frames · ${formatByteSize(result.totalBytes)}`;
+        const sidecar = result.wavSidecarDisplayName;
+        const hasAudio = result.audioMode === 'aac' || result.audioMode === 'opus';
+        const files = sidecar ? `${result.displayName} + ${sidecar}` : result.displayName;
+        const audioLabel = hasAudio
+          ? ''
+          : sidecar
+            ? ' · audio in separate WAV'
+            : offlineIncludeAudio
+              ? ' · VIDEO ONLY (no audio saved)'
+              : ' · video only';
+        const summary = `Exported ${files} · ${result.width}×${result.height} · ${result.frameCount} frames · ${formatByteSize(result.totalBytes)}${audioLabel}`;
         setOfflineResult(summary);
-        onToast(summary);
+        onToast(result.notices.length > 0 ? `${summary} (see notices)` : summary);
       }
     } catch (err) {
       if (webWritableStream && !handedToExport) {
@@ -1051,6 +1103,8 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
                         ? 'Encoding audio…'
                         : offlineProgress?.phase === 'finalizing'
                           ? 'Finalizing file…'
+                          : offlineProgress?.phase === 'committing'
+                            ? 'Saving file…'
                           : `Frame ${offlineProgress?.frameIndex ?? 0} / ${offlineProgress?.totalFrames ?? '…'} (${offlineProgress?.percent ?? 0}%)`}
                   </span>
                   <span>{formatByteSize(offlineProgress?.writtenBytes ?? 0)}</span>
@@ -1066,7 +1120,8 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
                     type="button"
                     data-testid="offline-export-cancel"
                     onClick={handleCancelOfflineExport}
-                    className="px-3 py-1 rounded-lg bg-white/10 hover:bg-rose-500/35 text-xs text-zinc-100 cursor-pointer"
+                    disabled={offlineProgress?.phase === 'committing'}
+                    className="px-3 py-1 rounded-lg bg-white/10 hover:bg-rose-500/35 text-xs text-zinc-100 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     Cancel export
                   </button>
@@ -1102,6 +1157,11 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
               <p className="text-xs text-emerald-300 font-mono-tech" data-testid="offline-export-result">
                 {offlineResult}
               </p>
+            )}
+            {offlineNotices.length > 0 && (
+              <ul className="text-[11px] text-amber-200/90 space-y-0.5 list-disc pl-4" role="status" data-testid="offline-export-notices">
+                {offlineNotices.map((n) => <li key={n}>{n}</li>)}
+              </ul>
             )}
           </div>
         ) : (
