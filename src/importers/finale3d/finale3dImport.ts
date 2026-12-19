@@ -295,26 +295,14 @@ function combinedSignal(options: FireworkImportOptions): { signal: AbortSignal |
 }
 
 async function readRecords(input: string | Uint8Array | ArrayBuffer | CsvByteSource, signal: AbortSignal | undefined): Promise<string[][]> {
-  const opts = { header: false, maxRows: FIREWORK_IMPORT_LIMITS.maxRows + 1, maxBytes: FIREWORK_IMPORT_LIMITS.maxBytes, signal };
-  const run = async (delimiter: ',' | ';' | '\t', bytes: Uint8Array | null) => {
-    const source: CsvByteSource = bytes ? chunked(bytes, signal) : (input as CsvByteSource);
-    return (await parseCsvStream(source, { ...opts, delimiter })).rows;
-  };
   const bytes = typeof input === 'string' || input instanceof Uint8Array || input instanceof ArrayBuffer ? toBytes(input) : null;
   if (bytes && bytes.byteLength > FIREWORK_IMPORT_LIMITS.maxBytes) {
     throw new FireworkImportError(`CSV is ${bytes.byteLength} bytes; the limit is ${FIREWORK_IMPORT_LIMITS.maxBytes} bytes (8 MiB).`, 'limit');
   }
-  let rows = await run(',', bytes);
-  const head = rows.find((r) => r.some((c) => c.trim()));
-  if (bytes && head && head.length === 1) {
-    for (const d of [';', '\t'] as const) {
-      if (head[0].includes(d)) {
-        rows = await run(d, bytes);
-        break;
-      }
-    }
-  }
-  return rows;
+  const source: CsvByteSource = bytes ? chunked(bytes, signal) : (input as CsvByteSource);
+  // One pass: the reader picks `,` / `;` / tab from the first logical header line (quotes respected) before tokenizing.
+  const opts = { header: false, maxRows: FIREWORK_IMPORT_LIMITS.maxRows + 1, maxBytes: FIREWORK_IMPORT_LIMITS.maxBytes, signal, delimiter: 'auto' as const };
+  return (await parseCsvStream(source, opts)).rows;
 }
 
 const MARKERS = new Map<string, 'header' | 'rack-header' | 'rack' | 'event'>([

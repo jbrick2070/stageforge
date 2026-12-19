@@ -12,6 +12,7 @@ import {
   throwIfAborted,
   yieldIfInline,
 } from '../droneImportCommon';
+import { SFTJ_MAX_DURATION_MS } from '../../spectacle/drones/sfTrajectory';
 import { type BoundedZip, openBoundedZipAsync } from '../skybrush/boundedZip';
 import { SKYBRUSH_AXIS_CONVENTION, skybrushToStageforge } from '../skybrush/skybrushSpec';
 
@@ -82,81 +83,92 @@ const num = (s: string | undefined) => {
   return t === '' ? NaN : Number(t);
 };
 
-/** Merge time-ordered samples into linear segments (1 cm tolerance) — absolute StageForge metres. */
-export function samplesToSegments(samples: readonly Sample[], tolerance = DRONE_CSV_MERGE_TOLERANCE_M): RawDroneSegment[] {
+/**
+ * Shared merge core for `samplesToSegments` (sync) and its cooperative twin. A generator so both paths run the very
+ * same code; it yields every `CHECKPOINT_OPS` units of work and the async driver decides whether to hand over the turn.
+ * Stationary stretches are scanned once (`runEnd`), so a long hold costs O(n) instead of O(n x window).
+ */
+const CHECKPOINT_OPS = 1024;
+
+function* segmentCore(samples: readonly Sample[], tolerance: number): Generator<void, RawDroneSegment[]> {
   const segs: RawDroneSegment[] = [];
+  const tol2 = tolerance * tolerance;
+  const n = samples.length;
+  if (n === 1 && samples[0].t > 0) {
+    // A lone sample is a stationary hold from t = 0 through its own timestamp (never silently a 20 ms show).
+    const A = samples[0];
+    return [{ t0Ms: 0, t1Ms: A.t, degree: 0, points: [A.x, A.y, A.z] }];
+  }
+  const same = (p: Sample, q: Sample) => p.x === q.x && p.y === q.y && p.z === q.z;
+  let ops = 0;
+  // Last index of the constant-position run containing `runFrom`; recomputed only when `a` leaves the cached run.
+  let runFrom = -1;
+  let runEnd = -1;
   let a = 0;
-  while (a < samples.length - 1) {
+  while (a < n - 1) {
+    if (a > runEnd || runFrom < 0) {
+      runFrom = a;
+      runEnd = a;
+      while (runEnd + 1 < n && same(samples[runEnd + 1], samples[a])) {
+        runEnd++;
+        if (++ops >= CHECKPOINT_OPS) { ops = 0; yield; }
+      }
+    }
     let b = a + 1;
-    // Extend while every intermediate sample sits within `tolerance` of the constant-speed line a → candidate.
-    for (let c = a + 2; c < samples.length && c - a <= MERGE_WINDOW; c++) {
-      const A = samples[a];
+    const A = samples[a];
+    const limit = Math.min(n - 1, a + MERGE_WINDOW);
+    for (let c = a + 2; c <= limit; c++) {
       const C = samples[c];
       const span = C.t - A.t;
       let ok = span > 0;
-      for (let k = a + 1; k < c && ok; k++) {
-        const f = (samples[k].t - A.t) / span;
-        const dx = A.x + (C.x - A.x) * f - samples[k].x;
-        const dy = A.y + (C.y - A.y) * f - samples[k].y;
-        const dz = A.z + (C.z - A.z) * f - samples[k].z;
-        ok = dx * dx + dy * dy + dz * dz <= tolerance * tolerance;
+      if (ok && c <= runEnd) {
+        // Every sample a..c holds one position: all intermediate distances are exactly 0.
+      } else {
+        for (let k = a + 1; k < c && ok; k++) {
+          const f = (samples[k].t - A.t) / span;
+          const dx = A.x + (C.x - A.x) * f - samples[k].x;
+          const dy = A.y + (C.y - A.y) * f - samples[k].y;
+          const dz = A.z + (C.z - A.z) * f - samples[k].z;
+          ok = dx * dx + dy * dy + dz * dz <= tol2;
+          if (++ops >= CHECKPOINT_OPS) { ops = 0; yield; }
+        }
       }
       if (!ok) break;
       b = c;
+      if (++ops >= CHECKPOINT_OPS) { ops = 0; yield; }
     }
-    const A = samples[a];
     const B = samples[b];
-    const still = A.x === B.x && A.y === B.y && A.z === B.z;
-    segs.push(still
+    segs.push(same(A, B)
       ? { t0Ms: A.t, t1Ms: B.t, degree: 0, points: [A.x, A.y, A.z] }
       : { t0Ms: A.t, t1Ms: B.t, degree: 1, points: [A.x, A.y, A.z, B.x, B.y, B.z] });
     a = b;
+    if (++ops >= CHECKPOINT_OPS) { ops = 0; yield; }
   }
   return segs;
 }
 
-/** Cooperative async variant of `samplesToSegments` for inline fallback so large trajectories honor FL9 timeout (`R8-M9`/`R10-M8`). */
+/** Merge time-ordered samples into linear segments (1 cm tolerance) — absolute StageForge metres. */
+export function samplesToSegments(samples: readonly Sample[], tolerance = DRONE_CSV_MERGE_TOLERANCE_M): RawDroneSegment[] {
+  const run = segmentCore(samples, tolerance);
+  for (;;) {
+    const step = run.next();
+    if (step.done) return step.value;
+  }
+}
+
+/** Cooperative variant for the inline fallback: same core, turn handed back on the shared time budget (`R8-M9`/`R10-M8`). */
 async function samplesToSegmentsAsync(
   samples: readonly Sample[],
   options: DroneImportOptions,
-  yieldCounter: InlineYieldCounter,
   tolerance = DRONE_CSV_MERGE_TOLERANCE_M,
 ): Promise<RawDroneSegment[]> {
   if (!options.yieldTurn) return samplesToSegments(samples, tolerance);
-  const segs: RawDroneSegment[] = [];
-  let a = 0;
-  while (a < samples.length - 1) {
-    let b = a + 1;
-    for (let c = a + 2; c < samples.length && c - a <= MERGE_WINDOW; c++) {
-      const A = samples[a];
-      const C = samples[c];
-      const span = C.t - A.t;
-      let ok = span > 0;
-      for (let k = a + 1; k < c && ok; k++) {
-        const f = (samples[k].t - A.t) / span;
-        const dx = A.x + (C.x - A.x) * f - samples[k].x;
-        const dy = A.y + (C.y - A.y) * f - samples[k].y;
-        const dz = A.z + (C.z - A.z) * f - samples[k].z;
-        ok = dx * dx + dy * dy + dz * dz <= tolerance * tolerance;
-        yieldCounter.ops++;
-      }
-      if (yieldCounter.ops >= 4096) {
-        yieldCounter.ops = 0;
-        await yieldIfInline(options);
-      }
-      if (!ok) break;
-      b = c;
-    }
-    const A = samples[a];
-    const B = samples[b];
-    const still = A.x === B.x && A.y === B.y && A.z === B.z;
-    segs.push(still
-      ? { t0Ms: A.t, t1Ms: B.t, degree: 0, points: [A.x, A.y, A.z] }
-      : { t0Ms: A.t, t1Ms: B.t, degree: 1, points: [A.x, A.y, A.z, B.x, B.y, B.z] });
-    a = b;
-    if ((yieldCounter.ops += 8) >= 4096) { yieldCounter.ops = 0; await yieldIfInline(options); }
+  const run = segmentCore(samples, tolerance);
+  for (;;) {
+    const step = run.next();
+    if (step.done) return step.value;
+    await yieldIfInline(options);
   }
-  return segs;
 }
 
 /** Light keys from colour samples: constant runs keep only their first and last sample; keys fade linearly. */
@@ -214,7 +226,13 @@ async function mergeSortSamplesAsync(samples: Sample[], options: DroneImportOpti
 async function sortSamplesAsync(samples: Sample[], options: DroneImportOptions, yieldCounter: InlineYieldCounter): Promise<Sample[]> {
   // Stable by time; duplicate timestamps keep the LAST row.
   let ordered: Sample[];
-  if (options.yieldTurn && samples.length > 1024) {
+  let monotonic = true;
+  for (let i = 1; i < samples.length; i++) {
+    if (samples[i].t < samples[i - 1].t) { monotonic = false; break; }
+  }
+  if (monotonic) {
+    ordered = samples; // already time-ordered (equal times keep input order): no sort, no copies
+  } else if (options.yieldTurn && samples.length > 1024) {
     ordered = await mergeSortSamplesAsync(samples, options, yieldCounter);
   } else {
     ordered = samples.map((s, i) => ({ s, i })).sort((p, q) => p.s.t - q.s.t || p.i - q.i).map((e) => e.s);
@@ -232,7 +250,7 @@ async function sortSamplesAsync(samples: Sample[], options: DroneImportOptions, 
 async function toDroneAsync(id: number, name: string, samples: Sample[], options: DroneImportOptions, yieldCounter: InlineYieldCounter): Promise<RawDrone> {
   const sorted = await sortSamplesAsync(samples, options, yieldCounter);
   const first = sorted[0];
-  const segments = await samplesToSegmentsAsync(sorted, options, yieldCounter);
+  const segments = await samplesToSegmentsAsync(sorted, options);
   const lights = await samplesToLightsAsync(sorted, options, yieldCounter);
   return {
     id, name, startM: [first.x, first.y, first.z],
@@ -316,6 +334,7 @@ export async function importDroneCsv(bytes: Uint8Array, options: DroneImportOpti
     const id = (row[cId] ?? '').trim();
     if (!id || ![t, x, y, z].every(Number.isFinite)) throw new DroneImportError(`CSV row ${r + 1} has a missing or non-numeric value.`, 'value');
     if (t < 0) throw new DroneImportError(`CSV row ${r + 1} has a negative time.`, 'value');
+    if (t > SFTJ_MAX_DURATION_MS) throw new DroneImportError(`CSV row ${r + 1} has time ${t} ms (limit ${SFTJ_MAX_DURATION_MS} ms = 1 h).`, 'limit');
     let list = byId.get(id);
     if (!list) {
       if (byId.size >= DRONE_CSV_MAX_DRONES) throw new DroneImportError(`CSV has more than ${DRONE_CSV_MAX_DRONES} drones.`, 'limit');
@@ -369,6 +388,7 @@ async function skybrushCsvSamplesAsync(
     const sx = num(row[cx]), sy = num(row[cy]), sz = num(row[cz]);
     if (![t, sx, sy, sz].every(Number.isFinite)) throw new DroneImportError(`${label}: row ${r + 1} has a missing or non-numeric value.`, 'value');
     if (t < 0) throw new DroneImportError(`${label}: row ${r + 1} has a negative time.`, 'value');
+    if (t > SFTJ_MAX_DURATION_MS) throw new DroneImportError(`${label}: row ${r + 1} has time ${t} ms (limit ${SFTJ_MAX_DURATION_MS} ms = 1 h).`, 'limit');
     const [x, y, z] = skybrushToStageforge(sx, sy, sz);
     out.push({ t, x, y, z, rgb: cr >= 0 && cg >= 0 && cb >= 0 ? rgbOf(num(row[cr]), num(row[cg]), num(row[cb])) : null });
   }

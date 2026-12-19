@@ -10,6 +10,7 @@ const loader = await createServer({
 });
 const { HOUSE_LIGHTS_END_S, HOUSE_LIGHTS_HOLD_S, houseLightLevel } = await loader.ssrLoadModule('/src/xr/houseLights.ts');
 const { addressNamesShow, fetchFrontDoorAudioResponse, hasHouseLights, isDetroitAct1Saved, needsOfflineFallback, resolveFrontDoor } = await loader.ssrLoadModule('/src/xr/xrFrontDoor.ts');
+const { fetchDemoTrackAudio } = await loader.ssrLoadModule('/src/data/demoTrack.ts');
 const { DETROIT_CONCERT_ACTS } = await loader.ssrLoadModule('/src/data/concertSetlist.ts');
 test.after(() => loader.close());
 
@@ -149,4 +150,22 @@ test("the two times sit on bar lines of Act 1's music", () => {
     const bars = (t - firstDownbeatMs / 1000) / bar;
     assert.ok(Math.abs(bars - Math.round(bars)) < 0.01, `${t} is ${bars} bars in`);
   }
+});
+
+test('X1 a front-door response that stalls after headers times out without a manual abort', async (t) => {
+  const outer = new AbortController();
+  const fetchOriginal = globalThis.fetch;
+  globalThis.fetch = async (_, { signal }) => new Response(new ReadableStream({
+    start(c) {
+      c.enqueue(new Uint8Array([1]));
+      signal.addEventListener('abort', () => c.error(signal.reason));
+    },
+  }), { headers: { 'content-type': 'audio/mpeg' } });
+  const door = await fetchFrontDoorAudioResponse('/stageforge/', 'https://example.invalid/stageforge/xr-show.html', 0, outer.signal, 10);
+  t.after(() => { outer.abort(); door?.release(); globalThis.fetch = fetchOriginal; });
+  assert.ok(door);
+  const track = { mapUrl: 'https://example.invalid/stageforge/track/map.json', map: { file: 'track.mp3' } };
+  const result = fetchDemoTrackAudio(track, outer.signal, undefined, door.response)
+    .then(() => 'resolved', (error) => error.name);
+  assert.equal(await Promise.race([result, new Promise((r) => setTimeout(() => r('still stalled'), 5000))]), 'DemoTrackTimeoutError');
 });

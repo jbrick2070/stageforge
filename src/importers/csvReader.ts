@@ -29,7 +29,8 @@ export class CsvFormatError extends Error {
 export interface CsvReadOptions {
   /** Treat the first record as a header row (default true). */
   header?: boolean;
-  delimiter?: ',' | ';' | '\t';
+  /** `'auto'` (streams only) picks the delimiter from the first non-blank logical line, ignoring quoted text. */
+  delimiter?: ',' | ';' | '\t' | 'auto';
   maxColumns?: number;
   maxFieldChars?: number;
   maxRecordChars?: number;
@@ -86,7 +87,7 @@ interface ResolvedOptions {
 function resolve(options: CsvReadOptions): ResolvedOptions {
   const cap = (value: number | undefined, fallback: number) =>
     value !== undefined && Number.isSafeInteger(value) && value > 0 ? Math.min(value, fallback) : fallback;
-  const delimiter = options.delimiter ?? ',';
+  const delimiter = options.delimiter === 'auto' ? ',' : options.delimiter ?? ',';
   // Runtime guard: untyped callers (importers, tests) must not smuggle quotes, newlines or multi-char delimiters.
   if (!CSV_DELIMITERS.includes(delimiter)) throw new RangeError('CSV delimiter must be a comma, semicolon or tab.');
   return {
@@ -298,6 +299,33 @@ function detectEncoding(head: Uint8Array): { label: 'utf-8' | 'utf-16le'; skip: 
   return { label: 'utf-8', skip: 0 };
 }
 
+/**
+ * Pick the delimiter from the first non-blank logical line of `text` (newlines inside quotes do not end it).
+ * Returns null while that line is still incomplete and `final` is false. Ties and no-delimiter lines fall back to a comma.
+ */
+function detectDelimiter(text: string, final: boolean): ',' | ';' | '\t' | null {
+  const counts = { ',': 0, ';': 0, '\t': 0 };
+  let inQuotes = false;
+  let started = false;
+  let complete = final;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"') { inQuotes = !inQuotes; started = true; continue; }
+    if (inQuotes) continue;
+    if (ch === '\n' || ch === '\r') {
+      if (started) { complete = true; break; }
+      continue;
+    }
+    if (ch === ',' || ch === ';' || ch === '\t') { counts[ch]++; started = true; continue; }
+    if (ch !== ' ' && ch !== '\uFEFF') started = true;
+    if (i > CSV_LIMITS.maxRecordChars) { complete = true; break; }
+  }
+  if (!complete) return null;
+  let best: ',' | ';' | '\t' = ',';
+  for (const d of [';', '\t'] as const) if (counts[d] > counts[best]) best = d;
+  return best;
+}
+
 export type CsvByteSource = ReadableStream<Uint8Array> | AsyncIterable<Uint8Array | string> | Iterable<Uint8Array | string>;
 
 async function* iterate(source: CsvByteSource): AsyncGenerator<Uint8Array | string> {
@@ -327,6 +355,21 @@ export async function parseCsvStream(source: CsvByteSource, options: CsvReadOpti
   });
   let decoder: TextDecoder | null = null;
   let head: Uint8Array | null = new Uint8Array(0);
+  // `delimiter: 'auto'`: hold decoded text until the first logical line is complete, pick the delimiter, then tokenize once.
+  let sniff: string | null = options.delimiter === 'auto' ? '' : null;
+  const pushText = (text: string, final = false) => {
+    if (sniff === null) {
+      tokenizer.push(text);
+      return;
+    }
+    sniff += text;
+    const found = detectDelimiter(sniff, final);
+    if (!found) return;
+    resolved.delimiter = found;
+    const buffered = sniff;
+    sniff = null;
+    tokenizer.push(buffered);
+  };
   let totalBytes = 0;
   // `M6`: count every chunk BEFORE it is joined, decoded or buffered.
   const account = (bytes: number) => {
@@ -356,7 +399,7 @@ export async function parseCsvStream(source: CsvByteSource, options: CsvReadOpti
       decoder = new TextDecoder(label, { fatal: true });
       bytes = joined.subarray(skip);
     }
-    tokenizer.push(decode(bytes, !final));
+    pushText(decode(bytes, !final));
   };
   for await (const chunk of iterate(source)) {
     if (resolved.signal?.aborted) throw abortError();
@@ -364,14 +407,15 @@ export async function parseCsvStream(source: CsvByteSource, options: CsvReadOpti
       if (head && head.length) throw new CsvFormatError('mixes byte and text chunks', 1);
       account(utf8LengthUpTo(chunk, resolved.maxBytes - totalBytes));
       head = null;
-      tokenizer.push(chunk);
+      pushText(chunk);
     } else {
       account(chunk.byteLength);
       feedBytes(chunk, false);
     }
   }
   if (head) feedBytes(new Uint8Array(0), true);
-  else if (decoder) tokenizer.push(decode());
+  else if (decoder) pushText(decode());
+  pushText('', true);
   tokenizer.end();
   return buildTable(records, lines, options);
 }

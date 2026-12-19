@@ -700,3 +700,64 @@ test('custom LED text never latches the wall on tour_text when the director feed
   assert.ok(sawTourText, 'demo has a tour_text phrase');
   assert.ok(sawOtherAfterTourText, 'wall leaves tour_text after a tour_text phrase');
 });
+
+// X1: body idle watchdog.
+const x1Track = { mapUrl: 'https://example.invalid/stageforge/track/map.json', map: { file: 'track.mp3' } };
+const x1Response = (start) => new Response(new ReadableStream({ start }), { headers: { 'content-type': 'audio/mpeg' } });
+const x1Wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test('X1 silent body after headers rejects with DemoTrackTimeoutError and cancels the reader', async () => {
+  let cancelled = false;
+  const res = new Response(new ReadableStream({
+    start(c) { c.enqueue(new Uint8Array([1])); },
+    cancel() { cancelled = true; },
+  }), { headers: { 'content-type': 'audio/mpeg' } });
+  const started = Date.now();
+  await assert.rejects(fetchDemoTrackAudio(x1Track, undefined, undefined, res, { idleTimeoutMs: 60 }),
+    (error) => error.name === 'DemoTrackTimeoutError');
+  assert.ok(Date.now() - started < 1000);
+  assert.equal(cancelled, true);
+});
+
+test('X1 slow but progressing body is not timed out', async () => {
+  const res = x1Response((c) => {
+    let n = 0;
+    const tick = setInterval(() => {
+      c.enqueue(new Uint8Array([n]));
+      if (++n === 6) { clearInterval(tick); c.close(); }
+    }, 30);
+  });
+  const file = await fetchDemoTrackAudio(x1Track, undefined, undefined, res, { idleTimeoutMs: 100 });
+  assert.equal(file.size, 6);
+});
+
+test('X1 user abort rejects promptly with the abort reason, not a timeout', async () => {
+  const ctrl = new AbortController();
+  const res = x1Response((c) => { c.enqueue(new Uint8Array([1])); });
+  const pending = fetchDemoTrackAudio(x1Track, ctrl.signal, undefined, res, { idleTimeoutMs: 5000 });
+  await x1Wait(10);
+  ctrl.abort();
+  await assert.rejects(pending, (error) => error.name !== 'DemoTrackTimeoutError');
+});
+
+test('X1 abort listener is removed after completion and a direct fetch that never answers is bounded', async () => {
+  const ctrl = new AbortController();
+  let adds = 0; let removes = 0;
+  const add = ctrl.signal.addEventListener.bind(ctrl.signal);
+  const remove = ctrl.signal.removeEventListener.bind(ctrl.signal);
+  ctrl.signal.addEventListener = (...a) => { adds++; return add(...a); };
+  ctrl.signal.removeEventListener = (...a) => { removes++; return remove(...a); };
+  const ok = x1Response((c) => { c.enqueue(new Uint8Array([1, 2])); c.close(); });
+  await fetchDemoTrackAudio(x1Track, ctrl.signal, undefined, ok);
+  assert.equal(adds, removes);
+  assert.ok(adds > 0);
+
+  const original = globalThis.fetch;
+  globalThis.fetch = (_, { signal }) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+  try {
+    await assert.rejects(fetchDemoTrackAudio(x1Track, undefined, undefined, undefined, { idleTimeoutMs: 40 }),
+      (error) => error.name === 'DemoTrackTimeoutError');
+  } finally {
+    globalThis.fetch = original;
+  }
+});

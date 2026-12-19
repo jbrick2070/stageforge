@@ -225,11 +225,28 @@ function mimeForAudioFile(file: string): string {
   return 'application/octet-stream';
 }
 
+/** Longest silence tolerated between response chunks (and before headers on a direct fetch). */
+export const DEMO_TRACK_IDLE_TIMEOUT_MS = 4000;
+
+/** Distinct error for a stalled demo-track transfer, so callers can tell it from a user abort. */
+export class DemoTrackTimeoutError extends Error {
+  constructor(label: string, ms: number) {
+    super(`${label} stalled: no data for ${ms} ms.`);
+    this.name = 'DemoTrackTimeoutError';
+  }
+}
+
+function abortReason(signal: AbortSignal | undefined): unknown {
+  return signal?.reason ?? new DOMException('Aborted', 'AbortError');
+}
+
 async function readBoundedBytes(
   res: Response,
   maxBytes: number,
   label: string,
   onProgress?: (loaded: number, total: number | null) => void,
+  signal?: AbortSignal,
+  idleMs: number = DEMO_TRACK_IDLE_TIMEOUT_MS,
 ): Promise<Uint8Array<ArrayBuffer>> {
   const contentLengthHeader = res.headers.get('content-length');
   const declared = contentLengthHeader ? Number(contentLengthHeader) : NaN;
@@ -248,20 +265,43 @@ async function readBoundedBytes(
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
   let loaded = 0;
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const cancelReader = () => { void reader.cancel().catch(() => {}); };
+  const arm = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { timedOut = true; cancelReader(); }, idleMs);
+  };
+  const onAbort = () => cancelReader();
+  signal?.addEventListener('abort', onAbort, { once: true });
   try {
+    if (signal?.aborted) throw abortReason(signal);
+    arm();
     while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (!value) continue;
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunk = await reader.read();
+      } catch (error) {
+        if (timedOut) throw new DemoTrackTimeoutError(label, idleMs);
+        throw error;
+      }
+      if (timedOut) throw new DemoTrackTimeoutError(label, idleMs);
+      if (signal?.aborted) throw abortReason(signal);
+      if (chunk.done) break;
+      const value = chunk.value;
+      if (!value || value.byteLength === 0) continue;
+      arm();
       loaded += value.byteLength;
       if (loaded > maxBytes) {
-        await reader.cancel().catch(() => {});
+        cancelReader();
         throw new Error(`${label} exceeds the size limit.`);
       }
       chunks.push(value);
       onProgress?.(loaded, total);
     }
   } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
     reader.releaseLock();
   }
   const out = new Uint8Array(new ArrayBuffer(loaded));
@@ -309,24 +349,42 @@ export async function fetchDemoTrackAudio(
   signal?: AbortSignal,
   onProgress?: (loaded: number, total: number | null) => void,
   prefetchedResponse?: Response,
+  options: { readonly idleTimeoutMs?: number } = {},
 ): Promise<File> {
   const mapUrl = new URL(track.mapUrl);
   const audioUrl = resolveDemoTrackAudioUrl(mapUrl, track.map.file);
-  const res = prefetchedResponse ?? await fetch(audioUrl.href, {
-    method: 'GET',
-    redirect: 'error',
-    signal,
-  });
-  if (!res.ok) {
-    throw new Error(`Could not load demo track audio (${res.status}).`);
+  const idleMs = options.idleTimeoutMs ?? DEMO_TRACK_IDLE_TIMEOUT_MS;
+  const ctrl = new AbortController();
+  const forwardAbort = () => ctrl.abort(abortReason(signal));
+  if (signal?.aborted) throw abortReason(signal);
+  signal?.addEventListener('abort', forwardAbort, { once: true });
+  try {
+    let res = prefetchedResponse;
+    if (!res) {
+      let headerTimedOut = false;
+      const headerTimer = setTimeout(() => { headerTimedOut = true; ctrl.abort(); }, idleMs);
+      try {
+        res = await fetch(audioUrl.href, { method: 'GET', redirect: 'error', signal: ctrl.signal });
+      } catch (error) {
+        if (headerTimedOut) throw new DemoTrackTimeoutError('Demo track audio', idleMs);
+        throw error;
+      } finally {
+        clearTimeout(headerTimer);
+      }
+    }
+    if (!res.ok) {
+      throw new Error(`Could not load demo track audio (${res.status}).`);
+    }
+    const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
+    if (contentType.includes('text/html') || contentType.includes('application/xhtml+xml')) {
+      throw new Error('Demo track audio URL returned HTML instead of an audio file.');
+    }
+    const bytes = await readBoundedBytes(res, DEMO_TRACK_AUDIO_MAX_BYTES, 'Demo track audio', onProgress, signal, idleMs);
+    if (bytes.byteLength === 0) {
+      throw new Error('Demo track audio file is empty.');
+    }
+    return new File([bytes], track.map.file, { type: mimeForAudioFile(track.map.file) });
+  } finally {
+    signal?.removeEventListener('abort', forwardAbort);
   }
-  const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
-  if (contentType.includes('text/html') || contentType.includes('application/xhtml+xml')) {
-    throw new Error('Demo track audio URL returned HTML instead of an audio file.');
-  }
-  const bytes = await readBoundedBytes(res, DEMO_TRACK_AUDIO_MAX_BYTES, 'Demo track audio', onProgress);
-  if (bytes.byteLength === 0) {
-    throw new Error('Demo track audio file is empty.');
-  }
-  return new File([bytes], track.map.file, { type: mimeForAudioFile(track.map.file) });
 }

@@ -164,6 +164,10 @@ export interface InlineYieldCounter {
   ops: number;
 }
 
+/**
+ * Cooperative checkpoint for inline imports: honours abort, then offers the turn to `options.yieldTurn`. The runner's
+ * `yieldTurn` applies the elapsed-time budget, so calling this often is cheap.
+ */
 export async function yieldIfInline(options: DroneImportOptions): Promise<void> {
   if (options.yieldTurn) await options.yieldTurn();
   throwIfAborted(options.signal);

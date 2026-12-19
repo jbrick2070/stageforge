@@ -232,6 +232,9 @@ function sampleLightKeys(keys: readonly SpectacleWaterLightKey[], ms: number, ou
 }
 
 /** Stateless program resolution with a validity window (`resolveActivePrograms` re-run only at boundaries). */
+/** Consecutive identical show-clock frames before live DMX switches to the preview clock. */
+const LIVE_PAUSE_FRAMES = 6;
+
 class ScheduleCursor {
   private origins: { programId: string; startedAtMs: number; originMs: number }[] = [];
   private validFrom = Infinity;
@@ -573,13 +576,36 @@ export class FountainSystem implements SpectacleSubsystem {
     return clamp01(level);
   }
 
+  /**
+   * True once the show clock has held still for a few frames while live DMX is bound AND the preview clock keeps
+   * advancing; offline stays deterministic and a frozen preview clock changes nothing.
+   */
+  private liveInputWhilePaused(frame: SpectacleFrame): boolean {
+    if (frame.offline || !frame.readDmx || this.heightBindings.length === 0) {
+      this.frozenShowFrames = 0;
+      this.lastShowMs = Number.NaN;
+      return false;
+    }
+    const clock = frame.flash?.clockMs ?? 0;
+    if (frame.showMs === this.lastShowMs) {
+      this.frozenShowFrames++;
+      if (clock !== this.lastClockMs) this.clockAdvanced = true;
+    } else {
+      this.frozenShowFrames = 0;
+      this.clockAdvanced = false;
+    }
+    this.lastShowMs = frame.showMs;
+    this.lastClockMs = clock;
+    return this.frozenShowFrames >= LIVE_PAUSE_FRAMES && this.clockAdvanced;
+  }
+
   private previewActive(frame: SpectacleFrame): SpectaclePreviewState | null {
     const p = frame.offline ? null : frame.preview;
     return p && (p.program || p.pulses.some((x) => x.kind === 'fountain')) ? p : null;
   }
 
   /** Recompute the valve texture for the grid ending at/after the drive time (pure function of the drive axis). */
-  private compileValves(frame: SpectacleFrame, nowAxis: number, preview: SpectaclePreviewState | null): number {
+  private compileValves(frame: SpectacleFrame, nowAxis: number, preview: SpectaclePreviewState | null, previewAxis: boolean): number {
     const gridEnd = Math.ceil(nowAxis / VALVE_STEP_MS - 1e-9);
     const t0Index = gridEnd - (VALVE_TEX_WIDTH - 1);
     const rx = frame.readDmx ?? null;
@@ -587,18 +613,22 @@ export class FountainSystem implements SpectacleSubsystem {
     const key = previewKeyHash(this.docRevision, preview);
     const hasRx = rx !== null;
     // Preview drives the axis by the preview clock: the show-time offset baked into ring slots is part of the key.
+    // (Live DMX with the show stopped also rides the preview clock but keeps its history: no offset in the key.)
     const offset = preview ? Math.round((frame.showMs - nowAxis) / VALVE_STEP_MS) : 0;
     const scheduleKey = schedule ? schedule.timeline : null;
+    const cuesRef = schedule?.cues ?? null;
+    const programsRef = schedule?.programs ?? null;
     if (
-      key !== this.ringKey || hasRx !== this.ringRx || offset !== this.ringOffset || scheduleKey !== this.lastScheduleRef ||
-      this.lastCues !== schedule?.cues || this.lastProgramsRef !== schedule?.programs
+      key !== this.ringKey || previewAxis !== this.ringPreviewAxis || hasRx !== this.ringRx || offset !== this.ringOffset || scheduleKey !== this.lastScheduleRef ||
+      this.lastCues !== cuesRef || this.lastProgramsRef !== programsRef
     ) {
       this.ringKey = key;
       this.ringRx = hasRx;
+      this.ringPreviewAxis = previewAxis;
       this.ringOffset = offset;
       this.lastScheduleRef = scheduleKey;
-      this.lastCues = schedule?.cues ?? null;
-      this.lastProgramsRef = schedule?.programs ?? null;
+      this.lastCues = cuesRef;
+      this.lastProgramsRef = programsRef;
       this.ringFrom = 0;
       this.ringTo = -1;
       this.lastGridEnd = Number.NaN;
@@ -675,6 +705,11 @@ export class FountainSystem implements SpectacleSubsystem {
   }
 
   private lastScheduleRef: unknown = null;
+  private ringPreviewAxis = false;
+  private lastShowMs = Number.NaN;
+  private frozenShowFrames = 0;
+  private lastClockMs = 0;
+  private clockAdvanced = false;
   private lastCues: unknown = null;
   private lastProgramsRef: unknown = null;
   private cmdScratch = new Float64Array(0);
@@ -761,8 +796,11 @@ export class FountainSystem implements SpectacleSubsystem {
       return;
     }
     const preview = this.previewActive(frame);
-    const nowAxis = preview ? frame.flash?.clockMs ?? 0 : frame.showMs;
-    const t0Index = this.compileValves(frame, nowAxis, preview);
+    // Live DMX input while the show clock is stopped has no show time to ride on: use the progressing preview clock.
+    const livePaused = this.liveInputWhilePaused(frame);
+    const previewAxis = preview !== null || livePaused;
+    const nowAxis = previewAxis ? frame.flash?.clockMs ?? 0 : frame.showMs;
+    const t0Index = this.compileValves(frame, nowAxis, preview, previewAxis);
     this.shared.valveGrid.value.set(t0Index * VALVE_STEP_MS, VALVE_STEP_MS, nowAxis, 0);
     const params = this.jetGeometry.getAttribute('iJetParams') as THREE.InstancedBufferAttribute;
     this.visibleJets.forEach((row, i) => params.setX(i, this.tMap[row]));
