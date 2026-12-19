@@ -141,6 +141,11 @@ export interface SessionSaveInput {
   readonly mediaMeta?: readonly SessionRecoveryMediaMeta[];
   readonly savedAt?: number;
   readonly forceOverwrite?: boolean;
+  /**
+   * The user moved on to a different document while an unclaimed recovery from a closed tab stayed on offer.
+   * Checkpoint the new document into `current` and keep that offer in `previous` instead of reporting a conflict.
+   */
+  readonly retainForeignOffer?: boolean;
 }
 
 export type SessionSaveResult =
@@ -602,7 +607,8 @@ export function createSessionRecoveryStore(backendOverride?: SessionStorageBacke
               const newerRev = remoteCurrent.documentId === input.documentId && remoteCurrent.revision > input.expectedRevision;
               // If another open tab owns `current`, or a foreign tab owns `current` without adoption, block overwrite.
               const unownedForeignSameDoc = Boolean(foreignOwner && !adoptedDeadMatch);
-              if (foreignLiveCurrent || unownedForeignSameDoc || (!ownedByThisTab && differentDoc) || newerRev) {
+              const retainsOffer = Boolean(input.retainForeignOffer && !foreignLiveCurrent && !ownedByThisTab && differentDoc);
+              if (!retainsOffer && (foreignLiveCurrent || unownedForeignSameDoc || (!ownedByThisTab && differentDoc) || newerRev)) {
                 return {
                   action: 'abort',
                   result: {
@@ -621,7 +627,20 @@ export function createSessionRecoveryStore(backendOverride?: SessionStorageBacke
               && existingPrev.ownerTabId !== input.ownerTabId
               && liveTabs?.has(existingPrev.ownerTabId),
             );
-            const nextPrevious = foreignLivePrev ? existingPrev : (remoteCurrent ?? existingPrev);
+            const currentIsOurs = Boolean(
+              remoteCurrent
+              && (remoteCurrent.ownerTabId === input.ownerTabId || input.ownedDocumentIds?.has(remoteCurrent.documentId)),
+            );
+            const previousIsRetainedOffer = Boolean(
+              input.retainForeignOffer
+              && existingPrev
+              && existingPrev.ownerTabId !== input.ownerTabId
+              && !input.ownedDocumentIds?.has(existingPrev.documentId)
+              && !(existingPrev.ownerTabId && liveTabs?.has(existingPrev.ownerTabId)),
+            );
+            const nextPrevious = foreignLivePrev || (currentIsOurs && previousIsRetainedOffer)
+              ? existingPrev
+              : (remoteCurrent ?? existingPrev);
             return {
               action: 'write',
               current: nextEnvelope,

@@ -105,8 +105,7 @@ test('Electron turns an armed beforeunload into a native Stay/Leave choice befor
   }
 });
 
-// Depends on workstream W1 (src/App.tsx): one checked transition helper for Walk in VR and the XR link.
-test.fixme('Walk in VR from a dirty desk with a failed checkpoint never navigates until retry succeeds or discard is confirmed (needs W1 renderer change) @safety', async () => {
+test('Walk in VR from a dirty desk with a failed checkpoint never navigates until retry succeeds or discard is confirmed @safety', async () => {
   const userDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'stageforge-d3-walk-'));
   const app = await electron.launch({ args: [appDir, `--user-data-dir=${userDataDir}`] });
   try {
@@ -120,11 +119,26 @@ test.fixme('Walk in VR from a dirty desk with a failed checkpoint never navigate
     }));
     await page.getByRole('button', { name: /Beat sync/i }).first().evaluate((el) => el.click());
     await page.locator('main[data-file-dirty="true"]').waitFor();
-    await page.getByRole('button', { name: 'Show files', exact: true }).evaluate((el) => el.click());
-    await page.getByTestId('show-files-walk-vr').evaluate((el) => el.click());
-    await page.waitForTimeout(2500);
+    // Record and decline the renderer's discard confirmation (a native box would block the test).
+    await page.evaluate(() => {
+      window.qaConfirms = [];
+      window.confirm = (message) => { window.qaConfirms.push(String(message)); return false; };
+    });
+    const walk = async () => {
+      await page.getByRole('button', { name: 'Show files', exact: true }).evaluate((el) => el.click());
+      await page.getByTestId('show-files-walk-vr').evaluate((el) => el.click());
+    };
+    await walk();
+    await expect.poll(() => page.evaluate(() => window.qaConfirms.length), { timeout: 10_000 }).toBe(1);
+    await page.waitForTimeout(1000);
     await expect(page).toHaveURL(/^stageforge:\/\/app\/$/);
+    await page.locator('main[data-file-dirty="true"]').waitFor();
+    // Retry after storage recovers: the matching checkpoint lets the transition proceed with no further prompt.
     await page.evaluate(() => window.releaseQaLock?.());
+    await expect.poll(() => page.locator('main').getAttribute('data-session-recovery'), { timeout: 10_000 }).toBe('saved');
+    await walk().catch(() => {});
+    await expect.poll(() => page.url(), { timeout: 15_000 }).toMatch(/xr-show/);
+    expect(await page.evaluate(() => window.qaConfirms?.length ?? 1).catch(() => 1)).toBeLessThanOrEqual(1);
   } finally {
     await app.close();
     await fs.rm(userDataDir, { recursive: true, force: true }).catch(() => {});

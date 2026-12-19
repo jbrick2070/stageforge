@@ -173,7 +173,8 @@ test('rig history restores retired mappings and keeps later changes to surviving
 });
 
 test('QA S2: the saved camera-shot key follows the active rig so history restores the matching list', async () => {
-  const { deriveShowShotDocumentId, saveSavedShots, loadSavedShots, migrateSavedShotsDocumentKey } = await server.ssrLoadModule('/src/data/savedShots.ts');
+  const { saveSavedShots, loadSavedShots, migrateSavedShotsDocumentKey } = await server.ssrLoadModule('/src/data/savedShots.ts');
+  const { deriveShowShotDocumentId } = await server.ssrLoadModule('/src/data/shotDocumentId.ts');
   const { RIG_TEMPLATES } = await server.ssrLoadModule('/src/data/presets.ts');
   const club = { ...RIG_TEMPLATES.arena_mainstage, name: 'Venue A' };
   const festival = { ...club, venue: 'club' };

@@ -91,7 +91,7 @@ import {
   changeLayerView, LAYER_VIEW_KEY, protectedOrganizationObjectChanged, pruneOrganization, readLayerView,
   type LayerViewAction,
 } from './data/stageOrganization';
-import { ensureShowSchemas, estimateShowFileVersion, formatLocalDesignNotice, isShowSchemaLoadingError, makeShowFile, makeShowFileAsync, MAX_SHOW_JSON_BYTES, MVR_IMPORT_SCHEMA_VERSIONS, MVR_XCHANGE_SCHEMA_VERSIONS, normalizeInterchange, parseShowFile, parseShowFileAsync, planShowFileVersions, preloadShowSchemaForDocumentJson, pruneInterchangeFixtureSpecs, pruneRemovedFixtureInterchange, pruneRemovedLayoutInterchange, referencedFiles, retireSupersededFixtureFocus, SAVED_DESIGN_SCHEMA_VERSIONS, showSchemasReady, warmShowSchemasInPairs, withShowSchemas, type DesignContent, type NativeStage, type ShowInterchange, type ShowTimeline } from './data/showFile';
+import { avMappingMediaNames, ensureShowSchemas, estimateShowFileVersion, formatLocalDesignNotice, isShowSchemaLoadingError, makeShowFile, makeShowFileAsync, MAX_SHOW_JSON_BYTES, MVR_IMPORT_SCHEMA_VERSIONS, MVR_XCHANGE_SCHEMA_VERSIONS, normalizeInterchange, parseShowFile, parseShowFileAsync, planShowFileVersions, pruneInterchangeFixtureSpecs, pruneRemovedFixtureInterchange, pruneRemovedLayoutInterchange, referencedFiles, retireSupersededFixtureFocus, SAVED_DESIGN_SCHEMA_VERSIONS, showSchemasReady, warmShowSchemasInPairs, withShowSchemas, type DesignContent, type NativeStage, type ShowInterchange, type ShowTimeline } from './data/showFile';
 import { addCrowdAssetDigests, crowdLayoutResizeError, type CrowdCastMode, type CrowdLayout } from './data/crowdPlacement';
 import { ledPlacement } from './data/stageEquipment';
 import { hasCatalogFixtures } from './data/equipmentCatalog';
@@ -134,7 +134,7 @@ import {
   type SessionRecoveryEnvelope,
   type SessionRecoveryMediaMeta,
 } from './data/sessionRecovery';
-import { deriveShowShotDocumentId } from './data/savedShots';
+import { deriveShowShotDocumentId } from './data/shotDocumentId';
 import { createFileCommitQueue, type FileCommitOutcome } from './data/fileCommitQueue';
 import {
   beginDocumentReplacement,
@@ -1942,7 +1942,14 @@ export const App: React.FC = () => {
   recoverableSessionRef.current = recoverableSession;
   const pendingSessionOfferRef = useRef<SessionRecoveryEnvelope | null>(null);
   const sessionBootLoadInFlightRef = useRef(false);
-  const hasPendingSessionOffer = () => Boolean(recoverableSessionRef.current || pendingSessionOfferRef.current || sessionBootLoadInFlightRef.current);
+  // True once the user moved to another document while an unclaimed recovery stayed on offer: that offer no longer
+  // pauses checkpoints, and the new document checkpoints beside it (QA D2).
+  const retainedSessionOfferRef = useRef(false);
+  const hasPendingSessionOffer = () => Boolean(
+    (recoverableSessionRef.current && !retainedSessionOfferRef.current)
+    || pendingSessionOfferRef.current
+    || sessionBootLoadInFlightRef.current,
+  );
   const [fileDirty, setFileDirty] = useState(false);
   const fileDirtyRef = useRef(false);
   fileDirtyRef.current = fileDirty;
@@ -6104,7 +6111,7 @@ export const App: React.FC = () => {
       return;
     }
     const referenced = referencedFiles({ music: expectedMusic.current, screen: screenRef.current },
-      cuesRef.current, timelineRef.current.read(), nativeStage.current);
+      cuesRef.current, timelineRef.current.read(), nativeStage.current, assetKey => assets.current.has(assetKey));
     if (referenced.has(key) || !current) return;
     assets.current.delete(key);
     if (current.url) releaseUrl(current.url);
@@ -6718,7 +6725,8 @@ export const App: React.FC = () => {
     }
 
     const { file, nextRig, bundledMedia } = doc;
-    const referenced = referencedFiles(file.media, file.cues, file.timeline, file.stage);
+    const bundledKeys = new Set(bundledMedia.map(item => item.kind + ':' + item.file.name));
+    const referenced = referencedFiles(file.media, file.cues, file.timeline, file.stage, key => bundledKeys.has(key));
     const wall = file.media?.screen ?? NO_SCREEN;
     for (const { kind, file: medium } of bundledMedia) registerAsset(kind, medium);
     const look = { ...wallLook(file.look, wall), autoDirector: false };
@@ -7056,7 +7064,8 @@ export const App: React.FC = () => {
     options?: { preserveRecovery?: boolean; recoveryBase?: TransportFrame; preserveSession?: boolean; fromDesktopPipeline?: boolean; fromTemplate?: boolean },
   ) => {
     const nextRig = normalizeDesign(file.rig);
-    const referenced = referencedFiles(file.media, file.cues, file.timeline, file.stage);
+    const bundledKeys = new Set(bundledMedia.map(item => item.kind + ':' + item.file.name));
+    const referenced = referencedFiles(file.media, file.cues, file.timeline, file.stage, key => bundledKeys.has(key));
     const wall = file.media?.screen ?? NO_SCREEN;
     // H1: Any document open outside the desktop main-process openToken pipeline (drag-drop, file input,
     // example, restore, recovery, New Show) MUST detach main's prior file path so Ctrl+S never overwrites it.
@@ -7109,6 +7118,7 @@ export const App: React.FC = () => {
           adopted: adoptedSessionRef.current,
         };
         adoptedSessionRef.current = null;
+        if (recoverableSessionRef.current) retainedSessionOfferRef.current = true;
         void defaultSessionRecoveryStore.clearOwned(outgoingSession);
       }
       installStage(file.stage);
@@ -7248,21 +7258,21 @@ export const App: React.FC = () => {
     consent: DocumentReplacementConsent,
     desktopOpenToken?: string,
   ): Promise<'show' | 'loose' | 'rig' | 'pending-loose' | 'cancelled'> => {
-    const [{ parseLooseShow, parseImportedShowJson }] = await Promise.all([loadShowBundle(), preloadShowSchemaForDocumentJson(text)]);
+    const { parseDocumentJsonAsync } = await loadShowBundle();
+    const parsed = await parseDocumentJsonAsync(text);
     if (replacementCancelled(consent)) return 'cancelled';
     const fromDesktopPipeline = Boolean(desktopOpenToken);
-    const loose = parseLooseShow(text);
-    if (loose?.entries.length) {
-      setPendingLooseShow({ ...loose, request: consent.request, consent, desktopOpenToken });
-      setFilesOpen(false);
-      return 'pending-loose';
-    } else if (loose) {
-      installShowDocument(loose.show, [], undefined, [], { fromDesktopPipeline });
+    if (parsed.kind === 'loose') {
+      if (parsed.entries.length) {
+        setPendingLooseShow({ show: parsed.show, entries: parsed.entries, request: consent.request, consent, desktopOpenToken });
+        setFilesOpen(false);
+        return 'pending-loose';
+      }
+      installShowDocument(parsed.show, [], undefined, [], { fromDesktopPipeline });
       return 'loose';
-    } else {
-      const kind = openDocument(parseImportedShowJson(text), [], fromDesktopPipeline);
-      return kind ?? 'cancelled';
     }
+    const kind = openDocument(parsed, [], fromDesktopPipeline);
+    return kind ?? 'cancelled';
   };
   const finishLooseRelink = async (pending: NonNullable<typeof pendingLooseShow>, files: File[]) => {
     const { cacheOpenedVenueProps, relinkBundleAssets } = await loadShowBundle();
@@ -7760,7 +7770,7 @@ export const App: React.FC = () => {
               takeSavePendingRef.current = { requested: true, nonDraftRequested: true };
               continue;
             }
-            const referenced = referencedFiles(showFile.media, showFile.cues, showFile.timeline, showFile.stage);
+            const referenced = referencedFiles(showFile.media, showFile.cues, showFile.timeline, showFile.stage, key => mediaBindings.has(key));
             const mediaFiles: { kind: 'file' | 'image' | 'video'; file: File }[] = [];
             for (const key of referenced) {
               const asset = mediaBindings.get(key);
@@ -8037,6 +8047,7 @@ export const App: React.FC = () => {
             showJson,
             mediaMeta,
             forceOverwrite: runForce,
+            retainForeignOffer: retainedSessionOfferRef.current && Boolean(recoverableSessionRef.current),
           });
           if (epoch !== sessionRecoveryEpochRef.current || snapDocId !== sessionDocIdRef.current) continue;
           if (result.ok) {
@@ -8290,6 +8301,7 @@ export const App: React.FC = () => {
       if (replacementCancelled(consent)) return;
       if (recoverableSessionRef.current !== env) return;
       recoverableSessionRef.current = null;
+      retainedSessionOfferRef.current = false;
       setRecoverableSession(null);
       installShowDocumentRef.current(parsed, [], reference, [], {
         preserveRecovery: true,
@@ -8344,6 +8356,7 @@ export const App: React.FC = () => {
     sessionRecoveryEpochRef.current += 1;
     pendingSessionOfferRef.current = null;
     recoverableSessionRef.current = null;
+    retainedSessionOfferRef.current = false;
     setRecoverableSession(null);
     const clearWork = dismissed
       ? defaultSessionRecoveryStore.clearPresented({
@@ -8827,15 +8840,18 @@ export const App: React.FC = () => {
     return true;
   };
   const media = { music: readMusic(), screen: readScreen() };
-  const referencedMedia = useMemo(() => referencedFiles(media, cues, timeline.timeline, studioStage),
-    [studioStage, cues, timeline.timeline, media.music.name, media.music.kind, media.screen.name, media.screen.kind]);
+  const referencedMedia = useMemo(() => referencedFiles(media, cues, timeline.timeline, studioStage, key => assets.current.has(key)),
+    // `linkedVersion` changes whenever a file is linked or unlinked, which can change which mapping clip resolves.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [studioStage, cues, timeline.timeline, media.music.name, media.music.kind, media.screen.name, media.screen.kind, linkedVersion]);
   const missing = useMemo(() => [...referencedMedia].filter(k => !assets.current.has(k)).map(k => k.slice(k.indexOf(':') + 1)), [referencedMedia, linkedVersion]);
   const onRelink = (files: File[]) => {
     let count = 0;
     for (const f of files) {
       for (const kind of ['file','video','image'] as const) {
         const key = kind + ':' + f.name;
-        if (!referencedMedia.has(key) || assets.current.has(key)) continue;
+        const mappingClip = kind !== 'file' && avMappingMediaNames(studioStage).has(f.name);
+        if ((!referencedMedia.has(key) && !mappingClip) || assets.current.has(key)) continue;
         const asset = registerAsset(kind, f);
         if (replaying.current && replayMusicClock.current > 0 && kind === 'file' && expectedMusic.current.kind === 'file' && expectedMusic.current.name === f.name) {
           restoreReplayMusic(expectedMusic.current, performance.now() - replayMusicClock.current);
@@ -11841,7 +11857,7 @@ export const App: React.FC = () => {
             modelLoadErrors={modelLoadErrors}
             reservedWallIds={cableBookWallIds}
             availableMedia={[...assets.current].flatMap<{ kind: 'video' | 'image'; name: string }>(([k, v]) => k.startsWith('video:') ? [{ kind: 'video', name: v.file.name }] : k.startsWith('image:') ? [{ kind: 'image', name: v.file.name }] : [])}
-            onRegisterMediaFile={(kind, file) => { registerAsset(kind, file); }}
+            onRegisterMediaFile={() => { /* picks stay in the designer overlay; Apply links them inside the document edit */ }}
             onOpenAvOutputPreview={(draftStage, projectorId, mappingId) => setAvOutputPreview({ stage: draftStage, projectorId, mappingId })}
             onOpenAvPixelMapPreview={(draftStage, pixelMapId) => setAvPixelMapPreview({ stage: draftStage, pixelMapId })}
             getAvLiveSampleSource={(id) => engineRef.current?.getAvHost()?.getLiveSampleSource(id) ?? null}
@@ -11849,7 +11865,7 @@ export const App: React.FC = () => {
             getAvBlackout={() => Boolean(showStateRef.current.blackout || operatorBlackoutRef.current)}
             avLiveActiveCount={avLiveActiveCount}
             onStopAvLiveCapture={() => { avLiveManagerRef.current?.stopAll('Live capture stopped.'); }}
-            crowd={designerSavedDraft ? designerSavedDraft.crowd : studioCrowd} laserState={showState.laser} ildaClip={ildaClip} onClose={closeDesigner} onChange={(next, stage, crowd, replacing, stagedAssets) => {
+            crowd={designerSavedDraft ? designerSavedDraft.crowd : studioCrowd} laserState={showState.laser} ildaClip={ildaClip} onClose={closeDesigner} onChange={(next, stage, crowd, replacing, stagedAssets, avMediaFiles) => {
             if (!capabilitiesRef.current.edit || !designerOpenRef.current) return false;
             const mountedAt = designerMountEpochRef.current;
             if (mountedAt.session !== sessionEpochRef.current || mountedAt.openReq !== openRequestRef.current || mountedAt.docEpoch !== desktopDocEpochRef.current) {
@@ -11891,7 +11907,13 @@ export const App: React.FC = () => {
               }
             }
             try {
+              // A picked clip may replace the main wall's file of the same name: history tracks that slot so
+              // Undo/Redo restore its bytes along with the stage.
+              const wallSlot = screenRef.current;
+              const wallMedia = wallSlot.kind === 'video' || wallSlot.kind === 'image'
+                ? { kind: wallSlot.kind, name: wallSlot.name } : undefined;
               applyDocumentEdit('Stage layout changed', () => {
+                for (const { kind, file } of avMediaFiles ?? []) registerAsset(kind, file);
                 if (replacingDesign) {
                   interchangeRef.current = undefined;
                   installCableBook(undefined);
@@ -11905,7 +11927,7 @@ export const App: React.FC = () => {
                 if (hadEvents || nextEvents.length) timeline.syncWallDuration(nextEvents.at(-1)?.atMs ?? 0, nextEvents.length > 0, true);
                 applyRig(next, true, replacingDesign || localDesignMode.current === 'preset' ? 'replace' : 'edit', !replacingDesign);
                 previewRig();
-              });
+              }, { wallMedia });
             } finally {
               nextAssets?.release();
             }

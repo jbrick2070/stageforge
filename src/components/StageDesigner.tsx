@@ -202,6 +202,7 @@ type EditorProps = {
   /** Wall IDs referenced by cableBook so newly added walls never silently reuse a deleted wall's ID. */
   reservedWallIds?: ReadonlySet<string>;
   availableMedia?: readonly { kind: 'video' | 'image'; name: string }[];
+  /** Presence enables picking AV clips; picked files stay in a designer-local overlay until `onChange` hands them over. */
   onRegisterMediaFile?: (kind: 'video' | 'image', file: File) => void;
   onOpenAvOutputPreview?: (draftStage: NativeStage | undefined, projectorId?: string, mappingId?: string) => void;
   onOpenAvPixelMapPreview?: (draftStage: NativeStage | undefined, pixelMapId?: string) => void;
@@ -217,6 +218,8 @@ type EditorProps = {
     crowd: CrowdLayout | undefined,
     replacing: boolean,
     stagedAssets?: readonly BundleAssetInput[],
+    /** AV clips picked in the designer and still referenced by the applied mappings; the host links them inside the same edit. */
+    avMediaFiles?: readonly { kind: 'video' | 'image'; file: File }[],
   ) => boolean | void;
   onClose: () => void;
 };
@@ -1586,8 +1589,8 @@ export function StageDesigner({
         if (nextCrowd) resolveCrowdLayout(next, nextCrowd, { hideProceduralSeating: nextStage?.venue?.seating?.replaceProcedural === true });
         const activeModelDigests = addCrowdAssetDigests(new Set(nextStage?.layout?.models?.map(m => m.assetSha256)), nextCrowd);
         const keptStagedAssets = stagedAssets.filter(a => activeModelDigests.has(a.entry.sha256));
-        if (onChange(next, nextStage, nextCrowd, newDesignDrafts.current.has(draft), keptStagedAssets.length ? keptStagedAssets : undefined) === false) return;
-        for (const { kind, file } of avDraftMedia.current!.referenced(nextStage)) onRegisterMediaFile?.(kind, file);
+        const avMediaFiles = avDraftMedia.current!.referenced(nextStage);
+        if (onChange(next, nextStage, nextCrowd, newDesignDrafts.current.has(draft), keptStagedAssets.length ? keptStagedAssets : undefined, avMediaFiles.length ? avMediaFiles : undefined) === false) return;
         onClose();
       } catch (error) {
         setMessage(error instanceof Error ? error.message : 'Check the geometry before applying this design.');

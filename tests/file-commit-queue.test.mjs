@@ -141,3 +141,37 @@ test('D2 store: closing owners keep distinct offers while a third document clear
     releaseOwners[2]?.();
   }
 });
+
+test('D2 store: a new document checkpoints beside a retained offer and repeated saves never evict it', async () => {
+  const backend = createMemorySessionBackend();
+  const store = createSessionRecoveryStore(backend);
+  const release = [acquireRecoveryTabLease('tab-new')];
+  try {
+    const closed = await store.save({ documentId: 'doc-old', ownerTabId: 'tab-closed', expectedRevision: 0, nextRevision: 1, rigName: 'Old', cueCount: 1, showJson: '{"n":0}' });
+    assert.equal(closed.ok, true);
+    const owned = new Set(['doc-new']);
+    const base = { documentId: 'doc-new', ownerTabId: 'tab-new', ownedDocumentIds: owned, rigName: 'New', cueCount: 1 };
+    // Without the retain flag the conflict guard still protects an undecided offer.
+    const blocked = await store.save({ ...base, expectedRevision: 0, nextRevision: 1, showJson: '{"n":1}' });
+    assert.equal(blocked.ok, false);
+    const first = await store.save({ ...base, expectedRevision: 0, nextRevision: 1, showJson: '{"n":1}', retainForeignOffer: true });
+    assert.equal(first.ok, true);
+    for (let rev = 2; rev <= 4; rev++) {
+      const next = await store.save({ ...base, expectedRevision: rev - 1, nextRevision: rev, showJson: `{"n":${rev}}`, retainForeignOffer: true });
+      assert.equal(next.ok, true);
+    }
+    const pair = await store.load();
+    assert.equal(pair.current?.documentId, 'doc-new');
+    assert.equal(pair.current?.revision, 4);
+    assert.equal(pair.previous?.documentId, 'doc-old');
+    assert.equal(pair.previous?.showJson, '{"n":0}');
+    // Dismissing the retained offer removes exactly that slot and keeps the new document's checkpoint.
+    const cleared = await store.clearPresented({ requesterTabId: 'tab-new', envelope: closed.envelope });
+    assert.equal(cleared.cleared, true);
+    const after = await store.load();
+    assert.equal(after.current?.documentId, 'doc-new');
+    assert.equal(after.previous, null);
+  } finally {
+    release[0]?.();
+  }
+});
