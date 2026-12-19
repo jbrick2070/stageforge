@@ -131,7 +131,7 @@ test('Realism 7 deterministic SIM and wire DMX observation', async ({ page }, in
   await observeZoomDmx(page, info, false);
 });
 
-test('Realism 7 deterministic serial DMX observation', async ({ page }, info) => {
+test('Realism 7 deterministic serial DMX observation @dev-probe', async ({ page }, info) => {
   test.skip(process.env.PW_PRODUCTION === '1', 'Direct serial buffer snapshots require the development probe.');
   await observeZoomDmx(page, info, true);
 });
@@ -345,7 +345,7 @@ test('Realism 7 deterministic SIM and wire prism DMX observation', async ({ page
   await observePrismDmx(page, info, false);
 });
 
-test('Realism 7 deterministic serial prism DMX observation', async ({ page }, info) => {
+test('Realism 7 deterministic serial prism DMX observation @dev-probe', async ({ page }, info) => {
   test.skip(process.env.PW_PRODUCTION === '1', 'Direct serial buffer snapshots require the development probe.');
   await observePrismDmx(page, info, true);
 });
@@ -527,7 +527,7 @@ test('Realism 7 deterministic SIM and wire dimmer DMX observation', async ({ pag
   await observeDimmerDmx(page, info, false);
 });
 
-test('Realism 7 deterministic serial dimmer DMX observation', async ({ page }, info) => {
+test('Realism 7 deterministic serial dimmer DMX observation @dev-probe', async ({ page }, info) => {
   test.skip(process.env.PW_PRODUCTION === '1', 'Direct serial buffer snapshots require the development probe.');
   await observeDimmerDmx(page, info, true);
 });
@@ -546,7 +546,16 @@ async function openDimmerPreview(page) {
     p.setFullRateStrobePreview(true);
   });
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe.beamAxes().filter((beam) => beam.optics.emitted > 0.001).length)).toBe(9);
-  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+  // The page clock keeps running until paused; on a loaded machine the target can already be in the past by the
+  // time pauseAt runs, so re-read the clock and retry with a wider margin instead of failing on scheduling jitter.
+  for (let margin = 1000, attempt = 0; ; margin *= 4, attempt++) {
+    try {
+      await page.clock.pauseAt((await page.evaluate(() => Date.now())) + margin);
+      break;
+    } catch (error) {
+      if (attempt >= 3 || !/fast-forward to the past/.test(String(error))) throw error;
+    }
+  }
   return file;
 }
 
@@ -644,6 +653,8 @@ test('Realism 7 MegaPointe square-law preview reaches aerial, lens and receiver 
     await info.attach(`square-law-${level}`, { body: Buffer.from(batched.split(',')[1], 'base64'), contentType: 'image/png' });
     expect(signal).toBeGreaterThan(0.0001);
     expect(parity).toBeLessThan(signal * 0.15);
+    // First frame after a batch rebuild must already match the unbatched image (was 0.0141 with the dark placeholder).
+    expect(parity).toBeLessThan(0.000236);
     expect(on.batching.proxied).toBe(6);
     expect(on.batching.released).toBe(0);
   }
@@ -741,7 +752,7 @@ test('Realism 7 MegaPointe square-law preview preserves addressed colour and lim
   }
 });
 
-test('Realism 7 MegaPointe square-law preview composes mapped audio, demo and strobe @safety', async ({ page }) => {
+test('Realism 7 MegaPointe square-law preview composes mapped audio, demo and strobe @safety @dev-probe', async ({ page }) => {
   test.skip(process.env.PW_PRODUCTION === '1', 'Synthetic audio frame injection requires the development probe.');
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1000, height: 700 });
@@ -778,10 +789,22 @@ test('Realism 7 MegaPointe square-law preview composes mapped audio, demo and st
     p.stepAndReadLuminance(220, audio);
     p.stepAndReadLuminance(220, audio);
     const mapped = { command: level(), preview: preview(), active: p.audioModulation().active, boost: p.fixtureParams().legacyBoost };
+    const applied = () => p.beamLevels().find(({ unitId }) => unitId === id).appliedDimmer;
     p.patchShowState({ beamIntensity: 0.05, audioReactive: false, autoDirector: true });
+    // Step 192 is the phrase transition: the director command is legitimately zero there.
     p.stepAndReadLuminance(200, { ...audio, demo: getDemoPosition(192) });
-    const directed = { command: level(), preview: preview() };
-    return { amplified, halfStrobe, fullStrobe, mapped, directed };
+    const boundary = { command: level(), applied: applied(), preview: preview() };
+    // Step 224 is mid-phrase. The group command rises immediately but the head fades toward it, so advance
+    // deterministic 200 ms ticks until the individual applied level settles (bounded).
+    const settle = [];
+    let directed = null;
+    for (let tick = 0; tick < 30 && !directed; tick++) {
+      p.stepAndReadLuminance(200, { ...audio, demo: getDemoPosition(224) });
+      const sample = { tick, command: level(), applied: applied(), preview: preview() };
+      settle.push([sample.tick, sample.command, sample.applied, sample.preview]);
+      if (sample.command > 0.3 && Math.abs(sample.applied - sample.command) < 1e-6) directed = sample;
+    }
+    return { amplified, halfStrobe, fullStrobe, mapped, boundary, directed, settle };
   });
   expect(effects.amplified.boost).toBeCloseTo(0.8, 8);
   const gain = 1 + 0.48 * effects.amplified.boost;
@@ -792,6 +815,10 @@ test('Realism 7 MegaPointe square-law preview composes mapped audio, demo and st
   expect(effects.mapped.boost).toBe(0);
   expect(effects.mapped.command).toBeCloseTo(0.5, 7);
   expect(effects.mapped.preview).toBeCloseTo(effects.mapped.command ** 2, 7);
+  expect(effects.boundary.command).toBe(0);
+  expect(effects.boundary.preview).toBeCloseTo(effects.boundary.applied ** 2, 7);
+  expect(effects.directed, `applied dimmer never settled: ${JSON.stringify(effects.settle)}`).not.toBeNull();
   expect(effects.directed.command).toBeGreaterThan(0.3);
-  expect(effects.directed.preview).toBeCloseTo(effects.directed.command ** 2, 7);
+  expect(effects.directed.applied).toBeCloseTo(effects.directed.command, 6);
+  expect(effects.directed.preview).toBeCloseTo(effects.directed.applied ** 2, 7);
 });

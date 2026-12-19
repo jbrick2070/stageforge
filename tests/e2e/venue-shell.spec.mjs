@@ -129,6 +129,18 @@ test('Venue V4 shell authors walls, doors and ceiling in Stage Designer, survive
   expect(viewerErrors).toEqual([]);
 });
 
+// The cyclorama is identified by its semantic role, never by a material colour (the muslin tint changes while PBR loads).
+const readCycloramaZ = () => {
+  const host = window.stageforgeProbe.getOfflineSessionHost();
+  const cyc = host.venueRoot?.children.find((c) => c.isMesh && c.userData?.venueRole === 'cyclorama');
+  if (!cyc) return null;
+  // The venue is baked into shared-material meshes, so the plane's world position is its geometry centre in world space.
+  cyc.updateWorldMatrix(true, false);
+  cyc.geometry.computeBoundingBox();
+  const world = cyc.geometry.boundingBox.getCenter(host.cameraTargetPos.clone()).applyMatrix4(cyc.matrixWorld);
+  return { z: Number(world.z.toFixed(2)), name: cyc.name, count: host.venueRoot.children.filter((c) => c.userData?.venueRole === 'cyclorama').length };
+};
+
 test('Small Proscenium Theatre keeps cyclorama when LED wall is off and gives unobstructed FOH & Overhead LED sightlines when on', async ({ page }) => {
   const errors = [];
   page.on('pageerror', (err) => errors.push(err.message));
@@ -140,25 +152,19 @@ test('Small Proscenium Theatre keeps cyclorama when LED wall is off and gives un
   await page.getByRole('button', { name: /Small Proscenium Theatre/ }).click();
 
   // Wait for theatre venue rebuild with screen OFF; confirm cyclorama stays at ~ -4.05 m.
-  await expect.poll(async () => page.evaluate(() => {
-    const host = window.stageforgeProbe.getOfflineSessionHost();
-    const cyc = host.venueRoot?.children.find((c) => c.isMesh && c.material?.color?.getHex?.() === 0xc4c7ce);
-    if (!cyc) return null;
-    cyc.geometry.computeBoundingBox();
-    return Number(((cyc.geometry.boundingBox.min.z + cyc.geometry.boundingBox.max.z) / 2).toFixed(2));
-  }), { timeout: 10_000 }).toBe(-4.05);
+  await expect.poll(async () => page.evaluate(readCycloramaZ), { timeout: 10_000 }).toEqual({ z: -4.05, name: 'Cyclorama', count: 1 });
 
   // Turn the optional Main LED Wall ON inside Rig Builder (ToggleChip button).
   await page.getByRole('button', { name: /^Main LED Wall/ }).click();
 
   // Confirm cyclorama recessed behind the LED wall (-4.10 m) to ~ -5.35 m.
-  await expect.poll(async () => page.evaluate(() => {
-    const host = window.stageforgeProbe.getOfflineSessionHost();
-    const cyc = host.venueRoot?.children.find((c) => c.isMesh && c.material?.color?.getHex?.() === 0xc4c7ce);
-    if (!cyc) return null;
-    cyc.geometry.computeBoundingBox();
-    return Number(((cyc.geometry.boundingBox.min.z + cyc.geometry.boundingBox.max.z) / 2).toFixed(2));
-  }), { timeout: 10_000 }).toBeLessThan(-4.8);
+  await expect.poll(async () => page.evaluate(readCycloramaZ), { timeout: 10_000 }).toEqual({ z: -5.35, name: 'Cyclorama', count: 1 });
+
+  // Warm texture cache: the muslin PBR maps are now resident, so rebuild the venue through both LED states again.
+  await page.getByRole('button', { name: /^Main LED Wall/ }).click();
+  await expect.poll(async () => page.evaluate(readCycloramaZ), { timeout: 10_000 }).toEqual({ z: -4.05, name: 'Cyclorama', count: 1 });
+  await page.getByRole('button', { name: /^Main LED Wall/ }).click();
+  await expect.poll(async () => page.evaluate(readCycloramaZ), { timeout: 10_000 }).toEqual({ z: -5.35, name: 'Cyclorama', count: 1 });
 
   // Close Rig Builder so camera controls are clear.
   await page.keyboard.press('Escape');
@@ -175,9 +181,13 @@ test('Small Proscenium Theatre keeps cyclorama when LED wall is off and gives un
       if (!ledMesh || !deckObj) return { ok: false, reason: 'missing led or deck' };
 
       // Find the cyclorama mesh bounding Z to confirm it is strictly behind the LED wall.
-      const cyc = host.venueRoot?.children.find((c) => c.isMesh && c.material?.color?.getHex?.() === 0xc4c7ce);
-      cyc?.geometry.computeBoundingBox();
-      const cycZ = cyc ? (cyc.geometry.boundingBox.min.z + cyc.geometry.boundingBox.max.z) / 2 : -99;
+      const cycZ = (() => {
+        const cyc = host.venueRoot?.children.find((c) => c.isMesh && c.userData?.venueRole === 'cyclorama');
+        if (!cyc) return -99;
+        cyc.updateWorldMatrix(true, false);
+        cyc.geometry.computeBoundingBox();
+        return cyc.geometry.boundingBox.getCenter(eye.clone()).applyMatrix4(cyc.matrixWorld).z;
+      })();
 
       ledMesh.updateWorldMatrix(true, true);
       const ledPos = ledMesh.getWorldPosition(eye.clone());

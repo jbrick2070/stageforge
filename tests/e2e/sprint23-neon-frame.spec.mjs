@@ -1,4 +1,5 @@
 import { openLegacyArena } from '../support/open-legacy-arena.mjs';
+import { computeMedian, runControlledPhoneBenchmark, waitForRenderedFrame } from '../support/phone-perf-benchmark.mjs';
 import { playSynthDemo } from '../support/play-synth-demo.mjs';
 import { expect, test } from '@playwright/test';
 import { createHash } from 'node:crypto';
@@ -69,8 +70,8 @@ function mvrFingerprint(bytes) {
   return Object.fromEntries(Object.entries(archive).sort(([a], [b]) => a.localeCompare(b)).map(([name, data]) => [name, sha256(data)]));
 }
 
-async function openNeonArena(page) {
-  await page.setViewportSize({ width: 1280, height: 720 });
+async function openNeonArena(page, viewport = { width: 1280, height: 720 }) {
+  await page.setViewportSize(viewport);
   await page.goto('/?probe');
   await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe)).toBe('function');
   await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ detailedHumans: false }));
@@ -407,8 +408,8 @@ test('Sprint 23B: neon architecture visuals, accessibility, exports, lifecycle @
 
 });
 
-async function openNeonBenchmark(page) {
-  await openNeonArena(page);
+async function openNeonBenchmark(page, viewport) {
+  await openNeonArena(page, viewport);
   await page.getByRole('button', { name: 'Show files', exact: true }).click();
   const files = page.getByRole('dialog', { name: 'Show files' });
   if ((await page.locator('main').getAttribute('data-file-dirty')) === 'true') {
@@ -441,7 +442,14 @@ const measurePairs = async (page, pairs, warmupFrames, sampleFrames) => {
   }
   return out;
 };
-const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
+// Pairs alternate AB/BA, so subtract within each pair (cancelling slow drift) before taking the median.
+const pairedDeltas = (samples) => samples
+  .filter((_, i) => i % 2 === 0)
+  .map((first, i) => {
+    const second = samples[i * 2 + 1];
+    const delta = first.report.cpuTotalMs.p50 - second.report.cpuTotalMs.p50;
+    return first.enabled ? delta : -delta;
+  });
 const summarize = (pairs) => ({
   offP50: pairs.filter((x) => !x.enabled).map((x) => x.report.cpuTotalMs.p50),
   onP50: pairs.filter((x) => x.enabled).map((x) => x.report.cpuTotalMs.p50),
@@ -453,36 +461,58 @@ const summarize = (pairs) => ({
   gpuOnP50: pairs.filter((x) => x.enabled).map((x) => x.report.gpuMs.p50),
 });
 
-test('Sprint 23B: neon frame desktop and phone CPU p50 budgets @serial-perf', async ({ page }) => {
+test('Sprint 23B: neon frame desktop and phone CPU p50 budgets @serial-perf @phone-benchmark', async ({ page }, testInfo) => {
   test.setTimeout(360_000);
   await openNeonBenchmark(page);
   await page.setViewportSize({ width: 1280, height: 720 });
   const laptopPairs = await measurePairs(page, 3, 12, 36);
   const laptop = summarize(laptopPairs);
-  laptop.deltaP50 = Number((median(laptop.onP50) - median(laptop.offP50)).toFixed(3));
+  laptop.pairDeltasP50 = pairedDeltas(laptopPairs).map((d) => Number(d.toFixed(3)));
+  laptop.deltaP50 = Number(computeMedian(laptop.pairDeltasP50).toFixed(3));
   laptop.debugRenderer = laptopPairs[0].probe.debugRenderer;
 
-  const cdp = await page.context().newCDPSession(page);
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.evaluate(() => window.stageforgeProbe.setRenderSettings({ phoneFrameRate: 'full' }));
-  let phonePairs;
+  // Release the desktop engine, then measure a clean low-tier phone page under the controlled A/B + A/A protocol
+  // (warmup, pinned full pacing, 4x throttle, noise calibration, explicit inconclusive outcomes).
+  await page.goto('about:blank');
+  const phonePage = await page.context().newPage();
+  let phone;
   try {
-    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
-    phonePairs = await measurePairs(page, 3, 10, 30);
-    for (const { probe, report } of phonePairs) {
-      expect(probe.pacing).toBe('full');
-      expect(report.cpuTotalMs.count).toBe(30);
-    }
+    await openNeonBenchmark(phonePage, { width: 390, height: 844 });
+    phone = await runControlledPhoneBenchmark(phonePage, {
+      name: 'sprint23b-neon-frame',
+      budgetMs: 0.35,
+      pairs: 4,
+      aaPairs: 3,
+      warmupFrames: 20,
+      sampleFrames: 90,
+      testInfo,
+      applySetting: async (target, enabled) => {
+        await target.evaluate((lookNeonFrame) => window.stageforgeProbe.setRenderSettings({
+          lookNeonFrame, trueColour: false, reducedEffects: false, lookOutput: true, bloom: 'auto', aa: 'auto',
+        }), enabled);
+        await waitForRenderedFrame(target);
+      },
+      assertPath: (enabled, probe) => {
+        if (probe.settings?.lookNeonFrame !== enabled) {
+          throw new Error(`Expected lookNeonFrame=${String(enabled)}, got ${String(probe.settings?.lookNeonFrame)}`);
+        }
+      },
+    });
   } finally {
-    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 }).catch(() => {});
-    await cdp.detach().catch(() => {});
+    await phonePage.close().catch(() => {});
   }
-  const phone = summarize(phonePairs);
-  phone.deltaP50 = Number((median(phone.onP50) - median(phone.offP50)).toFixed(3));
-  phone.debugRenderer = phonePairs[0].probe.debugRenderer;
-  console.log('[SPRINT23B_BUDGET]', JSON.stringify({ laptop, phone, measurementResolutionMs: 0.1 }));
+  console.log('[SPRINT23B_BUDGET]', JSON.stringify({
+    laptop,
+    phone: {
+      classification: phone.classification, offP50: phone.offP50, onP50: phone.onP50, pairDeltasP50: phone.pairDeltasP50,
+      deltaP50: phone.deltaP50, unpairedMedianDeltaP50: phone.unpairedMedianDeltaP50, aaDeltasP50: phone.aaDeltasP50,
+      noiseCeilingMs: phone.noiseCeilingMs, debugRenderer: phone.debugRenderer,
+    },
+    measurementResolutionMs: 0.1,
+  }));
 
-  // Profiler percentiles are reported at 0.1 ms; include half a bin in the ceiling assertion.
+  // Profiler percentiles are reported at 0.1 ms; include half a bin in the ceiling assertion. Thresholds are unchanged.
   expect(laptop.deltaP50).toBeLessThanOrEqual(0.20);
+  expect(phone.classification).toBe('passed');
   expect(phone.deltaP50).toBeLessThanOrEqual(0.35);
 });

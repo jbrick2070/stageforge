@@ -195,6 +195,7 @@ export class WebXrAudienceScene {
     g.__sfWebXrActive = (g.__sfWebXrActive ?? 0) + 1;
     this.webXrFlagActive = true;
     // Enforce the Quest 3S albedo-only venue PBR gate during in-page WebXR sessions (`webXrLease`).
+    const detached = new Set<THREE.Texture>();
     this.scene.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh) || obj.layers.mask !== 1) return;
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
@@ -202,17 +203,36 @@ export class WebXrAudienceScene {
         if (!(m instanceof THREE.MeshStandardMaterial) || !m.userData?.venuePbr || this.strippedVenuePbr.has(m)) continue;
         if (!m.normalMap && !m.roughnessMap && !m.aoMap) continue;
         this.strippedVenuePbr.set(m, { normalMap: m.normalMap, roughnessMap: m.roughnessMap, aoMap: m.aoMap, roughness: m.roughness });
-        if (m.normalMap?.userData?.sharedVenueTexture) m.normalMap = null;
+        if (m.normalMap?.userData?.sharedVenueTexture) { detached.add(m.normalMap); m.normalMap = null; }
         if (m.roughnessMap?.userData?.sharedVenueTexture) {
+          detached.add(m.roughnessMap);
           m.roughnessMap = null;
           // Restore pre-ORM specular response (e.g. Arena floor 0.67; VenueConsolidatedSurface defaults to 1.0 so scale by ~0.65).
           const baseR = m.name === 'VenueConsolidatedSurface' ? undefined : (m.userData.__venuePbrBase?.r as number | undefined);
           m.roughness = baseR !== undefined ? baseR : Math.min(m.roughness, 0.65);
         }
-        if (m.aoMap?.userData?.sharedVenueTexture) m.aoMap = null;
+        if (m.aoMap?.userData?.sharedVenueTexture) { detached.add(m.aoMap); m.aoMap = null; }
         m.needsUpdate = true;
       }
     });
+    this.releaseDetachedDetailMaps(detached);
+  }
+
+  /**
+   * Free the GPU copies of detail maps that stereo rendering no longer samples. Only the renderer allocation goes:
+   * the CPU image stays cached, so exit re-binds the same texture objects and three re-uploads them lazily. Maps
+   * still referenced by any other material in the scene keep their allocation (no global cache clear).
+   */
+  private releaseDetachedDetailMaps(detached: ReadonlySet<THREE.Texture>) {
+    if (!detached.size) return;
+    const inUse = new Set<THREE.Texture>();
+    this.scene.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      for (const m of Array.isArray(obj.material) ? obj.material : [obj.material]) {
+        for (const value of Object.values(m)) if (value instanceof THREE.Texture && detached.has(value)) inUse.add(value);
+      }
+    });
+    for (const texture of detached) if (!inUse.has(texture)) texture.dispose();
   }
 
   private addController(index: number) {
@@ -503,7 +523,7 @@ export class WebXrAudienceScene {
       if (g.__sfWebXrActive) g.__sfWebXrActive = Math.max(0, g.__sfWebXrActive - 1);
     }
     if (!(globalThis as { __sfWebXrActive?: number }).__sfWebXrActive) {
-      for (const [m, saved] of this.strippedVenuePbr) {
+      const restoreDeferred = (m: THREE.MeshStandardMaterial): boolean => {
         const deferred = m.userData?.__venuePbrXrDetail as {
           normalMap: THREE.Texture;
           normalScale: number;
@@ -512,30 +532,41 @@ export class WebXrAudienceScene {
           aoMap: THREE.Texture;
           aoMapIntensity: number;
         } | undefined;
-        if (deferred) {
-          if (!m.normalMap) {
-            m.normalMap = deferred.normalMap;
-            m.normalScale.set(deferred.normalScale, deferred.normalScale);
-          }
-          if (!m.roughnessMap) {
-            m.roughnessMap = deferred.roughnessMap;
-            m.roughness = deferred.roughness;
-          }
-          if (!m.aoMap) {
-            m.aoMap = deferred.aoMap;
-            m.aoMapIntensity = deferred.aoMapIntensity;
-          }
-          delete m.userData.__venuePbrXrDetail;
-        } else {
+        if (!deferred) return false;
+        if (!m.normalMap) {
+          m.normalMap = deferred.normalMap;
+          m.normalScale.set(deferred.normalScale, deferred.normalScale);
+        }
+        if (!m.roughnessMap) {
+          m.roughnessMap = deferred.roughnessMap;
+          m.roughness = deferred.roughness;
+        }
+        if (!m.aoMap) {
+          m.aoMap = deferred.aoMap;
+          m.aoMapIntensity = deferred.aoMapIntensity;
+        }
+        delete m.userData.__venuePbrXrDetail;
+        m.needsUpdate = true;
+        return true;
+      };
+      for (const [m, saved] of this.strippedVenuePbr) {
+        if (!restoreDeferred(m)) {
           if (!m.normalMap) m.normalMap = saved.normalMap;
           if (!m.roughnessMap) {
             m.roughnessMap = saved.roughnessMap;
             m.roughness = saved.roughness;
           }
           if (!m.aoMap) m.aoMap = saved.aoMap;
+          m.needsUpdate = true;
         }
-        m.needsUpdate = true;
       }
+      // Detail maps that resolved during XR for materials that had nothing to strip on entry (e.g. detail-only drapes).
+      this.scene.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh)) return;
+        for (const m of Array.isArray(obj.material) ? obj.material : [obj.material]) {
+          if (m instanceof THREE.MeshStandardMaterial) restoreDeferred(m);
+        }
+      });
     }
     this.strippedVenuePbr.clear();
     for (const controller of this.controllers) {

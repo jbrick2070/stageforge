@@ -307,6 +307,9 @@ function batchHardware(group: THREE.Group) {
   group.updateMatrixWorld(true);
   const local = group.matrixWorld.clone().invert();
   const batches = new Map<THREE.Material, Map<ExportRole, THREE.BufferGeometry[]>>();
+  // Semantic identity (e.g. the cyclorama) of a bucket's sole contributor survives baking, so callers never have to
+  // locate a surface by its colour.
+  const identities = new Map<THREE.BufferGeometry[], { name: string; venueRole: unknown }>();
   group.traverse((object) => {
     if (!(object instanceof THREE.Mesh)) return;
     const role = exportRoleOf(object);
@@ -316,6 +319,7 @@ function batchHardware(group: THREE.Group) {
     const geometry = object.geometry.clone();
     geometry.applyMatrix4(new THREE.Matrix4().multiplyMatrices(local, object.matrixWorld));
     parts.push(geometry);
+    if (object.userData.venueRole !== undefined) identities.set(parts, { name: object.name, venueRole: object.userData.venueRole });
     byRole.set(role, parts);
     batches.set(object.material, byRole);
   });
@@ -327,7 +331,13 @@ function batchHardware(group: THREE.Group) {
       const indexed = parts.every(geometry => geometry.index !== null);
       const attributes = indexed ? parts : parts.map(geometry => geometry.index ? geometry.toNonIndexed() : geometry);
       const geometry = mergeGeometries(attributes, false)!;
-      group.add(withExportRole(new THREE.Mesh(geometry, material), role));
+      const merged = withExportRole(new THREE.Mesh(geometry, material), role);
+      const identity = identities.get(parts);
+      if (identity && parts.length === 1) {
+        merged.name = identity.name;
+        merged.userData.venueRole = identity.venueRole;
+      }
+      group.add(merged);
     }
   }
 }
@@ -1656,6 +1666,8 @@ function buildTheatreHouse(
       new THREE.Mesh(scalePlaneUvs(new THREE.PlaneGeometry(openW + 3, 9.5), 2.0), cyclorama),
       'stage',
     );
+    cyc.name = 'Cyclorama';
+    cyc.userData.venueRole = 'cyclorama';
     cyc.position.set(0, stageHeight + 4.75, cycZ);
     group.add(cyc);
     addBox(group, velour, 0, stageHeight + 0.25, cycZ + 0.6, openW + 3, 0.5, 0.1);

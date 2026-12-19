@@ -232,6 +232,14 @@ function isSafeVenueSurfaceMaterial(material: THREE.Material, stage = false): ma
   return true;
 }
 
+/** True once a source material holds real (non-placeholder) venue PBR maps for the slots its preset uses. */
+function hasResolvedVenueMaps(m: THREE.MeshStandardMaterial, albedoOnly: boolean): boolean {
+  const real = (t: THREE.Texture | null) => Boolean(t && ((t.image as { width?: number } | null)?.width ?? 0) > 1);
+  if (!real(m.map)) return false;
+  if (albedoOnly || (globalThis as { __sfWebXrActive?: number }).__sfWebXrActive) return true;
+  return real(m.normalMap) && real(m.roughnessMap) && real(m.aoMap);
+}
+
 function createVenueSurfaceMaterial(template: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
     name: 'VenueConsolidatedSurface',
@@ -893,11 +901,24 @@ export class RenderBatcher {
           const t = bucket.template;
           Object.assign(mergedMat, { map: t.map, normalMap: t.normalMap, roughnessMap: t.roughnessMap, aoMap: t.aoMap });
           mergedMat.userData.venuePbr = pbrTag;
-          mergedMat.color.setHex(0x38383c);
+          if (hasResolvedVenueMaps(t, Boolean(pbrTag.l))) {
+            // The sources already carry their real PBR maps, so the async preset below would only re-assert this exact
+            // state. Start from it (white multiplier over the baked tint, the sources' detail scales) so the first
+            // frame after a rebuild matches the unbatched image instead of a dark placeholder.
+            mergedMat.color.setHex(0xffffff);
+            mergedMat.normalScale.copy(t.normalScale);
+            mergedMat.aoMapIntensity = t.aoMapIntensity;
+          } else {
+            // Truly unloaded textures: keep the dark fallback until the preset resolves.
+            mergedMat.color.setHex(0x38383c);
+          }
           void import('./venuePbrTextures')
-            .then((m) => m.applyVenuePbrPreset(mergedMat, pbrTag.p, Boolean(pbrTag.l), { colorHex: 0xffffff, roughness: 1 }))
-            .then((ok) => { if (!ok) mergedMat.userData.__pbrFailed = true; })
-            .catch(() => { mergedMat.userData.__pbrFailed = true; });
+            .then((m) => {
+              if (mergedMat.userData.__venuePbrDisposed) return true;
+              return m.applyVenuePbrPreset(mergedMat, pbrTag.p, Boolean(pbrTag.l), { colorHex: 0xffffff, roughness: 1 });
+            })
+            .then((ok) => { if (!ok && !mergedMat.userData.__venuePbrDisposed) mergedMat.userData.__pbrFailed = true; })
+            .catch(() => { if (!mergedMat.userData.__venuePbrDisposed) mergedMat.userData.__pbrFailed = true; });
         }
         const mergedMesh = withExportRole(new THREE.Mesh(merged, mergedMat), 'preview');
         mergedMesh.name = `Batch: ${stage ? 'Stage' : 'Venue'} ConsolidatedSurface`;
@@ -1195,7 +1216,11 @@ export class RenderBatcher {
       }
       merge.mesh.removeFromParent();
       merge.geometry.dispose();
-      if (merge.ownedMaterial) merge.material.dispose();
+      if (merge.ownedMaterial) {
+        // Late PBR callbacks for this batch must not touch (or flag) a material the renderer has released.
+        merge.material.userData.__venuePbrDisposed = true;
+        merge.material.dispose();
+      }
     }
     this.venueMerges = [];
   }

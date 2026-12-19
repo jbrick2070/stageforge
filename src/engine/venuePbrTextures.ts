@@ -433,7 +433,9 @@ export function applyVenuePbrSetToMaterial(
   if (material.userData?.__venuePbrDisposed) return false;
   const xrActive = Boolean((globalThis as { __sfWebXrActive?: number }).__sfWebXrActive);
   const effectiveAlbedoOnly = Boolean(options.albedoOnly || xrActive);
-  if (effectiveAlbedoOnly && options.detailOnly) return false;
+  // Only an explicit albedo-only + detail-only request is contradictory. A detail-only preset resolving
+  // during XR must still reach the deferred branch below so its real maps survive until exit.
+  if (options.albedoOnly && options.detailOnly) return false;
 
   // Record canonical pre-PBR fallback once so GLB export stays deterministic across load timing & tiers.
   if (!material.userData.__venuePbrBase) {

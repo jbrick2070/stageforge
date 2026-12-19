@@ -1742,3 +1742,27 @@ for (const profile of ['pc-link-high','standalone-low']) {
     }
   });
 }
+
+test('ten stereo entry/exit cycles stay inside the renderer texture budget and never grow', async ({ page }) => {
+  test.setTimeout(240_000);
+  await boot(page);
+  await openLegacyArena(page);
+  await playSynthDemo(page);
+  await page.getByRole('button', { name: /Arena Rock/ }).first().click();
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+
+  const inXr = [];
+  const afterExit = [];
+  for (let cycle = 0; cycle < 10; cycle++) {
+    await enter(page, cycle === 0);
+    await expect.poll(async () => (await xrState(page)).audience?.blink).toBe(null);
+    const state = await xrState(page);
+    expect(state.memory.textures, `cycle ${cycle}`).toBeLessThanOrEqual(state.audience.emulatorBudget.rendererTextures);
+    inXr.push(state.memory.textures);
+    await exit(page);
+    afterExit.push((await xrState(page)).memory.textures);
+  }
+  // Detail maps and desktop post targets are released on entry and lazily re-created on exit: no cycle may leak.
+  expect(Math.max(...inXr)).toBeLessThanOrEqual(inXr[0]);
+  expect(Math.max(...afterExit.slice(1))).toBeLessThanOrEqual(afterExit[0]);
+});

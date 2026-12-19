@@ -2462,6 +2462,9 @@ export class StageEngine {
       this.camera.up.set(0, 1, 0);
       this.camera.updateMatrixWorld(true);
       this.applyWebXrVisualSuppression();
+      // Stereo frames render straight to the XR layer, so the desktop composer/bloom targets are idle for the whole
+      // session. Free their GPU allocations (three re-creates them lazily when desktop rendering resumes after exit).
+      this.post?.releaseLostContextBindings();
 
       this.renderer.xr.enabled = true;
       this.renderer.xr.setReferenceSpaceType(config.referenceSpaceType);
