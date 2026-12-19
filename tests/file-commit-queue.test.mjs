@@ -97,6 +97,50 @@ test('D1 queue: distinct handle objects for one file share a lane via isSameEntr
   assert.deepEqual(first.log.commits.map(c => c.body), ['a', 'b']);
 });
 
+test('D1 queue: a lane matched through async isSameEntry that drained meanwhile is not joined', async () => {
+  const closeGate = gate();
+  const matchGate = gate();
+  const holdC = gate();
+  let active = 0;
+  let maxActive = 0;
+  const order = [];
+  const make = (name, { isSame, open, close } = {}) => ({
+    name,
+    entryId: 'entry-1',
+    async isSameEntry(other) { await isSame?.(); return other.entryId === 'entry-1'; },
+    async createWritable() {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      order.push('open:' + name);
+      await open?.();
+      return {
+        async write() {},
+        async close() { await close?.(); active -= 1; order.push('close:' + name); },
+        async abort() { active -= 1; },
+      };
+    },
+  });
+  const queue = createFileCommitQueue();
+  const x = queue.commit(make('X', { close: () => closeGate.promise }), 'x', () => false);
+  await new Promise(r => setTimeout(r, 5));
+  // B resolves its lane through a pending isSameEntry call against X's lane.
+  const b = queue.commit(make('B', { isSame: () => matchGate.promise }), 'b', () => false);
+  await new Promise(r => setTimeout(r, 5));
+  closeGate.release();
+  await x; // X's lane drains and is removed while B still awaits isSameEntry
+  assert.equal(queue.pending, 1);
+  const c = queue.commit(make('C', { open: () => holdC.promise }), 'c', () => false);
+  await new Promise(r => setTimeout(r, 5));
+  matchGate.release();
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(order.includes('open:B'), false, 'B must wait behind C on the live lane');
+  holdC.release();
+  await Promise.all([b, c]);
+  assert.equal(maxActive, 1);
+  assert.deepEqual(order.filter(e => e !== 'open:X' && e !== 'close:X'), ['open:C', 'close:C', 'open:B', 'close:B']);
+  assert.equal(queue.pending, 0);
+});
+
 test('D1 queue: a failed write aborts the writer and does not block later commits', async () => {
   const handle = makeHandle({ write: seq => { if (seq === 1) throw new Error('disk full'); } });
   const queue = createFileCommitQueue();

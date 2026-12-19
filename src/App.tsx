@@ -260,6 +260,14 @@ const preloadCostEstimatorModal = () => loadCostEstimatorModal().catch(() => loa
 const createLazyCostEstimatorModal = () => lazy(loadCostEstimatorModal);
 // Panels and drawers load on demand when opened (deferredComponent), keeping them out of the
 // initial startup download and parse path. Their ErrorBoundaries catch any chunk load failure.
+/** Suppress the unload prompt only for the VR navigation we start; never leave it suppressed if the page stays. */
+function approveVrLeave(ref: { current: boolean }, approved: boolean) {
+  ref.current = approved;
+  if (!approved) return;
+  const reset = () => { ref.current = false; window.removeEventListener('pageshow', reset); };
+  window.addEventListener('pageshow', reset);
+  window.setTimeout(reset, 5000);
+}
 const loadShowBundle = () => import('./data/showBundle');
 const loadShowPaperwork = () => import('./data/showPaperwork');
 const loadCaptureSession = () => import('./capture/captureSession');
@@ -1975,6 +1983,7 @@ export const App: React.FC = () => {
   const adoptedSessionRef = useRef<SessionAdoptedIdentity | null>(null);
   const adoptedTakeRef = useRef<TakeAdoptedIdentity | null>(null);
   const sessionDirtyMutationRevRef = useRef(0);
+  const webSaveSeqRef = useRef(0);
   const desktopDocumentRevisionRef = useRef(0);
   const desktopSaveRequestRef = useRef(0);
   const desktopBindingSavesRef = useRef(0);
@@ -8205,6 +8214,11 @@ export const App: React.FC = () => {
     if (!capabilities.edit || viewerMode) return;
     let cancelled = false;
     const startEpoch = sessionRecoveryEpochRef.current;
+    const startDocId = sessionDocIdRef.current;
+    // An offer presented after another show was opened must not pause checkpoints for that newer document.
+    const retainIfDocumentChanged = () => {
+      if (sessionDocIdRef.current !== startDocId) retainedSessionOfferRef.current = true;
+    };
     sessionBootLoadInFlightRef.current = true;
     void defaultSessionRecoveryStore.load().then(async result => {
       if (cancelled || sessionRecoveryEpochRef.current !== startEpoch) {
@@ -8232,6 +8246,7 @@ export const App: React.FC = () => {
           return;
         }
         if (isShowSchemaLoadingError(error)) {
+          retainIfDocumentChanged();
           recoverableSessionRef.current = offer;
           if (pendingSessionOfferRef.current === offer) pendingSessionOfferRef.current = null;
           setRecoverableSession(offer);
@@ -8250,6 +8265,7 @@ export const App: React.FC = () => {
         if (pendingSessionOfferRef.current === offer) pendingSessionOfferRef.current = null;
         return;
       }
+      retainIfDocumentChanged();
       recoverableSessionRef.current = offer;
       if (pendingSessionOfferRef.current === offer) pendingSessionOfferRef.current = null;
       setRecoverableSession(offer);
@@ -8414,7 +8430,7 @@ export const App: React.FC = () => {
           showToast('VR navigation cancelled because the current show changed.');
           return;
         }
-        vrLeaveApprovedRef.current = prepared.discardedRevision !== null;
+        approveVrLeave(vrLeaveApprovedRef, prepared.discardedRevision !== null);
         window.location.assign(href);
       } finally {
         walkInVrBusyRef.current = false;
@@ -8466,7 +8482,7 @@ export const App: React.FC = () => {
       const { discardedRevision } = prepared;
       if (walkStale()) return;
       if (concertActIndexRef.current !== null && !options?.preferRecordedTake) {
-        vrLeaveApprovedRef.current = discardedRevision !== null;
+        approveVrLeave(vrLeaveApprovedRef, discardedRevision !== null);
         window.location.assign(
           `${import.meta.env.BASE_URL}xr-show.html?concert=detroit&act=${concertActIndexRef.current + 1}`,
         );
@@ -8495,7 +8511,7 @@ export const App: React.FC = () => {
         return;
       }
       if (saved.warnings?.length) showToast(saved.warnings[0]);
-      vrLeaveApprovedRef.current = discardedRevision !== null;
+      approveVrLeave(vrLeaveApprovedRef, discardedRevision !== null);
       window.location.assign(`${import.meta.env.BASE_URL}xr-show.html?walk=${encodeURIComponent(saved.id)}`);
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Could not open Walk in VR.');
@@ -8534,13 +8550,14 @@ export const App: React.FC = () => {
     const openReq = openRequestRef.current;
     const docId = sessionDocIdRef.current;
     const ownership = captureCurrentSaveOwnership();
-    const isStale = () =>
-      sessionDirtyMutationRevRef.current !== dirtyRev
-      || desktopDocEpochRef.current !== docEpoch
+    // Identity-only staleness: the document/session/open request was replaced. A plain edit does not count.
+    const isDocumentReplaced = () =>
+      desktopDocEpochRef.current !== docEpoch
       || sessionEpochRef.current !== sessionEpoch
       || openRequestRef.current !== openReq
       || sessionDocIdRef.current !== docId;
-    return { ownership, isStale };
+    const isStale = () => sessionDirtyMutationRevRef.current !== dirtyRev || isDocumentReplaced();
+    return { ownership, isStale, isDocumentReplaced };
   };
 
   const handleDesktopSave = async (type: 'saveCurrent' | 'saveAs' = 'saveCurrent', requestedFormat: ShowSaveFormat = 'sfshow') => {
@@ -8689,7 +8706,7 @@ export const App: React.FC = () => {
       if (deskSnapshotRef.current) throw new Error(CONCERT_SAVE_MESSAGE);
       const bridge = window.stageforgeDesktop;
       if (bridge?.documentAction) return handleDesktopSave('saveAs', action);
-      const { isStale, ownership } = captureSave();
+      const { isStale: isEditedOrReplaced, isDocumentReplaced, ownership } = captureSave();
 
       // On the web, open the File System Access picker synchronously in the click gesture before any await
       // so real disk writes can be acknowledged, while unacknowledged `<a download>` retains recovery.
@@ -8697,6 +8714,12 @@ export const App: React.FC = () => {
         ? ({ mode: 'fallback-download' } as const)
         : await openWebSavePicker(window as unknown as WebSavePickerWindow, rig.name, action);
       if (webPicker.mode === 'cancelled') return;
+      // A picked save writes the snapshot captured at click time, so later edits must not abort it: only a replaced
+      // document or a newer picked save request does. Edits made meanwhile stay dirty (markConfirmedDiskSave).
+      const pickedSeq = webPicker.mode === 'picked' ? ++webSaveSeqRef.current : 0;
+      const isStale = webPicker.mode === 'picked'
+        ? () => isDocumentReplaced() || webSaveSeqRef.current !== pickedSeq
+        : isEditedOrReplaced;
       if (isStale()) {
         showToast(STALE_SAVE_MSG);
         return;
@@ -8722,7 +8745,7 @@ export const App: React.FC = () => {
           showToast(STALE_SAVE_MSG);
           return;
         }
-        if (isStale()) {
+        if (isEditedOrReplaced()) {
           showToast(`${STALE_SAVE_MSG} ${savedLabel} holds the earlier version; newer edits remain unsaved.`);
           return;
         }
@@ -8850,7 +8873,8 @@ export const App: React.FC = () => {
     for (const f of files) {
       for (const kind of ['file','video','image'] as const) {
         const key = kind + ':' + f.name;
-        const mappingClip = kind !== 'file' && avMappingMediaNames(studioStage).has(f.name);
+        // A mapping-only clip is registered under exactly one kind, chosen from the picked file's MIME type.
+        const mappingClip = kind === (f.type.startsWith('video/') ? 'video' : 'image') && avMappingMediaNames(studioStage).has(f.name);
         if ((!referencedMedia.has(key) && !mappingClip) || assets.current.has(key)) continue;
         const asset = registerAsset(kind, f);
         if (replaying.current && replayMusicClock.current > 0 && kind === 'file' && expectedMusic.current.kind === 'file' && expectedMusic.current.name === f.name) {

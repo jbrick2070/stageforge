@@ -326,6 +326,14 @@ test('B2: shared references are bundled once, a missing mapping clip blocks the 
   assert.match(oldStyle.warnings.join('\n'), /intro-loop\.mp4.*not included/);
 });
 
+test('B2: a repeated identical manifest entry for a mapping-only clip is rejected', async () => {
+  const name = 'intro-loop.mp4';
+  const map = new Map([['video:' + name, { file: new File(['x'], name, { type: 'video/mp4' }) }]]);
+  const complete = await bytes(await createShowBundle(await mappingShow(mappingStage(name)), map));
+  const repeated = rewriteBundle(complete, (zip, manifest) => { manifest.media.push({ ...manifest.media[0] }); });
+  await assert.rejects(openShowBundle(repeated), /repeated media reference: intro-loop\.mp4/);
+});
+
 test('B2: same-name video and image resolve to the video unless a recorded digest picks the image; digests are enforced', async () => {
   const name = 'loop';
   const video = new File(['video-bytes'], name, { type: 'video/mp4' }), image = new File(['image-bytes'], name, { type: 'image/png' });

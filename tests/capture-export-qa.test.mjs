@@ -120,10 +120,20 @@ describe('S1 saved camera shots persistence', () => {
     assert.equal(shotsMod.readSavedShotsStore(memoryStore()).state, 'missing');
     assert.equal(shotsMod.readSavedShotsStore({ getItem() { throw new Error('x'); } }).state, 'unreadable');
     assert.equal(shotsMod.readSavedShotsStore(memoryStore({ [shotsMod.SAVED_SHOTS_STORAGE_KEY]: '{nope' })).state, 'malformed');
-    assert.equal(shotsMod.readSavedShotsStore(memoryStore({ [shotsMod.SAVED_SHOTS_STORAGE_KEY]: '{"version":2}' })).state, 'malformed');
+    assert.equal(shotsMod.readSavedShotsStore(memoryStore({ [shotsMod.SAVED_SHOTS_STORAGE_KEY]: '{"version":"x"}' })).state, 'malformed');
     const ok = memoryStore();
     shotsMod.persistSavedShots('a', [shot('s1')], ok);
     assert.equal(shotsMod.readSavedShotsStore(ok).state, 'ok');
+  });
+
+  test('a store from a newer app version is never overwritten or backed up as corrupt', () => {
+    const future = JSON.stringify({ version: 2, byDocument: { a: [{ id: 'new-format' }] } });
+    const store = memoryStore({ [shotsMod.SAVED_SHOTS_STORAGE_KEY]: future });
+    assert.equal(shotsMod.readSavedShotsStore(store).state, 'unreadable');
+    const res = shotsMod.persistSavedShots('a', [shot('a1')], store);
+    assert.deepEqual({ ok: res.ok, reason: res.reason }, { ok: false, reason: 'unreadable' });
+    assert.equal(store.data[shotsMod.SAVED_SHOTS_STORAGE_KEY], future);
+    assert.equal(shotsMod.SAVED_SHOTS_CORRUPT_BACKUP_KEY in store.data, false);
   });
 
   test('another document survives add, rename and delete round trips', () => {

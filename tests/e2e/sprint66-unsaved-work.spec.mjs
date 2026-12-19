@@ -590,6 +590,44 @@ test('QA D1: an older delayed web save cannot overwrite a newer save to the same
   expect(result.dirty).toBe('false');
 });
 
+test('QA D1: an edit made while a picked-handle save is writing still commits the older bytes and keeps the show dirty @safety', async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.goto('/?probe&no-sw');
+  await storeNextCue(page);
+  await expect(page.locator('main')).toHaveAttribute('data-file-dirty', 'true');
+  await page.evaluate(() => {
+    window.commits = [];
+    const handle = {
+      name: 'editing.stageforge.show.json',
+      async isSameEntry(other) { return other === handle; },
+      async createWritable() {
+        await new Promise((done) => { window.releaseOpen = done; });
+        let body;
+        return {
+          async write(data) { body = typeof data === 'string' ? data : await data.text(); },
+          async close() { window.commits.push({ cues: JSON.parse(body).cues.length }); },
+          async abort() { window.aborts = (window.aborts ?? 0) + 1; },
+        };
+      },
+    };
+    window.showSaveFilePicker = async () => handle;
+  });
+  const baseCues = await page.locator('.cue-list-row').count();
+  const files = await openFiles(page);
+  await files.getByRole('button', { name: 'Save show JSON', exact: true }).click();
+  await page.waitForFunction(() => !!window.releaseOpen);
+  await files.getByRole('button', { name: 'Close Show files' }).click();
+  await storeNextCue(page);
+  await expect(page.locator('.cue-list-row')).toHaveCount(baseCues + 1);
+  await page.evaluate(() => window.releaseOpen());
+  await page.waitForFunction(() => window.commits.length === 1);
+  const result = await page.evaluate(() => ({ commits: window.commits, aborts: window.aborts ?? 0, dirty: document.querySelector('main').dataset.fileDirty }));
+  expect(result.commits).toEqual([{ cues: baseCues }]);
+  expect(result.aborts).toBe(0);
+  expect(result.dirty).toBe('true');
+  await expect(page.getByTestId('toast-queue')).toContainText('newer edits remain unsaved');
+});
+
 test('QA D2: opening another show keeps an undismissed recovery offer from a closed tab @safety', async ({ page }) => {
   test.setTimeout(90_000);
   await page.goto('/?probe&no-sw');

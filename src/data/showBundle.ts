@@ -582,8 +582,12 @@ export async function openShowBundle(archive: Uint8Array, options?: OpenShowBund
   options?.checkAssetBudget?.(present);
   const needed = referencedFiles(show.media, show.cues, show.timeline, show.stage);
   const mappingNames = avMappingMediaNames(show.stage);
+  const seenMedia = new Set<string>();
   for (const entry of manifest.media) {
-    if (needed.delete(entry.kind + ':' + entry.name)) continue;
+    const mediaKey = entry.kind + ':' + entry.name;
+    if (seenMedia.has(mediaKey)) throw new Error('Unexpected or repeated media reference: ' + entry.name);
+    seenMedia.add(mediaKey);
+    if (needed.delete(mediaKey)) continue;
     // Clips referenced only by AV mappings; mapping sources carry no kind, so either image or video is accepted.
     if (entry.kind === 'file' || !mappingNames.has(entry.name)) throw new Error('Unexpected or repeated media reference: ' + entry.name);
   }

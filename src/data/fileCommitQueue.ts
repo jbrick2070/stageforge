@@ -57,18 +57,34 @@ export function createFileCommitQueue(): FileCommitQueue {
   const lanes: Lane[] = [];
   let pendingTotal = 0;
 
+  /**
+   * Finds or creates the lane for a file and registers the caller on it (`pending` is bumped synchronously on return).
+   * A lane matched through async `isSameEntry` may have drained and been removed while we awaited; joining it would
+   * run this commit beside a newer lane for the same file, so the search restarts instead.
+   */
   async function laneFor(handle: CommitFileHandle): Promise<Lane> {
-    const seen = new Set<Lane>();
     for (;;) {
-      const next = lanes.find(lane => !seen.has(lane));
-      if (!next) break;
-      seen.add(next);
-      if (await sameEntry(handle, next.handle)) return next;
+      const seen = new Set<Lane>();
+      let restart = false;
+      for (;;) {
+        const next = lanes.find(lane => !seen.has(lane));
+        if (!next) break;
+        seen.add(next);
+        if (await sameEntry(handle, next.handle)) {
+          if (lanes.includes(next)) {
+            next.pending += 1;
+            return next;
+          }
+          restart = true;
+          break;
+        }
+      }
+      if (restart) continue;
+      // No await between the final lookup and the insertion, so concurrent callers cannot create twin lanes.
+      const lane: Lane = { handle, tail: Promise.resolve(), pending: 1 };
+      lanes.push(lane);
+      return lane;
     }
-    // No await between the final lookup and the insertion, so concurrent callers cannot create twin lanes.
-    const lane: Lane = { handle, tail: Promise.resolve(), pending: 0 };
-    lanes.push(lane);
-    return lane;
   }
 
   async function perform(
@@ -106,7 +122,6 @@ export function createFileCommitQueue(): FileCommitQueue {
       let lane: Lane | undefined;
       try {
         lane = await laneFor(handle);
-        lane.pending += 1;
         const run = lane.tail.then(() => perform(handle, data, shouldAbort));
         lane.tail = run.then(() => undefined, () => undefined);
         return await run;

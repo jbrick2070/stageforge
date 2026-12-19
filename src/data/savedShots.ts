@@ -128,6 +128,8 @@ export interface SavedShotsReadResult {
   readonly store: PersistedSavedShotsStore;
   /** Raw stored text, kept only for `malformed` so a deliberate rewrite can back it up first. */
   readonly raw: string | null;
+  /** True when `unreadable` because a newer app version wrote the store; it is left untouched. */
+  readonly newerVersion?: boolean;
 }
 
 export type SavedShotsPersistResult =
@@ -168,6 +170,10 @@ export function readSavedShotsStore(storage?: Pick<Storage, 'getItem'> | null): 
     return { state: 'malformed', store: EMPTY_STORE, raw };
   }
   const obj = json as Record<string, unknown> | null;
+  if (obj && typeof obj === 'object' && !Array.isArray(obj) && typeof obj.version === 'number' && obj.version > 1) {
+    // A newer app wrote this store. Never treat it as corrupt or overwrite it.
+    return { state: 'unreadable', store: EMPTY_STORE, raw: null, newerVersion: true };
+  }
   if (!obj || typeof obj !== 'object' || Array.isArray(obj) || obj.version !== 1
     || !obj.byDocument || typeof obj.byDocument !== 'object' || Array.isArray(obj.byDocument)) {
     return { state: 'malformed', store: EMPTY_STORE, raw };
@@ -207,7 +213,9 @@ export function persistSavedShots(
     return {
       ok: false,
       reason: 'unreadable',
-      error: 'Saved camera shots could not be read, so nothing was changed to protect other shows. Try again.',
+      error: prev.newerVersion
+        ? 'Saved camera shots were written by a newer StageForge version, so nothing was changed. Update StageForge to edit them.'
+        : 'Saved camera shots could not be read, so nothing was changed to protect other shows. Try again.',
     };
   }
   try {

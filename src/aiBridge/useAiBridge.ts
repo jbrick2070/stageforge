@@ -57,11 +57,6 @@ export interface AiBridgeCallbacks {
   onSetMaster: (value: number) => number;
   onSetBpm: (bpm: number) => { ok: boolean; bpm: number; message?: string };
   onToast: (message: string) => void;
-  /**
-   * Optional counter that increases on every in-place edit of an authored root (e.g. timeline edits that keep
-   * the same object identity). Roots replaced immutably need no counter.
-   */
-  getAuthoredMutationCounter?: () => number;
 }
 
 export interface AiBridgeApi {
@@ -144,7 +139,7 @@ export function useAiBridge(
   const documentEpochRef = useRef(1);
   const revisionCacheRef = useRef(createAuthoredRevisionCache());
   const authoredRevision = useCallback((desk: AiDeskSnapshot): string => (
-    revisionCacheRef.current.get(desk, cbRef.current.getAuthoredMutationCounter?.() ?? 0)
+    revisionCacheRef.current.get(desk)
   ), []);
   const queueRef = useRef<Promise<void>>(Promise.resolve());
   const mountedRef = useRef(true);
