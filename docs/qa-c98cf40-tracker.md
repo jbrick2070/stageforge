@@ -75,6 +75,7 @@ Baseline 2026-12-18: supplied module checks 1 pass / 20 fail (A2 is a profile).
 | X-9 | W5 show-control | fixed | 1489e45 | M2 work also replaced invalid stored OSC/Art-Net hosts on load, hiding the drawer error; reverted to c98cf40 behaviour (main still validates) |
 | X-10 | W9 gate | fixed | 0c42876 | gate JSON reports lived in Playwright outputDir and were erased by each later stage, so safety-accounting (Q8) could never pass |
 | X-11 | suite | intermittent (environment) | | phone CPU p50 benchmarks (look output, wet deck) are often INCONCLUSIVE on this PC at c98cf40 and now alike (all passed in the final gate): A/A noise 1.1–2.2 ms vs 0.2–0.3 ms budgets; positive control still detects a planted 6.5 ms regression |
+| X-12 | W9 pages | fixed | 453a354 | first CI run of the Q4 Pages smoke timed out on the GPU-less runner; now uses the e2e SwiftShader flags, names the failing step and uploads a screenshot. Pages run for 453a354 passed smoke and deployed |
 
 ## Performance before / after
 
