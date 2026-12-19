@@ -80,6 +80,12 @@ const exportsBySuffix = [
   ['.svg', 'Export stage plan', [{ name: 'SVG drawing', extensions: ['svg'] }]],
   ['.fields.csv', 'Export custom fields', [{ name: 'CSV table', extensions: ['csv'] }]],
   ['.glb', 'Export 3D scene', [{ name: 'glTF binary', extensions: ['glb'] }]],
+  // Narrow anchor-download cases: stills and controller presets are small blobs the renderer saves itself.
+  ['.stageforge-controller.json', 'Save controller preset', [{ name: 'StageForge controller preset', extensions: ['json'] }]],
+  ['.png', 'Save still image', [{ name: 'PNG image', extensions: ['png'] }]],
+  // Recordings are routed through stageforge:export-stream; these remain as the confirmed-completion fallback.
+  ['.mp4', 'Save MP4 recording', [{ name: 'MP4 video', extensions: ['mp4'] }]],
+  ['.webm', 'Save WebM recording', [{ name: 'WebM video', extensions: ['webm'] }]],
   ['.patch-sheet.csv', 'Export patch sheet', [{ name: 'CSV table', extensions: ['csv'] }]],
   ['.instrument-schedule.csv', 'Export instrument schedule', [{ name: 'CSV table', extensions: ['csv'] }]],
   ['.channel-hookup.csv', 'Export channel hookup', [{ name: 'CSV table', extensions: ['csv'] }]],
@@ -572,6 +578,7 @@ function createWindow(initialBounds) {
       documentRevisions.delete(wcId);
       confirmedCloseWindows.delete(wcId);
       docSession?.clearWindow(wcId);
+      void exportStream?.abortWindow(wcId);
       rendererDiagnosticsByWindow.delete(wcId);
       viewerTracker.clearWindow(wcId);
       syncMenuForWindow();
@@ -685,6 +692,7 @@ function createWindow(initialBounds) {
     if (outputInterlock) outputInterlock.clearWindowClaims(wcId);
     void stopDesktopInputs(wcId, true);
     void aiHelper?.cancel(wcId);
+    void exportStream?.abortWindow(wcId);
     if (dmx && dmx.ownerId === wcId) void dmx.shutdown('window-destroyed');
     if (showControl && showControl.ownerId === wcId) void showControl.shutdown();
     if (aiBridge && aiBridge.ownerId === wcId) void aiBridge.disable('window-destroyed', { skipQuiesceWait: true });
@@ -704,8 +712,28 @@ function createWindow(initialBounds) {
     void stopDesktopInputs(wcId);
     psnBlockedWindows.add(wcId);
   });
-  wc.on('will-prevent-unload', () => {
-    // If close is prevented, restore blocked window admissions so the open session remains usable.
+  wc.on('will-prevent-unload', (event) => {
+    // The renderer arms beforeunload only while the desk has changes without a matching recovery checkpoint.
+    // Electron stays on the page by default and never shows Chromium's prompt, so ask natively here.
+    // preventDefault() means "ignore the handler and unload". A window already confirmed for closing has had
+    // its discard prompt and must not be asked twice.
+    let leave = confirmedCloseWindows.has(wcId);
+    if (!leave) {
+      leave = dialog.showMessageBoxSync(win, {
+        type: 'warning',
+        buttons: ['Stay in editor', 'Leave without saving'],
+        defaultId: 0,
+        cancelId: 0,
+        title: 'Unsaved show changes',
+        message: 'This show has changes that were not safely saved.',
+        detail: 'Stay to keep editing, or leave and discard the changes that have no recovery checkpoint.',
+      }) === 1;
+    }
+    if (leave) {
+      event.preventDefault();
+      return;
+    }
+    // Close or navigation refused: keep the open session usable.
     mvrBlockedWindows.delete(wcId);
     psnBlockedWindows.delete(wcId);
     confirmedCloseWindows.delete(wcId);
@@ -969,6 +997,13 @@ function registerDesktopIpc() {
     const wcId = event.sender.id;
     if (isRestricted(wcId)) throw new Error('Video export is disabled in viewer mode.');
     return await exportStream.handleCommand(wcId, command);
+  });
+
+  ipcMain.handle('stageforge:save-editor-file', async (event, command) => {
+    if (!isAuthorizedDmxSender(event)) throw new Error('Unauthorized editor save request.');
+    const wcId = event.sender.id;
+    if (isRestricted(wcId)) throw new Error('Saving files is disabled in viewer mode.');
+    return await exportStream.saveEditorFile(wcId, command);
   });
 
   // DL17: Diagnostics snapshot, clipboard report, and manual release check.
@@ -1302,28 +1337,35 @@ if (!hasLock) {
     });
 
     const ses = session.defaultSession;
+    let nextDownloadId = 1;
     ses.on('will-download', (_event, item, contents) => {
-      const choice = exportsBySuffix.find(([suffix]) => item.getFilename().endsWith(suffix));
-      if (!contents || !isEditorPage(contents.getURL()) || viewerTracker.isViewerWindow(contents.id) || !choice) {
-        item.cancel();
-        return;
-      }
-      if (choice[0] === '.stageforge.json' && extendedPatchWindows.has(contents.id)) {
+      const rawName = item.getFilename();
+      const choice = exportsBySuffix.find(([suffix]) => rawName.endsWith(suffix));
+      const downloadId = nextDownloadId++;
+      // Register completion first so every outcome, including denial, reaches the renderer with its own id.
+      const notify = (state) => {
+        if (contents && !contents.isDestroyed() && isEditorPage(contents.getURL()) && !viewerTracker.isViewerWindow(contents.id)) {
+          contents.send('stageforge:save-download-done', { id: downloadId, filename: path.basename(rawName), state });
+        }
+      };
+      let denied = false;
+      item.once('done', (_e, state) => {
+        const filename = path.basename(rawName);
+        if (state === 'interrupted') {
+          dialog.showErrorBox('Could not save file', `Saving ${filename} was interrupted.`);
+        }
+        // Only a confirmed 'completed' reports success; anything else is cancelled or interrupted.
+        notify(denied ? 'cancelled' : state === 'completed' ? 'completed' : state === 'interrupted' ? 'interrupted' : 'cancelled');
+      });
+      if (!contents || !isEditorPage(contents.getURL()) || viewerTracker.isViewerWindow(contents.id) || !choice ||
+          (choice[0] === '.stageforge.json' && extendedPatchWindows.has(contents.id))) {
+        denied = true;
         item.cancel();
         return;
       }
       item.setSaveDialogOptions({
         title: choice[1], filters: choice[2],
-        defaultPath: path.join(app.getPath('downloads'), path.basename(item.getFilename())),
-      });
-      item.once('done', (_e, state) => {
-        const filename = path.basename(item.getFilename());
-        if (state === 'interrupted') {
-          dialog.showErrorBox('Could not save file', `Saving ${filename} was interrupted.`);
-        }
-        if (!contents.isDestroyed() && isEditorPage(contents.getURL()) && !viewerTracker.isViewerWindow(contents.id)) {
-          contents.send('stageforge:save-download-done', { filename, state });
-        }
+        defaultPath: path.join(app.getPath('downloads'), path.basename(rawName)),
       });
     });
 

@@ -29,6 +29,13 @@ const ALLOWED_EXTENSIONS = Object.freeze({
 const MAX_CHUNK_BYTES = 16 * 1024 * 1024; // 16 MiB per positional write chunk
 const MAX_QUEUED_BYTES_PER_STREAM = 64 * 1024 * 1024; // 64 MiB max queued in-flight bytes per stream (`L3`)
 const MAX_EXPORT_FILE_BYTES = 16 * 1024 * 1024 * 1024; // 16 GiB safety cap
+const EDITOR_FILE_KINDS = Object.freeze({
+  png: { suffix: '.png', label: 'PNG image', ext: 'png', title: 'Save still image', maxBytes: 128 * 1024 * 1024 },
+  'controller-preset': {
+    suffix: '.stageforge-controller.json', label: 'StageForge controller preset', ext: 'json',
+    title: 'Save controller preset', maxBytes: 4 * 1024 * 1024,
+  },
+});
 const MAX_ACTIVE_STREAMS_PER_WINDOW = 2; // 1 video + optional 1 WAV sidecar
 
 function sanitizeSuggestedName(raw, ext) {
@@ -142,6 +149,20 @@ function createExportStreamManager({ showSaveDialog, getWindowForWebContents, te
   const streams = new Map();
   /** @type {Map<number, number>} */
   const pendingOpensByWindow = new Map();
+  /** Per-window generation; bumped on navigation, crash and close so in-flight opens cannot resurrect a stream (R3). */
+  /** @type {Map<number, number>} */
+  const generations = new Map();
+  /** Finalize commits (fsync + rename) already in progress; quit must let them finish rather than unlink. */
+  /** @type {Set<{ wcId: number, promise: Promise<unknown> }>} */
+  const commits = new Set();
+
+  function generationOf(wcId) {
+    return generations.get(wcId) || 0;
+  }
+
+  function invalidateWindow(wcId) {
+    generations.set(wcId, generationOf(wcId) + 1);
+  }
 
   function countForWindow(wcId) {
     let count = pendingOpensByWindow.get(wcId) || 0;
@@ -185,6 +206,8 @@ function createExportStreamManager({ showSaveDialog, getWindowForWebContents, te
         }
         // Reserve a slot synchronously before awaiting Save dialog / fs open to prevent concurrent races (`L2`).
         pendingOpensByWindow.set(wcId, (pendingOpensByWindow.get(wcId) || 0) + 1);
+        const openGeneration = generationOf(wcId);
+        const isStale = () => generationOf(wcId) !== openGeneration;
         try {
           const suggested = sanitizeSuggestedName(command.suggestedName, extSpec.ext);
           let targetPath = null;
@@ -203,7 +226,7 @@ function createExportStreamManager({ showSaveDialog, getWindowForWebContents, te
               defaultPath: suggested,
               filters: [{ name: extSpec.label, extensions: [extSpec.ext.slice(1)] }],
             });
-            if (!dialogRes || dialogRes.canceled || !dialogRes.filePath) {
+            if (isStale() || !dialogRes || dialogRes.canceled || !dialogRes.filePath) {
               return { canceled: true };
             }
             const withExt = dialogRes.filePath.toLowerCase().endsWith(extSpec.ext)
@@ -227,6 +250,12 @@ function createExportStreamManager({ showSaveDialog, getWindowForWebContents, te
           const token = crypto.randomBytes(8).toString('hex');
           const tempPath = path.join(dir, `.${path.basename(targetPath)}.sfpart-${token}`);
           const fd = await fsp.open(tempPath, 'wx', 0o600);
+          if (isStale()) {
+            // The window navigated, crashed or closed while the file was opening: discard the new temp file.
+            await fd.close().catch(() => {});
+            await fsp.unlink(tempPath).catch(() => {});
+            return { canceled: true };
+          }
           const handleId = crypto.randomUUID();
           streams.set(handleId, {
             handleId,
@@ -311,6 +340,9 @@ function createExportStreamManager({ showSaveDialog, getWindowForWebContents, te
         }
         entry.closed = true;
         streams.delete(entry.handleId);
+        let settleCommit;
+        const commit = { wcId, promise: new Promise((resolve) => { settleCommit = resolve; }) };
+        commits.add(commit);
         try {
           await entry.queue;
           if (entry.writeError) throw entry.writeError;
@@ -333,6 +365,9 @@ function createExportStreamManager({ showSaveDialog, getWindowForWebContents, te
           }
           await fsp.unlink(entry.tempPath).catch(() => {});
           throw err;
+        } finally {
+          commits.delete(commit);
+          settleCommit();
         }
       }
 
@@ -350,25 +385,95 @@ function createExportStreamManager({ showSaveDialog, getWindowForWebContents, te
     }
   }
 
+  /**
+   * Narrow one-shot save for small editor blobs (still PNG, controller preset JSON).
+   * The path always comes from the native Save dialog; bytes are written to an exclusive temp file and renamed.
+   */
+  async function saveEditorFile(wcId, command) {
+    if (!command || typeof command !== 'object' || Array.isArray(command)) throw new Error('Invalid editor save command.');
+    const spec = typeof command.kind === 'string' && Object.hasOwn(EDITOR_FILE_KINDS, command.kind)
+      ? EDITOR_FILE_KINDS[command.kind] : null;
+    if (!spec) throw new Error('Unsupported editor save kind.');
+    const bytes = command.bytes;
+    if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0) throw new Error('Editor save bytes must be a non-empty Uint8Array.');
+    if (bytes.byteLength > spec.maxBytes) throw new Error(`Editor save exceeds ${spec.maxBytes} byte limit.`);
+    if (typeof showSaveDialog !== 'function') throw new Error('Save dialog is unavailable.');
+    if (countForWindow(wcId) >= MAX_ACTIVE_STREAMS_PER_WINDOW) throw new Error('Too many concurrent saves open for this window.');
+    const raw = String(command.suggestedName || '');
+    const suggested = sanitizeSuggestedName(
+      raw.toLowerCase().endsWith(spec.suffix) ? raw.slice(0, raw.length - spec.suffix.length) : raw.replace(/\.[^.]*$/, ''),
+      spec.suffix,
+    );
+    const copy = Buffer.from(bytes);
+    pendingOpensByWindow.set(wcId, (pendingOpensByWindow.get(wcId) || 0) + 1);
+    const gen = generationOf(wcId);
+    try {
+      const win = typeof getWindowForWebContents === 'function' ? getWindowForWebContents(wcId) : undefined;
+      const res = await showSaveDialog(win, {
+        title: spec.title,
+        defaultPath: suggested,
+        filters: [{ name: spec.label, extensions: [spec.ext] }],
+      });
+      if (generationOf(wcId) !== gen || !res || res.canceled || !res.filePath) return { canceled: true };
+      const withExt = res.filePath.toLowerCase().endsWith(spec.suffix) ? res.filePath : `${res.filePath}${spec.suffix}`;
+      const target = ensurePathHasAllowedExtension(withExt, `.${spec.ext}`);
+      if (!target || !target.toLowerCase().endsWith(spec.suffix)) throw new Error('Selected path has an invalid extension.');
+      try {
+        const lst = fs.lstatSync(target);
+        if (lst.isSymbolicLink() || lst.isDirectory()) throw new Error('Refusing to overwrite symlink or directory.');
+      } catch (err) {
+        if (!err || err.code !== 'ENOENT') throw err;
+      }
+      const tempPath = path.join(path.dirname(target), `.${path.basename(target)}.sfpart-${crypto.randomBytes(8).toString('hex')}`);
+      const fd = await fsp.open(tempPath, 'wx', 0o600);
+      try {
+        await writeFullBufferAt(fd, copy, 0);
+        await fd.sync();
+        await fd.close();
+        await atomicReplace(tempPath, target);
+      } catch (err) {
+        await fd.close().catch(() => {});
+        await fsp.unlink(tempPath).catch(() => {});
+        throw err;
+      }
+      return { canceled: false, displayName: path.basename(target), totalBytes: copy.byteLength };
+    } finally {
+      const left = (pendingOpensByWindow.get(wcId) || 1) - 1;
+      if (left <= 0) pendingOpensByWindow.delete(wcId);
+      else pendingOpensByWindow.set(wcId, left);
+    }
+  }
+
   async function abortWindow(wcId) {
+    invalidateWindow(wcId);
     const targets = [];
     for (const entry of streams.values()) {
       if (entry.wcId === wcId) targets.push(entry);
     }
     await Promise.all(targets.map((entry) => cleanupEntry(entry, true)));
+    // A commit already past the point of no return finishes on its own; wait for it so quit cannot cut it short.
+    await Promise.all([...commits].filter((c) => c.wcId === wcId).map((c) => c.promise));
   }
 
   async function abortAll() {
+    for (const wcId of new Set([...generations.keys(), ...pendingOpensByWindow.keys(), ...[...streams.values()].map((e) => e.wcId)])) {
+      invalidateWindow(wcId);
+    }
     const targets = [...streams.values()];
     await Promise.all(targets.map((entry) => cleanupEntry(entry, true)));
+    await Promise.all([...commits].map((c) => c.promise));
   }
 
   function activeCount() {
-    return streams.size;
+    let pending = 0;
+    for (const n of pendingOpensByWindow.values()) pending += n;
+    return streams.size + pending + commits.size;
   }
 
   return {
     handleCommand,
+    saveEditorFile,
+    invalidateWindow,
     abortWindow,
     abortAll,
     activeCount,
@@ -381,5 +486,6 @@ module.exports = {
   MAX_QUEUED_BYTES_PER_STREAM,
   MAX_EXPORT_FILE_BYTES,
   MAX_ACTIVE_STREAMS_PER_WINDOW,
+  EDITOR_FILE_KINDS,
   createExportStreamManager,
 };

@@ -200,6 +200,7 @@ test('preload enforces command/payload whitelist, DMX validation, replays pendin
     'onRecentFiles',
     'desktopDiagnostics',
     'exportStream',
+    'saveEditorFile',
     'aiHelperFind',
     'aiHelperRun',
     'aiHelperCancel',

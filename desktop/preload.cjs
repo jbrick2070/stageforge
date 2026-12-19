@@ -250,6 +250,7 @@ ipcRenderer.on('stageforge:save-download-done', (_event, payload) => {
     typeof payload.filename !== 'string' || !DOWNLOAD_STATES.has(payload.state)
   ) return;
   const result = { filename: payload.filename, state: payload.state };
+  if (Number.isSafeInteger(payload.id) && payload.id > 0) result.id = payload.id;
   saveDownloadDoneListeners.forEach(listener => deliver(listener, [result]));
 });
 
@@ -528,6 +529,21 @@ contextBridge.exposeInMainWorld('stageforgeDesktop', {
       return Promise.reject(new TypeError('Expected a valid export stream command'));
     }
     return ipcRenderer.invoke('stageforge:export-stream', command);
+  },
+  saveEditorFile(command) {
+    if (
+      !command || typeof command !== 'object' || Array.isArray(command) ||
+      (command.kind !== 'png' && command.kind !== 'controller-preset') ||
+      typeof command.suggestedName !== 'string' || command.suggestedName.length < 1 || command.suggestedName.length > 200 ||
+      !isBytes(command.bytes) || command.bytes.byteLength < 1
+    ) {
+      return Promise.reject(new TypeError('Expected a valid editor save command'));
+    }
+    return ipcRenderer.invoke('stageforge:save-editor-file', {
+      kind: command.kind,
+      suggestedName: command.suggestedName,
+      bytes: command.bytes,
+    });
   },
   aiHelperFind() {
     return ipcRenderer.invoke('stageforge:ai-helper-find');

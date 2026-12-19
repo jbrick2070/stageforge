@@ -63,3 +63,70 @@ test('Electron Walk in VR confirms before tearing down active Show Control and l
     await fs.rm(userDataDir, { recursive: true, force: true }).catch(() => {});
   }
 });
+
+// D3 (desktop half): Electron ignores the browser unload prompt unless the main process decides. The renderer
+// arms `beforeunload` only while the desk has changes without a matching recovery checkpoint; main must then
+// ask natively and keep the editor on "Stay". Contract: see HANDOFF (renderer arms beforeunload, main confirms).
+test('Electron turns an armed beforeunload into a native Stay/Leave choice before leaving the editor @safety', async () => {
+  const userDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'stageforge-d3-unload-'));
+  const app = await electron.launch({ args: [appDir, `--user-data-dir=${userDataDir}`] });
+  try {
+    const page = await app.firstWindow();
+    await expect(page.getByRole('button', { name: 'Show files', exact: true })).toBeVisible({ timeout: 20_000 });
+    await app.evaluate(({ dialog }) => {
+      globalThis.__unloadChoices = [];
+      globalThis.__unloadAnswer = 0;
+      dialog.showMessageBoxSync = (_win, options) => {
+        globalThis.__unloadChoices.push(options.buttons);
+        return globalThis.__unloadAnswer;
+      };
+    });
+    // Sticky user activation is required for Chromium to honour beforeunload.
+    await page.mouse.click(5, 5);
+    await page.evaluate(() => { window.onbeforeunload = (event) => { event.preventDefault(); return ''; }; });
+
+    // Stay: navigation to the XR page is refused and the editor remains.
+    void page.evaluate(() => { location.href = 'stageforge://app/xr-show.html'; }).catch(() => {});
+    await expect.poll(() => app.evaluate(() => globalThis.__unloadChoices.length)).toBe(1);
+    expect(await app.evaluate(() => globalThis.__unloadChoices[0])).toEqual(['Stay in editor', 'Leave without saving']);
+    await page.waitForTimeout(500);
+    // Playwright's page.url() is unreliable after a vetoed navigation; ask the main process.
+    expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => w.webContents.getURL()))).toEqual(['stageforge://app/']);
+
+    // Leave: only an explicit native confirmation lets navigation proceed.
+    await app.evaluate(() => { globalThis.__unloadAnswer = 1; });
+    await page.mouse.click(5, 5);
+    void page.evaluate(() => { location.href = 'stageforge://app/xr-show.html'; }).catch(() => {});
+    await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getURL()), { timeout: 15_000 }).toMatch(/xr-show\.html/);
+  } finally {
+    await app.evaluate(({ dialog }) => { dialog.showMessageBoxSync = () => 1; }).catch(() => {});
+    await app.close();
+    await fs.rm(userDataDir, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+// Depends on workstream W1 (src/App.tsx): one checked transition helper for Walk in VR and the XR link.
+test.fixme('Walk in VR from a dirty desk with a failed checkpoint never navigates until retry succeeds or discard is confirmed (needs W1 renderer change) @safety', async () => {
+  const userDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'stageforge-d3-walk-'));
+  const app = await electron.launch({ args: [appDir, `--user-data-dir=${userDataDir}`] });
+  try {
+    const page = await app.firstWindow();
+    await expect(page.getByRole('button', { name: 'Show files', exact: true })).toBeVisible({ timeout: 20_000 });
+    await page.evaluate(() => new Promise((ok, fail) => {
+      navigator.locks.request('stageforge-session-recovery-v1', () => new Promise((release) => {
+        window.releaseQaLock = release;
+        ok();
+      })).catch(fail);
+    }));
+    await page.getByRole('button', { name: /Beat sync/i }).first().evaluate((el) => el.click());
+    await page.locator('main[data-file-dirty="true"]').waitFor();
+    await page.getByRole('button', { name: 'Show files', exact: true }).evaluate((el) => el.click());
+    await page.getByTestId('show-files-walk-vr').evaluate((el) => el.click());
+    await page.waitForTimeout(2500);
+    await expect(page).toHaveURL(/^stageforge:\/\/app\/$/);
+    await page.evaluate(() => window.releaseQaLock?.());
+  } finally {
+    await app.close();
+    await fs.rm(userDataDir, { recursive: true, force: true }).catch(() => {});
+  }
+});

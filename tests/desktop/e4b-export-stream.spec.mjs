@@ -189,3 +189,92 @@ test('E4b Desktop positional-write streaming IPC: real offline export atomic fin
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('T1: built Desktop routes still, recording and controller-preset downloads, denies the rest, and reports confirmed completion only @safety', async () => {
+  test.setTimeout(75_000);
+  const userDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sf-t1-downloads-'));
+  const app = await electron.launch({ executablePath: electronPath, args: [desktopRoot, `--user-data-dir=${userDataDir}`] });
+  try {
+    const page = await app.firstWindow();
+    await expect(page.getByRole('button', { name: 'Show files', exact: true })).toBeVisible({ timeout: 30_000 });
+    await page.evaluate(() => {
+      window.__downloadDone = [];
+      window.stageforgeDesktop.onSaveDownloadDone((result) => window.__downloadDone.push(result));
+    });
+    const results = await app.evaluate(({ BrowserWindow, session, dialog }) => {
+      const editor = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().startsWith('stageforge://app/')).webContents;
+      const hooks = session.defaultSession.listeners('will-download');
+      const run = (filename, contents, finalState) => {
+        const record = { filename, action: 'none', done: null };
+        const item = {
+          getFilename: () => filename,
+          cancel() { record.action = 'cancel'; record.done?.({}, 'cancelled'); },
+          setSaveDialogOptions() { record.action = 'save'; },
+          once(name, fn) { if (name === 'done') record.done = fn; },
+        };
+        for (const fn of hooks) fn({}, item, contents);
+        if (record.action === 'save') record.done?.({}, finalState);
+        return { filename, action: record.action };
+      };
+      const names = ['t.stageforge.show.json', 't-1920x1080.png', 't-realtime-1280x720.mp4',
+        't-realtime-1280x720.webm', 't.stageforge-controller.json'];
+      const accepted = names.map((n) => run(n, editor, 'completed'));
+      dialog.showErrorBox = () => {};
+      const interrupted = run('t-2.png', editor, 'interrupted');
+      const denied = run('evil.exe', editor, 'completed');
+      return { accepted, interrupted, denied };
+    });
+    expect(results.accepted.filter((r) => r.action !== 'save')).toEqual([]);
+    expect(results.interrupted.action).toBe('save');
+    expect(results.denied.action).toBe('cancel');
+    await expect.poll(() => page.evaluate(() => window.__downloadDone.length), POLL).toBe(7);
+    const done = await page.evaluate(() => window.__downloadDone);
+    expect(done.filter((d) => d.state === 'completed').map((d) => d.filename)).toEqual([
+      't.stageforge.show.json', 't-1920x1080.png', 't-realtime-1280x720.mp4',
+      't-realtime-1280x720.webm', 't.stageforge-controller.json',
+    ]);
+    expect(done.find((d) => d.filename === 't-2.png').state).toBe('interrupted');
+    expect(done.find((d) => d.filename === 'evil.exe').state).toBe('cancelled');
+    expect(new Set(done.map((d) => d.id)).size).toBe(done.length);
+  } finally {
+    await app.evaluate(({ dialog }) => { dialog.showMessageBoxSync = () => 1; });
+    await app.close();
+    await fs.rm(userDataDir, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+test('saveEditorFile writes a real PNG and controller preset through the native dialog and rejects bad input @safety', async () => {
+  test.setTimeout(60_000);
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sf-save-editor-'));
+  const app = await electron.launch({ executablePath: electronPath, args: [desktopRoot, `--user-data-dir=${path.join(tmpDir, 'ud')}`] });
+  try {
+    const page = await app.firstWindow();
+    await expect(page.getByRole('button', { name: 'Show files', exact: true })).toBeVisible({ timeout: 30_000 });
+    await app.evaluate(({ dialog }, dir) => {
+      globalThis.__dialogCalls = [];
+      dialog.showSaveDialog = async (...args) => {
+        const options = args[args.length - 1];
+        globalThis.__dialogCalls.push(options);
+        return { canceled: false, filePath: `${dir}/${options.defaultPath}` };
+      };
+    }, tmpDir.replace(/\\/g, '/'));
+    const out = await page.evaluate(async () => {
+      const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+      const preset = new TextEncoder().encode('{"ok":true}');
+      const a = await window.stageforgeDesktop.saveEditorFile({ kind: 'png', suggestedName: 'frame:1.png', bytes: png });
+      const b = await window.stageforgeDesktop.saveEditorFile({ kind: 'controller-preset', suggestedName: 'x.stageforge-controller.json', bytes: preset });
+      const bad = await window.stageforgeDesktop.saveEditorFile({ kind: 'exe', suggestedName: 'a.exe', bytes: png }).then(() => 'ok', (e) => String(e));
+      return { a, b, bad };
+    });
+    expect(out.a).toMatchObject({ canceled: false, displayName: 'frame-1.png', totalBytes: 8 });
+    expect(out.b).toMatchObject({ canceled: false, displayName: 'x.stageforge-controller.json' });
+    expect(out.bad).toMatch(/valid editor save command/);
+    expect([...await fs.readFile(path.join(tmpDir, 'frame-1.png'))].slice(0, 4)).toEqual([0x89, 0x50, 0x4e, 0x47]);
+    expect(JSON.parse(await fs.readFile(path.join(tmpDir, 'x.stageforge-controller.json'), 'utf8'))).toEqual({ ok: true });
+    expect((await fs.readdir(tmpDir)).filter((n) => n.includes('.sfpart-'))).toEqual([]);
+  } finally {
+    await app.evaluate(({ dialog }) => { dialog.showMessageBoxSync = () => 1; }).catch(() => {});
+    await app.close();
+    await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
+});

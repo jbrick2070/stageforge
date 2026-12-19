@@ -398,7 +398,7 @@ interface Window {
     replyAiBridgeRequest(reply: AiBridgeReplyBridge): Promise<boolean>;
     outputClaim(command: OutputClaimCommandBridge): Promise<OutputClaimResultBridge>;
     setDocumentDirty(dirty: boolean, revision: number): void;
-    onSaveDownloadDone(listener: (result: { filename: string; state: 'completed' | 'cancelled' | 'interrupted' }) => void): () => void;
+    onSaveDownloadDone(listener: (result: { id?: number; filename: string; state: 'completed' | 'cancelled' | 'interrupted' }) => void): () => void;
     documentAction(command: { type: 'getState' }): Promise<DesktopDocumentStateBridge>;
     documentAction(command: Extract<DesktopDocumentActionBridge, { type: 'saveCurrent' | 'saveAs' }>): Promise<DesktopSaveResultBridge>;
     documentAction(command: DesktopDocumentActionBridge): Promise<unknown>;
@@ -426,6 +426,12 @@ interface Window {
       type: 'abort';
       handleId: string;
     }): Promise<{ ok: true }>;
+    saveEditorFile(command: {
+      kind: 'png' | 'controller-preset';
+      /** Must end in `.png` or `.stageforge-controller.json`; sanitized by the main process. */
+      suggestedName: string;
+      bytes: Uint8Array;
+    }): Promise<{ canceled: true } | { canceled: false; displayName: string; totalBytes: number }>;
     aiHelperFind(): Promise<Array<{ id: 'claude'; label: string }>>;
     aiHelperRun(
       toolId: 'claude',

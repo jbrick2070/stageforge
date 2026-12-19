@@ -309,6 +309,7 @@ test('boots the renderer from stageforge://app/ with CSP, a sandboxed preload br
       'onRecentFiles',
       'desktopDiagnostics',
       'exportStream',
+      'saveEditorFile',
       'aiHelperFind',
       'aiHelperRun',
       'aiHelperCancel',
