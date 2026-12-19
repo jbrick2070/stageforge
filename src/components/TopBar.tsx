@@ -13,6 +13,7 @@ import { DETROIT_CONCERT_ACTS, getConcertAct } from '../data/concertSetlist';
 import { formatDprLabel, useViewportResolution } from '../hooks/useViewportResolution';
 import { XR_TAKE_PLAYBACK_ENABLED } from '../xr/xrTakeFlag';
 import { deferredComponent } from './deferred';
+import { ErrorBoundary } from './ErrorBoundary';
 import type { SongTimelinePart } from '../audio/AudioEngine';
 import type { DemoSectionId } from '../data/demoShow';
 
@@ -782,13 +783,15 @@ export const TopBar: React.FC<TopBarProps> = ({
                 {(() => {
                   const songParts = !demoTrackActive && audio.demo ? getSongTimeline?.() ?? null : null;
                   return songParts ? (
-                    <SongPartsStrip
-                      parts={songParts}
-                      activeIndex={audio.demo?.beforeDownbeat ? null : audio.demo?.sectionIndex ?? null}
-                      onJump={(ms) => onSeekTrack(ms / 1000)}
-                      onSetPartMood={onSetPartMood}
-                      onResetPartMoods={onResetPartMoods}
-                    />
+                    <ErrorBoundary label="Song parts" onReset={() => setAudioOpen(false)}>
+                      <SongPartsStrip
+                        parts={songParts}
+                        activeIndex={audio.demo?.beforeDownbeat ? null : audio.demo?.sectionIndex ?? null}
+                        onJump={(ms) => onSeekTrack(ms / 1000)}
+                        onSetPartMood={onSetPartMood}
+                        onResetPartMoods={onResetPartMoods}
+                      />
+                    </ErrorBoundary>
                   ) : null;
                 })()}
                 {demoTrackActive && onJumpDemoSection && (

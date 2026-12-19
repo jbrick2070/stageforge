@@ -10401,11 +10401,13 @@ export const App: React.FC = () => {
     const ae = audioEngineRef.current;
     const map = ae?.getSongMap();
     if (!ae || !map) return;
-    void import('./audio/songSections').then(({ withSectionRole }) => {
-      if (ae.getSongMap() !== map) return;
-      const next = withSectionRole(map, index, role);
-      if (next && ae.replaceSongMap(next)) handleSeekTrack(ae.getPlaybackMs() / 1000);
-    });
+    void import('./audio/songSections')
+      .then(({ withSectionRole }) => {
+        if (ae.getSongMap() !== map) return;
+        const next = withSectionRole(map, index, role);
+        if (next && ae.replaceSongMap(next)) handleSeekTrack(ae.getPlaybackMs() / 1000);
+      })
+      .catch(() => showToast('Could not update song part mood.'));
   };
   const resetSongPartMoods = () => {
     const ae = audioEngineRef.current;
@@ -10995,23 +10997,30 @@ export const App: React.FC = () => {
     dismissStartPanel();
     openEasyBuild();
   };
+  const makeMyVersionBusyRef = useRef(false);
   const makeMyVersion = (index: number) => {
     const act = DETROIT_CONCERT_ACTS[index];
-    if (!act) return;
-    void import('./data/actRecipes').then(({ buildActVersion }) => {
-      const v = buildActVersion(act.id);
-      if (!v) return;
-      const ok = changeRigFromBuilder(v.rig, true, undefined, undefined, true, () => {
-        patchDeskState(v.look);
-        patchDeskAtmo({ hazeLevel: v.haze });
-        patchDeskLed(v.led, { keepDirector: true });
+    if (!act || makeMyVersionBusyRef.current) return;
+    makeMyVersionBusyRef.current = true;
+    void import('./data/actRecipes')
+      .then(({ buildActVersion }) => {
+        const v = buildActVersion(act.id);
+        if (!v) return;
+        const ok = changeRigFromBuilder(v.rig, true, undefined, undefined, true, () => {
+          patchDeskState(v.look);
+          patchDeskAtmo({ hazeLevel: v.haze });
+          patchDeskLed(v.led, { keepDirector: true });
+        });
+        if (!ok) return;
+        setCinemaMode(false);
+        setViewMode('perspective');
+        setEasyBuildOpen(true);
+        showToast(`Your version of Act ${act.actNumber}. Change anything you like.`);
+      })
+      .catch(() => showToast('Could not load the act template.'))
+      .finally(() => {
+        makeMyVersionBusyRef.current = false;
       });
-      if (!ok) return;
-      setCinemaMode(false);
-      setViewMode('perspective');
-      setEasyBuildOpen(true);
-      showToast(`Your version of Act ${act.actNumber}. Change anything you like.`);
-    });
   };
   const patchDeskLed = (patch: Partial<ShowState['led']>, opts?: { keepDirector?: boolean }) => {
     if (!capabilitiesRef.current.edit) return;
@@ -12228,7 +12237,9 @@ export const App: React.FC = () => {
               const map = info?.demoTrackMap;
               const dropSec = map?.timeline.sections.find((s) => s.role === 'drop')
                 ?? map?.timeline.sections.find((s) => s.role === 'finale');
-              const dropMs = map && dropSec ? demoTrackMsForStep(map, dropSec.startStep) : null;
+              const takeEvents = timelineRef.current.read()?.events;
+              const takeHasTimelineState = Boolean(takeEvents?.some((e) => e.music !== undefined || e.look !== undefined));
+              const dropMs = !takeHasTimelineState && map && dropSec ? demoTrackMsForStep(map, dropSec.startStep) : null;
               const songMs = info?.durationSec && Number.isFinite(info.durationSec)
                 ? Math.round(info.durationSec * 1000)
                 : map ? demoTrackMsForStep(map, map.timeline.totalSteps) : null;

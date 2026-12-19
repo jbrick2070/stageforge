@@ -19,6 +19,9 @@ test('Make my version leaves Detroit Act 3 into Easy Build with its style and ti
   await makeMyVersionForAct(page, 2, 'sprint130-act3-1280.png');
   expect(await page.evaluate(() => window.stageforgeProbe.rig().name)).toBe('Easy Build stage');
   expect(await page.evaluate(() => window.stageforgeProbe.showStateSummary().tourText)).toBe('Love for Sale (Jeffrey Mix)');
+
+  await page.getByTestId('easy-undo').click();
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.rig().name)).not.toBe('Easy Build stage');
 });
 
 test('Make my version leaves Detroit Act 5 into Easy Build', async ({ page }) => {
