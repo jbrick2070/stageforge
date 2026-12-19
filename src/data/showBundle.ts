@@ -4,8 +4,12 @@ import {
   optionalBundleAssetWarning, parseBundleAssetEntries, portableBundleName, requiredBundleAssetError, sha256,
   verifyBundleAssetInputs, type AssetBundleReference, type BundleAssetBudgetOptions, type BundleAssetInput, type BundleAssetManifestEntry, type BundleAssetStore,
 } from './bundleAssets';
-import { MAX_SHOW_JSON_BYTES, parseShowFile, parseShowFileAsync, preloadShowSchemaForDocumentJson, referencedFiles, type StageForgeShowFile } from './showFile';
+import {
+  avMappingMediaNames, AV_MAPPING_MEDIA_KINDS, MAX_SHOW_JSON_BYTES, parseShowFileAsync, parseShowValue, referencedFiles, resolveAvMappingMedia,
+  showSchemaVersionOf, ensureShowSchemas, type StageForgeShowFile,
+} from './showFile';
 import { parseRigJson } from './rigImport';
+import { readJsonSource } from './jsonSource';
 import { getCachedAsset, putCachedAsset } from './assetCache';
 import type { SpectacleDocument, SpectacleTrajectoryAsset } from '../types/spectacleTypes';
 import type { ShowSaveArchiveFormat } from './documentReplacement';
@@ -35,16 +39,44 @@ export function cacheOpenedVenueProps(assets: readonly BundleAssetInput[]): Prom
   return venuePropCacheQueue;
 }
 
-export function parseImportedShowJson(rawJson: string) {
-  const json = rawJson.charCodeAt(0) === 0xfeff ? rawJson.slice(1) : rawJson;
-  if (json.length > MAX_SHOW_JSON_BYTES || new TextEncoder().encode(json).length > MAX_SHOW_JSON_BYTES) {
-    throw new Error('This JSON file exceeds the 32 MiB limit.');
+const IMPORT_MESSAGES = { tooLarge: 'This JSON file exceeds the 32 MiB limit.', invalid: 'Choose a valid StageForge JSON file.' };
+const LOOSE_MESSAGES = { tooLarge: 'This show JSON file exceeds the 32 MiB limit.', invalid: 'Choose a valid StageForge show JSON file.' };
+
+export type ParsedDocumentJson =
+  | { kind: 'show'; show: StageForgeShowFile }
+  | { kind: 'rig'; rig: ReturnType<typeof parseRigJson> }
+  | { kind: 'loose'; show: StageForgeShowFile; entries: readonly BundleAssetManifestEntry[] };
+
+const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object';
+
+function looseFromValue(raw: unknown, decode: (show: unknown) => StageForgeShowFile) {
+  if (!isObject(raw) || !('format' in raw) || raw.format !== LOOSE_FORMAT) return;
+  const { version, show, assets } = raw;
+  if (version !== 2 || !show) throw new Error('Unsupported StageForge loose bundle manifest.');
+  return { show: decode(show), entries: parseBundleAssetEntries(assets) };
+}
+
+/**
+ * Classify and decode a plain document JSON string (show, loose bundle or rig) with ONE JSON.parse.
+ * Schemas for the document version are loaded from the parsed object before decoding.
+ */
+export async function parseDocumentJsonAsync(source: string): Promise<ParsedDocumentJson> {
+  const { text, value } = readJsonSource(source, MAX_META, IMPORT_MESSAGES);
+  if (isObject(value) && 'format' in value) {
+    const version = showSchemaVersionOf(value);
+    if (version) await ensureShowSchemas([version]);
+    const loose = looseFromValue(value, show => parseShowValue(show));
+    if (loose) return { kind: 'loose', ...loose };
+    return { kind: 'show', show: parseShowValue(value) };
   }
-  let object: unknown;
-  try { object = JSON.parse(json); } catch { throw new Error('Choose a valid StageForge JSON file.'); }
-  return object && typeof object === 'object' && 'format' in object
-    ? { kind: 'show' as const, show: parseShowFile(json) }
-    : { kind: 'rig' as const, rig: parseRigJson(json) };
+  return { kind: 'rig', rig: parseRigJson(text) };
+}
+
+export function parseImportedShowJson(rawJson: string) {
+  const { text, value } = readJsonSource(rawJson, MAX_META, IMPORT_MESSAGES);
+  return isObject(value) && 'format' in value
+    ? { kind: 'show' as const, show: parseShowValue(value) }
+    : { kind: 'rig' as const, rig: parseRigJson(text) };
 }
 
 export async function serializeShowSave(
@@ -69,11 +101,11 @@ export async function fetchShowExample(name: string) {
   ]);
   if (!show.ok || (video && !video.ok)) throw new Error('The example files could not be opened.');
   const [json, blob] = await Promise.all([show.text(), video?.blob()]);
-  await preloadShowSchemaForDocumentJson(json);
   const media: BundleAsset[] = blob && mediaName
     ? [{ kind: 'video', file: new File([blob], mediaName, { type: 'video/mp4' }) }]
     : [];
-  return { document: parseImportedShowJson(json), media };
+  const parsed = await parseDocumentJsonAsync(json);
+  return { document: (parsed.kind === 'rig' ? parsed : { kind: 'show' as const, show: parsed.show }), media };
 }
 
 // The browser implementation holds the archive in memory during import/export.
@@ -191,6 +223,7 @@ function referencedDroneTrajectories(doc: SpectacleDocument | undefined): Set<st
 /** Referenced trajectories bind the asset role, ID and content independently of manifest flags. */
 function verifyDocumentAssets(
   show: StageForgeShowFile, entries: readonly BundleAssetManifestEntry[], hasData?: (path: string) => boolean,
+  phase: 'open' | 'save' = 'save',
 ): void {
   const spectacle = show.spectacle;
   if (!spectacle?.assets?.length) return;
@@ -201,7 +234,9 @@ function verifyDocumentAssets(
     const required = referenced.has(asset.id);
     if (!entry && !required) continue;
     if (!entry || entry.sha256 !== asset.sha256 || entry.bytes !== asset.bytes || (required && hasData && !hasData(entry.path))) {
-      throw new Error(`Missing required drone trajectory asset "${asset.id}". Relink the original in Show files before saving a bundle.`);
+      throw new Error(phase === 'open'
+        ? `This bundle's drone trajectory asset "${asset.id}" is missing or does not match the show's recorded digest.`
+        : `Missing required drone trajectory asset "${asset.id}". Relink the original in Show files before saving a bundle.`);
     }
   }
 }
@@ -261,13 +296,35 @@ export async function recoverCheckpointTrajectories(
   catch { return undefined; } // A concurrent document may have reserved the remaining capacity.
 }
 
+/** Digests of the clips AV mappings recorded for `name`, if any mapping pinned one. */
+function mappingDigests(stage: StageForgeShowFile['stage'], name: string): string[] {
+  return (stage?.av?.videoMappings ?? []).flatMap(m => m.source?.mediaName === name && m.source.sha256 ? [m.source.sha256] : []);
+}
+
+/** Files to embed: explicit references plus mapping-only clips, picking by digest when a name is ambiguous. */
+async function writerReferencedKeys(show: StageForgeShowFile, assets: ReadonlyMap<string, { file: File }>) {
+  const keys = referencedFiles(show.media, show.cues, show.timeline, show.stage);
+  const { resolved, missing, ambiguous } = resolveAvMappingMedia(show.stage, key => assets.has(key));
+  for (const name of ambiguous) {
+    const digests = mappingDigests(show.stage, name);
+    if (!digests.length) continue;
+    for (const kind of AV_MAPPING_MEDIA_KINDS) {
+      const key = kind + ':' + name;
+      if (digests.includes(await sha256(new Uint8Array(await assets.get(key)!.file.arrayBuffer())))) { resolved.set(name, key); break; }
+    }
+  }
+  for (const key of resolved.values()) keys.add(key);
+  for (const name of missing) keys.add('video:' + name);
+  return keys;
+}
+
 async function writeShowBundle(
   show: StageForgeShowFile,
   assets: ReadonlyMap<string, { file: File }>,
   typedInputs: readonly BundleAssetInput[],
   format: BundleFormat = 'stageforge-bundle',
 ): Promise<Blob> {
-  const refs = [...referencedFiles(show.media, show.cues, show.timeline, show.stage)];
+  const refs = [...await writerReferencedKeys(show, assets)];
   if (format === 'stageforge-template' && refs.length) {
     throw new Error('Production templates cannot embed show media references.');
   }
@@ -316,6 +373,13 @@ async function writeShowBundle(
     if (bytes.byteLength !== file.size) throw new Error(`Could not read media file "${ref.name}".`);
     files[ref.path] = bytes;
     manifest.media[i].sha256 = await sha256(bytes);
+  }
+  for (const name of avMappingMediaNames(show.stage)) {
+    const digests = mappingDigests(show.stage, name);
+    const candidates = manifest.media.filter(entry => entry.name === name && entry.kind !== 'file');
+    if (digests.length && !candidates.some(entry => digests.includes(entry.sha256))) {
+      throw new Error(`The linked clip "${name}" does not match the file recorded in its AV mapping. Relink the original before saving a bundle.`);
+    }
   }
   for (const [path, input] of blobs) files[path] = input.data!;
   files['manifest.json'] = encodeBoundedJson(manifest, 'Bundle manifest.json').bytes;
@@ -517,10 +581,24 @@ export async function openShowBundle(archive: Uint8Array, options?: OpenShowBund
   checkBundleAssetBudget(present);
   options?.checkAssetBudget?.(present);
   const needed = referencedFiles(show.media, show.cues, show.timeline, show.stage);
+  const mappingNames = avMappingMediaNames(show.stage);
   for (const entry of manifest.media) {
-    if (!needed.delete(entry.kind + ':' + entry.name)) throw new Error('Unexpected or repeated media reference: ' + entry.name);
+    if (needed.delete(entry.kind + ':' + entry.name)) continue;
+    // Clips referenced only by AV mappings; mapping sources carry no kind, so either image or video is accepted.
+    if (entry.kind === 'file' || !mappingNames.has(entry.name)) throw new Error('Unexpected or repeated media reference: ' + entry.name);
   }
   if (needed.size) throw new Error('The bundle does not match all media referenced by its show.');
+  const mappingWarnings: string[] = [];
+  const bundled = (name: string) => manifest.media.filter(entry => entry.name === name && entry.kind !== 'file');
+  for (const name of mappingNames) {
+    const candidates = bundled(name);
+    const digests = mappingDigests(show.stage, name);
+    if (!candidates.length) mappingWarnings.push(`AV mapping clip "${name}" is not included in this bundle. Relink it in Show files.`);
+    else if (digests.length && !candidates.some(entry => digests.includes(entry.sha256))) {
+      throw new Error(`AV mapping clip "${name}" does not match the file recorded in the show.`);
+    } else if (candidates.length > 1) mappingWarnings.push(`AV mapping clip "${name}" exists as both a video and an image; the video is used.`);
+  }
+  verifyDocumentAssets(show, typed, undefined, 'open');
   const maxTrajBytes = options?.limits?.maxTrajectoryBytes;
   const skippedTrajWarnings: string[] = [];
   const typedToExtract: BundleAssetManifestEntry[] = [];
@@ -537,6 +615,7 @@ export async function openShowBundle(archive: Uint8Array, options?: OpenShowBund
     return extract(entry.path);
   }, recoverable);
   const warnings = [
+    ...mappingWarnings,
     ...skippedTrajWarnings,
     ...assets.flatMap(asset => asset.corrupt
       ? [`${corruptBundleAssetError(asset.entry).message} Relink the GDTF profile to resume preview.`]
@@ -560,17 +639,12 @@ export function serializeLooseShow(show: StageForgeShowFile, entries: readonly B
 }
 
 export function parseLooseShow(source: string): { show: StageForgeShowFile; entries: readonly BundleAssetManifestEntry[] } | undefined {
-  const clean = source.charCodeAt(0) === 0xfeff ? source.slice(1) : source;
-  if (clean.length > MAX_META || strToU8(clean).length > MAX_META) throw new Error('This show JSON file exceeds the 32 MiB limit.');
-  let raw: unknown;
-  try { raw = JSON.parse(clean); } catch { throw new Error('Choose a valid StageForge show JSON file.'); }
-  if (!raw || typeof raw !== 'object' || !('format' in raw) || raw.format !== LOOSE_FORMAT) return;
-  const { version, show, assets } = raw as Record<string, unknown>;
-  if (version !== 2 || !show) throw new Error('Unsupported StageForge loose bundle manifest.');
-  return { show: parseShowFile(JSON.stringify(show)), entries: parseBundleAssetEntries(assets) };
+  return looseFromValue(readJsonSource(source, MAX_META, LOOSE_MESSAGES).value, show => parseShowValue(show));
 }
 
 export async function parseLooseShowAsync(source: string): Promise<{ show: StageForgeShowFile; entries: readonly BundleAssetManifestEntry[] } | undefined> {
-  await preloadShowSchemaForDocumentJson(source);
-  return parseLooseShow(source);
+  const { value } = readJsonSource(source, MAX_META, LOOSE_MESSAGES);
+  const version = showSchemaVersionOf(value);
+  if (version) await ensureShowSchemas([version]);
+  return looseFromValue(value, show => parseShowValue(show));
 }

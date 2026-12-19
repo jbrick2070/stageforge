@@ -41,6 +41,7 @@ import type { PlanPoint, RigConfig, ShowState, StagePlatform, TrussPodConfig } f
 import type { WallSupportKind } from '../types/avTypes';
 import type { IldaClip } from '../data/ilda';
 import type { NativeStage, StageLayoutModel } from '../data/showFile';
+import { AvDraftMedia } from '../data/avDraftMedia';
 import { MAX_RETAINED_BUNDLE_ASSET_BYTES, type BundleAssetInput } from '../data/bundleAssets';
 import { putCachedAsset } from '../data/assetCache';
 import type { AutoPlacePreview } from '../data/fixtureAutoPlace';
@@ -625,9 +626,21 @@ export function StageDesigner({
     applyGateRef.current?.invalidate();
     setApplying(false);
   };
+  // Clips picked in the AV tab stay here until Apply; Discard simply drops them.
+  const avDraftMedia = useRef<AvDraftMedia | undefined>(undefined);
+  if (!avDraftMedia.current) avDraftMedia.current = new AvDraftMedia();
+  const [avDraftVersion, setAvDraftVersion] = useState(0);
+  const registerAvDraftMedia = onRegisterMediaFile
+    ? (kind: 'video' | 'image', file: File) => { avDraftMedia.current!.register(kind, file); setAvDraftVersion(v => v + 1); }
+    : undefined;
+  const avMediaOptions = useMemo(
+    () => avDraftMedia.current!.options(availableMedia ?? []),
+    [availableMedia, avDraftVersion],
+  );
   useEffect(() => () => {
     applyGateRef.current?.invalidate();
     crowdAssetWrites.current.clear();
+    avDraftMedia.current?.clear();
   }, []);
   const keepEditingRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -1574,6 +1587,7 @@ export function StageDesigner({
         const activeModelDigests = addCrowdAssetDigests(new Set(nextStage?.layout?.models?.map(m => m.assetSha256)), nextCrowd);
         const keptStagedAssets = stagedAssets.filter(a => activeModelDigests.has(a.entry.sha256));
         if (onChange(next, nextStage, nextCrowd, newDesignDrafts.current.has(draft), keptStagedAssets.length ? keptStagedAssets : undefined) === false) return;
+        for (const { kind, file } of avDraftMedia.current!.referenced(nextStage)) onRegisterMediaFile?.(kind, file);
         onClose();
       } catch (error) {
         setMessage(error instanceof Error ? error.message : 'Check the geometry before applying this design.');
@@ -2841,8 +2855,8 @@ export function StageDesigner({
                 <AvProjectorMappingEditor
                   rig={draft}
                   stage={stageDraft}
-                  availableMedia={availableMedia}
-                  onRegisterMediaFile={onRegisterMediaFile}
+                  availableMedia={avMediaOptions}
+                  onRegisterMediaFile={registerAvDraftMedia}
                   onCommitStage={commitStage}
                   onOpenOutputPreview={
                     onOpenAvOutputPreview

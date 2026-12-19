@@ -30,6 +30,7 @@ import type { BumpState, CameraPreset, MusicRef, RigConfig, ScreenRef, ShowCue, 
 import type { CueFadeDescriptor } from './cueFade';
 import { fixtureUnitOverrideLevel } from './fixturePlacement';
 import { parseRigJson } from './rigImport';
+import { readJsonSource } from './jsonSource';
 import { hasExtendedDmx, MAX_LOGICAL_DMX_UNIVERSE } from './dmxUniverses';
 import { focusMarks } from '../engine/focusAim';
 import { laserProjectors, remapLaserReferences } from './laserProjectors';
@@ -175,7 +176,51 @@ export interface ShowMedia {
   screen: ScreenRef;
 }
 
-export function referencedFiles(media: ShowMedia | undefined, cues: ShowCue[], timeline?: ShowTimeline, stage?: NativeStage) {
+/** Distinct clip names that AV video mappings point at (the mapping source carries no kind). */
+export function avMappingMediaNames(stage: NativeStage | undefined): Set<string> {
+  const names = new Set<string>();
+  for (const mapping of stage?.av?.videoMappings ?? []) {
+    if (mapping.source?.mediaName) names.add(mapping.source.mediaName);
+  }
+  return names;
+}
+
+/** Playback order for a mapping clip name: video first, then image (same as the live media resolver). */
+export const AV_MAPPING_MEDIA_KINDS = ['video', 'image'] as const;
+
+export interface AvMappingMediaResolution {
+  /** Linked asset key for each mapping clip name; absent when no video/image is linked. */
+  resolved: Map<string, string>;
+  /** Names with no linked video or image. */
+  missing: string[];
+  /** Names linked as both a video and an image; the video is used. */
+  ambiguous: string[];
+}
+
+/** The one resolver for mapping-only clips, shared by save, open, recovery, relink and missing-file reports. */
+export function resolveAvMappingMedia(
+  stage: NativeStage | undefined, has: (key: string) => boolean,
+): AvMappingMediaResolution {
+  const resolved = new Map<string, string>();
+  const missing: string[] = [];
+  const ambiguous: string[] = [];
+  for (const name of avMappingMediaNames(stage)) {
+    const linked = AV_MAPPING_MEDIA_KINDS.map(kind => kind + ':' + name).filter(has);
+    if (linked.length) resolved.set(name, linked[0]);
+    else missing.push(name);
+    if (linked.length > 1) ambiguous.push(name);
+  }
+  return { resolved, missing, ambiguous };
+}
+
+/**
+ * Files a show needs. When `has` is supplied, AV mapping clips are included too: linked ones by their
+ * resolved key, unlinked ones as `video:<name>` so callers report them as missing.
+ */
+export function referencedFiles(
+  media: ShowMedia | undefined, cues: ShowCue[], timeline?: ShowTimeline, stage?: NativeStage,
+  has?: (key: string) => boolean,
+) {
   const refs = [media?.music, media?.screen, ...cues.map(cue => cue.screen),
     ...(timeline?.events.flatMap(event => [event.music, event.screen]) ?? []), ...(stage?.screenEvents ?? [])];
   const keys = new Set<string>();
@@ -183,6 +228,11 @@ export function referencedFiles(media: ShowMedia | undefined, cues: ShowCue[], t
     if (ref && (ref.kind === 'file' || ref.kind === 'image' || ref.kind === 'video')) {
       keys.add(ref.kind + ':' + ref.name);
     }
+  }
+  if (has) {
+    const { resolved, missing } = resolveAvMappingMedia(stage, has);
+    for (const key of resolved.values()) keys.add(key);
+    for (const name of missing) keys.add('video:' + name);
   }
   return keys;
 }
@@ -1371,57 +1421,61 @@ export async function makeShowFileAsync(...args: Parameters<typeof makeShowFile>
   return commitPlannedShowFile(planned);
 }
 
-function prepareShowSource(source: string): { value: unknown; version: ShowSchemaVersion } {
-  const clean = source.charCodeAt(0) === 0xfeff ? source.slice(1) : source;
-  if (clean.length > MAX_SHOW_JSON_BYTES || new TextEncoder().encode(clean).length > MAX_SHOW_JSON_BYTES) {
-    throw new Error('This show JSON file exceeds the 32 MiB limit.');
-  }
-  let value: unknown;
-  try {
-    value = JSON.parse(clean);
-  } catch {
-    throw new Error('Choose a valid StageForge show JSON file.');
-  }
+const SHOW_SOURCE_MESSAGES = {
+  tooLarge: 'This show JSON file exceeds the 32 MiB limit.',
+  invalid: 'Choose a valid StageForge show JSON file.',
+};
+
+/** Schema version a parsed show (or loose-bundle envelope) needs, if recognisable. */
+export function showSchemaVersionOf(value: unknown): ShowSchemaVersion | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+  const record = value as Record<string, unknown>;
+  const target = record.format === 'stageforge-loose-bundle' && record.show && typeof record.show === 'object'
+    ? (record.show as Record<string, unknown>).version
+    : record.version;
+  return isShowSchemaVersion(target) ? target : undefined;
+}
+
+function checkedShowVersion(value: unknown): ShowSchemaVersion {
   const version = value && typeof value === 'object' && 'version' in value
     ? (value as { version?: unknown }).version
     : undefined;
   if (!isShowSchemaVersion(version)) invalid('show.version', 'has an unsupported value');
-  return { value, version };
+  return version;
+}
+
+/** Decode an already-parsed show document (schemas for its version must be loaded). */
+export function parseShowValue(value: unknown): StageForgeShowFile {
+  checkedShowVersion(value);
+  return decode(value, false);
+}
+
+export async function parseShowValueAsync(value: unknown): Promise<StageForgeShowFile> {
+  await ensureShowSchemas([checkedShowVersion(value)]);
+  return decode(value, false);
 }
 
 export function parseShowFile(source: string): StageForgeShowFile {
-  const { value } = prepareShowSource(source);
-  return decode(value, false);
+  return parseShowValue(readJsonSource(source, MAX_SHOW_JSON_BYTES, SHOW_SOURCE_MESSAGES).value);
 }
 
 export async function parseShowFileAsync(source: string): Promise<StageForgeShowFile> {
-  const { value, version } = prepareShowSource(source);
-  await ensureShowSchemas([version]);
-  return decode(value, false);
+  return parseShowValueAsync(readJsonSource(source, MAX_SHOW_JSON_BYTES, SHOW_SOURCE_MESSAGES).value);
 }
 
 /**
  * Preload only the single schema version needed by a raw show JSON or loose-bundle JSON string.
  * Oversized, malformed, rig-only, or unsupported-version inputs return without fetching any chunk
  * so synchronous downstream callers preserve their exact context-specific validation errors.
+ * Prefer `parseDocumentJsonAsync`, which parses once; this stays for callers that only preload.
  */
 export async function preloadShowSchemaForDocumentJson(rawJson: string): Promise<void> {
-  const clean = rawJson.charCodeAt(0) === 0xfeff ? rawJson.slice(1) : rawJson;
-  if (clean.length > MAX_SHOW_JSON_BYTES || new TextEncoder().encode(clean).length > MAX_SHOW_JSON_BYTES) return;
   let parsed: unknown;
-  try {
-    parsed = JSON.parse(clean);
-  } catch {
-    return;
-  }
+  try { parsed = readJsonSource(rawJson, MAX_SHOW_JSON_BYTES, SHOW_SOURCE_MESSAGES).value; }
+  catch { return; }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !('format' in parsed)) return;
-  const record = parsed as Record<string, unknown>;
-  const target = record.format === 'stageforge-loose-bundle' && record.show && typeof record.show === 'object'
-    ? (record.show as Record<string, unknown>).version
-    : record.version;
-  if (isShowSchemaVersion(target)) {
-    await ensureShowSchemas([target]);
-  }
+  const target = showSchemaVersionOf(parsed);
+  if (target) await ensureShowSchemas([target]);
 }
 
 /**

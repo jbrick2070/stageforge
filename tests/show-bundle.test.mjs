@@ -8,9 +8,9 @@ import { showWithSizedTake } from './support/large-show.mjs';
 const compiler = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false, ws: false },
   appType: 'custom', optimizeDeps: { noDiscovery: true } });
 after(() => compiler.close());
-const { createShowBundle, openShowBundle, parseImportedShowJson, parseLooseShow, relinkBundleAssets, serializeLooseShow, serializeShowJson, serializeShowSave } =
+const { createShowBundle, openShowBundle, parseDocumentJsonAsync, parseImportedShowJson, parseLooseShow, parseLooseShowAsync, relinkBundleAssets, serializeLooseShow, serializeShowJson, serializeShowSave } =
   await compiler.ssrLoadModule('/src/data/showBundle.ts');
-const { makeShowFile, MAX_SHOW_JSON_BYTES, parseShowFile, referencedFiles } = await compiler.ssrLoadModule('/src/data/showFile.ts');
+const { makeShowFile, makeShowFileAsync, MAX_SHOW_JSON_BYTES, parseShowFile, parseShowFileAsync, referencedFiles, resolveAvMappingMedia } = await compiler.ssrLoadModule('/src/data/showFile.ts');
 const { createBundleAsset, verifyBundleAssetInputs } = await compiler.ssrLoadModule('/src/data/bundleAssets.ts');
 const { buildSfTrajectory, encodeSfTrajectory } = await compiler.ssrLoadModule('/src/spectacle/drones/sfTrajectory.ts');
 const show = parseShowFile(await readFile(new URL('./fixtures/native-authoring-v3.stageforge.show.json', import.meta.url), 'utf8'));
@@ -228,4 +228,186 @@ test('hostile and truncated bundles fail with readable Errors (size caps, STORE 
     mutate(manifest);
     await assert.rejects(openShowBundle(zipSync({ ...contents, 'manifest.json': strToU8(JSON.stringify(manifest)) })), isReadable);
   }
+});
+
+// ---- QA B1: bundle assets are verified on read like on write -------------------------------------
+const trajectoryAsset = x => createBundleAsset({
+  id: 'encore', role: 'drone-trajectory', name: 'encore.sf-trajectory', mime: 'application/octet-stream', required: false,
+  provenance: { source: 'test', importedAt: '2026-01-01T00:00:00.000Z', originalName: 'encore.sf-trajectory' },
+}, encodeSfTrajectory(buildSfTrajectory([{ id: 1, originM: [x, 0, 0], segments: [{ t0Ms: 0, durMs: 1000, degree: 0, points: [x, 0, 0] }] }], 1000)));
+const spectacleShow = (asset, referenced = true) => makeShowFile(show.rig, show.cues, show.look, show.activeCueId, show.controls,
+  show.timeline, show.media, show.stage, show.interchange, show.crowd, show.cameraShots, { spectacle: {
+    version: 1, mode: 'preview-only', seed: 1,
+    assets: [{ id: 'encore', role: 'drone-trajectory', sha256: asset.entry.sha256, bytes: asset.entry.bytes,
+      format: 'sf-trajectory', version: 1, droneCount: 1, durationMs: 1000 }],
+    droneGroups: referenced ? [{ id: 'swarm-1', count: 1, source: 'asset', assetId: 'encore', originM: [0, 0, 0],
+      yawDeg: 0, scale: 1, minClearanceM: 1, startMs: 0 }] : [],
+  } });
+const rewriteBundle = (archive, edit) => {
+  const zip = unzipSync(archive);
+  const manifest = JSON.parse(strFromU8(zip['manifest.json']));
+  edit(zip, manifest);
+  zip['manifest.json'] = strToU8(JSON.stringify(manifest));
+  return zipSync(zip, { level: 0 });
+};
+
+test('B1: open verifies drone trajectory role, id, digest and length against the show', async () => {
+  const a = await trajectoryAsset(0), b = await trajectoryAsset(8);
+  assert.notEqual(a.entry.sha256, b.entry.sha256);
+  const file = spectacleShow(a);
+  const good = await bytes(await createShowBundle(file, media, [a]));
+  const opened = await openShowBundle(good);
+  assert.equal(opened.assets[0].entry.sha256, a.entry.sha256);
+
+  // swapped: another valid trajectory with the same id and its own valid manifest entry
+  const swapped = rewriteBundle(good, (zip, manifest) => {
+    delete zip[a.entry.path]; zip[b.entry.path] = b.data; manifest.assets = [b.entry];
+  });
+  await assert.rejects(openShowBundle(swapped), /trajectory/i);
+  // missing: manifest has no entry for a referenced asset
+  await assert.rejects(openShowBundle(rewriteBundle(good, (zip, manifest) => { delete zip[a.entry.path]; manifest.assets = []; })), /trajectory/i);
+  // wrong role under the same id
+  await assert.rejects(openShowBundle(rewriteBundle(good, (_zip, manifest) => { manifest.assets = [{ ...manifest.assets[0], role: 'gdtf-profile' }]; })));
+  // wrong recorded length
+  await assert.rejects(openShowBundle(rewriteBundle(good, (_zip, manifest) => { manifest.assets = [{ ...manifest.assets[0], bytes: manifest.assets[0].bytes + 1 }]; })));
+});
+
+test('B1: unused inventory is kept, swapped unused inventory is refused, and a valid bundle survives open -> save -> open', async () => {
+  const a = await trajectoryAsset(0), b = await trajectoryAsset(8);
+  const unused = spectacleShow(a, false);
+  const good = await bytes(await createShowBundle(unused, media, [a]));
+  assert.equal((await openShowBundle(good)).assets.length, 1);
+  await assert.rejects(openShowBundle(rewriteBundle(good, (zip, manifest) => {
+    delete zip[a.entry.path]; zip[b.entry.path] = b.data; manifest.assets = [b.entry];
+  })), /trajectory/i);
+
+  const file = spectacleShow(a);
+  const first = await openShowBundle(await bytes(await createShowBundle(file, media, [a])));
+  const resaved = await createShowBundle(first.show, new Map(first.files.map(f => [f.kind + ':' + f.file.name, { file: f.file }])), first.assets);
+  const second = await openShowBundle(await bytes(resaved));
+  assert.deepEqual(second.show, first.show);
+  assert.equal(second.assets[0].entry.sha256, a.entry.sha256);
+});
+
+// ---- QA B2: clips referenced only by AV video mappings -------------------------------------------
+const mappingStage = (mediaName, sha256) => ({
+  ...show.stage, walls: [], screenEvents: [],
+  av: { videoMappings: [{ id: 'A2000000-0000-4000-8000-000000000310', label: 'Main Split', source: { mediaName, ...(sha256 ? { sha256 } : {}) },
+    receivers: [{ id: 'A2000000-0000-4000-8000-000000000311', wallId: 'main-led' }] }] },
+});
+const mappingShow = (stage) => makeShowFileAsync(show.rig, [], show.look, null, undefined, undefined, undefined, stage);
+const digestOf = async data => [...new Uint8Array(await crypto.subtle.digest('SHA-256', data))].map(v => v.toString(16).padStart(2, '0')).join('');
+
+for (const [kind, name, mime] of [['video', 'intro-loop.mp4', 'video/mp4'], ['image', 'poster.png', 'image/png']]) {
+  test(`B2: ${kind === 'image' ? 'an' : 'a'} ${kind} used only by an AV mapping is saved, reopened with identical bytes and no warning`, async () => {
+    const file = await mappingShow(mappingStage(name));
+    const map = new Map([[kind + ':' + name, { file: new File([`bytes-of-${name}`], name, { type: mime }) }]]);
+    const opened = await openShowBundle(await bytes(await createShowBundle(file, map)));
+    assert.equal(opened.files.length, 1);
+    assert.equal(opened.files[0].kind, kind);
+    assert.equal(await opened.files[0].file.text(), `bytes-of-${name}`);
+    assert.deepEqual(opened.warnings, []);
+  });
+}
+
+test('B2: shared references are bundled once, a missing mapping clip blocks the save, and old incomplete bundles open with a warning', async () => {
+  const name = 'intro-loop.mp4';
+  const stage = { ...mappingStage(name), screenEvents: [{ atMs: 1, target: 'A2000000-0000-4000-8000-000000000310', kind: 'video', name, playing: true, offsetSeconds: 0 }] };
+  const file = await mappingShow(stage);
+  const map = new Map([['video:' + name, { file: new File(['x'], name, { type: 'video/mp4' }) }]]);
+  const opened = await openShowBundle(await bytes(await createShowBundle(file, map)));
+  assert.equal(opened.files.length, 1);
+  await assert.rejects(createShowBundle(file, new Map()), /Relink these files.*intro-loop\.mp4/);
+
+  const complete = await bytes(await createShowBundle(await mappingShow(mappingStage(name)), map));
+  const incomplete = rewriteBundle(complete, (zip, manifest) => { for (const m of manifest.media) delete zip[m.path]; manifest.media = []; });
+  const oldStyle = await openShowBundle(incomplete);
+  assert.equal(oldStyle.files.length, 0);
+  assert.match(oldStyle.warnings.join('\n'), /intro-loop\.mp4.*not included/);
+});
+
+test('B2: same-name video and image resolve to the video unless a recorded digest picks the image; digests are enforced', async () => {
+  const name = 'loop';
+  const video = new File(['video-bytes'], name, { type: 'video/mp4' }), image = new File(['image-bytes'], name, { type: 'image/png' });
+  const both = new Map([['video:' + name, { file: video }], ['image:' + name, { file: image }]]);
+  const state = resolveAvMappingMedia(mappingStage(name), key => both.has(key));
+  assert.deepEqual({ resolved: [...state.resolved], missing: state.missing, ambiguous: state.ambiguous },
+    { resolved: [[name, 'video:' + name]], missing: [], ambiguous: [name] });
+  assert.ok(referencedFiles(undefined, [], undefined, mappingStage(name), () => false).has('video:' + name));
+
+  const plain = await openShowBundle(await bytes(await createShowBundle(await mappingShow(mappingStage(name)), both)));
+  assert.deepEqual(plain.files.map(f => f.kind), ['video']);
+  const imageDigest = await digestOf(new TextEncoder().encode('image-bytes'));
+  const pinned = await openShowBundle(await bytes(await createShowBundle(await mappingShow(mappingStage(name, imageDigest)), both)));
+  assert.deepEqual(pinned.files.map(f => f.kind), ['image']);
+  await assert.rejects(createShowBundle(await mappingShow(mappingStage(name, 'a'.repeat(64))), both), /does not match/);
+});
+
+// ---- QA B4: one JSON.parse per document open -------------------------------------------------------
+function countParses(run) {
+  const real = JSON.parse; let count = 0;
+  JSON.parse = (text, ...rest) => { if (typeof text === 'string' && text.length > 4096) count++; return real(text, ...rest); };
+  const finish = () => { JSON.parse = real; return count; };
+  try { const result = run(); return result instanceof Promise ? result.then(finish, error => { finish(); throw error; }) : finish(); }
+  catch (error) { finish(); throw error; }
+}
+
+test('B4: plain shows, loose shows and rigs are parsed once (rigs twice via the rig validator)', async () => {
+  const plain = JSON.stringify(show);
+  assert.equal(await countParses(async () => { assert.equal((await parseDocumentJsonAsync(plain)).kind, 'show'); }), 1);
+  assert.equal(countParses(() => parseImportedShowJson(plain)), 1);
+  assert.equal(countParses(() => parseShowFile(plain)), 1);
+  assert.equal(await countParses(() => parseShowFileAsync(plain)), 1);
+  const loose = JSON.stringify({ format: 'stageforge-loose-bundle', version: 2, show, assets: [] });
+  assert.equal(await countParses(async () => { const r = await parseDocumentJsonAsync(loose); assert.equal(r.kind, 'loose'); }), 1);
+  assert.equal(await countParses(() => parseLooseShowAsync(loose)), 1);
+  const rig = JSON.stringify(show.rig);
+  assert.ok(await countParses(async () => { assert.equal((await parseDocumentJsonAsync(rig)).kind, 'rig'); }) <= 2);
+  await assert.rejects(parseDocumentJsonAsync('{'), /Choose a valid StageForge JSON file/);
+  await assert.rejects(parseDocumentJsonAsync('\uFEFF{"format":"stageforge-show","version":999}'), /version/);
+});
+
+test('B4: the 32 MiB limit is enforced once on UTF-8 bytes, on both sides of the boundary', async () => {
+  const atLimit = JSON.stringify(showWithSizedTake(show, MAX_SHOW_JSON_BYTES));
+  assert.equal(new TextEncoder().encode(atLimit).length, MAX_SHOW_JSON_BYTES);
+  assert.equal((await parseDocumentJsonAsync('\uFEFF' + atLimit)).kind, 'show');
+  const over = JSON.stringify(showWithSizedTake(show, MAX_SHOW_JSON_BYTES + 1));
+  await assert.rejects(parseDocumentJsonAsync(over), /32 MiB/);
+  assert.throws(() => parseImportedShowJson(over), /32 MiB/);
+  assert.throws(() => parseShowFile(over), /32 MiB/);
+  await assert.rejects(parseLooseShowAsync(over), /32 MiB/);
+});
+
+test('B4: a 16 MiB show opens with one parse (timing printed for the record)', async () => {
+  const text = JSON.stringify(showWithSizedTake(show, 16 * 1024 * 1024));
+  await parseShowFileAsync(text); // warm schemas
+  const time = run => { const t = performance.now(); run(); return performance.now() - t; };
+  const once = time(() => parseShowFile(text));
+  const parses = countParses(() => parseShowFile(text));
+  console.log(`B4 16 MiB parseShowFile: ${once.toFixed(0)} ms, top-level parses: ${parses}`);
+  assert.equal(parses, 1);
+});
+
+// ---- QA B3: designer-local overlay for AV clips picked in a draft ----------------------------------
+test('B3: draft clip picks stay in the overlay; only mapping-referenced names reach the live bindings on Apply', async () => {
+  const { AvDraftMedia } = await compiler.ssrLoadModule('/src/data/avDraftMedia.ts');
+  const live = new Map([['video:main.mp4', { file: new File(['live-main'], 'main.mp4', { type: 'video/mp4' }) }]]);
+  const liveOptions = [{ kind: 'video', name: 'main.mp4' }];
+  const overlay = new AvDraftMedia();
+  const pick = new File(['different-bytes'], 'main.mp4', { type: 'video/mp4' });
+  overlay.register('video', pick);
+  overlay.register('image', new File(['unused'], 'unused.png', { type: 'image/png' }));
+  // picking never touches the live binding
+  assert.equal(await live.get('video:main.mp4').file.text(), 'live-main');
+  assert.deepEqual(overlay.options(liveOptions).map(o => o.kind + ':' + o.name).sort(), ['image:unused.png', 'video:main.mp4']);
+
+  // two mappings sharing one file produce a single applied binding
+  const stage = { ...show.stage, av: { videoMappings: ['one', 'two'].map((id, i) => ({
+    id: `A2000000-0000-4000-8000-00000000032${i}`, label: id, source: { mediaName: 'main.mp4' }, receivers: [{ id: `A2000000-0000-4000-8000-00000000033${i}`, wallId: 'main-led' }] })) } };
+  const applied = overlay.referenced(stage);
+  assert.deepEqual(applied.map(entry => entry.file), [pick]);
+  // Discard: nothing is registered and the overlay is dropped
+  overlay.clear();
+  assert.deepEqual(overlay.referenced(stage), []);
+  assert.equal(await live.get('video:main.mp4').file.text(), 'live-main');
 });
