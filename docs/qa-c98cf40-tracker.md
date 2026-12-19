@@ -48,7 +48,7 @@ Baseline 2026-12-18: supplied module checks 1 pass / 20 fail (A2 is a profile).
 | 36 | V4 | Perf | W5 live | fixed | | identity quad 128 draws/frame |
 | 37 | R5 | Perf | W3 capture | fixed | | web fallback allocates ~2 GiB |
 | 38 | W2 | Perf | W9 pwa/ci | fixed | | offline seek loads full track |
-| 39 | Q2 | Maint | Phase 4 (all) | todo | | 44 unused-symbol diagnostics |
+| 39 | Q2 | Maint | Phase 4 (all) | fixed | | 44 unused-symbol diagnostics |
 | 40 | Q3 | Maint | W8 (ID collector) + W1 (save hook) | fixed | | ID collector + web save queue; desktop saves already serialized by main (revision/stale checks) |
 | 41 | Q4 | Maint | W9 pwa/ci | fixed | | release skips packaged startup test |
 | 42 | G1 | Suite | W10 engine | fixed | | batch rebuild changes image |
@@ -78,4 +78,4 @@ Baseline 2026-12-18: supplied module checks 1 pass / 20 fail (A2 is a profile).
 | R5 | ~1.98 GiB projected peak | | estimate |
 | W2 | full-track arrayBuffer per range | | synthetic cache |
 
-Resume here: baseline + launch workstreams W1–W10 (Sonnet), Q2 last. Local commits only (AGENTS.md: never push).
+Resume here: fix pass F1–F3 running (review + Q2 regressions); then G4/Q7 serial perf, full gates, release prep. Local commits only.
