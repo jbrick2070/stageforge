@@ -50,11 +50,12 @@ test('Desktop Help: prominent Help button, 4-step animated workflow, 6 chapters,
   await expect(chapterHeading).toHaveText('3. Configure your controls');
   await expect(chapterHeading).toBeFocused();
 
-  // Jump back to Start Here and walk all 6 chapters through Next -> Done
-  await dialog.getByRole('button', { name: 'Start Here' }).click();
-  await expect(chapterHeading).toHaveText('How to Build & Run a Show in 4 Steps');
+  // Jump to First show and walk all 7 chapters through Next -> Done
+  await dialog.getByRole('button', { name: 'First show' }).click();
+  await expect(chapterHeading).toHaveText('Your first show in 4 steps');
 
   const expectedTitles = [
+    'How to Build & Run a Show in 4 Steps',
     '1. Build your rig',
     '2. Build your show',
     '3. Configure your controls',

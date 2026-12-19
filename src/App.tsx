@@ -154,6 +154,7 @@ import {
   resolveSpaceAction,
 } from './input/hotkeyPolicy';
 import { useWallClock } from './input/useWallClock';
+import { GUIDED_SHOW_KEY, markGuidedShowDone, shouldShowGuidedShow } from './data/guidedShow';
 import type { SongSectionsStatus } from './audio/songSections';
 import { buildDmxPatch, fixtureInterchangeKey } from './data/dmxPatch';
 import { GdtfPlayback, type GdtfAttachment, type GdtfProfileRead } from './dmx/gdtfPlayback';
@@ -1451,6 +1452,11 @@ export const App: React.FC = () => {
   const [showFilesFocusAction, setShowFilesFocusAction] = useState<'open' | undefined>(undefined);
   const [helpOpen, setHelpOpen] = useState(false);
   const [startPanelOpen, setStartPanelOpen] = useState<boolean>(shouldOpenStartPanelOnBoot);
+  const [guidedShow, setGuidedShow] = useState<boolean>(() => {
+    let s: string | null = null;
+    try { s = localStorage.getItem(GUIDED_SHOW_KEY); } catch {}
+    return shouldShowGuidedShow(location.search, { webdriver: Boolean(navigator.webdriver), viewer: viewerMode, stored: s });
+  });
   const [startPanelDontShow, setStartPanelDontShow] = useState<boolean>(readStartPanelDontShow);
   const [desktopRecentFiles, setDesktopRecentFiles] = useState<DesktopRecentFileBridge[]>([]);
   const [ldiSplashOpen, setLdiSplashOpen] = useState<boolean>(shouldOpenLdiSplashOnBoot);
@@ -10637,6 +10643,9 @@ export const App: React.FC = () => {
       setCinemaMode(false);
 
       switch (target) {
+        case 'easyBuild':
+          openEasyBuild();
+          return { ok: true };
         case 'stageDesigner':
           clearPhoneCompetitors();
           setDesignerRig(rigRef.current);
@@ -10940,11 +10949,15 @@ export const App: React.FC = () => {
     takeDesk();
     editDeskLook((s) => ({ ...s, atmo: { ...s.atmo, ...patch } }));
   };
-  const openEasyBuildFromStart = () => {
-    dismissStartPanel();
+  const openEasyBuild = () => {
+    setRemixReady(false);
     setCinemaMode(false);
     setViewMode('perspective');
     setEasyBuildOpen(true);
+  };
+  const openEasyBuildFromStart = () => {
+    dismissStartPanel();
+    openEasyBuild();
   };
   const patchDeskLed = (patch: Partial<ShowState['led']>, opts?: { keepDirector?: boolean }) => {
     if (!capabilitiesRef.current.edit) return;
@@ -11512,12 +11525,7 @@ export const App: React.FC = () => {
         onChangeUiDensity={handleChangeUiDensity}
         studioMode={easyBuildOpen || designerRig || linkedEnabled || rigDrawerOpen ? 'build' : 'light'}
         remixReady={remixReady}
-        onOpenEasyBuild={() => {
-          setRemixReady(false);
-          setCinemaMode(false);
-          setViewMode('perspective');
-          setEasyBuildOpen(true);
-        }}
+        onOpenEasyBuild={openEasyBuild}
         onSelectLightMode={() => {
           setEasyBuildOpen(false);
           setDesignerRig(null);
@@ -12134,6 +12142,12 @@ export const App: React.FC = () => {
             onResumeAutoLights={resumeAutoLights}
             songStatus={songSections}
             onUseMySong={(f) => { void handleUploadAudio(f); }}
+            coach={guidedShow}
+            playing={audioDiscrete.playing}
+            onCoachDone={() => {
+              setGuidedShow(false);
+              if (!viewerMode && !/[?&]probe(?:=|&|$)/.test(location.search)) markGuidedShowDone(localStorage);
+            }}
             onSelectCamera={handleCamera}
             onOpenProDesigner={() => {
               closeEasyBuild();

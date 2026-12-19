@@ -5,9 +5,10 @@ import {
   Pause, Play, Radio, ShieldCheck, SlidersHorizontal, Sparkles, Wrench, X,
 } from 'lucide-react';
 
-export type HelpChapterId = 'start' | 'rig' | 'show' | 'controls' | 'play' | 'reference';
+export type HelpChapterId = 'easy' | 'start' | 'rig' | 'show' | 'controls' | 'play' | 'reference';
 
 export type HelpLaunchTarget =
+  | 'easyBuild'
   | 'stageDesigner'
   | 'rigBuilder'
   | 'showFiles'
@@ -599,6 +600,34 @@ const ReferenceIllustration = () => (
 );
 
 const TUTORIAL_CHAPTERS: TutorialChapter[] = [
+  {
+    id: 'easy',
+    shortTitle: 'First show',
+    title: 'Your first show in 4 steps',
+    tagline: 'No lighting experience needed',
+    icon: <Compass size={16} aria-hidden="true" />,
+    illustrationLabel: 'Interactive 4-step workflow: Build your rig, Build your show, Configure your controls, and Play',
+    getLaunchers: () => [
+      { target: 'easyBuild', label: 'Open Easy Build', primary: true, icon: <Sparkles size={14} aria-hidden="true" /> },
+    ],
+    renderIllustration: ({ context, motionPaused, onToggleMotion, onJumpChapter, onTriggerLaunch, launchingTarget }) => (
+      <WorkflowJourneyHero
+        context={context}
+        motionPaused={motionPaused}
+        onToggleMotion={onToggleMotion}
+        onJumpChapter={onJumpChapter}
+        onTriggerLaunch={onTriggerLaunch}
+        launchingTarget={launchingTarget}
+      />
+    ),
+    steps: [
+      { title: '1. Pick a starting stage', detail: 'Open Easy Build and choose Club, Festival, Laser dome, or Start empty.' },
+      { title: '2. Add your song', detail: 'Click Use my song so StageForge finds the song parts and follows the energy.' },
+      { title: '3. Press Play it', detail: 'Watch the lights follow your song automatically — Space plays and pauses.' },
+      { title: '4. Make a phone clip', detail: 'Click Make a phone clip to export a 9:16 video for sharing.' },
+    ],
+    proTip: 'Skip or finish the guided coach anytime; pass ?coach=1 in the URL to see it again.',
+  },
   {
     id: 'start',
     shortTitle: 'Start Here',

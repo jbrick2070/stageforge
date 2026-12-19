@@ -18,9 +18,18 @@
   pointer-events: auto;
 }
 
-.easy-build-tray {
+.easy-build-left {
   grid-column: 1;
   grid-row: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.easy-build-tray {
+  flex: 1 1 auto;
+  min-height: 0;
   background: rgba(20, 22, 26, 0.94);
   border-right: 1px solid #30343c;
   padding: 8px 6px;
@@ -862,4 +871,57 @@
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
+}
+
+.easy-coach {
+  flex: none;
+  pointer-events: auto;
+  font-size: 11px;
+  padding: 8px;
+  background: rgba(16, 18, 22, 0.98);
+  border-top: 1px solid #3c424c;
+  border-right: 1px solid #30343c;
+  color: #e4e8ee;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.easy-coach-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.easy-coach-list li[data-done="true"] {
+  opacity: 0.6;
+  color: #99edd8;
+}
+
+.easy-coach-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.easy-coach--phone {
+  grid-column: auto;
+  grid-row: auto;
+  align-self: stretch;
+  max-width: none;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px;
+  border-radius: 6px;
+  margin-bottom: 4px;
+}
+
+.easy-coach-current {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

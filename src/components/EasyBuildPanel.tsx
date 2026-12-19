@@ -39,6 +39,7 @@ import { COLOR_PALETTES } from '../data/showSeed';
 import { AI_RECIPE_PARSE_ERROR, buildAiRecipePrompt, extractRecipeFromAiReply } from '../data/easyBuildAi';
 import { EasySlotLayer, slotKey, type ProjectedSlotCandidate } from './EasySlotLayer';
 import { EquipmentThumbnail } from './EquipmentThumbnail';
+import EasyCoach from './EasyCoach';
 import './EasyBuildPanel.css';
 
 export interface EasyBuildPanelProps {
@@ -55,6 +56,9 @@ export interface EasyBuildPanelProps {
   onResumeAutoLights?: () => void;
   onUseMySong?: (file: File) => void;
   songStatus?: SongSectionsStatus;
+  coach?: boolean;
+  playing?: boolean;
+  onCoachDone?: () => void;
   onSelectCamera: (cam: CameraPreset) => void;
   onOpenProDesigner: () => void;
   onMakeClip?: () => void;
@@ -184,6 +188,9 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   onResumeAutoLights,
   onUseMySong,
   songStatus,
+  coach = false,
+  playing = false,
+  onCoachDone,
   onSelectCamera,
   onOpenProDesigner,
   onMakeClip,
@@ -203,6 +210,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   const [popKeys, setPopKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [shareFallbackUrl, setShareFallbackUrl] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState(recipe?.name ?? '');
+  const [clipOpened, setClipOpened] = useState(false);
   const [pendingTruss, setPendingTruss] = useState<{ id: EasyTruss; lost: number } | null>(null);
   const [aiOpen, setAiOpen] = useState(false);
   const [aiWish, setAiWish] = useState('');
@@ -902,6 +910,16 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
         className={`easy-build-root${phone ? ' easy-build-root--phone' : ''}`}
       >
         {renderSongInput()}
+        {coach && onCoachDone && (
+          <EasyCoach
+            hasRecipe={false}
+            songState={songStatus?.state ?? 'none'}
+            playing={playing}
+            clipOpened={clipOpened}
+            phone={phone}
+            onDone={onCoachDone}
+          />
+        )}
         <div className="easy-build-kits-wrap">
           <div className="easy-build-kits">
             <div className="easy-kits-head">
@@ -1615,7 +1633,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
                   type="button"
                   data-testid="easy-make-clip"
                   className="easy-btn"
-                  onClick={onMakeClip}
+                  onClick={() => { setClipOpened(true); onMakeClip(); }}
                 >
                   Make a phone clip
                 </button>
@@ -1648,6 +1666,16 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
               </button>
             </div>
 
+            {coach && onCoachDone && (
+              <EasyCoach
+                hasRecipe={Boolean(recipe)}
+                songState={songStatus?.state ?? 'none'}
+                playing={playing}
+                clipOpened={clipOpened}
+                phone
+                onDone={onCoachDone}
+              />
+            )}
             <div role="tablist" aria-label="Easy Build tabs" className="easy-sheet-tabs">
               <button
                 type="button"
@@ -1739,7 +1767,18 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
         data-testid="easy-build-panel"
         className="easy-build-root"
       >
-        <div ref={trayRef} className="easy-build-tray">{renderPartsContent()}</div>
+        <div className="easy-build-left">
+          <div ref={trayRef} className="easy-build-tray">{renderPartsContent()}</div>
+          {coach && onCoachDone && (
+            <EasyCoach
+              hasRecipe
+              songState={songStatus?.state ?? 'none'}
+              playing={playing}
+              clipOpened={clipOpened}
+              onDone={onCoachDone}
+            />
+          )}
+        </div>
 
         <div ref={stagePanelRef} className="easy-build-stage">
           {renderStageCardsAndSliders()}
@@ -1840,7 +1879,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
                 type="button"
                 data-testid="easy-make-clip"
                 className="easy-btn"
-                onClick={onMakeClip}
+                onClick={() => { setClipOpened(true); onMakeClip(); }}
               >
                 Make a phone clip
               </button>

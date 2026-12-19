@@ -17,6 +17,10 @@ On first visit, the **Start a Show** panel highlights three plain choices: **Wat
 
 Easy Build always shows a status pill reading **Lights follow the music** when Auto-LD is running, or **Manual lights · Resume** after you adjust a look (haze or mood). Tapping **Manual lights · Resume** hands lighting back to the music (unless a take is playing or live output is active). Typing a stage name for the big screen in Easy Build keeps automatic lights running.
 
+## Guided First Show
+
+The first time you open **Easy Build** (outside `?probe`, automated runs, and Pitch Viewer — or anytime with `?coach=1`), a compact coach card tracks four steps: **Pick a starting stage**, **Add your song**, **Press Play it**, and **Make a phone clip**. Skipping or completing it hides the coach for good. **Help** also includes **Your first show in 4 steps** with an **Open Easy Build** launcher.
+
 ## Starter Kits
 
 When the active rig was not made by Easy Build (such as Signal Tower or a custom Stage Designer layout), Easy Build opens with four starter kits, each showing its phone badge before you pick it:
