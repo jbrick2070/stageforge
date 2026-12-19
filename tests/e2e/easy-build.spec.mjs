@@ -168,3 +168,23 @@ test.describe('phone cinema-build button and bottom sheet', () => {
     }
   });
 });
+
+test('starter kit cards show phone badges before pick, and picker fits 390x844', async ({ browser }) => {
+  const ctx = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+  });
+  const page = await ctx.newPage();
+  try {
+    await page.goto('/?probe&no-sw&ui=focused');
+    await page.getByTestId('cinema-build').click();
+    await expect(page.getByTestId('easy-kit-badge-empty')).toHaveAttribute('data-friendly', 'true');
+    await expect(page.getByTestId('easy-kit-badge-festival')).toHaveAttribute('data-friendly', 'false');
+    await page.screenshot({ path: test.info().outputPath('sprint123-kits-390.png') });
+    await page.getByTestId('easy-kit-empty').click();
+    await expect(page.getByTestId('easy-phone-badge')).toContainText('Runs well on phones');
+  } finally {
+    await ctx.close();
+  }
+});

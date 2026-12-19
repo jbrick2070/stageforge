@@ -901,18 +901,28 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
               </button>
             </div>
             <div className="easy-kits-grid">
-              {KIT_CARDS.map((kit) => (
-                <button
-                  key={kit.id}
-                  type="button"
-                  data-testid={`easy-kit-${kit.id}`}
-                  className="easy-kit-card"
-                  onClick={() => handlePickKit(kit.id)}
-                >
-                  <strong>{kit.title}</strong>
-                  <span>{kit.desc}</span>
-                </button>
-              ))}
+              {KIT_CARDS.map((kit) => {
+                const friendly = easyTotals(EASY_KITS[kit.id]).phoneFriendly;
+                return (
+                  <button
+                    key={kit.id}
+                    type="button"
+                    data-testid={`easy-kit-${kit.id}`}
+                    className="easy-kit-card"
+                    onClick={() => handlePickKit(kit.id)}
+                  >
+                    <strong>{kit.title}</strong>
+                    <span>{kit.desc}</span>
+                    <span
+                      data-testid={`easy-kit-badge-${kit.id}`}
+                      data-friendly={String(friendly)}
+                      className="easy-phone-badge"
+                    >
+                      {friendly ? 'Runs well on phones' : 'Best on a computer'}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
             {onUseMySong && (
               <div className="easy-kits-song">
