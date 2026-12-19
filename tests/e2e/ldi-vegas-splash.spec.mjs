@@ -19,9 +19,10 @@ test('First visitor launch displays the clean Start Panel with actions, resoluti
   await expect(startPanel.getByTestId('start-main-door')).toBeVisible();
   await expect(startPanel.getByTestId('start-main-door')).toBeEnabled();
   await expect(startPanel.getByTestId('start-main-door')).toContainText('Start the show');
+  await expect(startPanel.getByTestId('start-open-show')).toBeVisible();
+  await startPanel.getByTestId('start-more-toggle').click();
   await expect(startPanel.getByTestId('start-play-signal-tower')).toBeVisible();
   await expect(startPanel.getByTestId('start-new-show')).toBeVisible();
-  await expect(startPanel.getByTestId('start-open-show')).toBeVisible();
   await expect(startPanel.getByTestId('start-import-mvr')).toBeVisible();
   await expect(startPanel.getByRole('link', { name: /One-Tap XR Show/i })).toHaveAttribute('href', /(?:^|\/)xr-show\.html$/);
 

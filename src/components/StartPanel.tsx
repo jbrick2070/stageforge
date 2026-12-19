@@ -13,6 +13,8 @@ import {
   X,
 } from 'lucide-react';
 import { formatDprLabel, useViewportResolution } from '../hooks/useViewportResolution';
+import type { RigConfig, ShowState } from '../types/show';
+import './StartPanel.css';
 
 export interface StartPanelRecentFile {
   id: string;
@@ -34,6 +36,7 @@ export interface StartPanelProps {
   onWatchDetroit: () => void;
   onPlaySignalTower: () => void;
   onBuildStage?: () => void;
+  onEmptyStage?: (rig: RigConfig, look: Partial<ShowState>, haze: number) => void;
   onNewShow: () => void;
   onOpenShow: (file?: File) => Promise<void> | void;
   onImportMvr: (file?: File) => Promise<void> | void;
@@ -69,6 +72,7 @@ export const StartPanel: React.FC<StartPanelProps> = ({
   onWatchDetroit,
   onPlaySignalTower,
   onBuildStage,
+  onEmptyStage,
   onNewShow,
   onOpenShow,
   onImportMvr,
@@ -179,11 +183,10 @@ export const StartPanel: React.FC<StartPanelProps> = ({
           </div>
 
           <p className="start-panel-subtitle">
-            Design 2D→3D stages, program real-time lighting &amp; lasers, walk in 360° VR, or save portable{' '}
-            <code>.sfshow</code> bundles. Physical DMX/laser outputs default OFF on every launch.
+            Watch a live show, build your own stage, or light up your own song.
           </p>
 
-          {/* Featured Live Shows */}
+          {/* Featured Live Show */}
           <div className="start-panel-hero-grid" role="group" aria-label="Featured live shows">
             {canPlayDetroit && (
               <button
@@ -202,24 +205,9 @@ export const StartPanel: React.FC<StartPanelProps> = ({
                 <small>Auto-playing tour across 6 iconic Detroit venues with synchronized music &amp; crowd</small>
               </button>
             )}
-            <button
-              ref={!canPlayDetroit ? primaryBtnRef : undefined}
-              type="button"
-              className="start-hero-card is-signal"
-              data-testid="start-play-signal-tower"
-              disabled={busy || !canPlayDemo}
-              onClick={canPlayDemo ? onPlaySignalTower : onEnterStage}
-            >
-              <span className="start-hero-badge">FLAGSHIP ARENA</span>
-              <strong>
-                <Sparkles size={16} aria-hidden="true" />
-                <span>Play Signal Tower</span>
-              </strong>
-              <small>Synchronized lighting, volumetric lasers &amp; arena demo track</small>
-            </button>
           </div>
 
-          {/* Workspace & File Actions */}
+          {/* Primary Actions */}
           <div className="start-panel-actions-grid" role="group" aria-label="Show workspace actions">
             {onBuildStage && (
               <button
@@ -237,17 +225,6 @@ export const StartPanel: React.FC<StartPanelProps> = ({
             <button
               type="button"
               className="start-action-tile"
-              data-testid="start-new-show"
-              disabled={busy}
-              onClick={onNewShow}
-            >
-              <FilePlus2 size={18} aria-hidden="true" />
-              <span>New Show</span>
-              <small>Clean stage &amp; desk</small>
-            </button>
-            <button
-              type="button"
-              className="start-action-tile"
               data-testid="start-open-show"
               disabled={busy}
               onClick={() => {
@@ -262,32 +239,90 @@ export const StartPanel: React.FC<StartPanelProps> = ({
               <span>Open Show…</span>
               <small>.sfshow, .zip, .json</small>
             </button>
-            <button
-              type="button"
-              className="start-action-tile"
-              data-testid="start-import-mvr"
-              disabled={busy}
-              onClick={() => {
-                if (isDesktop) {
-                  void runAsync(() => onImportMvr());
-                } else {
-                  mvrInputRef.current?.click();
-                }
-              }}
-            >
-              <Import size={18} aria-hidden="true" />
-              <span>Import MVR…</span>
-              <small>DIN SPEC 15801 .mvr</small>
-            </button>
-            <a
-              className="start-action-tile is-xr"
-              href={`${import.meta.env.BASE_URL}xr-show.html`}
-            >
-              <Glasses size={18} aria-hidden="true" />
-              <span>One-Tap XR Show</span>
-              <small>360° VR / Cinema</small>
-            </a>
           </div>
+
+          <details className="start-more" data-testid="start-more" open={!canPlayDetroit}>
+            <summary data-testid="start-more-toggle">More</summary>
+            <div className="start-panel-actions-grid" role="group" aria-label="More start options">
+              <button
+                ref={!canPlayDetroit ? primaryBtnRef : undefined}
+                type="button"
+                className="start-action-tile"
+                data-testid="start-play-signal-tower"
+                disabled={busy || !canPlayDemo}
+                onClick={canPlayDemo ? onPlaySignalTower : onEnterStage}
+              >
+                <Sparkles size={18} aria-hidden="true" />
+                <span>Play Signal Tower</span>
+                <small>Synchronized lighting, volumetric lasers &amp; arena demo track</small>
+              </button>
+              <button
+                type="button"
+                className="start-action-tile"
+                data-testid="start-new-show"
+                disabled={busy}
+                onClick={onNewShow}
+              >
+                <FilePlus2 size={18} aria-hidden="true" />
+                <span>Start with Signal Tower</span>
+                <small>The big demo arena, cues ready</small>
+              </button>
+              {onEmptyStage && (
+                <button
+                  type="button"
+                  className="start-action-tile"
+                  data-testid="start-empty-stage"
+                  disabled={busy}
+                  onClick={() => {
+                    void runAsync(async () => {
+                      const { EASY_KITS, buildRigFromRecipe, easyLookPatch } = await import('../data/easyBuild');
+                      const kit = EASY_KITS.empty;
+                      onEmptyStage(buildRigFromRecipe(kit), easyLookPatch(kit), kit.haze);
+                    });
+                  }}
+                >
+                  <DraftingCompass size={18} aria-hidden="true" />
+                  <span>Empty stage</span>
+                  <small>A bare stage to fill yourself</small>
+                </button>
+              )}
+              <button
+                type="button"
+                className="start-action-tile"
+                data-testid="start-import-mvr"
+                disabled={busy}
+                onClick={() => {
+                  if (isDesktop) {
+                    void runAsync(() => onImportMvr());
+                  } else {
+                    mvrInputRef.current?.click();
+                  }
+                }}
+              >
+                <Import size={18} aria-hidden="true" />
+                <span>Import MVR…</span>
+                <small>DIN SPEC 15801 .mvr</small>
+              </button>
+              <a
+                className="start-action-tile is-xr"
+                href={`${import.meta.env.BASE_URL}xr-show.html`}
+              >
+                <Glasses size={18} aria-hidden="true" />
+                <span>One-Tap XR Show</span>
+                <small>360° VR / Cinema</small>
+              </a>
+            </div>
+            <p className="start-panel-dmx-note">
+              Physical DMX/laser outputs default OFF on every launch.
+            </p>
+            <div className="ldi-telemetry-strip">
+              <span>Rig ready: <strong>{fixtureCount} fixtures</strong> (incl. {laserCount} lasers)</span>
+              <span aria-hidden="true">·</span>
+              <span data-testid="splash-resolution-indicator">
+                UI: <strong>{res.width}×{res.height}</strong> ({res.renderWidth}×{res.renderHeight} @ {formatDprLabel(res.dpr)})
+              </span>
+            </div>
+          </details>
 
           {!isDesktop && (
             <>
@@ -364,14 +399,6 @@ export const StartPanel: React.FC<StartPanelProps> = ({
           )}
 
           {error && <p className="start-panel-error" role="alert">{error}</p>}
-
-          <div className="ldi-telemetry-strip">
-            <span>Rig ready: <strong>{fixtureCount} fixtures</strong> (incl. {laserCount} lasers)</span>
-            <span aria-hidden="true">·</span>
-            <span data-testid="splash-resolution-indicator">
-              UI: <strong>{res.width}×{res.height}</strong> ({res.renderWidth}×{res.renderHeight} @ {formatDprLabel(res.dpr)})
-            </span>
-          </div>
 
           <footer className="start-panel-footer">
             <label className="start-panel-checkbox">

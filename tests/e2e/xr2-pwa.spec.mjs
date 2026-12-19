@@ -607,6 +607,7 @@ siteTest('Studio and XR manifests install with distinct IDs and launch offline @
     expect(phoneStartNav?.fromServiceWorker()).toBe(true);
     const phoneStartDialog = phoneStartPage.getByTestId('start-panel');
     await expect(phoneStartDialog).toBeVisible();
+    await phoneStartDialog.getByTestId('start-more-toggle').click();
     await expect(phoneStartPage.getByTestId('start-play-signal-tower')).toBeEnabled();
     await phoneStartPage.getByTestId('start-play-signal-tower').click();
     await expect(phoneStartDialog).toHaveCount(0);
@@ -620,6 +621,7 @@ siteTest('Studio and XR manifests install with distinct IDs and launch offline @
     await expectRelease(desktopPage, 'A');
     const startDialog = desktopPage.getByTestId('start-panel');
     await expect(startDialog).toBeVisible();
+    await startDialog.getByTestId('start-more-toggle').click();
     const playSignalTowerBtn = desktopPage.getByTestId('start-play-signal-tower');
     await expect(playSignalTowerBtn).toBeEnabled();
     await playSignalTowerBtn.click();

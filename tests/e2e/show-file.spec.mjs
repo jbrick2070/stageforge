@@ -400,6 +400,7 @@ test('Sprint 43 async schema guards: slow-boot saved-design restore preserves ta
     await expect(startDialog).toBeVisible();
     const baseCues = await page3.locator('.cue-list-row').count();
 
+    await startDialog.getByTestId('start-more-toggle').click();
     await startDialog.getByTestId('start-new-show').click();
     await expect(startDialog).toBeHidden();
     await newShowIntercepted.promise;

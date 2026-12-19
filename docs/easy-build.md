@@ -9,6 +9,10 @@ StageForge offers four clear studio levels in the top mode rail so newcomers and
 
 In **Watch**, **Lights**, and **Build**, **Space** plays and pauses the music, while **K** toggles operator blackout at every level (in **Pro**, **Space** stays operator blackout).
 
+## Start Panel
+
+On first visit, the **Start a Show** panel highlights three plain choices: **Watch Detroit**, **Build a stage**, and **Open Show…**. Advanced options sit inside the collapsible **More** fold: **Play Signal Tower**, **Start with Signal Tower**, **Empty stage**, **Import MVR…**, **One-Tap XR Show**, the DMX-off default note, and the rig/resolution readout.
+
 ## Who's Driving the Lights
 
 Easy Build always shows a status pill reading **Lights follow the music** when Auto-LD is running, or **Manual lights · Resume** after you adjust a look (haze or mood). Tapping **Manual lights · Resume** hands lighting back to the music (unless a take is playing or live output is active). Typing a stage name for the big screen in Easy Build keeps automatic lights running.

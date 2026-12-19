@@ -1,0 +1,21 @@
+.start-more {
+  margin-top: 10px;
+}
+
+.start-more > summary {
+  cursor: pointer;
+  font-weight: 600;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+}
+
+.start-more > .start-panel-actions-grid {
+  margin-top: 8px;
+}
+
+.start-panel-dmx-note {
+  margin: 8px 0 4px;
+  font-size: 11px;
+  color: #94a3b8;
+}

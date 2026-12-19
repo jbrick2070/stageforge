@@ -10905,6 +10905,12 @@ export const App: React.FC = () => {
     takeDesk();
     editDeskLook((s) => ({ ...s, atmo: { ...s.atmo, ...patch } }));
   };
+  const openEasyBuildFromStart = () => {
+    dismissStartPanel();
+    setCinemaMode(false);
+    setViewMode('perspective');
+    setEasyBuildOpen(true);
+  };
   const patchDeskLed = (patch: Partial<ShowState['led']>, opts?: { keepDirector?: boolean }) => {
     if (!capabilitiesRef.current.edit) return;
     if (patch.brightness !== undefined) apcLevelHolds.current.commit('wall');
@@ -12150,11 +12156,13 @@ export const App: React.FC = () => {
                 });
               }
             }}
-            onBuildStage={() => {
-              dismissStartPanel();
-              setCinemaMode(false);
-              setViewMode('perspective');
-              setEasyBuildOpen(true);
+            onBuildStage={openEasyBuildFromStart}
+            onEmptyStage={(emptyRig, look, haze) => {
+              openEasyBuildFromStart();
+              changeRigFromBuilder(emptyRig, true, undefined, undefined, true, () => {
+                patchDeskState(look);
+                patchDeskAtmo({ hazeLevel: haze });
+              });
             }}
             onNewShow={() => {
               if (handleNewShow()) dismissStartPanel();
