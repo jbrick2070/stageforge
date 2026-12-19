@@ -93,6 +93,7 @@ test('Share button copies public GitHub Pages ?build= link to clipboard in Easy 
 
     await page.getByTestId('easy-kit-club').click();
     await page.getByTestId('easy-share').click();
+    await page.getByTestId('easy-share-stage').click();
 
     await expect(page.getByTestId('easy-build-status')).toHaveText('Link copied');
     const copied = await page.evaluate(() => navigator.clipboard.readText());
@@ -123,6 +124,7 @@ test('Share button shows selected read-only easy-share-url input when clipboard 
   });
 
   await page.getByTestId('easy-share').click();
+  await page.getByTestId('easy-share-stage').click();
   await expect(page.getByTestId('easy-build-status')).toHaveText('Copy this link');
   const shareInput = page.getByTestId('easy-share-url');
   await expect(shareInput).toBeVisible();

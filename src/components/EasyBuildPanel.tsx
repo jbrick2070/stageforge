@@ -63,6 +63,7 @@ export interface EasyBuildPanelProps {
   onSelectCamera: (cam: CameraPreset) => void;
   onOpenProDesigner: () => void;
   onMakeClip?: () => void;
+  onSaveShow?: () => void;
   onPlay: () => void;
   onClose: () => void;
   projectPoint?: (x: number, y: number, z: number) => { x: number; y: number } | null | undefined;
@@ -196,6 +197,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   onSelectCamera,
   onOpenProDesigner,
   onMakeClip,
+  onSaveShow,
   onPlay,
   onClose,
   projectPoint,
@@ -218,6 +220,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     setPendingTruss(null);
   }, [recipeKey]);
   const [aiOpen, setAiOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const [aiWish, setAiWish] = useState('');
   const [aiPaste, setAiPaste] = useState('');
   const [aiTools, setAiTools] = useState<ReadonlyArray<{ id: 'claude'; label: string }> | null>(null);
@@ -427,8 +430,22 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     }
   };
 
+  const handleToggleShare = () => {
+    setSlotMenu(null);
+    if (aiOpen) closeAiPanel();
+    setShareOpen((open) => {
+      const next = !open;
+      if (next) {
+        if (phone) setPhoneTab('stage');
+        else stagePanelRef.current?.scrollTo({ top: 0 });
+      }
+      return next;
+    });
+  };
+
   const handleToggleAi = () => {
     setSlotMenu(null);
+    setShareOpen(false);
     if (aiOpen) {
       closeAiPanel();
       return;
@@ -555,6 +572,60 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
         setAiApproved(false);
       }
     }
+  };
+
+  const renderSharePanel = () => {
+    if (!shareOpen) return null;
+    return (
+      <div data-testid="easy-share-panel" role="group" aria-label="Share" className="easy-share-panel">
+        <div className="easy-share-row">
+          <button
+            type="button"
+            data-testid="easy-share-stage"
+            className="easy-btn"
+            onClick={() => {
+              setShareOpen(false);
+              void handleShare();
+            }}
+          >
+            Share my stage
+          </button>
+          <p className="easy-share-desc">Anyone with the link can open and change a copy. Your stage name is in the link. Your song isn't.</p>
+        </div>
+        {onMakeClip && (
+          <div className="easy-share-row">
+            <button
+              type="button"
+              data-testid="easy-share-video"
+              className="easy-btn"
+              onClick={() => {
+                setShareOpen(false);
+                onMakeClip();
+              }}
+            >
+              Share a video
+            </button>
+            <p className="easy-share-desc">A phone clip of your show, with your song.</p>
+          </div>
+        )}
+        {onSaveShow && (
+          <div className="easy-share-row">
+            <button
+              type="button"
+              data-testid="easy-share-show"
+              className="easy-btn"
+              onClick={() => {
+                setShareOpen(false);
+                onSaveShow();
+              }}
+            >
+              Send the whole show
+            </button>
+            <p className="easy-share-desc">Everything, including your song, to open in StageForge.</p>
+          </div>
+        )}
+      </div>
+    );
   };
 
   const renderAiSection = (includeOwnStatus: boolean) => {
@@ -1629,7 +1700,8 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
                 type="button"
                 data-testid="easy-share"
                 className="easy-btn"
-                onClick={() => { void handleShare(); }}
+                aria-expanded={shareOpen}
+                onClick={handleToggleShare}
               >
                 Share
               </button>
@@ -1740,6 +1812,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
               {phoneTab === 'parts' && renderPartsContent()}
               {phoneTab === 'stage' && (
                 <>
+                  {renderSharePanel()}
                   {renderAiSection(false)}
                   {renderStageCardsAndSliders()}
                   {renderViewButtons()}
@@ -1786,6 +1859,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
         </div>
 
         <div ref={stagePanelRef} className="easy-build-stage">
+          {renderSharePanel()}
           {renderStageCardsAndSliders()}
           {renderMoodAndHaze()}
           {renderAiSection(false)}
@@ -1865,7 +1939,8 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
               type="button"
               data-testid="easy-share"
               className="easy-btn"
-              onClick={() => { void handleShare(); }}
+              aria-expanded={shareOpen}
+              onClick={handleToggleShare}
             >
               Share
             </button>

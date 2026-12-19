@@ -726,7 +726,8 @@
   font-weight: 500;
 }
 
-.easy-ai-panel {
+.easy-ai-panel,
+.easy-share-panel {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -734,6 +735,23 @@
   border-radius: 8px;
   border: 1px solid #39414d;
   background: rgba(15, 18, 23, 0.96);
+}
+
+.easy-share-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.easy-share-desc {
+  margin: 0;
+  font-size: 10px;
+  line-height: 1.35;
+  color: #94a3b8;
+}
+
+.easy-sheet-body .easy-share-panel .easy-btn {
+  min-height: 40px;
 }
 
 .easy-ai-head {

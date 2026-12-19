@@ -12214,6 +12214,9 @@ export const App: React.FC = () => {
               setCaptureStart({ tab: 'offline', resolution: 'vertical', easyClip: { dropMs, songMs } });
               setCaptureOpen(true);
             }}
+            onSaveShow={() => {
+              saveDocument('sfshow').catch((e) => showToast(e instanceof Error ? e.message : 'Could not save the show.'));
+            }}
             onPlay={() => {
               closeEasyBuild();
               if (!audioDiscrete.playing) handlePrimaryTogglePlay();

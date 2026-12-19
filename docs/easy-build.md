@@ -87,3 +87,10 @@ Tap any part on the timeline strip to pick its lighting mood underneath: **Big d
 ## Phone clip box
 
 Clicking **Make a phone clip** in Easy Build opens a quick 9:16 highlight clip box: pick **10**, **15**, or **30 seconds** (15 by default), start **From the drop** (when your song's parts are detected) or **From the start**, confirm the sound summary, and press **Export clip**. Choose **More settings** to open the full offline export controls.
+
+## Share menu
+
+Clicking **Share** in Easy Build opens three choices:
+- **Share my stage:** copies a Remix link (`?build=`) anyone can open and edit a copy of. Your stage name is in the link; your song isn't.
+- **Share a video:** opens the 9:16 phone clip box, including your song.
+- **Send the whole show:** saves a `.sfshow` file containing everything, including your song, to open in StageForge.
