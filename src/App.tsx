@@ -3723,7 +3723,7 @@ export const App: React.FC = () => {
               updateDemoCamera(position, engine);
               lastDemoTick.current = tick;
               setActiveCueId(null);
-              setShowState(s => s.autoDirector ? applyDemoLighting(s, position, isSignalTower(rigRef.current)) : s);
+              setShowState(s => s.autoDirector ? applyDemoLighting(s, position, rigRef.current) : s);
             }
           } else if (autoDirRef.current && cuesRef.current.length > 0) {
             const now = performance.now();
@@ -4598,7 +4598,7 @@ export const App: React.FC = () => {
     const demo = getDemoPosition(0);
     demoCameraManual.current = false;
     updateDemoCamera(demo, engineRef.current, true);
-    const opening = applyDemoLighting({ ...look, autoDirector: true }, demo, isSignalTower(rigRef.current));
+    const opening = applyDemoLighting({ ...look, autoDirector: true }, demo, rigRef.current);
     engineRef.current?.beginDemo(opening, demo.openingStep);
     autoDirRef.current = true;
     clearAllBumps();
@@ -4688,7 +4688,7 @@ export const App: React.FC = () => {
       const demo = getDemoTrackPosition(map, ae.getPlaybackMs(), false);
       demoCameraManual.current = false;
       updateDemoCamera(demo, engineRef.current, true);
-      const opening = applyDemoLighting({ ...showStateRef.current, bpm: map.bpm, autoDirector: true }, demo, isSignalTower(rigRef.current));
+      const opening = applyDemoLighting({ ...showStateRef.current, bpm: map.bpm, autoDirector: true }, demo, rigRef.current);
       engineRef.current?.beginDemo(opening, demo.beforeDownbeat ? 0 : demo.openingStep);
       autoDirRef.current = true;
       clearAllBumps();
@@ -4916,7 +4916,7 @@ export const App: React.FC = () => {
       const opening = applyDemoLighting(
         { ...wallLook(showStateRef.current, screenRef.current), bpm: loaded.map.bpm, autoDirector: true },
         demo,
-        isSignalTower(bundle.rig),
+        bundle.rig,
       );
       engineRef.current?.beginDemo(opening, demo.beforeDownbeat ? 0 : demo.openingStep);
       autoDirRef.current = true;
@@ -5028,7 +5028,7 @@ export const App: React.FC = () => {
         updateDemoCamera(position, engineRef.current);
         lastDemoTick.current = position.beforeDownbeat ? -2 : Math.floor(position.step / 2);
         setActiveCueId(null);
-        setShowState(s => (s.autoDirector ? applyDemoLighting(s, position, isSignalTower(rigRef.current)) : s));
+        setShowState(s => (s.autoDirector ? applyDemoLighting(s, position, rigRef.current) : s));
       }
     }
   }, [live]);
@@ -5113,7 +5113,7 @@ export const App: React.FC = () => {
         clearAllBumps();
         setFollow(null);
         updateDemoCamera(demo, engineRef.current, true);
-        const opening = applyDemoLighting({ ...showStateRef.current, bpm: map.bpm, autoDirector: true }, demo, isSignalTower(rigRef.current));
+        const opening = applyDemoLighting({ ...showStateRef.current, bpm: map.bpm, autoDirector: true }, demo, rigRef.current);
         engineRef.current?.beginDemo(opening, demo.beforeDownbeat ? 0 : demo.openingStep);
         setActiveCueId(null);
         setShowState(opening);
@@ -5632,7 +5632,7 @@ export const App: React.FC = () => {
     editDeskLook(s => {
       if (!next) return manualDirectorLook(s, position);
       const enabled = { ...s, autoDirector: true };
-      return position ? applyDemoLighting(enabled, position, isSignalTower(rigRef.current)) : enabled;
+      return position ? applyDemoLighting(enabled, position, rigRef.current) : enabled;
     });
     showToast(next ? 'Auto-LD on' : 'Manual lighting control');
   };

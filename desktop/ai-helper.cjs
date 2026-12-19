@@ -26,6 +26,10 @@ const MAX_STDIO_CHARS = 262144;
 const MAX_JSON_REPLY_CHARS = 4096;
 const RUN_TIMEOUT_MS = 120000;
 const CANCEL_FALLBACK_MS = 1500;
+// execFile's own timeout sends one SIGTERM and waits for the child to close. A child that ignores
+// it would hold the single run slot forever, so a hard stop SIGKILLs and frees the slot after this.
+const HARD_STOP_MS = RUN_TIMEOUT_MS + 2 * CANCEL_FALLBACK_MS;
+const BUSY_ERROR = 'Your AI is still working on the last request.';
 
 const BLOCKED_ENV_UPPER = new Set([
   'NODE_OPTIONS',
@@ -234,7 +238,7 @@ function createAiHelperIpcHandlers(options = {}) {
       throw new Error('Invalid AI helper prompt.');
     }
     if (activeRun !== null) {
-      throw new Error('An AI helper request is already running.');
+      return { ok: false, error: BUSY_ERROR };
     }
 
     const toolSpec = TOOL_BY_ID.get(toolId);
@@ -262,6 +266,7 @@ function createAiHelperIpcHandlers(options = {}) {
         canceled: false,
         cleaned: false,
         cancelTimer: null,
+        hardStopTimer: null,
         finish: null,
         donePromise,
       };
@@ -273,6 +278,10 @@ function createAiHelperIpcHandlers(options = {}) {
         if (run.cancelTimer !== null) {
           clearTimeout(run.cancelTimer);
           run.cancelTimer = null;
+        }
+        if (run.hardStopTimer !== null) {
+          clearTimeout(run.hardStopTimer);
+          run.hardStopTimer = null;
         }
         if (activeRun === run) {
           activeRun = null;
@@ -346,6 +355,22 @@ function createAiHelperIpcHandlers(options = {}) {
       }
 
       run.child = child;
+      if (!settled) {
+        run.hardStopTimer = setTimeout(() => {
+          run.hardStopTimer = null;
+          try {
+            if (run.child && typeof run.child.kill === 'function') {
+              run.child.kill('SIGKILL');
+            }
+          } catch {
+            // Child may already have exited.
+          }
+          finish({ ok: false, error: 'It took too long.' });
+        }, HARD_STOP_MS);
+        if (typeof run.hardStopTimer.unref === 'function') {
+          run.hardStopTimer.unref();
+        }
+      }
       if (child && child.stdin) {
         if (typeof child.stdin.on === 'function') {
           child.stdin.on('error', () => {});
@@ -391,6 +416,14 @@ function createAiHelperIpcHandlers(options = {}) {
     return run.donePromise;
   }
 
+  // Renderer-initiated cancel (Close button, leaving Easy Build). A window may only stop its own run,
+  // and viewer-mode windows may still stop a run they started before switching.
+  async function onCancel(event) {
+    if (!isAuthorizedDmxSender(event)) return false;
+    await cancel(event.sender.id);
+    return true;
+  }
+
   function closeAdmissions() {
     closed = true;
     void cancel();
@@ -407,6 +440,7 @@ function createAiHelperIpcHandlers(options = {}) {
   return {
     onFind,
     onRun,
+    onCancel,
     cancel,
     closeAdmissions,
     hasWork,

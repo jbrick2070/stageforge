@@ -212,6 +212,8 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   const lookRef = useRef(look);
   const mirrorRef = useRef(mirror);
   const aiOpenRef = useRef(aiOpen);
+  const aiRunningRef = useRef(false);
+  const aiStoppedRef = useRef(false);
   const mountedRef = useRef(true);
   const sectionRef = useRef<HTMLElement | null>(null);
   const sheetRef = useRef<HTMLDivElement | null>(null);
@@ -237,6 +239,8 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     void import('../data/easyShare').catch(() => {});
     return () => {
       mountedRef.current = false;
+      // Leaving Easy Build must not leave the user's AI running on their account.
+      if (aiRunningRef.current) void window.stageforgeDesktop?.aiHelperCancel?.().catch(() => {});
       if (popTimerRef.current !== null) window.clearTimeout(popTimerRef.current);
       dragCleanupRef.current?.();
     };
@@ -382,12 +386,29 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   const hasDesktopAi =
     typeof window !== 'undefined' && typeof window.stageforgeDesktop?.aiHelperFind === 'function';
 
+  const stopDesktopAi = () => {
+    if (!aiRunningRef.current) return;
+    aiStoppedRef.current = true;
+    void window.stageforgeDesktop?.aiHelperCancel?.().catch(() => {});
+  };
+
+  const closeAiPanel = () => {
+    setAiOpen(false);
+    setAiApproved(false);
+    if (aiRunningRef.current) {
+      stopDesktopAi();
+      setStatus('Stopped asking your AI');
+    }
+  };
+
   const handleToggleAi = () => {
     setSlotMenu(null);
-    const nextOpen = !aiOpen;
-    setAiOpen(nextOpen);
+    if (aiOpen) {
+      closeAiPanel();
+      return;
+    }
+    setAiOpen(true);
     setAiApproved(false);
-    if (!nextOpen) return;
     if (phone) setPhoneTab('stage');
     if (hasDesktopAi) {
       setAiTools(null);
@@ -466,9 +487,11 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     const askedRecipe = recipeRef.current;
     const promptText = buildAiRecipePrompt(aiWish, askedRecipe);
     setAiRunning(true);
+    aiRunningRef.current = true;
+    aiStoppedRef.current = false;
     try {
       const res = await window.stageforgeDesktop.aiHelperRun(selectedTool.id, promptText);
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || aiStoppedRef.current) return;
       if (!res.ok) {
         setStatus(res.error || 'It stopped with an error.');
         return;
@@ -491,13 +514,16 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
       } else {
         setAiPaste(JSON.stringify(nextRecipe, null, 2));
         setAiDeferredReady(true);
+        setAiOpen(true);
         setStatus("Your AI's stage recipe is ready below. Click Apply to use it.");
       }
     } catch {
-      if (mountedRef.current) {
+      if (mountedRef.current && !aiStoppedRef.current) {
         setStatus('It stopped with an error.');
       }
     } finally {
+      aiRunningRef.current = false;
+      aiStoppedRef.current = false;
       if (mountedRef.current) {
         setAiRunning(false);
         setAiApproved(false);
@@ -518,10 +544,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
           <button
             type="button"
             className="easy-btn"
-            onClick={() => {
-              setAiOpen(false);
-              setAiApproved(false);
-            }}
+            onClick={closeAiPanel}
           >
             Close
           </button>

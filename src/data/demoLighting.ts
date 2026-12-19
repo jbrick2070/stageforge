@@ -1,11 +1,11 @@
-import { SIGNAL_TOWER, signalTowerLaser } from './signalTower';
+import { isSignalTower, SIGNAL_TOWER, signalTowerLaser } from './signalTower';
 import type { DemoPosition, DemoSectionId } from './demoShow';
 import {
   DEMO_BLACKOUT_STEPS,
   resolveHeadSpec,
 } from './demoLooks';
 import { resolveActiveDemoPhrase } from './concertLighting';
-import type { CameraPreset, ShowState } from '../types/show';
+import type { CameraPreset, RigConfig, ShowState } from '../types/show';
 
 export { DEMO_BLACKOUT_STEPS };
 
@@ -52,15 +52,27 @@ export function signalTowerCanopyTargets(ascent: number): ShowState['motors']['p
 
 // The director owns show fixtures. The operator keeps the master, blackout, camera and media.
 // Section timing metadata (sectionBars, stepInSection, openingStep, beforeDownbeat) is carried on `pos` by getDemoPosition().
-export function applyDemoLighting(state: ShowState, pos: DemoPosition, signalTower = false): ShowState {
+// Pass the rig (not just the Signal Tower flag) so a named Easy Build stage keeps its name on the wall.
+export function applyDemoLighting(
+  state: ShowState,
+  pos: DemoPosition,
+  signalTowerOrRig: boolean | RigConfig | null | undefined = false,
+): ShowState {
+  const rig = signalTowerOrRig && typeof signalTowerOrRig === 'object' ? signalTowerOrRig : null;
+  const signalTower = rig ? isSignalTower(rig) : signalTowerOrRig === true;
   const resolved = resolveActiveDemoPhrase(pos);
   const { phrase, primaryColor, accentColor } = resolved;
   const beamGroup = resolveHeadSpec(phrase.beamHead, primaryColor, accentColor, signalTower);
   const washGroup = resolveHeadSpec(phrase.washHead, accentColor, primaryColor, false);
+  // App feeds this function's output back in as the next frame's state, so with a rig the choice comes
+  // from the rig and the name text, never from led.visualMode (that latched the wall on text after the
+  // first tour_text phrase). 'Easy Build stage' is the rig name buildRigFromRecipe() gives (easyBuild.ts).
+  // Callers that pass only the Signal Tower flag (the frozen StageEngine) render from App's state, not
+  // their own output, so following its visualMode there is safe and mirrors App's choice.
   const keepCustomTourText =
     !phrase.tourTextOverride
     && !signalTower
-    && state.led.visualMode === 'tour_text'
+    && (rig ? rig.name === 'Easy Build stage' : state.led.visualMode === 'tour_text')
     && Boolean(state.led.tourText.trim())
     && state.led.tourText !== 'STAGEFORGE // WORLD TOUR';
   const ledVisualMode = keepCustomTourText ? 'tour_text' : phrase.ledMode;

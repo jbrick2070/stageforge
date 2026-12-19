@@ -38,7 +38,7 @@ export function applyXrShowChoreography(
   const signalTower = typeof signalTowerOrRig === 'boolean'
     ? signalTowerOrRig
     : isSignalTower(signalTowerOrRig);
-  const base = applyDemoLighting(state, pos, signalTower);
+  const base = applyDemoLighting(state, pos, typeof signalTowerOrRig === 'boolean' ? signalTower : signalTowerOrRig);
   const active = !pos.beforeDownbeat && !pos.finished;
 
   // Preserve every authored zero (including dark-stage solos and the blackout Laser Solo)

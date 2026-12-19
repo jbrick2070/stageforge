@@ -538,4 +538,7 @@ contextBridge.exposeInMainWorld('stageforgeDesktop', {
     }
     return ipcRenderer.invoke('stageforge:ai-helper-run', toolId, prompt);
   },
+  aiHelperCancel() {
+    return ipcRenderer.invoke('stageforge:ai-helper-cancel');
+  },
 });

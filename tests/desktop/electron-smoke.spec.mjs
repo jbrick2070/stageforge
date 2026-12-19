@@ -311,6 +311,7 @@ test('boots the renderer from stageforge://app/ with CSP, a sandboxed preload br
       'exportStream',
       'aiHelperFind',
       'aiHelperRun',
+      'aiHelperCancel',
     ],
     node: 'undefined/undefined',
     secure: true,

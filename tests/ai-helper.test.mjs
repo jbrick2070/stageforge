@@ -255,7 +255,10 @@ test('onRun handles missing tool, timeouts, non-JSON stdout, spawn throws, per-w
     },
   });
   const runPromise = cancelHandlers.onRun(ev1, 'claude', 'long run');
-  await assert.rejects(() => cancelHandlers.onRun(ev1, 'claude', 'second'), /already running/);
+  assert.deepEqual(await cancelHandlers.onRun(ev1, 'claude', 'second'), {
+    ok: false,
+    error: 'Your AI is still working on the last request.',
+  });
   await cancelHandlers.cancel(999);
   assert.equal(killed, false, 'cancel(999) must not kill window 10 run');
   await cancelHandlers.cancel(10);
@@ -411,4 +414,51 @@ test('onRun handles missing tool, timeouts, non-JSON stdout, spawn throws, per-w
   await inFlight;
   await assert.rejects(() => drainHandlers.onRun(ev1, 'claude', 'after close'), /shutting down/);
   await assert.rejects(() => drainHandlers.onFind(ev1), /shutting down/);
+});
+
+test('hard stop SIGKILLs a child that ignores the timeout and frees the run slot', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const signals = [];
+  const handlers = createAiHelperIpcHandlers({
+    find: () => [{ id: 'claude', label: 'Claude Code', file: '/bin/claude' }],
+    // Never calls back: models a child that ignores execFile's SIGTERM.
+    execFileImpl: () => ({ stdin: { on() {}, end() {} }, kill: (sig) => { signals.push(sig ?? 'SIGTERM'); } }),
+  });
+  const { event } = makeEvent({ id: 31 });
+  const run = handlers.onRun(event, 'claude', 'hello');
+  assert.equal(handlers.hasWork(), true);
+  t.mock.timers.tick(120000 + 2 * 1500);
+  assert.deepEqual(await run, { ok: false, error: 'It took too long.' });
+  assert.deepEqual(signals, ['SIGKILL']);
+  assert.equal(handlers.hasWork(), false);
+});
+
+test('onCancel stops only the sending window\'s run and rejects unauthorized senders', async () => {
+  let pendingCb = null;
+  let killed = 0;
+  const handlers = createAiHelperIpcHandlers({
+    find: () => [{ id: 'claude', label: 'Claude Code', file: '/bin/claude' }],
+    execFileImpl: (_f, _a, _o, cb) => {
+      pendingCb = cb;
+      return {
+        stdin: { on() {}, end() {} },
+        kill: () => {
+          killed += 1;
+          setImmediate(() => pendingCb(Object.assign(new Error('killed'), { killed: true }), ''));
+        },
+      };
+    },
+  });
+  const { event: owner } = makeEvent({ id: 41 });
+  const { event: other } = makeEvent({ id: 42 });
+  const { event: evil } = makeEvent({ id: 41, url: 'https://evil.example/' });
+  const run = handlers.onRun(owner, 'claude', 'hello');
+  assert.equal(await handlers.onCancel(evil), false);
+  assert.equal(await handlers.onCancel(other), true);
+  assert.equal(killed, 0);
+  assert.equal(handlers.hasWork(), true);
+  assert.equal(await handlers.onCancel(owner), true);
+  assert.equal(killed, 1);
+  assert.deepEqual(await run, { ok: false, error: 'It stopped with an error.' });
+  assert.equal(handlers.hasWork(), false);
 });

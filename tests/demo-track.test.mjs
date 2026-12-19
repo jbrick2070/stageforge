@@ -677,3 +677,26 @@ test('Playwright test locators for "Play demo" use exact matching so they never 
   for (const dir of roots) walk(dir);
   assert.deepStrictEqual(violations, []);
 });
+
+test('custom LED text never latches the wall on tour_text when the director feeds its own output back, and a named Easy Build stage keeps its name', () => {
+  const custom = { ...INITIAL_SHOW_STATE, autoDirector: true, led: { ...INITIAL_SHOW_STATE.led, visualMode: 'tunnel', tourText: 'MY BAND' } };
+  const plainRig = { name: 'My rig', trussPods: [], platforms: [] };
+  const easyRig = { name: 'Easy Build stage', trussPods: [], platforms: [] };
+  let fedBack = custom;
+  let easyFedBack = { ...custom, led: { ...custom.led, visualMode: 'tour_text' } };
+  let sawTourText = false;
+  let sawOtherAfterTourText = false;
+  for (let step = 0; step < DEMO_TOTAL_STEPS; step++) {
+    const pos = getDemoPosition(step);
+    const fresh = applyDemoLighting(custom, pos, plainRig);
+    fedBack = applyDemoLighting(fedBack, pos, plainRig);
+    assert.equal(fedBack.led.visualMode, fresh.led.visualMode, `plain rig follows the phrase at step ${step}`);
+    if (fedBack.led.visualMode === 'tour_text') sawTourText = true;
+    else if (sawTourText) sawOtherAfterTourText = true;
+    easyFedBack = applyDemoLighting(easyFedBack, pos, easyRig);
+    assert.equal(easyFedBack.led.visualMode, 'tour_text', `Easy Build stage name stays on the wall at step ${step}`);
+    assert.equal(easyFedBack.led.tourText, 'MY BAND');
+  }
+  assert.ok(sawTourText, 'demo has a tour_text phrase');
+  assert.ok(sawOtherAfterTourText, 'wall leaves tour_text after a tour_text phrase');
+});

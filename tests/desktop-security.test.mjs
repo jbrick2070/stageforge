@@ -202,6 +202,7 @@ test('preload enforces command/payload whitelist, DMX validation, replays pendin
     'exportStream',
     'aiHelperFind',
     'aiHelperRun',
+    'aiHelperCancel',
   ]);
   const fire = ipcHandlers.get('stageforge:rig-command');
   const fireStatus = ipcHandlers.get('stageforge:dmx-status');
@@ -432,6 +433,8 @@ test('preload enforces command/payload whitelist, DMX validation, replays pendin
   await assert.rejects(() => exposedApi.aiHelperRun('claude', 'x'.repeat(4001)), TypeError);
   await exposedApi.aiHelperRun('claude', 'dark techno stage');
   assert.deepEqual(invokedMessages.at(-1), ['stageforge:ai-helper-run', 'claude', 'dark techno stage']);
+  await exposedApi.aiHelperCancel();
+  assert.deepEqual(invokedMessages.at(-1), ['stageforge:ai-helper-cancel']);
 });
 
 test('serial port helpers prioritize FTDI devices, cap at 8, and desktop/prepare.mjs stages every local main.cjs require', async () => {

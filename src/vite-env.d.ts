@@ -431,5 +431,6 @@ interface Window {
       toolId: 'claude',
       prompt: string,
     ): Promise<{ ok: true; text: string } | { ok: false; error: string }>;
+    aiHelperCancel(): Promise<boolean>;
   };
 }

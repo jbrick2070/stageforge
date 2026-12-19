@@ -1039,6 +1039,7 @@ function registerDesktopIpc() {
   aiHelper = createAiHelperIpcHandlers({ isRestricted });
   ipcMain.handle('stageforge:ai-helper-find', aiHelper.onFind);
   ipcMain.handle('stageforge:ai-helper-run', aiHelper.onRun);
+  ipcMain.handle('stageforge:ai-helper-cancel', aiHelper.onCancel);
   const onSetViewerMode = createViewerIpcHandler({
     tracker: viewerTracker,
     onEnterViewer: async (wcId) => {
