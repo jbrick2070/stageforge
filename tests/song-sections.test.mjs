@@ -136,3 +136,33 @@ test('songStatusText returns the four plain user-facing strings', async () => {
     "Your song is playing. StageForge couldn't find clear parts in it.",
   );
 });
+
+test('withSectionRole relabels roles without changing timing and AudioEngine guards replace/reset', async () => {
+  const { withSectionRole } = await vite.ssrLoadModule('/src/audio/songSections.ts');
+  const { AudioEngine } = await vite.ssrLoadModule('/src/audio/AudioEngine.ts');
+  const hopMs = 50;
+  const barMs = 2000;
+  const durationMs = 64 * barMs;
+  const env = new Float32Array(durationMs / hopMs);
+  for (let w = 0; w < env.length; w++) {
+    const bar = Math.floor((w * hopMs) / barMs);
+    env[w] = (bar >= 16 && bar <= 31) || (bar >= 48 && bar <= 63) ? 0.9 : 0.15;
+  }
+  const map = detectSongSections(env, hopMs, { bpm: 120, offsetMs: 0, source: 'offline' }, durationMs, 'mood-test.wav');
+  assert.ok(map);
+
+  const edited = withSectionRole(map, 1, 'drop');
+  assert.ok(edited);
+  assert.equal(edited.sections[1].role, 'drop');
+  assert.equal(edited.bpm, map.bpm);
+  assert.equal(edited.timeline.totalSteps, map.timeline.totalSteps);
+  const dropLabels = edited.sections.filter((s) => s.role === 'drop').map((s) => s.label);
+  assert.equal(dropLabels[0], 'Drop');
+  if (dropLabels.length > 1) assert.equal(dropLabels[1], 'Drop 2');
+
+  assert.equal(withSectionRole(map, 99, 'drop'), null);
+
+  const ae = new AudioEngine();
+  assert.equal(ae.replaceSongMap(map), false);
+  assert.equal(ae.resetSongMap(), false);
+});

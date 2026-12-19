@@ -10393,6 +10393,20 @@ export const App: React.FC = () => {
       timelineRef.current.sampleNow();
     }
   };
+  const setSongPartMood = (index: number, role: import('./data/demoShow').DemoSectionId) => {
+    const ae = audioEngineRef.current;
+    const map = ae?.getSongMap();
+    if (!ae || !map) return;
+    void import('./audio/songSections').then(({ withSectionRole }) => {
+      if (ae.getSongMap() !== map) return;
+      const next = withSectionRole(map, index, role);
+      if (next && ae.replaceSongMap(next)) handleSeekTrack(ae.getPlaybackMs() / 1000);
+    });
+  };
+  const resetSongPartMoods = () => {
+    const ae = audioEngineRef.current;
+    if (ae?.resetSongMap()) handleSeekTrack(ae.getPlaybackMs() / 1000);
+  };
 
   const handleViewerTogglePlayback = () => {
     const mode = timelineRef.current.mode;
@@ -11393,6 +11407,8 @@ export const App: React.FC = () => {
         getTrackDuration={() => audioEngineRef.current?.trackDuration() ?? 0}
         onSeekTrack={handleTopBarSeekTrack}
         getSongTimeline={() => audioEngineRef.current?.getSongTimeline() ?? null}
+        onSetPartMood={setSongPartMood}
+        onResetPartMoods={resetSongPartMoods}
         volume={volume}
         bpm={showState.bpm}
         tempo={tempoProps}

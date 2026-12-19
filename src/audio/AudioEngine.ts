@@ -185,6 +185,7 @@ export class AudioEngine {
   // Offline beat grid (loaded file path only) & live BPM analyzer
   private beatGrid: BeatGrid | null = null;
   private songMapDetected = false;
+  private songMapOriginal: DemoTrackMap | null = null;
   private liveBpmEnabled = false;
   private liveBpmGen = 0;
   private liveBpmHandle: LiveBpmHandle | null = null;
@@ -320,6 +321,7 @@ export class AudioEngine {
     resetAudioMetricsState(this.ms);
     this.beatGrid = null;
     this.songMapDetected = false;
+    this.songMapOriginal = null;
     this.releaseScore();
     this.heldStep = 0;
     if (this.activeFile) releaseFile(this.activeFile);
@@ -494,6 +496,7 @@ export class AudioEngine {
 
   private commitFileState(generation: number, trackName: string, playing: boolean, demoTrack?: DemoTrackMap) {
     this.songMapDetected = false;
+    this.songMapOriginal = null;
     this.activeSourceGeneration = generation;
     this.source = 'file';
     this.trackName = trackName;
@@ -706,6 +709,7 @@ export class AudioEngine {
     if (this.songMapDetected) {
       if (this.activeFile) this.activeFile.demoTrack = undefined;
       this.songMapDetected = false;
+      this.songMapOriginal = null;
     }
     if (this.beatGrid && !grid) {
       const now = this.getPlaybackMs();
@@ -727,7 +731,30 @@ export class AudioEngine {
     this.setBeatGrid({ bpm: map.bpm, offsetMs: map.firstDownbeatMs, source: 'offline' });
     this.activeFile.demoTrack = map;
     this.songMapDetected = true;
+    this.songMapOriginal = map;
     return true;
+  }
+
+  public getSongMap(): DemoTrackMap | null {
+    return this.source === 'file' && this.songMapDetected ? (this.activeFile?.demoTrack ?? null) : null;
+  }
+
+  public replaceSongMap(map: DemoTrackMap): boolean {
+    const cur = this.getSongMap();
+    if (!cur || !this.activeFile) return false;
+    if (
+      map.bpm !== cur.bpm
+      || map.firstDownbeatMs !== cur.firstDownbeatMs
+      || map.timeline.totalSteps !== cur.timeline.totalSteps
+    ) {
+      return false;
+    }
+    this.activeFile.demoTrack = map;
+    return true;
+  }
+
+  public resetSongMap(): boolean {
+    return this.songMapOriginal ? this.replaceSongMap(this.songMapOriginal) : false;
   }
 
   public getDetectedSongMap(): { title: string; bpm: number; roles: string[] } | null {

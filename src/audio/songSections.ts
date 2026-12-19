@@ -69,6 +69,39 @@ function cleanSongTitle(fileName: string): string {
   return capped || 'Your song';
 }
 
+export function labelSongSections(roles: readonly DemoSectionId[]): string[] {
+  const counts = new Map<DemoSectionId, number>();
+  return roles.map((role) => {
+    const occ = (counts.get(role) ?? 0) + 1;
+    counts.set(role, occ);
+    const baseLabel = role[0].toUpperCase() + role.slice(1);
+    return occ === 1 ? baseLabel : `${baseLabel} ${occ}`;
+  });
+}
+
+export function withSectionRole(map: DemoTrackMap, index: number, role: DemoSectionId): DemoTrackMap | null {
+  try {
+    if (!map || !Number.isInteger(index) || index < 0 || index >= map.sections.length) return null;
+    const roles = map.sections.map((s, i) => (i === index ? role : s.role));
+    const labels = labelSongSections(roles);
+    return parseDemoTrackMap({
+      format: map.format,
+      version: map.version,
+      title: map.title,
+      file: map.file,
+      bpm: map.bpm,
+      firstDownbeatMs: map.firstDownbeatMs,
+      sections: map.sections.map((s, i) => ({
+        role: roles[i],
+        label: labels[i],
+        bars: s.bars,
+      })),
+    });
+  } catch {
+    return null;
+  }
+}
+
 export function detectSongSections(
   envelope: Float32Array,
   hopMs: number,
@@ -173,17 +206,12 @@ export function detectSongSections(
       }
     }
 
-    const counts = new Map<DemoSectionId, number>();
-    const sections = merged.map((sec) => {
-      const occ = (counts.get(sec.role) ?? 0) + 1;
-      counts.set(sec.role, occ);
-      const baseLabel = sec.role[0].toUpperCase() + sec.role.slice(1);
-      return {
-        role: sec.role,
-        label: occ === 1 ? baseLabel : `${baseLabel} ${occ}`,
-        bars: sec.bars,
-      };
-    });
+    const labels = labelSongSections(merged.map((sec) => sec.role));
+    const sections = merged.map((sec, i) => ({
+      role: sec.role,
+      label: labels[i],
+      bars: sec.bars,
+    }));
 
     return parseDemoTrackMap({
       format: DEMO_TRACK_FORMAT,

@@ -79,3 +79,7 @@ While Easy Build is open, every available mount position appears directly over t
 ## Your song's parts
 
 When your uploaded song has its parts detected, **Audio settings** shows a coloured timeline strip right under the track position slider — Intro, Build, Drop, Breakdown and so on, each sized to how long it lasts. The part playing now has a white outline, and tapping any part jumps playback straight there. Changing the tempo drops the detected map and hides the strip.
+
+## Set a part's mood
+
+Tap any part on the timeline strip to pick its lighting mood underneath: **Big drop**, **Build up**, **Groove**, or **Quiet breakdown**. **Automatic** restores every part to what StageForge detected. Mood changes last until the song or its tempo changes, are not saved to show files, and Auto-LD never strobes. *(Calm lights from the original Sprint 127 card was omitted because XR startup only had 63 B of headroom under the +1,536 B cap vs the 120 B calm-mode budget.)*

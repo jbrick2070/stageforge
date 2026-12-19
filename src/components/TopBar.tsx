@@ -14,6 +14,7 @@ import { formatDprLabel, useViewportResolution } from '../hooks/useViewportResol
 import { XR_TAKE_PLAYBACK_ENABLED } from '../xr/xrTakeFlag';
 import { deferredComponent } from './deferred';
 import type { SongTimelinePart } from '../audio/AudioEngine';
+import type { DemoSectionId } from '../data/demoShow';
 
 const SongPartsStrip = deferredComponent(() => import('./SongPartsStrip').then((m) => m.SongPartsStrip));
 
@@ -80,6 +81,8 @@ interface TopBarProps {
   getTrackDuration: () => number;
   onSeekTrack: (seconds: number) => void;
   getSongTimeline?: () => readonly SongTimelinePart[] | null;
+  onSetPartMood?: (index: number, role: DemoSectionId) => void;
+  onResetPartMoods?: () => void;
   volume: number;
   bpm: number;
   tempo: TempoControlProps;
@@ -170,7 +173,7 @@ function clockTime(seconds: number) {
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
-  fpsStore, fixtureCount, laserCount, audioStore, getLinkedMusic, getTrackDuration, onSeekTrack, getSongTimeline, volume, bpm, tempo,
+  fpsStore, fixtureCount, laserCount, audioStore, getLinkedMusic, getTrackDuration, onSeekTrack, getSongTimeline, onSetPartMood, onResetPartMoods, volume, bpm, tempo,
   showcase, openingBar, openingTotalBars, openingBeforeDownbeat, blackout, autoDirector, audioReactive,
   activeCamera, rigDrawerOpen, dmxDrawerOpen, psnPanelOpen, showControlOpen, clockMode, costModalOpen, oneNightCostLabel,
   cinemaMode, measureEnabled = false, preflightLabel, preflightStatus = 'not_checked', availableDemoTrackTitle, demoTrackSectionCount = 0, demoTrackLoading, demoTrackProgress, concert, recordedTake, onNavigateVrLink, takeTransport,
@@ -783,6 +786,8 @@ export const TopBar: React.FC<TopBarProps> = ({
                       parts={songParts}
                       activeIndex={audio.demo?.beforeDownbeat ? null : audio.demo?.sectionIndex ?? null}
                       onJump={(ms) => onSeekTrack(ms / 1000)}
+                      onSetPartMood={onSetPartMood}
+                      onResetPartMoods={onResetPartMoods}
                     />
                   ) : null;
                 })()}
