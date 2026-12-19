@@ -40,8 +40,10 @@ export function resolveNumericCommit(
   current: number,
   spec: NumericDraftSpec,
 ): { text: string; commit?: number } {
+  const shown = formatNumericDraft(current, spec.integer);
   const result = parseNumericDraft(raw, spec);
-  if (!result.ok) return { text: formatNumericDraft(current, spec.integer) };
+  // Untouched text (the rounded display of a finer stored value) is not an edit: no commit, no history entry.
+  if (!result.ok || raw.trim() === shown) return { text: shown };
   return {
     text: formatNumericDraft(result.value, spec.integer),
     ...(result.value !== current ? { commit: result.value } : {}),

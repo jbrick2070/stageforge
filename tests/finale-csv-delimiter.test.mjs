@@ -61,3 +61,12 @@ test('I1 malformed input still fails cleanly', async () => {
   await assert.rejects(finale.importFireworkCsv('Position;Effect Time;Effect Description\nRack;3.0;"unterminated\n'));
   await assert.rejects(finale.importFireworkCsv(new Uint8Array([0xfe, 0xff, 0, 65])));
 });
+
+test('I1 a comma header wins even when its names carry more semicolons than commas', async () => {
+  const table = await reader.parseCsvStream(['a;b;c;d,e\n1,2\n'], { delimiter: 'auto' });
+  assert.deepEqual(table.headers, ['a;b;c;d', 'e']);
+  const semi = await reader.parseCsvStream(['a;b;c\n1;2;3\n'], { delimiter: 'auto' });
+  assert.deepEqual(semi.headers, ['a', 'b', 'c']);
+  const tab = await reader.parseCsvStream(['a\tb\tc;d\n'], { delimiter: 'auto' });
+  assert.deepEqual(tab.headers, ['a', 'b', 'c;d']);
+});

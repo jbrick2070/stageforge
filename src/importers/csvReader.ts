@@ -301,7 +301,7 @@ function detectEncoding(head: Uint8Array): { label: 'utf-8' | 'utf-16le'; skip: 
 
 /**
  * Pick the delimiter from the first non-blank logical line of `text` (newlines inside quotes do not end it).
- * Returns null while that line is still incomplete and `final` is false. Ties and no-delimiter lines fall back to a comma.
+ * Returns null while that line is still incomplete and `final` is false. Comma wins whenever the line has one; no delimiter at all falls back to a comma.
  */
 function detectDelimiter(text: string, final: boolean): ',' | ';' | '\t' | null {
   const counts = { ',': 0, ';': 0, '\t': 0 };
@@ -321,9 +321,9 @@ function detectDelimiter(text: string, final: boolean): ',' | ';' | '\t' | null 
     if (i > CSV_LIMITS.maxRecordChars) { complete = true; break; }
   }
   if (!complete) return null;
-  let best: ',' | ';' | '\t' = ',';
-  for (const d of [';', '\t'] as const) if (counts[d] > counts[best]) best = d;
-  return best;
+  // A header that splits on commas is a comma file (semicolons may sit inside its names); otherwise the commoner of `;` / tab.
+  if (counts[','] > 0 || (counts[';'] === 0 && counts['\t'] === 0)) return ',';
+  return counts['\t'] > counts[';'] ? '\t' : ';';
 }
 
 export type CsvByteSource = ReadableStream<Uint8Array> | AsyncIterable<Uint8Array | string> | Iterable<Uint8Array | string>;

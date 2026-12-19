@@ -3,8 +3,9 @@
 import {
   EDITOR_SHELL_PATH, XR_SHELL_PATH, XR_TRACK_PATH,
   concertMediaCacheName, htmlAssetReferences, isDetroitAudioAssetPath, isHtmlNavigation, networkFirstNavigation,
-  purgeLegacyScopeEntries, scopedPwaCacheName, scopedPwaCachePrefix, serveCachedAudioResponse,
+  scopedPwaCacheName, scopedPwaCachePrefix, serveCachedAudioResponse,
 } from './swLogic';
+import { purgeLegacyScopeEntries } from './swLegacy';
 
 declare const STAGEFORGE_PWA: {
   cacheName: string;

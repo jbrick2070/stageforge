@@ -878,7 +878,7 @@ export function useShowControl(
       midiMtcRxEnabled: enabled && midiMtcRxEnabled,
       midiMscRxEnabled: enabled && midiMscRxEnabled,
       midiMtcTxEnabled: enabled && midiMtcTxEnabled,
-      artnetTcRxEnabled: enabled && artnetTcRxEnabled,
+      artnetTcRxEnabled: enabled && artnetTcRxEnabled && desktopStatus?.artnetTcRxListening === true,
       artnetTcTxEnabled: enabled && artnetTcTxEnabled,
       ltc: enabled ? ltcState : null,
       desktopStatus: enabled ? desktopStatus : null,

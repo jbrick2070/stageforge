@@ -246,7 +246,7 @@ async function readBoundedBytes(
   label: string,
   onProgress?: (loaded: number, total: number | null) => void,
   signal?: AbortSignal,
-  idleMs: number = DEMO_TRACK_IDLE_TIMEOUT_MS,
+  onChunk?: () => void,
 ): Promise<Uint8Array<ArrayBuffer>> {
   const contentLengthHeader = res.headers.get('content-length');
   const declared = contentLengthHeader ? Number(contentLengthHeader) : NaN;
@@ -265,32 +265,16 @@ async function readBoundedBytes(
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
   let loaded = 0;
-  let timedOut = false;
-  let timer: ReturnType<typeof setTimeout> | undefined;
   const cancelReader = () => { void reader.cancel().catch(() => {}); };
-  const arm = () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => { timedOut = true; cancelReader(); }, idleMs);
-  };
-  const onAbort = () => cancelReader();
-  signal?.addEventListener('abort', onAbort, { once: true });
+  signal?.addEventListener('abort', cancelReader, { once: true });
   try {
-    if (signal?.aborted) throw abortReason(signal);
-    arm();
     while (true) {
-      let chunk: ReadableStreamReadResult<Uint8Array>;
-      try {
-        chunk = await reader.read();
-      } catch (error) {
-        if (timedOut) throw new DemoTrackTimeoutError(label, idleMs);
-        throw error;
-      }
-      if (timedOut) throw new DemoTrackTimeoutError(label, idleMs);
       if (signal?.aborted) throw abortReason(signal);
-      if (chunk.done) break;
-      const value = chunk.value;
-      if (!value || value.byteLength === 0) continue;
-      arm();
+      onChunk?.();
+      const { done, value } = await reader.read();
+      if (signal?.aborted) throw abortReason(signal);
+      if (done) break;
+      if (!value?.byteLength) continue;
       loaded += value.byteLength;
       if (loaded > maxBytes) {
         cancelReader();
@@ -300,8 +284,7 @@ async function readBoundedBytes(
       onProgress?.(loaded, total);
     }
   } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener('abort', onAbort);
+    signal?.removeEventListener('abort', cancelReader);
     reader.releaseLock();
   }
   const out = new Uint8Array(new ArrayBuffer(loaded));
@@ -354,23 +337,22 @@ export async function fetchDemoTrackAudio(
   const mapUrl = new URL(track.mapUrl);
   const audioUrl = resolveDemoTrackAudioUrl(mapUrl, track.map.file);
   const idleMs = options.idleTimeoutMs ?? DEMO_TRACK_IDLE_TIMEOUT_MS;
+  // One controller covers headers and body: every chunk re-arms the idle timer, a stall aborts the transfer.
   const ctrl = new AbortController();
+  let stalled = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const arm = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { stalled = true; ctrl.abort(); }, idleMs);
+  };
   const forwardAbort = () => ctrl.abort(abortReason(signal));
   if (signal?.aborted) throw abortReason(signal);
   signal?.addEventListener('abort', forwardAbort, { once: true });
   try {
     let res = prefetchedResponse;
     if (!res) {
-      let headerTimedOut = false;
-      const headerTimer = setTimeout(() => { headerTimedOut = true; ctrl.abort(); }, idleMs);
-      try {
-        res = await fetch(audioUrl.href, { method: 'GET', redirect: 'error', signal: ctrl.signal });
-      } catch (error) {
-        if (headerTimedOut) throw new DemoTrackTimeoutError('Demo track audio', idleMs);
-        throw error;
-      } finally {
-        clearTimeout(headerTimer);
-      }
+      arm();
+      res = await fetch(audioUrl.href, { method: 'GET', redirect: 'error', signal: ctrl.signal });
     }
     if (!res.ok) {
       throw new Error(`Could not load demo track audio (${res.status}).`);
@@ -379,12 +361,15 @@ export async function fetchDemoTrackAudio(
     if (contentType.includes('text/html') || contentType.includes('application/xhtml+xml')) {
       throw new Error('Demo track audio URL returned HTML instead of an audio file.');
     }
-    const bytes = await readBoundedBytes(res, DEMO_TRACK_AUDIO_MAX_BYTES, 'Demo track audio', onProgress, signal, idleMs);
+    const bytes = await readBoundedBytes(res, DEMO_TRACK_AUDIO_MAX_BYTES, 'Demo track audio', onProgress, ctrl.signal, arm);
     if (bytes.byteLength === 0) {
       throw new Error('Demo track audio file is empty.');
     }
     return new File([bytes], track.map.file, { type: mimeForAudioFile(track.map.file) });
+  } catch (error) {
+    throw stalled ? new DemoTrackTimeoutError('Demo track audio', idleMs) : error;
   } finally {
+    clearTimeout(timer);
     signal?.removeEventListener('abort', forwardAbort);
   }
 }

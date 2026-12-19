@@ -74,3 +74,11 @@ test('QA Q3: the shared id collector covers every namespace for mixed layouts an
   assert.deepEqual([...shellOnly].sort(), ['AAAA0001', 'AAAA0002']);
   assert.equal(collectStageIds(rig, undefined, ID_NAMESPACES).size >= 0, true);
 });
+
+test('QA U2: blurring an untouched box does not commit its rounded display value', () => {
+  assert.deepEqual(resolveNumericCommit('1.235', 1.23456, spec), { text: '1.235' });
+  assert.deepEqual(resolveNumericCommit(' 1.235 ', 1.23456, spec), { text: '1.235' });
+  assert.deepEqual(resolveNumericCommit('4', 3.6, { min: 1, max: 80, integer: true }), { text: '4' });
+  // A real edit that lands on the displayed text of a different stored value still commits.
+  assert.deepEqual(resolveNumericCommit('1.236', 1.23456, spec), { text: '1.236', commit: 1.236 });
+});

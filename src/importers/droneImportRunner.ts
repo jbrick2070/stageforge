@@ -12,21 +12,11 @@ import type { DroneImportWorkerResponse } from './droneImportWorker';
  */
 
 export const DRONE_IMPORT_TIMEOUT_MS = 10_000;
-/** Longest stretch the inline fallback may run before yielding to the event loop. */
-const INLINE_SLICE_MS = 8;
+/** The importer checkpoints often (abort stays prompt); the inline fallback hands the event loop a turn every Nth one. */
+const INLINE_YIELD_EVERY = 4;
 
 export interface DroneImportRunOptions extends DroneImportOptions {
   timeoutMs?: number;
-}
-
-/** Hand the event loop one turn without the 4 ms nested-timer clamp (MessageChannel where available). */
-function nextMacrotask(): Promise<void> {
-  if (typeof MessageChannel === 'undefined') return new Promise<void>((resolve) => setTimeout(resolve, 0));
-  return new Promise<void>((resolve) => {
-    const { port1, port2 } = new MessageChannel();
-    port1.onmessage = () => { port1.close(); port2.close(); resolve(); };
-    port2.postMessage(0);
-  });
 }
 
 const aborted = () => new DroneImportError('Drone import was cancelled.', 'aborted');
@@ -80,14 +70,12 @@ async function runInlineWithDeadline(
   if (deadline.isTimedOut()) throw timedOutErr(deadline.timeoutMs);
   if (deadline.ctl.signal.aborted) throw aborted();
   const callerYield = options.yieldTurn;
-  // Elapsed-time budget (scheduling only; it never influences the imported bytes): hand the turn back about every
-  // INLINE_SLICE_MS instead of on every checkpoint. The importer calls this often so abort stays prompt.
-  let sliceStart = -Infinity;
+  // Count-based slicing (scheduling only; it never influences the imported bytes and reads no clock).
+  let checkpoints = 0;
   const yieldTurn = async () => {
-    if (performance.now() - sliceStart < INLINE_SLICE_MS) return;
+    if (++checkpoints % INLINE_YIELD_EVERY !== 0) return;
     if (callerYield) await callerYield();
-    await nextMacrotask();
-    sliceStart = performance.now();
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
   };
   try {
     return await Promise.race([

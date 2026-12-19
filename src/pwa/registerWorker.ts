@@ -1,5 +1,6 @@
 import type { StageForgePwaStatus } from './register';
-import { concertMediaCacheName, purgeLegacyScopeEntries, scopedPwaCachePrefix } from './swLogic';
+import { concertMediaCacheName, scopedPwaCachePrefix } from './swLogic';
+import { purgeLegacyScopeEntries } from './swLegacy';
 
 const STATUS_MESSAGE = 'stageforge-pwa-status';
 const STATUS_REPLY_TIMEOUT_MS = 3000;

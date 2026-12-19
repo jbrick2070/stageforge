@@ -15,7 +15,7 @@ const PUBLIC_FILES = [
 
 /**
  * Retirement worker for one registration path. Cache names and cleanup mirror src/pwa/swLogic.ts
- * (scopeCacheKey, scopedPwaCachePrefix, concertMediaCacheName, purgeLegacyScopeEntries): another
+ * (scopeCacheKey, scopedPwaCachePrefix, concertMediaCacheName, purgeLegacyScopeEntries in swLegacy.ts): another
  * deployment's caches on the same origin are never touched.
  */
 export function generateKillSwitchWorker() {
@@ -23,6 +23,7 @@ export function generateKillSwitchWorker() {
 const LEGACY_CONCERT_CACHE = ${JSON.stringify(CONCERT_MEDIA_CACHE)};
 const LEGACY_SHELL_CACHE = /^stageforge-pwa-[0-9a-f]{64}$/;
 const DETROIT_AUDIO_PATH = /^demo\\/detroit\\/\\d{2}-[a-z-]+\\.mp3$/;
+const SHELL_ROOT = /^(.+\\/)(?:index|xr-show)\\.html$/;
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());
 });
@@ -48,9 +49,14 @@ self.addEventListener('activate', (event) => {
       const concert = name === LEGACY_CONCERT_CACHE;
       if (!concert && !LEGACY_SHELL_CACHE.test(name)) continue;
       const legacy = await caches.open(name);
-      for (const request of await legacy.keys()) {
-        if (!request.url.startsWith(scope)) continue;
-        if (concert && !DETROIT_AUDIO_PATH.test(new URL(request.url).pathname.slice(scopePath.length))) continue;
+      const owned = (await legacy.keys()).filter((request) => request.url.startsWith(scope));
+      const relativeOf = (request) => new URL(request.url).pathname.slice(scopePath.length);
+      // A deployment nested below this scope owns its own shell (<scope>b/index.html): leave everything under it.
+      const nestedRoots = owned.map((request) => SHELL_ROOT.exec(relativeOf(request))).filter(Boolean).map((match) => match[1]);
+      for (const request of owned) {
+        const relative = relativeOf(request);
+        if (nestedRoots.some((root) => relative.startsWith(root))) continue;
+        if (concert && !DETROIT_AUDIO_PATH.test(relative)) continue;
         await legacy.delete(request);
       }
       if ((await legacy.keys()).length === 0) await caches.delete(name);

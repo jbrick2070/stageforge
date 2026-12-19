@@ -1,9 +1,5 @@
 export const PWA_CACHE_PREFIX = 'stageforge-pwa-';
-/** Pre-scoping concert media cache, shared by every deployment on an origin. Only read to migrate. */
-export const LEGACY_CONCERT_MEDIA_CACHE_NAME = 'stageforge-concert-media-v1';
-export const CONCERT_MEDIA_CACHE_PREFIX = `${LEGACY_CONCERT_MEDIA_CACHE_NAME}:`;
-/** Pre-scoping shell caches were `stageforge-pwa-<64 hex>` with no scope segment. */
-export const LEGACY_PWA_CACHE_RE = /^stageforge-pwa-[0-9a-f]{64}$/;
+export const CONCERT_MEDIA_CACHE_PREFIX = 'stageforge-concert-media-v1:';
 export const NETWORK_NAVIGATION_TIMEOUT_MS = 3000;
 export const XR_SHELL_PATH = 'xr-show.html';
 export const EDITOR_SHELL_PATH = 'index.html';
@@ -32,42 +28,6 @@ export function scopedPwaCacheName(scopeHref: string, buildCacheName: string): s
 
 export function concertMediaCacheName(scopeHref: string): string {
   return CONCERT_MEDIA_CACHE_PREFIX + scopeCacheKey(scopeHref);
-}
-
-function isInScope(url: string, scopeHref: string): boolean {
-  return url.startsWith(scopeHref);
-}
-
-/**
- * Remove only this scope's entries from the shared legacy caches. Detroit tracks that match the
- * scope's exact track path are copied into the scoped concert cache first when `migrate` is set.
- */
-export async function purgeLegacyScopeEntries(
-  store: CacheStorage,
-  scopeHref: string,
-  { migrate }: { migrate: boolean },
-): Promise<void> {
-  const scopePath = new URL(scopeHref).pathname;
-  const names = await store.keys();
-  for (const name of names) {
-    const isConcert = name === LEGACY_CONCERT_MEDIA_CACHE_NAME;
-    if (!isConcert && !LEGACY_PWA_CACHE_RE.test(name)) continue;
-    const legacy = await store.open(name);
-    for (const request of await legacy.keys()) {
-      if (!isInScope(request.url, scopeHref)) continue;
-      if (isConcert) {
-        // A nested deployment's tracks (`<scope>b/demo/detroit/...`) belong to that deployment.
-        const relative = new URL(request.url).pathname.slice(scopePath.length);
-        if (!isDetroitAudioAssetPath(relative)) continue;
-        if (migrate) {
-          const entry = await legacy.match(request);
-          if (entry?.status === 200) await (await store.open(concertMediaCacheName(scopeHref))).put(request, entry);
-        }
-      }
-      await legacy.delete(request);
-    }
-    if ((await legacy.keys()).length === 0) await store.delete(name);
-  }
 }
 
 export function isDetroitAudioAssetPath(assetPath: string): boolean {

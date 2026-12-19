@@ -831,9 +831,7 @@ test('F4 purity + no TX: no clocks / randomness / dt, no network / device / IPC;
   const literal = /new Worker\(new URL\('\.\/[A-Za-z]+Worker\.ts', import\.meta\.url\), \{ type: 'module' \}\)/g;
   for (const file of F4_FILES) {
     const code = strip(src(file));
-    // The runner may read `performance.now()` for its inline-fallback time slice only (scheduling; never output).
     for (const re of forbidden) {
-      if (file === 'src/importers/droneImportRunner.ts' && String(re).includes('performance')) continue;
       assert.doesNotMatch(code, re, `${file}: ${re}`);
     }
     const rest = code.replace(literal, '');

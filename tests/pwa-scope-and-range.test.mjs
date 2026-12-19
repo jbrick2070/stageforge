@@ -12,9 +12,9 @@ const loader = await createServer({
 });
 test.after(() => loader.close());
 const {
-  LEGACY_CONCERT_MEDIA_CACHE_NAME, concertMediaCacheName, purgeLegacyScopeEntries, scopedPwaCacheName,
-  scopedPwaCachePrefix, sliceAudioRange,
+  concertMediaCacheName, scopedPwaCacheName, scopedPwaCachePrefix, sliceAudioRange,
 } = await loader.ssrLoadModule('/src/pwa/swLogic.ts');
+const { LEGACY_CONCERT_MEDIA_CACHE_NAME, purgeLegacyScopeEntries } = await loader.ssrLoadModule('/src/pwa/swLegacy.ts');
 
 const ORIGIN = 'https://stageforge.example';
 const A = `${ORIGIN}/a/`;
@@ -52,6 +52,7 @@ async function seedLegacy(store) {
   const concert = await store.open(LEGACY_CONCERT_MEDIA_CACHE_NAME);
   for (const scope of [A, B, NESTED]) {
     await shell.put(scope + 'index.html', new Response('shell'));
+    await shell.put(scope + 'assets/app.js', new Response('js'));
     await concert.put(scope + TRACK, new Response('audio'));
   }
 }
@@ -75,7 +76,9 @@ test('W1 legacy purge migrates and removes only the matching scope', async () =>
   const legacyConcert = await store.open(LEGACY_CONCERT_MEDIA_CACHE_NAME);
   assert.deepEqual((await legacyConcert.keys()).map((request) => request.url).sort(), [NESTED + TRACK, B + TRACK]);
   const legacyShell = await store.open(`stageforge-pwa-${HASH}`);
-  assert.deepEqual((await legacyShell.keys()).map((request) => request.url).sort(), [B + 'index.html']);
+  // The nested deployment (/a/b/) has its own shell, so its index and assets survive its parent's purge.
+  assert.deepEqual((await legacyShell.keys()).map((request) => request.url).sort(),
+    [NESTED + 'assets/app.js', NESTED + 'index.html', B + 'assets/app.js', B + 'index.html']);
 
   await purgeLegacyScopeEntries(store, B, { migrate: false });
   await purgeLegacyScopeEntries(store, NESTED, { migrate: true });
@@ -127,7 +130,8 @@ test('W1 two deployments on one origin: updating then resetting A leaves B offli
   assert.ok(await store.has(scopedPwaCacheName(B, 'stageforge-pwa-' + '2'.repeat(64))));
   assert.ok(await store.has(concertMediaCacheName(A)), 'A migrated its legacy track');
   assert.ok(await store.has(concertMediaCacheName(B)), 'B migrated its legacy track');
-  assert.equal(await store.has(`stageforge-pwa-${HASH}`), false);
+  assert.deepEqual((await (await store.open(`stageforge-pwa-${HASH}`)).keys()).map((request) => request.url).sort(),
+    [NESTED + 'assets/app.js', NESTED + 'index.html'], 'only the nested deployment keeps legacy shell entries');
 
   // Update A: its old generation goes, B's cache stays.
   const update = runWorker(worker('3'.repeat(64)), A, store, { fetch: fetchOk });
@@ -151,7 +155,7 @@ test('W1 kill switch removes only matching legacy entries', async () => {
   await seedLegacy(store);
   await runWorker(generateKillSwitchWorker(), A, store)('activate');
   const urls = async (name) => (await (await store.open(name)).keys()).map((request) => request.url).sort();
-  assert.deepEqual(await urls(`stageforge-pwa-${HASH}`), [B + 'index.html']);
+  assert.deepEqual(await urls(`stageforge-pwa-${HASH}`), [NESTED + 'assets/app.js', NESTED + 'index.html', B + 'assets/app.js', B + 'index.html']);
   assert.deepEqual(await urls(LEGACY_CONCERT_MEDIA_CACHE_NAME), [NESTED + TRACK, B + TRACK]);
 });
 

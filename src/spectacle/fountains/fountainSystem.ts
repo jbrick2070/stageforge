@@ -231,10 +231,10 @@ function sampleLightKeys(keys: readonly SpectacleWaterLightKey[], ms: number, ou
   return true;
 }
 
-/** Stateless program resolution with a validity window (`resolveActivePrograms` re-run only at boundaries). */
 /** Consecutive identical show-clock frames before live DMX switches to the preview clock. */
 const LIVE_PAUSE_FRAMES = 6;
 
+/** Stateless program resolution with a validity window (`resolveActivePrograms` re-run only at boundaries). */
 class ScheduleCursor {
   private origins: { programId: string; startedAtMs: number; originMs: number }[] = [];
   private validFrom = Infinity;
