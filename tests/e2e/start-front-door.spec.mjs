@@ -11,6 +11,7 @@ test('plain front door shows hero and core tiles, hides pro items under More, an
   await expect(panel).toBeVisible({ timeout: 15_000 });
   await expect(panel.getByTestId('start-watch-detroit')).toBeVisible();
   await expect(panel.getByTestId('start-easy-build')).toBeVisible();
+  await expect(panel.getByTestId('start-use-song')).toBeVisible();
   await expect(panel.getByTestId('start-open-show')).toBeVisible();
 
   await expect(panel.getByTestId('start-import-mvr')).toBeHidden();

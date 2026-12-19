@@ -7,6 +7,7 @@ import {
   FolderOpen,
   Glasses,
   Import,
+  Music,
   Play,
   Sparkles,
   Trash2,
@@ -36,6 +37,7 @@ export interface StartPanelProps {
   onWatchDetroit: () => void;
   onPlaySignalTower: () => void;
   onBuildStage?: () => void;
+  onUseMySong?: (file: File) => void;
   onEmptyStage?: (rig: RigConfig, look: Partial<ShowState>, haze: number) => void;
   onNewShow: () => void;
   onOpenShow: (file?: File) => Promise<void> | void;
@@ -72,6 +74,7 @@ export const StartPanel: React.FC<StartPanelProps> = ({
   onWatchDetroit,
   onPlaySignalTower,
   onBuildStage,
+  onUseMySong,
   onEmptyStage,
   onNewShow,
   onOpenShow,
@@ -87,6 +90,7 @@ export const StartPanel: React.FC<StartPanelProps> = ({
   const primaryBtnRef = useRef<HTMLButtonElement>(null);
   const openInputRef = useRef<HTMLInputElement>(null);
   const mvrInputRef = useRef<HTMLInputElement>(null);
+  const songInputRef = useRef<HTMLInputElement>(null);
   const onEnterRef = useRef(onEnterStage);
   onEnterRef.current = onEnterStage;
   const [dontShow, setDontShow] = useState(initialDontShowOnStartup);
@@ -222,6 +226,19 @@ export const StartPanel: React.FC<StartPanelProps> = ({
                 <small>Pick parts, drop them on the truss</small>
               </button>
             )}
+            {onUseMySong && (
+              <button
+                type="button"
+                className="start-action-tile"
+                data-testid="start-use-song"
+                disabled={busy}
+                onClick={() => songInputRef.current?.click()}
+              >
+                <Music size={18} aria-hidden="true" />
+                <span>Use my song</span>
+                <small>Pick a song and watch the lights follow it</small>
+              </button>
+            )}
             <button
               type="button"
               className="start-action-tile"
@@ -323,6 +340,22 @@ export const StartPanel: React.FC<StartPanelProps> = ({
               </span>
             </div>
           </details>
+
+          {onUseMySong && (
+            <input
+              ref={songInputRef}
+              type="file"
+              hidden
+              accept="audio/*"
+              data-testid="start-use-song-input"
+              aria-label="Choose a song from Start Panel"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (file) onUseMySong(file);
+              }}
+            />
+          )}
 
           {!isDesktop && (
             <>

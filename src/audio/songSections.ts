@@ -38,8 +38,23 @@ export function computeSongEnvelope(buffer: AudioBuffer, hopMs: number): Float32
   return envelope;
 }
 
+export type SongSectionsStatus =
+  | { state: 'none' }
+  | { state: 'reading'; name: string }
+  | { state: 'found'; name: string; parts: number }
+  | { state: 'not-found'; name: string; reason: string };
+
 export function formatSongSectionsToast(count: number): string {
   return `Lights follow your song: ${count} parts found`;
+}
+
+export function songStatusText(s: SongSectionsStatus): string {
+  switch (s.state) {
+    case 'none': return '';
+    case 'reading': return 'Reading your song…';
+    case 'found': return formatSongSectionsToast(s.parts);
+    case 'not-found': return `Your song is playing. ${s.reason || "StageForge couldn't find clear parts in it."}`;
+  }
 }
 
 function clamp01(v: number): number {

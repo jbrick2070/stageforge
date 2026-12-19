@@ -824,3 +824,19 @@
   border-color: #f3b85a;
   background: rgba(110, 70, 20, 0.85);
 }
+
+.easy-song-status {
+  font-size: 11px;
+  max-width: 260px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #cbd5e1;
+}
+
+.easy-kits-song {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}

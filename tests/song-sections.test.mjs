@@ -121,3 +121,18 @@ test('18-bar song merges the 2-bar tail into the preceding 8-bar phrase (8 + 10 
   assert.equal(ae.getDetectedSongMap(), null);
   assert.equal(ae.getActiveDemoTrackMap(), null);
 });
+
+test('songStatusText returns the four plain user-facing strings', async () => {
+  const { songStatusText } = await vite.ssrLoadModule('/src/audio/songSections.ts');
+  assert.equal(songStatusText({ state: 'none' }), '');
+  assert.equal(songStatusText({ state: 'reading', name: 'track.wav' }), 'Reading your song…');
+  assert.equal(songStatusText({ state: 'found', name: 'track.wav', parts: 7 }), 'Lights follow your song: 7 parts found');
+  assert.equal(
+    songStatusText({ state: 'not-found', name: 'track.wav', reason: 'Track exceeds 15-minute beat-grid limit.' }),
+    'Your song is playing. Track exceeds 15-minute beat-grid limit.',
+  );
+  assert.equal(
+    songStatusText({ state: 'not-found', name: 'x.wav', reason: '' }),
+    "Your song is playing. StageForge couldn't find clear parts in it.",
+  );
+});

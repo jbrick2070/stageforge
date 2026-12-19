@@ -154,6 +154,7 @@ import {
   resolveSpaceAction,
 } from './input/hotkeyPolicy';
 import { useWallClock } from './input/useWallClock';
+import type { SongSectionsStatus } from './audio/songSections';
 import { buildDmxPatch, fixtureInterchangeKey } from './data/dmxPatch';
 import { GdtfPlayback, type GdtfAttachment, type GdtfProfileRead } from './dmx/gdtfPlayback';
 import { BUNDLED_GDTF_PROFILES } from './dmx/gdtfPersonality';
@@ -535,6 +536,7 @@ function webXrBlocksPhysicalOutput(phase: WebXrPhase): boolean {
 const REPLAY_BUMP_SOURCE = 'replay';
 
 const NO_MUSIC: MusicRef = { kind: 'none', name: '', playing: false };
+const SONG_NONE: SongSectionsStatus = { state: 'none' };
 const NO_SCREEN: ScreenRef = { target: 'main-led', kind: 'none', name: '', playing: false };
 
 function presetLook(rig: RigConfig): ShowState {
@@ -1506,6 +1508,7 @@ export const App: React.FC = () => {
   const [ildaMode, setIldaMode] = useState<IldaRenderMode>('both');
   const [ildaFps, setIldaFps] = useState(30);
   const [beatGridStatus, setBeatGridStatus] = useState<BeatGridStatus>({ state: 'idle' });
+  const [songSections, setSongSections] = useState<SongSectionsStatus>(SONG_NONE);
   const [availableDemoTrack, setAvailableDemoTrack] = useState<AvailableDemoTrack | null>(null);
   // An already discovered bundled map also supports explicitly referenced music in saved takes.
   const availableDemoTrackRef = useRef<AvailableDemoTrack | null>(null);
@@ -3241,6 +3244,7 @@ export const App: React.FC = () => {
   }, [follow, followingCue, showToast, triggerCue]);
 
   const retimeDeskAudio = useCallback((bpm: number) => {
+    setSongSections(SONG_NONE);
     audioEngineRef.current?.setBpm(bpm);
     const currentGrid = audioEngineRef.current?.getBeatGrid();
     if (currentGrid) {
@@ -3309,6 +3313,7 @@ export const App: React.FC = () => {
   }, [applyDeskBpm]);
 
   const handleNudgeGrid = useCallback((deltaMs: number) => {
+    setSongSections(SONG_NONE);
     if (!capabilitiesRef.current.edit) return;
     if (audioEngineRef.current?.isDemoTrackActive()) return;
     const current = audioEngineRef.current?.getBeatGrid();
@@ -3319,6 +3324,7 @@ export const App: React.FC = () => {
   }, []);
 
   const handleSetDownbeat = useCallback(() => {
+    setSongSections(SONG_NONE);
     if (!capabilitiesRef.current.edit) return;
     if (audioEngineRef.current?.isDemoTrackActive()) return;
     const current = audioEngineRef.current?.getBeatGrid();
@@ -4558,6 +4564,7 @@ export const App: React.FC = () => {
     beatGridAbortRef.current?.abort();
     beatGridAbortRef.current = null;
     setBeatGridStatus({ state: 'idle' });
+    setSongSections(SONG_NONE);
     stopLiveOutputBeforeStructuralChange('Exited Detroit Concert — re-run pre-flight.');
     invalidatePreflight();
     advanceInputDocument();
@@ -4604,6 +4611,7 @@ export const App: React.FC = () => {
     beatGridAbortRef.current?.abort();
     beatGridAbortRef.current = null;
     setBeatGridStatus({ state: 'idle' });
+    setSongSections(SONG_NONE);
     directorArmed.current = true; expectedMusic.current = NO_MUSIC; setFollow(null);
     const look = showStateRef.current;
     ae.startDemoSynth(look.bpm);
@@ -5229,6 +5237,7 @@ export const App: React.FC = () => {
       const uploadDirtyRev = sessionDirtyMutationRevRef.current;
       const uploadedName = file.name;
       setBeatGridStatus({ state: 'analyzing', trackName: name });
+      setSongSections({ state: 'reading', name });
       void analyzeFileSong(file, abort.signal).then(({ status: result, envelope, durationMs }) => {
         const stillCurrent = () =>
           !abort.signal.aborted
@@ -5250,11 +5259,19 @@ export const App: React.FC = () => {
           showToast(`Beat grid ready: ${result.grid.bpm} BPM`);
           if (envelope && durationMs !== undefined) {
             void import('./audio/songSections').then(({ detectSongSections, formatSongSectionsToast }) => {
-              if (!stillCurrent() || concertActIndexRef.current !== null) return;
+              if (!stillCurrent()) return;
+              if (concertActIndexRef.current !== null) {
+                setSongSections(SONG_NONE);
+                return;
+              }
               const activeGrid = audioEngineRef.current?.getBeatGrid();
-              if (!activeGrid || Math.abs(activeGrid.bpm - result.grid.bpm) >= 0.05) return;
+              if (!activeGrid || Math.abs(activeGrid.bpm - result.grid.bpm) >= 0.05) {
+                setSongSections(SONG_NONE);
+                return;
+              }
               const map = detectSongSections(envelope, SONG_ENVELOPE_HOP_MS, activeGrid, durationMs, uploadedName);
               if (map && audioEngineRef.current?.attachSongMap(map)) {
+                setSongSections({ state: 'found', name, parts: map.sections.length });
                 const attachedGrid = audioEngineRef.current?.getBeatGrid();
                 if (attachedGrid) setBeatGridStatus({ state: 'ready', grid: attachedGrid });
                 const canAutoStartLd =
@@ -5270,13 +5287,24 @@ export const App: React.FC = () => {
                 if (autoDirRef.current && allows(clockModeRef.current, 'autoLD', 'auto_ld')) {
                   showToast(formatSongSectionsToast(map.sections.length));
                 }
+              } else {
+                setSongSections({ state: 'not-found', name, reason: '' });
               }
-            }).catch(() => {});
+            }).catch(() => {
+              if (stillCurrent()) {
+                setSongSections({ state: 'not-found', name, reason: '' });
+              }
+            });
+          } else {
+            setSongSections({ state: 'not-found', name, reason: '' });
           }
+        } else {
+          setSongSections({ state: 'not-found', name, reason: 'reason' in result ? result.reason : "StageForge couldn't find clear parts in it." });
         }
       }).catch(() => {
         if (!abort.signal.aborted && beatGridAbortRef.current === abort && epoch === sessionEpochRef.current) {
           setBeatGridStatus({ state: 'unavailable', reason: 'Beat grid analysis failed.' });
+          setSongSections({ state: 'not-found', name, reason: 'Beat grid analysis failed.' });
         }
       });
     } catch (error) {
@@ -6704,6 +6732,7 @@ export const App: React.FC = () => {
     beatGridAbortRef.current?.abort();
     beatGridAbortRef.current = null;
     setBeatGridStatus({ state: 'idle' });
+    setSongSections(SONG_NONE);
     setFollow(null);
     replaying.current = false;
     directorArmed.current = false;
@@ -6894,6 +6923,7 @@ export const App: React.FC = () => {
       followLiveBpmRef.current = false;
       setLiveBpmStatus({ state: 'off' });
       setBeatGridStatus({ state: 'idle' });
+      setSongSections(SONG_NONE);
       stopLiveWallRef.current();
       stopAllAvLiveRef.current();
       deskSnapshotRef.current = captureDeskSession();
@@ -7155,6 +7185,7 @@ export const App: React.FC = () => {
       showControl.syncFromShowTimeline(file.timeline);
       beatGridAbortRef.current?.abort();
       setBeatGridStatus({ state: 'idle' });
+      setSongSections(SONG_NONE);
       wallClock.set(0, false);
       setFollow(null); directorArmed.current = false;
       audioEngineRef.current?.stopAll();
@@ -12097,6 +12128,8 @@ export const App: React.FC = () => {
             onPatchLed={(p) => patchDeskLed(p, { keepDirector: true })}
             autoLights={showState.autoDirector}
             onResumeAutoLights={resumeAutoLights}
+            songStatus={songSections}
+            onUseMySong={(f) => { void handleUploadAudio(f); }}
             onSelectCamera={handleCamera}
             onOpenProDesigner={() => {
               closeEasyBuild();
@@ -12157,6 +12190,10 @@ export const App: React.FC = () => {
               }
             }}
             onBuildStage={openEasyBuildFromStart}
+            onUseMySong={(file) => {
+              openEasyBuildFromStart();
+              void handleUploadAudio(file);
+            }}
             onEmptyStage={(emptyRig, look, haze) => {
               openEasyBuildFromStart();
               changeRigFromBuilder(emptyRig, true, undefined, undefined, true, () => {

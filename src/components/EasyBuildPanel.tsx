@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { songStatusText, type SongSectionsStatus } from '../audio/songSections';
 import type { HardwareType } from '../data/equipmentCatalog';
 import type { CameraPreset, RigConfig, ShowState } from '../types/show';
 import {
@@ -51,6 +52,8 @@ export interface EasyBuildPanelProps {
   onPatchLed?: (patch: Partial<ShowState['led']>) => void;
   autoLights?: boolean;
   onResumeAutoLights?: () => void;
+  onUseMySong?: (file: File) => void;
+  songStatus?: SongSectionsStatus;
   onSelectCamera: (cam: CameraPreset) => void;
   onOpenProDesigner: () => void;
   onMakeClip?: () => void;
@@ -178,6 +181,8 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   onPatchLed,
   autoLights = false,
   onResumeAutoLights,
+  onUseMySong,
+  songStatus,
   onSelectCamera,
   onOpenProDesigner,
   onMakeClip,
@@ -227,6 +232,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   const menuRef = useRef<HTMLDivElement | null>(null);
   const popTimerRef = useRef<number | null>(null);
   const shareInputRef = useRef<HTMLInputElement | null>(null);
+  const songInputRef = useRef<HTMLInputElement | null>(null);
   const aiPanelRef = useRef<HTMLDivElement | null>(null);
   const aiWishRef = useRef<HTMLTextAreaElement | null>(null);
   const aiPromptRef = useRef<HTMLTextAreaElement | null>(null);
@@ -849,6 +855,28 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     };
   };
 
+  const renderSongInput = () => onUseMySong ? (
+    <input
+      ref={songInputRef}
+      type="file"
+      hidden
+      accept="audio/*"
+      data-testid="easy-use-song-input"
+      aria-label="Choose a song"
+      onChange={(e) => {
+        const file = e.target.files?.[0];
+        e.target.value = '';
+        if (file) onUseMySong(file);
+      }}
+    />
+  ) : null;
+
+  const renderSongStatus = () => songStatus && songStatus.state !== 'none' ? (
+    <span data-testid="easy-song-status" role="status" aria-live="polite" className="easy-song-status">
+      {songStatusText(songStatus)}
+    </span>
+  ) : null;
+
   if (!recipe) {
     return (
       <section
@@ -858,6 +886,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
         data-testid="easy-build-panel"
         className={`easy-build-root${phone ? ' easy-build-root--phone' : ''}`}
       >
+        {renderSongInput()}
         <div className="easy-build-kits-wrap">
           <div className="easy-build-kits">
             <div className="easy-kits-head">
@@ -885,6 +914,19 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
                 </button>
               ))}
             </div>
+            {onUseMySong && (
+              <div className="easy-kits-song">
+                <button
+                  type="button"
+                  data-testid="easy-use-song"
+                  className="easy-btn"
+                  onClick={() => songInputRef.current?.click()}
+                >
+                  Use my song
+                </button>
+                {renderSongStatus()}
+              </div>
+            )}
             <div className="easy-kits-foot">
               <button
                 type="button"
@@ -1449,6 +1491,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   if (phone) {
     return (
       <>
+        {renderSongInput()}
         {renderOverlays()}
         <section
           ref={sectionRef}
@@ -1463,6 +1506,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
               <span data-testid="easy-totals" className="easy-totals-text">
                 {totalsText}
               </span>
+              {renderSongStatus()}
               <span
                 data-testid="easy-phone-badge"
                 data-friendly={String(totals.phoneFriendly)}
@@ -1515,6 +1559,16 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
                   onClick={onMakeClip}
                 >
                   Make a phone clip
+                </button>
+              )}
+              {onUseMySong && (
+                <button
+                  type="button"
+                  data-testid="easy-use-song"
+                  className="easy-btn"
+                  onClick={() => songInputRef.current?.click()}
+                >
+                  Use my song
                 </button>
               )}
               <button
@@ -1617,6 +1671,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
 
   return (
     <>
+      {renderSongInput()}
       {renderOverlays()}
       <section
         ref={sectionRef}
@@ -1661,6 +1716,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
             <span data-testid="easy-totals" className="easy-totals-text">
               {totalsText}
             </span>
+            {renderSongStatus()}
             <span
               data-testid="easy-phone-badge"
               data-friendly={String(totals.phoneFriendly)}
@@ -1710,6 +1766,16 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
             >
               Share
             </button>
+            {onUseMySong && (
+              <button
+                type="button"
+                data-testid="easy-use-song"
+                className="easy-btn"
+                onClick={() => songInputRef.current?.click()}
+              >
+                Use my song
+              </button>
+            )}
             {onMakeClip && (
               <button
                 type="button"
