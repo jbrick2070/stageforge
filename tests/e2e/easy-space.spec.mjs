@@ -8,7 +8,7 @@ test('Easy levels: Space plays and pauses, K toggles blackout; Pro keeps Space a
   await expect(header).toHaveAttribute('data-ui-density', 'focused');
 
   // Start the demo with Play demo, then pause it
-  const playDemoBtn = page.getByRole('button', { name: 'Play demo' });
+  const playDemoBtn = page.getByRole('button', { name: 'Play demo', exact: true });
   await expect(playDemoBtn).toBeVisible();
   await playDemoBtn.click();
 
