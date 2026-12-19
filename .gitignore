@@ -13,6 +13,7 @@ Thumbs.db
 
 test-results/
 playwright-report/
+gate-reports/
 
 assets-src/humans/work/
 *.blend1

@@ -137,7 +137,8 @@ const developmentHardware = (env) => ({ ...env, PW_PRODUCTION: '0', PW_HARDWARE:
 const browser = ['exec', '--', 'playwright', 'test'];
 
 // Every Playwright step also writes a JSON report so skips and per-mode outcomes can be accounted for afterwards.
-const REPORT_DIR = 'test-results/gate';
+// Outside test-results/: Playwright empties its outputDir at the start of every run, which erased earlier stages' reports.
+const REPORT_DIR = 'gate-reports';
 const reportFile = (name) => `${REPORT_DIR}/${name}.json`;
 const withReport = (env, name) => ({ ...env, PLAYWRIGHT_JSON_OUTPUT_NAME: reportFile(name) });
 const reporters = ['--reporter=list,json'];
