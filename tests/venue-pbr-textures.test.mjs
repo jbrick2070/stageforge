@@ -634,9 +634,8 @@ const lagoonShowMod = await server.ssrLoadModule('/src/spectacle/shows/lagoonNoc
           getCamera: () => new THREE.PerspectiveCamera(),
         },
       };
-      const fakeSession = { inputSources: [] };
       const fakeRefSpace = {};
-      const audience = new audienceSceneMod.WebXrAudienceScene(fakeRenderer, scene, fakeSession, fakeRefSpace, {
+      const audience = new audienceSceneMod.WebXrAudienceScene(fakeRenderer, scene, fakeRefSpace, {
         viewpoints: [{ id: 'floor', label: 'Floor', position: [0, 1.6, 10], yaw: 0, blocked: false }],
         eyeMode: 'standing',
         qualityProfile: 'standalone-low',

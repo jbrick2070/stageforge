@@ -23,11 +23,9 @@ import {
   ILDA_STATUS_LAST_POINT,
   normalizeIldaCoord,
   type DemoIldaKind,
-  type IldaBounds,
   type IldaClip,
   type IldaFormatCode,
   type IldaFrameSlice,
-  type IldaTier,
   type ParseIldaOptions,
 } from './ildaCore';
 

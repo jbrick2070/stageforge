@@ -21,7 +21,7 @@ import { IDENTITY, matrixText, poseMatrix, toMvrPoint, wallPoseMatrix, type MvrM
 import { MODE_NAME, profileArchive, profileFor, PROFILES, readGdtf, singleBreakGdtfMode, type GdtfSummary } from './gdtf';
 import { boxGlb } from './glb';
 import { uuidV5 } from './uuid';
-import { attr, buildXml, child, list, parseXml, text, type XmlNode } from './xml';
+import { attr, buildXml, parseXml, text, type XmlNode } from './xml';
 
 /**
  * Lossless re-import: the full StageForge rig, stage and interchange metadata travel as an extra

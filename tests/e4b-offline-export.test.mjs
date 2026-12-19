@@ -770,8 +770,6 @@ describe('Sprint E4b: Interleaved WebM+Opus streaming (H1) & Web stream abort/mi
       deferredSceneTime: 0,
       lightingBeatPulse: 0,
       lightClockOffsetMs: 0,
-      beamPhaseOffset: 0,
-      washPhaseOffset: 0,
       motorPhaseOffset: 0,
       ledPhaseOffset: 0,
       pendingPreviewBeat: null,

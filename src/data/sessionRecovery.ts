@@ -475,7 +475,6 @@ function matchesDeadLineage(env: SessionRecoveryEnvelope, target: SessionAdopted
 
 function planSlotRemoval(
   existing: { current: unknown; previous: unknown },
-  cur: SessionRecoveryEnvelope | null,
   prev: SessionRecoveryEnvelope | null,
   curMatched: boolean,
   prevMatched: boolean,
@@ -688,7 +687,7 @@ export function createSessionRecoveryStore(backendOverride?: SessionStorageBacke
               }
               return false;
             };
-            const plan = planSlotRemoval(existing, cur, prev, matchesSlot(cur), matchesSlot(prev));
+            const plan = planSlotRemoval(existing, prev, matchesSlot(cur), matchesSlot(prev));
             if (!plan.changed) {
               outcome = { cleared: false, ...(adoptedLiveForeign ? { liveOwner: true } : {}) };
               return { action: 'abort', result: DUMMY_ABORT_RESULT };
@@ -731,7 +730,7 @@ export function createSessionRecoveryStore(backendOverride?: SessionStorageBacke
             const prevMatched = Boolean(
               prev && (matchesAdoptedExact(prev, target) || matchesDeadLineage(prev, target)),
             );
-            const plan = planSlotRemoval(existing, cur, prev, curMatched, prevMatched);
+            const plan = planSlotRemoval(existing, prev, curMatched, prevMatched);
             if (!plan.changed) {
               outcome = { cleared: false };
               return { action: 'abort', result: DUMMY_ABORT_RESULT };

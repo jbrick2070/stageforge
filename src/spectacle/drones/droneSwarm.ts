@@ -252,7 +252,6 @@ export class DroneSwarmSystem implements SpectacleSubsystem {
   private master = 1;
   private blackedOut = false;
   private xr = false;
-  private xrLevel: SpectacleXrLevel = 0;
   private drawn = 0;
   /** R15-L2: Total GPU slots submitted & uploaded this frame (including dark slots inside the submitted range). */
   private submitted = 0;
@@ -601,7 +600,6 @@ export class DroneSwarmSystem implements SpectacleSubsystem {
     this.master = frame.master;
     this.blackedOut = frame.blackedOut;
     this.xr = frame.xr;
-    this.xrLevel = frame.xrLevel;
     this.schedule = frame.schedule ?? null;
     out.r = out.g = out.b = 0;
     if (this.disposed || this.total === 0 || frame.blackedOut) {
@@ -704,9 +702,8 @@ export class DroneSwarmSystem implements SpectacleSubsystem {
     this.schedule = schedule;
   }
 
-  setXrLevel(level: SpectacleXrLevel): void {
-    this.xrLevel = level;
-  }
+  /** The XR level is read per frame from `SpectacleFrame.xrLevel` in `evaluate`; nothing to retain here. */
+  setXrLevel(_level: SpectacleXrLevel): void {}
 
   getCost(level: SpectacleXrLevel): SpectacleCost {
     return dronePoolCost(this.xr ? level : 'desktop', this.total);

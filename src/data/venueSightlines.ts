@@ -242,7 +242,6 @@ export function createSightlineTargetPreset(
 /** Compute representative sample viewpoints on demand (not persisted). */
 export function sampleRepresentativeViewpoints(
   rig: RigConfig,
-  stage: NativeStage | undefined,
   criteria: ResolvedSightlineCriteria,
   resolvedBlocks: readonly ResolvedSeatingBlock[],
 ): ResolvedSightlineViewpoint[] {
@@ -935,7 +934,7 @@ export function evaluateVenueSightlines(rig: RigConfig, stage?: NativeStage): Si
     ? { resolved: [] as ResolvedSightlineViewpoint[], unresolved: [] as UnresolvedSightlineViewpoint[] }
     : resolveSightlineViewpoints(authoredViewpoints, rawBlocks, resolvedBlocks, criteria);
   const viewpoints = usedSampledViewpoints
-    ? sampleRepresentativeViewpoints(rig, stage, criteria, resolvedBlocks)
+    ? sampleRepresentativeViewpoints(rig, criteria, resolvedBlocks)
     : authoredResolved;
 
   const occluders = buildSightlineOccluders(rig, stage, resolvedBlocks);

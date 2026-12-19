@@ -9,11 +9,9 @@ import {
   isCustomMainWall,
   MAX_WALL_HEIGHT,
   MAX_WALL_WIDTH,
-  resolveWallFrame,
   type SpeakerHang,
   type StageLayout,
   type StageWall,
-  type WallFrame,
 } from './studioGeometryCore';
 
 export {

@@ -541,8 +541,6 @@ test('F5 repeated and cancelled offline exports apply LTC show-time map, exclude
       deferredSceneTime: 0,
       lightingBeatPulse: 0,
       lightClockOffsetMs: 0,
-      beamPhaseOffset: 0,
-      washPhaseOffset: 0,
       motorPhaseOffset: 0,
       ledPhaseOffset: 0,
       pendingPreviewBeat: null,
@@ -1099,7 +1097,7 @@ test('F5 QA-R1 #3/#4: video-only export still applies LTC show-time map, and rej
       session: {
         disposed: false, webXrLease: null, offlineSession: false, rafId: null, elapsed: 0, standby: false,
         lastFrameTime: 0, deferredSceneTime: 0, lightingBeatPulse: 0, lightClockOffsetMs: 0,
-        beamPhaseOffset: 0, washPhaseOffset: 0, motorPhaseOffset: 0, ledPhaseOffset: 0, pendingPreviewBeat: null,
+        motorPhaseOffset: 0, ledPhaseOffset: 0, pendingPreviewBeat: null,
         beamPhaseState: headMotion.createGroupPhaseState(), washPhaseState: headMotion.createGroupPhaseState(),
         laserSpeedPhaseOffsets: [], laserRotPhaseOffsets: [],
         previewFlashState: previewFlash.createPreviewFlashState(), audioModState: audioMod.createAudioModulationState(),

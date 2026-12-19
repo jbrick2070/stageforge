@@ -434,7 +434,6 @@ export function makeSteamboatGalleyCatGeometry(): THREE.BufferGeometry {
   return makeFigure(add => {
     const black = 0x242424;
     const white = 0xe8e8e8;
-    const gray = 0x767676;
 
     // Arched feline body: sloped torso and chest
     add(new THREE.CylinderGeometry(0.11, 0.13, 0.38, 6).rotateX(0.42).translate(0, 0.44, -0.04), black);

@@ -149,7 +149,6 @@ const FEATURES: Record<string, { feature: string; activation?: string; unit?: st
 
 const dmx = (value: number, bytes = 1) => `${Math.round(value)}/${bytes}`;
 const upper = (id: string) => id.toUpperCase();
-const ident = '{1,0,0,0}{0,1,0,0}{0,0,1,0}{0,0,0,1}';
 const offsetZ = (z: number) => `{1,0,0,0}{0,1,0,0}{0,0,1,${z}}{0,0,0,1}`;
 
 export function profileFor(type: Hardware, width = PROFILES[type].channels.length): Profile {

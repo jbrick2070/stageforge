@@ -17,9 +17,8 @@ import { LED_DISPLAY_MATERIAL_NAME } from './fohFraming';
 import { authoredTrussGeometry, buildDeckAccess, layoutDeckAccess } from './stageDetail';
 import { buildAuthoredAccessReservations } from '../data/venueAccessDrapes';
 import type { VenueArchitecture } from '../types/venueTypes';
-import type { FloorFxUnit, MountedFixtureGroup, RigConfig, StageProp } from '../types/show';
+import type { RigConfig, StageProp } from '../types/show';
 
-import type { FixturePatchUnit } from '../data/dmxPatch';
 import { nameFixtureUnit } from './fixtureNaming';
 export { nameFixtureUnit };
 

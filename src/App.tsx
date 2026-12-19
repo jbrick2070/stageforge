@@ -82,7 +82,7 @@ import {
 } from './data/demoTrack';
 import { normalizeDesign } from './data/stageDesign';
 import { downloadRig, downloadStageFile, stageDownloadFilename, standaloneRigExportIssue } from './data/rigImport';
-import { makeDesignRecoveryShow, makeDesignRecoveryShowAsync, peekSavedDesignSchemaVersions, readSavedDesign, SAVED_DESIGN_KEY, savedDesignRecordSchemaVersions, writeSavedDesign, type SavedDesignRecord } from './data/savedDesign';
+import { makeDesignRecoveryShowAsync, peekSavedDesignSchemaVersions, readSavedDesign, SAVED_DESIGN_KEY, savedDesignRecordSchemaVersions, writeSavedDesign, type SavedDesignRecord } from './data/savedDesign';
 import { cloneConcertOptics, isDefaultConcertOptics, type ConcertOptics } from './data/concertOptics';
 import { useConcertOptics } from './input/useConcertOptics';
 import { LayerViewportMenu } from './components/LayerViewportMenu';
@@ -297,7 +297,7 @@ const CaptureExportModal = deferredComponent(() => import('./components/CaptureE
 const AvOutputPreviewModal = deferredComponent(() => import('./components/AvOutputPreviewModal').then((m) => m.AvOutputPreviewModal));
 const AvPixelMapPreviewModal = deferredComponent(() => import('./components/AvPixelMapEditor').then((m) => m.AvPixelMapPreviewModal));
 const AvLiveCaptureDock = deferredComponent(() => import('./components/AvLiveCaptureDock').then((m) => m.AvLiveCaptureDock));
-import { createLiveStore, useLive } from './state/liveTelemetry';
+import { createLiveStore } from './state/liveTelemetry';
 import { deferredComponent } from './components/deferred';
 import { RIG_TEMPLATES } from './data/presets';
 import { INITIAL_SHOW_STATE, SHOW_CUES } from './data/showSeed';

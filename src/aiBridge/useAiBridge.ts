@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AudioMetrics, CameraPreset, MusicRef, RigConfig, ScreenRef, ShowCue, ShowState } from '../types/show';
-import type { NativeStage, ShowInterchange, ShowTimeline } from '../data/showFile';
+import type { AudioMetrics } from '../types/show';
 import type { PreflightReport } from '../data/preflight';
 import { allows, type ClockMode } from '../showControl/clockOwner';
 import {

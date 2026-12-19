@@ -57,7 +57,6 @@ import {
   GLARE_STYLE_TUNGSTEN,
   GLARE_STYLE_WASH,
   GlareAndHaloSystem,
-  type GlareStats,
 } from './glareAndHaloSystem';
 import {
   createTungstenFilamentState,
@@ -229,7 +228,6 @@ import type { XrAdmissionDecision, XrAdmissionMode } from '../xr/xrAssetAdmissio
 import { matchesSelectionFilter, type SelectionFilterCategory } from '../data/selectionFilter';
 import { computeDraggedFixturePose, type FixtureWorldPose } from '../data/fixtureDrag';
 import { localFixturePose, type FixturePlacement } from '../data/fixturePlacement';
-import type { LinkedSelectionObject } from '../data/linkedSelection';
 import type { GizmoCapabilities, GizmoMode, GizmoStartPose } from '../data/viewportTransform';
 import type { SpectacleRuntime } from '../spectacle/core/spectacleTypes';
 import type { SpectacleDocument } from '../types/spectacleTypes';
@@ -1088,8 +1086,6 @@ export class StageEngine {
     camFwdY: -0.1,
     camFwdZ: -0.995,
   };
-  private beamPhaseOffset = 0;
-  private washPhaseOffset = 0;
   private beamPhaseState: GroupPhaseState = createGroupPhaseState();
   private washPhaseState: GroupPhaseState = createGroupPhaseState();
   private motorPhaseOffset = 0;
@@ -1538,7 +1534,7 @@ export class StageEngine {
     this.scenicKey.position.set(-3, 12, 10);
     this.scenicKey.target.position.set(0, 2.8, -0.5);
     this.scene.add(this.scenicKey, withExportRole(this.scenicKey.target, 'preview'));
-    for (const side of [-1, 1]) {
+    for (let fillIndex = 0; fillIndex < 2; fillIndex++) {
       const fill = withExportRole(new THREE.SpotLight(0xffdad0, 0, 27, 0.68, 0.85, 1.55), 'preview');
       this.scene.add(fill, withExportRole(fill.target, 'preview'));
       this.sideFills.push(fill);
@@ -1658,10 +1654,6 @@ export class StageEngine {
       try { this.dispose(); } catch { /* preserve original constructor failure */ }
       throw error;
     }
-  }
-
-  private updateFxaaResolution() {
-    this.post?.updateFxaaResolution();
   }
 
   private applyOutputPipeline(width: number, height: number, dpr: number, bloomStrength: number) {
@@ -2567,7 +2559,7 @@ export class StageEngine {
         ]);
         if (this.webXrLease !== lease || lease.restored) throw new Error('VR session ended during audience setup.');
         const { foh, obstacles } = this.getWebXrViewpointContext();
-        lease.audience = new WebXrAudienceScene(this.renderer, this.scene, session, lease.baseReferenceSpace, {
+        lease.audience = new WebXrAudienceScene(this.renderer, this.scene, lease.baseReferenceSpace, {
           ...config.audience,
           viewpoints: deriveAudienceViewpoints(this.currentRig ?? {
             venue: 'arena',
@@ -4636,8 +4628,6 @@ export class StageEngine {
     this.lastDemoScenicGain = 1;
     resetGroupPhaseState(this.beamPhaseState);
     resetGroupPhaseState(this.washPhaseState);
-    this.beamPhaseOffset = 0;
-    this.washPhaseOffset = 0;
     this.motorPhaseOffset = 0;
     this.lastDemoPrimary = '';
     this.lastDemoAccent = '';
@@ -9183,8 +9173,6 @@ export class StageEngine {
         musicClock: audio.musicClock,
         playing: audio.playing,
       });
-      if (kind === 'beam') this.beamPhaseOffset = movePhase;
-      else this.washPhaseOffset = movePhase;
       const effZoom = gMod?.zoomMapped ? gMod.zoom : s.beamZoom;
       const colorMix = gMod?.colorMixMapped ? gMod.colorMix : 0;
       const tiltOffset = gMod?.tiltMapped ? gMod.tiltOffset : 0;

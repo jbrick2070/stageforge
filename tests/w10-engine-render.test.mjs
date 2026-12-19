@@ -53,7 +53,6 @@ function makeAudience(scene) {
   return new audienceSceneMod.WebXrAudienceScene(
     { xr: { getController: () => new THREE.Group(), getCamera: () => new THREE.PerspectiveCamera() } },
     scene,
-    { inputSources: [] },
     {},
     {
       viewpoints: [{ id: 'floor', label: 'Floor', position: [0, 1.6, 10], yaw: 0, blocked: false }],

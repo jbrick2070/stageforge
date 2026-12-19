@@ -178,8 +178,8 @@ test('live audio corrects phase at new onsets after a tempo lock', () => {
     audio.ctx.currentTime = time;
     onset = hit;
     if (hit) {
-      audio.lastBeatTime = -Infinity;
-      audio.bassHistory = Array(10).fill(0);
+      audio.ms.lastBeatTimeMs = -Infinity;
+      audio.ms.bassHistory = Array(10).fill(0);
     }
     return audio.getMetrics(1 / 60).musicClock.beat;
   };

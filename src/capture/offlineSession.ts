@@ -61,8 +61,6 @@ export interface OfflineSessionHost {
   deferredSceneTime: number;
   lightingBeatPulse: number;
   lightClockOffsetMs: number;
-  beamPhaseOffset: number;
-  washPhaseOffset: number;
   motorPhaseOffset: number;
   ledPhaseOffset: number;
   pendingPreviewBeat: AudioMetrics | null;
@@ -126,8 +124,6 @@ export const OFFLINE_HOST_REQUIRED_NUMERIC_FIELDS = [
   'deferredSceneTime',
   'lightingBeatPulse',
   'lightClockOffsetMs',
-  'beamPhaseOffset',
-  'washPhaseOffset',
   'motorPhaseOffset',
   'ledPhaseOffset',
 ] as const;
@@ -312,8 +308,6 @@ export function beginOfflineRenderSession(
     deferredSceneTime: number;
     lightingBeatPulse: number;
     lightClockOffsetMs: number;
-    beamPhaseOffset: number;
-    washPhaseOffset: number;
     motorPhaseOffset: number;
     ledPhaseOffset: number;
     pendingPreviewBeat: AudioMetrics | null;
@@ -365,8 +359,6 @@ export function beginOfflineRenderSession(
     host.deferredSceneTime = savedScalars.deferredSceneTime;
     host.lightingBeatPulse = savedScalars.lightingBeatPulse;
     host.lightClockOffsetMs = savedScalars.lightClockOffsetMs;
-    host.beamPhaseOffset = savedScalars.beamPhaseOffset;
-    host.washPhaseOffset = savedScalars.washPhaseOffset;
     host.motorPhaseOffset = savedScalars.motorPhaseOffset;
     host.ledPhaseOffset = savedScalars.ledPhaseOffset;
     host.pendingPreviewBeat = savedScalars.pendingPreviewBeat;
@@ -474,8 +466,6 @@ export function beginOfflineRenderSession(
       deferredSceneTime: host.deferredSceneTime,
       lightingBeatPulse: host.lightingBeatPulse,
       lightClockOffsetMs: host.lightClockOffsetMs,
-      beamPhaseOffset: host.beamPhaseOffset,
-      washPhaseOffset: host.washPhaseOffset,
       motorPhaseOffset: host.motorPhaseOffset,
       ledPhaseOffset: host.ledPhaseOffset,
       pendingPreviewBeat: host.pendingPreviewBeat,
@@ -553,8 +543,6 @@ export function beginOfflineRenderSession(
     host.deferredSceneTime = 0;
     host.lightingBeatPulse = 0;
     host.lightClockOffsetMs = 0;
-    host.beamPhaseOffset = 0;
-    host.washPhaseOffset = 0;
     host.motorPhaseOffset = 0;
     host.ledPhaseOffset = 0;
     host.pendingPreviewBeat = null;

@@ -96,7 +96,6 @@ export class XrShowAudio {
   private authoredWantsPlayingAfterOrientation = true;
   private pendingAuthoredSeekSec: number | null = null;
   private lastAuthoredSyncMs = -Infinity;
-  private authoredElapsedSec = 0;
   private readonly frequency = new Uint8Array(256);
   private readonly metrics: AudioMetrics;
   private readonly clock: NonNullable<AudioMetrics['musicClock']>;
@@ -757,7 +756,6 @@ export class XrShowAudio {
       this.metrics.gridDrivenBeat = false;
       this.metrics.demo = undefined;
       this.heldSeconds = offset;
-      this.authoredElapsedSec = offset;
       this.wantsPlayback = shouldPlay;
       this.setGain(0);
       return;
@@ -803,7 +801,6 @@ export class XrShowAudio {
     if (this.source === 'silent') {
       if (options.offsetSeconds !== undefined) {
         this.heldSeconds = Math.max(0, options.offsetSeconds);
-        this.authoredElapsedSec = this.heldSeconds;
       }
       this.wantsPlayback = options.playing;
       return;
@@ -860,7 +857,6 @@ export class XrShowAudio {
   private seekAuthored(seconds: number): void {
     const target = this.clampAuthoredOffset(seconds);
     this.heldSeconds = target;
-    this.authoredElapsedSec = target;
     if (this.media) {
       if (this.media.readyState > 0) {
         this.pendingAuthoredSeekSec = null;
@@ -883,7 +879,6 @@ export class XrShowAudio {
     }
     if (this.source === 'silent') {
       this.heldSeconds = Math.max(0, seconds);
-      this.authoredElapsedSec = this.heldSeconds;
       return;
     }
     const maxSeconds = this.timeline.totalSteps * this.stepSeconds + (this.map?.firstDownbeatMs ?? 0) / 1000;
@@ -924,7 +919,6 @@ export class XrShowAudio {
       this.seekAuthored(0);
     } else if (this.source === 'silent') {
       this.heldSeconds = 0;
-      this.authoredElapsedSec = 0;
     } else {
       this.seek(0);
     }
@@ -981,14 +975,12 @@ export class XrShowAudio {
     }
     if (this.source === 'authored-file') {
       if (this.wantsPlayback && !this.retryNeeded && this.media && !this.media.paused && !this.media.ended) {
-        this.authoredElapsedSec = this.media.currentTime;
       }
       return;
     }
     if (this.source === 'silent') {
       if (this.wantsPlayback) {
         this.heldSeconds += Math.max(0, dt);
-        this.authoredElapsedSec = this.heldSeconds;
       }
       return;
     }

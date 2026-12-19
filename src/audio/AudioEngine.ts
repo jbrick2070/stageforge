@@ -173,10 +173,6 @@ export class AudioEngine {
   // Shared pure audio metrics & beat/tempo accumulator (EL10)
   private readonly ms: AudioMetricsState = createAudioMetricsState();
 
-  private get lastBeatTime(): number { return this.ms.lastBeatTimeMs; }
-  private set lastBeatTime(v: number) { this.ms.lastBeatTimeMs = v; }
-  private get bassHistory(): number[] { return this.ms.bassHistory; }
-  private set bassHistory(v: number[]) { this.ms.bassHistory = v; }
 
   // Offline beat grid (loaded file path only) & live BPM analyzer
   private beatGrid: BeatGrid | null = null;

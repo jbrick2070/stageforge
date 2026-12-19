@@ -39,7 +39,6 @@ import {
   PAPERWORK_SIMULATED_MAP_NOTICE,
   patchSheetCsv,
   resolvePaperworkBookSections,
-  type PaperworkSheetId,
   type PaperworkUnitStatus,
   type ShowPaperwork,
 } from '../data/showPaperwork';

@@ -569,8 +569,6 @@ describe('Sprint E4a: OfflineRenderSession isolation, in-place governor preserva
       deferredSceneTime: 0.04,
       lightingBeatPulse: 0.9,
       lightClockOffsetMs: 321,
-      beamPhaseOffset: 1.5,
-      washPhaseOffset: 2.5,
       motorPhaseOffset: 3.5,
       ledPhaseOffset: 4.5,
       pendingPreviewBeat: null,
@@ -638,7 +636,7 @@ describe('Sprint E4a: OfflineRenderSession isolation, in-place governor preserva
     assert.equal(host.elapsed, 0);
     assert.equal(host.standby, false);
     assert.equal(host.lightingBeatPulse, 0);
-    assert.equal(host.beamPhaseOffset, 0);
+    assert.equal(host.motorPhaseOffset, 0);
     assert.deepEqual(host.laserSpeedPhaseOffsets, [0, 0]);
     assert.equal(host.blinderTungsten.heat, 0);
     assert.equal(host.crowdDanceTransport.frame.barBeat, 0);
@@ -672,7 +670,7 @@ describe('Sprint E4a: OfflineRenderSession isolation, in-place governor preserva
     assert.equal(host.elapsed, 42.5);
     assert.equal(host.standby, true);
     assert.equal(host.lightingBeatPulse, 0.9);
-    assert.equal(host.beamPhaseOffset, 1.5);
+    assert.equal(host.motorPhaseOffset, 3.5);
     assert.deepEqual(host.laserSpeedPhaseOffsets, [0.4, 0.8]);
     assert.equal(host.blinderTungsten.heat, 0.92);
     assert.equal(host.crowdDanceTransport.frame.barBeat, 2.75);

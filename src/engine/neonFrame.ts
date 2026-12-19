@@ -259,7 +259,6 @@ export class NeonFrameController {
   private blackout = false;
   private masterDimmer = 1;
   private rig?: RigConfig;
-  private screens: readonly StageScreen[] = [];
   private segments: NeonFrameSegment[] = [];
   private primary = '#00d9ff';
   private accent = '#ff2d86';
@@ -274,7 +273,6 @@ export class NeonFrameController {
 
   setLayout(rig: RigConfig, screens: readonly StageScreen[] = []) {
     this.rig = rig;
-    this.screens = screens;
     this.segments = buildNeonFrameSegments(rig, screens, this.tier);
     if (this.requested && !this.trueColour) this.rebuildResources();
   }
@@ -350,7 +348,6 @@ export class NeonFrameController {
   dispose() {
     this.releaseResources();
     this.rig = undefined;
-    this.screens = [];
     this.segments = [];
   }
 

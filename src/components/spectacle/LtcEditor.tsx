@@ -1,4 +1,3 @@
-import React from 'react';
 import type { SpectacleUi } from './spectacleUi';
 import type { AudioLtcConfig } from '../../types/spectacleTypes';
 

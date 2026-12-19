@@ -12,7 +12,6 @@ import {
   type XrInputEdgeState,
   type XrMenuHit,
   type XrMenuRect,
-  type XrPoint3,
   type XrPose,
   type XrQualityProfile,
   type XrViewpoint,
@@ -147,7 +146,6 @@ export class WebXrAudienceScene {
   constructor(
     private readonly renderer: THREE.WebGLRenderer,
     private readonly scene: THREE.Scene,
-    private readonly session: XRSession,
     private readonly baseReferenceSpace: XRReferenceSpace,
     private readonly config: XrAudienceSceneConfig,
   ) {

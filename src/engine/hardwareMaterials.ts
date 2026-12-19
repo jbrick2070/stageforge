@@ -136,7 +136,6 @@ export function generateHardwareAtlasPixels(
   const albedo = new Uint8ClampedArray(size * size * 4);
   const roughMetal = new Uint8ClampedArray(size * size * 4);
   const heightField = new Float32Array(size * size);
-  const bandH = size / HARDWARE_ATLAS_BAND_COUNT;
 
   // Pre-generate deterministic brushed-metal horizontal streak profile
   const rowStreaks = new Float32Array(size);

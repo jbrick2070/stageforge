@@ -12,7 +12,7 @@ import type {
 } from '../../types/spectacleTypes';
 import { acquireSharedNoiseAtlas, ensureEmitterDepthFxRegistered, releaseSharedNoiseAtlas } from '../core/emitterDepthHook';
 import { resolveActivePrograms, type ActiveSpectacleProgram } from '../core/programScheduler';
-import { clamp01, clampRange, DEG, hash01, hashString, rotateYaw, sampleLevelKeys } from '../core/spectacleMath';
+import { clamp01, clampRange, DEG, hash01, rotateYaw, sampleLevelKeys } from '../core/spectacleMath';
 import type {
   FountainDanceStyle,
   SpectacleCost,
