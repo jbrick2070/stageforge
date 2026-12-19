@@ -151,6 +151,7 @@ import {
   createPhysicalBumpTracker,
   isInteractiveControlTarget,
   resolveStageForgeHotkey,
+  resolveSpaceAction,
 } from './input/hotkeyPolicy';
 import { useWallClock } from './input/useWallClock';
 import { buildDmxPatch, fixtureInterchangeKey } from './data/dmxPatch';
@@ -4435,6 +4436,8 @@ export const App: React.FC = () => {
       if (e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
       if (viewportNavRef.current?.isNavigationButtonHeld() && isNavFlightKey(e.code)) return;
 
+      const liveNow = liveDmxRef.current;
+      const liveOutputNow = liveNow.armed || liveNow.isLive || liveNow.busy || liveNow.hasOutputActivity();
       const action = resolveStageForgeHotkey({
         code: e.code,
         key: e.key,
@@ -4443,7 +4446,7 @@ export const App: React.FC = () => {
         metaKey: e.metaKey,
         altKey: e.altKey,
         repeat: e.repeat,
-        spaceAction: uiDensityRef.current === 'focused' ? 'playPause' : 'blackout',
+        spaceAction: resolveSpaceAction(uiDensityRef.current, liveOutputNow),
       }, capabilitiesRef.current);
       if (!action || (e.repeat && action.type !== 'blackout')) return;
       if (isInteractiveControlTarget(e.target, e.code, action.type)) return;
@@ -12253,7 +12256,7 @@ export const App: React.FC = () => {
             : renderSettings.bloom === 'off' ? 'Bloom is off in Display settings.' : undefined}
           bump={liveBump}
           operatorBlackout={operatorBlackout}
-          blackoutKey={uiDensity === 'focused' ? 'K' : 'SPACE'}
+          blackoutKey={resolveSpaceAction(uiDensity, helpOutputActive) === 'playPause' ? 'K' : 'SPACE'}
           onOperatorBlackout={() => applyOperatorBlackout()}
           rig={rig}
           cues={cues}

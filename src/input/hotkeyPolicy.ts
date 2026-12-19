@@ -18,6 +18,10 @@ export interface HotkeyResolveInput {
   readonly spaceAction?: 'blackout' | 'playPause';
 }
 
+export function resolveSpaceAction(uiDensity: 'focused' | 'full', liveOutputActive: boolean): 'blackout' | 'playPause' {
+  return uiDensity === 'focused' && !liveOutputActive ? 'playPause' : 'blackout';
+}
+
 export type ExtendedHotkeyAction =
   | GlobalHotkeyAction
   | { readonly type: 'fitStage' }

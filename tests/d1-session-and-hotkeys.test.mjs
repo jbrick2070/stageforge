@@ -23,6 +23,7 @@ const {
   createPhysicalBumpTracker,
   isInteractiveControlTarget,
   resolveStageForgeHotkey,
+  resolveSpaceAction,
   SHORTCUT_SECTIONS,
 } = await vite.ssrLoadModule('/src/input/hotkeyPolicy.ts');
 const { EDITOR_CAPABILITIES, VIEWER_CAPABILITIES } = await vite.ssrLoadModule('/src/viewer/capabilities.ts');
@@ -405,6 +406,18 @@ test('Easy levels: Space plays, K blacks out, Pro unchanged', () => {
     resolveStageForgeHotkey({ code: 'KeyK', key: 'K', shiftKey: true }, EDITOR_CAPABILITIES),
     null,
   );
+  // Safety: live output keeps Space as blackout even in Easy levels
+  assert.equal(resolveSpaceAction('focused', false), 'playPause');
+  assert.equal(resolveSpaceAction('focused', true), 'blackout');
+  assert.equal(resolveSpaceAction('full', false), 'blackout');
+  assert.equal(resolveSpaceAction('full', true), 'blackout');
+  assert.deepEqual(
+    resolveStageForgeHotkey({ code: 'Space', key: ' ', shiftKey: false, spaceAction: resolveSpaceAction('focused', true) }, EDITOR_CAPABILITIES),
+    { type: 'blackout' },
+  );
+  // Shortcut catalog includes K blackout entry
+  const cuesSection = SHORTCUT_SECTIONS.find((s) => s.id === 'cues');
+  assert.ok(cuesSection?.entries.some((e) => e.keys === 'K' && /blackout/i.test(e.label)));
 });
 
 // =========================================================================
