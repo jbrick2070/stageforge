@@ -1,3 +1,4 @@
+import { collectStageIds, ID_NAMESPACES } from '../data/collectIds';
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import type { RigConfig } from '../types/show';
 import {
@@ -15,7 +16,7 @@ import {
   type StageAvConfig,
 } from '../types/avTypes';
 import type { NativeStage } from '../data/showFile';
-import { ensureNativeStage, layoutObjects, pruneNativeStage } from '../data/studioGeometry';
+import { ensureNativeStage, pruneNativeStage } from '../data/studioGeometry';
 import { planWalls } from '../data/studioGeometryCore';
 import {
   evaluateProjectorBlendOverlaps,
@@ -70,27 +71,6 @@ const CROP_PRESETS: ReadonlyArray<{ label: string; crop: AvUvCrop }> = [
   { label: 'Mid 1/3', crop: { u0: 1 / 3, v0: 0, u1: 2 / 3, v1: 1 } },
   { label: 'Right 1/3', crop: { u0: 2 / 3, v0: 0, u1: 1, v1: 1 } },
 ];
-
-function collectUsedIds(rig: RigConfig, stage?: NativeStage): Set<string> {
-  const ids = new Set<string>();
-  for (const g of [...rig.floorFx, ...rig.trussPods.flatMap((p) => p.fixtures)]) {
-    for (const u of g.unitOverrides ?? []) {
-      if (u.unitId) ids.add(u.unitId.toUpperCase());
-    }
-  }
-  if (stage?.layout) {
-    for (const item of layoutObjects(stage.layout)) {
-      if (item.id) ids.add(item.id.toUpperCase());
-    }
-  }
-  for (const p of stage?.av?.projectors ?? []) ids.add(p.id.toUpperCase());
-  for (const m of stage?.av?.videoMappings ?? []) {
-    ids.add(m.id.toUpperCase());
-    for (const r of m.receivers) ids.add(r.id.toUpperCase());
-  }
-  for (const pm of stage?.av?.pixelMaps ?? []) ids.add(pm.id.toUpperCase());
-  return ids;
-}
 
 function allocateAvUuid(usedIds: Set<string>): string {
   for (let attempt = 0; attempt < 32; attempt++) {
@@ -258,7 +238,7 @@ export function AvProjectorMappingEditor({
       onStatus?.('All LED walls are already claimed by existing video mappings.');
       return;
     }
-    const used = collectUsedIds(rig, stage);
+    const used = collectStageIds(rig, stage, ID_NAMESPACES);
     const id = allocateAvUuid(used);
     const next: AvVideoMapping = {
       id,
@@ -307,7 +287,7 @@ export function AvProjectorMappingEditor({
       onStatus?.(`Projector limit reached (${MAX_AV_PROJECTORS}).`);
       return;
     }
-    const used = collectUsedIds(rig, stage);
+    const used = collectStageIds(rig, stage, ID_NAMESPACES);
     const id = allocateAvUuid(used);
     const idx = projectors.length + 1;
     const defaultWall = wallOptions[0]?.id;
@@ -339,7 +319,7 @@ export function AvProjectorMappingEditor({
       onStatus?.(`Need 2 open projector slots (limit ${MAX_AV_PROJECTORS}).`);
       return;
     }
-    const used = collectUsedIds(rig, stage);
+    const used = collectStageIds(rig, stage, ID_NAMESPACES);
     const leftId = allocateAvUuid(used);
     const rightId = allocateAvUuid(used);
     const defaultWall = wallOptions[0]?.id;
@@ -411,7 +391,7 @@ export function AvProjectorMappingEditor({
       onStatus?.(`Video mapping limit reached (${MAX_AV_VIDEO_MAPPINGS}).`);
       return;
     }
-    const used = collectUsedIds(rig, stage);
+    const used = collectStageIds(rig, stage, ID_NAMESPACES);
     const id = allocateAvUuid(used);
     const claimedWalls = new Set(mappings.flatMap((m) => m.receivers.map((r) => r.wallId)));
     const freeWalls = wallOptions.filter((w) => !claimedWalls.has(w.id));
@@ -487,7 +467,7 @@ export function AvProjectorMappingEditor({
       onStatus?.('No unclaimed LED wall available for another receiver.');
       return;
     }
-    const used = collectUsedIds(rig, stage);
+    const used = collectStageIds(rig, stage, ID_NAMESPACES);
     patchMapping(mappingId, {
       receivers: [
         ...mapping.receivers,
@@ -1318,7 +1298,7 @@ export function AvProjectorMappingEditor({
           <AvPixelMapEditor
             rig={rig}
             stage={stage}
-            allocateId={() => allocateAvUuid(collectUsedIds(rig, stage))}
+            allocateId={() => allocateAvUuid(collectStageIds(rig, stage, ID_NAMESPACES))}
             onCommitPixelMaps={(nextPixelMaps: AvPixelMap[], statusMsg?: string) => {
               const ok = commitAv(
                 rig,
