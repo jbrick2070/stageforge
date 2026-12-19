@@ -56,8 +56,8 @@ Baseline 2026-12-18: supplied module checks 1 pass / 20 fail (A2 is a profile).
 | 44 | G3 | Suite | W10 engine | fixed | | drape textures lost after XR exit |
 | 45 | Q5 | Suite | W10 engine | fixed | | cyclorama test finds mesh by color |
 | 46 | Q6 | Suite | W10 engine | fixed | | beam test samples fade start |
-| 47 | Q7 | Suite | W10 engine | partial | | neon benchmark unpaired |
-| 48 | G4 | Suite | W10 engine | todo | | phone look output CPU regression |
+| 47 | Q7 | Suite | W10 engine | verified | | neon benchmark unpaired |
+| 48 | G4 | Suite | W10 engine | unverified | | profiled: no function slower with look output on; benchmark INCONCLUSIVE from machine noise (7 runs here, 3 on 4060); memo reverted (budget) |
 | 49 | Q8 | Suite | W9 pwa/ci | fixed | | gate skips dev-only coverage, flaky |
 
 ## Additional defects found
@@ -78,4 +78,4 @@ Baseline 2026-12-18: supplied module checks 1 pass / 20 fail (A2 is a profile).
 | R5 | ~1.98 GiB projected peak | | estimate |
 | W2 | full-track arrayBuffer per range | | synthetic cache |
 
-Resume here: fix pass F1–F3 running (review + Q2 regressions); then G4/Q7 serial perf, full gates, release prep. Local commits only.
+Resume here: wave gate run 3 (after G4 memo revert for XR budget); then fix gate failures, desktop packaging, CHANGELOG/1.6.2, report. Local commits only.
