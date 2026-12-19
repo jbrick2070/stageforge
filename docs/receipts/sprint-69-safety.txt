@@ -279,6 +279,9 @@ sprint66-unsaved-work.spec.mjs > Finding 1: cancelled replacements preserve dirt
 sprint66-unsaved-work.spec.mjs > Finding 2: unacknowledged browser downloads and cancelled/mid-write-edited File System Access saves retain dirty state and recovery, while acknowledged writes clear only matching recovery @safety
 sprint66-unsaved-work.spec.mjs > Finding 3: two live tabs cannot delete or overwrite each other’s current or previous session and take recovery slots @safety
 sprint66-unsaved-work.spec.mjs > Finding 7 & qa-82 R1: BPM, volume, and Beat sync mark dirty and recover across reload; slow Open in viewer cancels on edit or Stage Designer draft @safety
+sprint66-unsaved-work.spec.mjs > QA D1: an edit made while a picked-handle save is writing still commits the older bytes and keeps the show dirty @safety
+sprint66-unsaved-work.spec.mjs > QA D1: an older delayed web save cannot overwrite a newer save to the same file @safety
+sprint66-unsaved-work.spec.mjs > QA D2: opening another show keeps an undismissed recovery offer from a closed tab @safety
 sprint66-unsaved-work.spec.mjs > Sonnet QA H2 & M1: restored take is protected against unprompted replacement, and APC40 momentary holds do not falsely mark a clean manual show dirty @safety
 sprint66-unsaved-work.spec.mjs > Wave A: discarding a document clears a checkpoint already waiting to write @safety
 sprint66-unsaved-work.spec.mjs > Wave A: returning from Pitch Viewer preserves the dirty desk and keeps checkpointing @safety
@@ -334,6 +337,8 @@ artnet-input.spec.mjs > desktop Art-Net input monitors pinned U3, keeps Timecode
 d5-desktop-1-0.spec.mjs > Sprint D5: Desktop 1.0 (.sfshow, queued openPath, Recent, atomic Save, bounds, diagnostics, crash recovery) > cold argv .sfshow open, warm second-instance open, corrupt rejection, Recent ack-gating, and atomic Save vs .mvr Save As @safety
 d5-desktop-1-0.spec.mjs > Sprint D5: Desktop 1.0 (.sfshow, queued openPath, Recent, atomic Save, bounds, diagnostics, crash recovery) > persisted window bounds clamp off-screen saved state and render-process-gone shuts down DMX before recovery dialog @safety
 e4b-export-stream.spec.mjs > E4b Desktop positional-write streaming IPC: real offline export atomic finalize, abort unlink, and security rejections @safety
+e4b-export-stream.spec.mjs > T1: built Desktop routes still, recording and controller-preset downloads, denies the rest, and reports confirmed completion only @safety
+e4b-export-stream.spec.mjs > saveEditorFile writes a real PNG and controller preset through the native dialog and rejects bad input @safety
 electron-smoke.spec.mjs > AI bridge boots off, blocks live DMX arming, serves MCP tools/proposals/revert/capture_frame, and closes port on disable @safety
 electron-smoke.spec.mjs > File menu opens and saves Show v22 concertOptics without session glare and keeps DMX off @safety
 electron-smoke.spec.mjs > File → Open in viewer… enters pitch viewer via openViewer IPC, disables mutating File menus, blocks DMX/show-control, and restores desk on Exit @safety
@@ -350,3 +355,5 @@ sacn-input.spec.mjs > P5 desktop sACN listens on UDP loopback, merges CIDs and r
 sprint67-document-files.spec.mjs > Concert video capture preserves the native close warning for preview edits @safety
 v2-glb-csp.spec.mjs > textured custom GLB loads under Electron CSP and survives reload via IndexedDB @safety
 v3-walk-vr-confirm.spec.mjs > Electron Walk in VR confirms before tearing down active Show Control and loads custom stage without native bridge @safety
+v3-walk-vr-confirm.spec.mjs > Electron turns an armed beforeunload into a native Stay/Leave choice before leaving the editor @safety
+v3-walk-vr-confirm.spec.mjs > Walk in VR from a dirty desk with a failed checkpoint never navigates until retry succeeds or discard is confirmed @safety
