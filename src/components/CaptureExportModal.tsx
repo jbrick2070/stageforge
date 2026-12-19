@@ -183,6 +183,10 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
   const [easyView, setEasyView] = useState<boolean>(Boolean(easyClip));
   const [easyLengthSec, setEasyLengthSec] = useState<number>(15);
   const [easyFromDrop, setEasyFromDrop] = useState<boolean>(easyClip?.dropMs != null);
+  useEffect(() => {
+    setEasyView(Boolean(easyClip));
+    setEasyFromDrop(easyClip?.dropMs != null);
+  }, [easyClip]);
   const [offlineIncludeAudio, setOfflineIncludeAudio] = useState(true);
   const [offlineUseCameraTrack, setOfflineUseCameraTrack] = useState(hasShowCameraTrack);
   const [offlineProbing, setOfflineProbing] = useState(false);
@@ -1055,7 +1059,10 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
                   <button
                     type="button"
                     data-testid="easy-clip-more"
-                    onClick={() => setEasyView(false)}
+                    onClick={() => {
+                      setOfflineStartMs(0);
+                      setEasyView(false);
+                    }}
                     className="text-xs text-zinc-400 underline hover:text-zinc-200 cursor-pointer"
                   >
                     More settings
@@ -1076,8 +1083,6 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
                         const clampedStart = easyFromDrop && easyClip?.dropMs != null
                           ? Math.min(easyClip.dropMs, Math.max(0, (easyClip.songMs ?? Number.POSITIVE_INFINITY) - lengthMs))
                           : 0;
-                        setOfflineDurationSec(String(easyLengthSec));
-                        setOfflineStartMs(clampedStart);
                         void handleStartOfflineExport({ durationSec: easyLengthSec, startMs: clampedStart });
                       }}
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-xs font-semibold text-white cursor-pointer"
@@ -1182,6 +1187,9 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
               </div>
             </div>
 
+            </>
+            )}
+
             {offlineLedger && !offlineLedger.allowed && offlineLedger.reason && (
               <p className="text-xs text-amber-300">{offlineLedger.reason}</p>
             )}
@@ -1194,8 +1202,6 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
               <p className="text-[11px] text-amber-200/90" data-testid="offline-audio-notice">
                 {offlineCodecCap.audioNotice}
               </p>
-            )}
-            </>
             )}
 
             {!offlineProbing && offlineCodecCap && !offlineCodecCap.available && (

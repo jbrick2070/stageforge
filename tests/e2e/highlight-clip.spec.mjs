@@ -67,4 +67,9 @@ test('Easy Build Make a phone clip opens highlight clip box and exports 10s 9:16
   await expect(page.getByTestId('easy-clip-export')).toBeEnabled({ timeout: 25_000 });
   await page.getByTestId('easy-clip-export').click();
   await expect(page.getByTestId('offline-export-result')).toContainText(/1080×1920 · (240|300) frames/, { timeout: 120_000 });
+
+  // Clicking More settings must show the full panel without overwriting its duration field
+  await page.getByTestId('easy-clip-more').click();
+  await expect(page.getByTestId('offline-duration-input')).toBeVisible();
+  await expect(page.getByTestId('offline-duration-input')).not.toHaveValue('10');
 });

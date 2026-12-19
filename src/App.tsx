@@ -12210,7 +12210,9 @@ export const App: React.FC = () => {
               const dropSec = map?.timeline.sections.find((s) => s.role === 'drop')
                 ?? map?.timeline.sections.find((s) => s.role === 'finale');
               const dropMs = map && dropSec ? demoTrackMsForStep(map, dropSec.startStep) : null;
-              const songMs = info?.durationSec && Number.isFinite(info.durationSec) ? Math.round(info.durationSec * 1000) : null;
+              const songMs = info?.durationSec && Number.isFinite(info.durationSec)
+                ? Math.round(info.durationSec * 1000)
+                : map ? demoTrackMsForStep(map, map.timeline.totalSteps) : null;
               setCaptureStart({ tab: 'offline', resolution: 'vertical', easyClip: { dropMs, songMs } });
               setCaptureOpen(true);
             }}
