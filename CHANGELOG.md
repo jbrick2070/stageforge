@@ -16,7 +16,7 @@ Fixes the 49 findings of the c98cf40 audit (see `docs/qa-c98cf40-tracker.md` for
 - **Recorder (R1):** the hard size cap covers every chunk including the final flush.
 
 ### Fixed — reliability
-- XR startup times out on a stalled demo-track body (X1); Easy Build refuses rigs whose Pro metadata it would erase (E1); camera-shot storage survives failed reads and follows Undo (S1, S2); drape textures resolving in XR survive exit (G3); fountain history is preserved (F1); projector draw failures restore canvas state (V3); Finale CSV with quoted `;`/tab delimiters imports (I1); single-sample drones keep their time (I2); cable diagnostics and new-run signals are correct (C1, C2); Pre-flight traps focus and closes on Escape (U1); numeric venue fields no longer commit zero when cleared and honour their step (U2); offline caches are scoped per deployment (W1); release tags are parsed strictly (Q1).
+- XR startup times out on a stalled demo-track body (X1); Easy Build refuses rigs whose Pro metadata it would erase (E1); camera-shot storage survives failed reads and follows Undo (S1, S2); drape textures resolving in XR survive exit (G3); fountain history is preserved (F1); projector draw failures restore canvas state (V3); Finale CSV with quoted `;`/tab delimiters imports (I1); single-sample drones keep their time (I2); cable diagnostics and new-run signals are correct (C1, C2); Pre-flight traps focus and closes on Escape (U1); Leave after the desktop unsaved-changes prompt now completes a reload; numeric venue fields no longer commit zero when cleared and honour their step (U2); offline caches are scoped per deployment (W1); release tags are parsed strictly (Q1).
 
 ### Performance
 - Proposal review no longer reserializes the show on render (A2: 35–38 ms per call → 0 serializations for runtime-only changes).
@@ -30,10 +30,10 @@ Fixes the 49 findings of the c98cf40 audit (see `docs/qa-c98cf40-tracker.md` for
 ### Tests and tooling
 - Supplied audit checks live in `tests/qa/` and run in the wave/ship gates; ~100 new unit tests and new Playwright/desktop cases.
 - `noUnusedLocals` and `noUnusedParameters` enabled (Q2: 42 diagnostics → 0).
-- Gate: `@dev-probe` coverage step, executed-safety accounting, 4-vs-1 worker parity mode, JSON reports (Q8). Release workflow proves the packaged app starts before upload; Pages runs a base-path smoke (Q4).
+- Gate: `@dev-probe` coverage step, executed-safety accounting, 4-vs-1 worker parity mode, JSON reports kept in `gate-reports/` (Q8). Release workflow proves the packaged app starts before upload; Pages runs a base-path smoke (Q4).
 
 ### Known open items
-- G4 (phone look-output CPU budget) remains unverified: the controlled benchmark stays inconclusive on the available machines; profiling found no slower function.
+- G4 (phone look-output CPU budget): the controlled benchmark passed in the final wave gate but was inconclusive in 10 earlier runs from machine noise; not checked on a real phone.
 - `show-file.spec:229` (Sprint 43 async schema guards) stays timing-flaky under 4-worker load; it fails as often at c98cf40 and passes alone.
 - Signing, notarization, store submission and physical headset/phone/MIDI/DMX checks were not performed.
 

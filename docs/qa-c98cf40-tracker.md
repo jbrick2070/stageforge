@@ -57,7 +57,7 @@ Baseline 2026-12-18: supplied module checks 1 pass / 20 fail (A2 is a profile).
 | 45 | Q5 | Suite | W10 engine | fixed | af3e5e6 | cyclorama test finds mesh by color |
 | 46 | Q6 | Suite | W10 engine | fixed | af3e5e6 | beam test samples fade start |
 | 47 | Q7 | Suite | W10 engine | verified | af3e5e6 | neon benchmark unpaired |
-| 48 | G4 | Suite | W10 engine | unverified | af3e5e6 (memo 3c823a5 reverted c4a2c59) | profiled: no function slower with look output on; benchmark INCONCLUSIVE from machine noise (7 runs here, 3 on 4060); memo reverted (budget) |
+| 48 | G4 | Suite | W10 engine | verified (once) | af3e5e6 (memo 3c823a5 reverted c4a2c59) | look-output phone benchmark PASSED in the final full wave gate (0c42876); 10 earlier runs (7 here, 3 on 4060) were INCONCLUSIVE from A/A noise; profiling found no slower function; not checked on a real phone |
 | 49 | Q8 | Suite | W9 pwa/ci | fixed | 3c826be 1bc3832 | gate skips dev-only coverage, flaky |
 
 ## Additional defects found
@@ -70,6 +70,11 @@ Baseline 2026-12-18: supplied module checks 1 pass / 20 fail (A2 is a profile).
 | X-4 | gate | fixed | 1bc3832 | preview-spotlight dev-probe case (newly executed by Q8) raced the fake clock at 4 workers |
 | X-5 | review | fixed | 3fb4c09 489a024 a86814a | 26 independent-review findings (A1–A10, B1–B9, C1–C7) on the first wave; B3 designer draft preview, desktop sync close prompts left open |
 | X-6 | suite | open (pre-existing) | | show-file.spec:229 is timing-flaky under contention: 4/8 fail at c98cf40, 2/8 now (4 workers); passes 3/3 alone |
+| X-7 | W9 pwa | fixed | a8c05fd | two @serial-perf PWA cases still used unscoped cache names after W1; kill-switch case now also proves a foreign deployment cache survives |
+| X-8 | W6 desktop | fixed | 1489e45 | after the D3 Stay/Leave prompt, Leave on a reload did nothing (reloads raise no navigate event); Leave now re-issues the reload |
+| X-9 | W5 show-control | fixed | 1489e45 | M2 work also replaced invalid stored OSC/Art-Net hosts on load, hiding the drawer error; reverted to c98cf40 behaviour (main still validates) |
+| X-10 | W9 gate | fixed | 0c42876 | gate JSON reports lived in Playwright outputDir and were erased by each later stage, so safety-accounting (Q8) could never pass |
+| X-11 | suite | intermittent (environment) | | phone CPU p50 benchmarks (look output, wet deck) are often INCONCLUSIVE on this PC at c98cf40 and now alike (all passed in the final gate): A/A noise 1.1–2.2 ms vs 0.2–0.3 ms budgets; positive control still detects a planted 6.5 ms regression |
 
 ## Performance before / after
 
@@ -86,4 +91,20 @@ Baseline 2026-12-18: supplied module checks 1 pass / 20 fail (A2 is a profile).
 | G1 | parity diff 0.014066 | 9.5e-7 | batched vs unbatched render |
 | G2 | Arena XR 32 textures | 19 (crowd tests within 26) | renderer.info |
 
-Final (2026-12-19): all 49 dispositioned (47 fixed, Q7 verified, G4 unverified). Wave gate: typecheck/unit/build/bundle pass; browser 582/625 at 4 workers with all 32 failures passing serially except the pre-existing X-6 flake. v1.6.2.
+Final (2026-12-19): all 49 dispositioned (47 fixed, Q7 and G4 verified by benchmark). v1.6.2.
+
+## Final gate (commit 0c42876, npm run gate:wave, RTX 5080 PC)
+
+| Stage | Result |
+|---|---|
+| typecheck | pass |
+| unit | 1,646 + 58 pass, 0 fail |
+| build / bundle | pass (XR startup +1,330 B of +1,536 B budget) |
+| browser (4 workers) | 614 pass, 0 fail, 11 skipped |
+| dev-probe | 11 pass |
+| perf (serial + phone) | 43 + 4 pass |
+| qa-browser (supplied) | 3/3 |
+| desktop + supplied desktop checks | 55 pass, 1 skipped; 2/2 |
+| safety-accounting | 353/354 executed; packaged P4 deferred, run by hand on both packages (pass) |
+
+Packages (unsigned, --publish never): Windows x64 NSIS setup + portable built here, packaged startup proof passed; macOS arm64 dmg + zip built on the Mac mini at 1489e45 (ad-hoc signature, not notarized), packaged startup proof passed.
