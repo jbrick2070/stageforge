@@ -42,6 +42,7 @@ Use `scripts/overnight.ps1` (Codex `gpt-6.2-sol`) on main. Follow the wave table
   - New IPC goes through the preload whitelist, and main validates every argument and the sender.
 - **Clean tree:** no temp files, logs or build output in commits. `desktop/build/`, `dist/` and `test-results/` are ignored.
 - **No unilateral changes:** don't change permission settings, CI workflows or the Pages deploy unless the user asks.
+- **Desktop Pro freeze & phone scope:** Desktop Pro authoring tools & live-output protocols (DMX, Art-Net, sACN, Laser/ILDA, MVR/GDTF, Stage Designer, Graphical Patch, Show Control, Linked Views, Lux/Measure) are **feature-frozen** — bugfixes and safety maintenance only, no new Pro features. Active development focuses on Watch, Easy Build, sharing, VR, and phone performance/MIDI desk (`Lights` + `APC40` touch desk stay on phone; phone Pro authoring & I/O will be gated off in Sprint 133).
 
 ## The gate (all must pass)
 

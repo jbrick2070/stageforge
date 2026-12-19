@@ -82,6 +82,7 @@ test('evaluateCompiledGdtfChannels evaluates 8-bit, 16-bit, out-of-range, and in
 test('XR lazy-module precache guard catches startup leaks and missing offline precache entries', () => {
   assert.ok(Array.isArray(XR_LAZY_PRECACHE_MODULES) && XR_LAZY_PRECACHE_MODULES.length >= 1);
   assert.ok(XR_LAZY_PRECACHE_MODULES.some((entry) => entry.id === 'xrHandoffVerify'));
+  assert.ok(XR_LAZY_PRECACHE_MODULES.some((entry) => entry.id === 'xrShowAudio'));
 
   const makeDist = ({ leakIntoStatic, omitFromPrecache }) => {
     const dir = mkdtempSync(join(tmpdir(), 'stageforge-lazy-guard-'));

@@ -207,4 +207,12 @@ export const XR_LAZY_PRECACHE_MODULES = Object.freeze([
     chunkPattern: /(?:^|\/)VisitReport-[^/]+\.js$/,
     requireDeferredSchema: false,
   }),
+  Object.freeze({
+    // Sprint 132: XR audio engine + DemoScore synth stay out of xr-show.html static startup
+    // while remaining precached in sw.js so offline XR sessions never fail.
+    id: 'xrShowAudio',
+    facadeSuffix: '/src/xr/xrShowAudio.ts',
+    chunkPattern: /(?:^|\/)xrShowAudio-[^/]+\.js$/,
+    requireDeferredSchema: false,
+  }),
 ]);

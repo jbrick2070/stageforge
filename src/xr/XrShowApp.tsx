@@ -40,7 +40,7 @@ import {
 import { requestAudienceSession, WEBXR_REFERENCE_SPACE, webXrErrorMessage } from './webXrAudience';
 import { parseXrLinkSettings, requestXrFrameRate } from './xrLinkSettings';
 import type { VisitData, VisitRecorder } from './xrVisitReport';
-import { XrShowAudio, type PreparedTrack } from './xrShowAudio';
+import type { PreparedTrack, XrShowAudio } from './xrShowAudio';
 import type { AssetBundleReference } from '../data/bundleAssets';
 import type { XrTakePlayer } from './xrTakePlayer';
 import { XrVisibilityPauseController, type XrVisibilityBlockReason } from './xrVisibility';
@@ -1544,7 +1544,10 @@ export function XrShowApp() {
 
         const audioReady = hasTake
           ? (async () => {
-            const takeMod = await import('./xrTakePlayer');
+            const [{ XrShowAudio }, takeMod] = await Promise.all([
+              import('./xrShowAudio'),
+              import('./xrTakePlayer'),
+            ]);
             abort.signal.throwIfAborted();
             let demoTrack: PreparedTrack | null = null;
             if (takeMod.takeExplicitlyUsesDemoMusic(walk.timeline, walk.media)) {
@@ -1590,13 +1593,18 @@ export function XrShowApp() {
           })()
           : bootDetroit && initialAct
             ? (async () => {
+              const audioModPromise = import('./xrShowAudio');
+              void audioModPromise.catch(() => {});
               try {
                 const prefetched = frontDoorAudio;
                 frontDoorAudio = null;
                 try {
-                  const prepared = await fetchConcertActAudio(
-                    import.meta.env.BASE_URL, location.href, initialAct, abort.signal, undefined, prefetched?.response,
-                  );
+                  const [{ XrShowAudio }, prepared] = await Promise.all([
+                    audioModPromise,
+                    fetchConcertActAudio(
+                      import.meta.env.BASE_URL, location.href, initialAct, abort.signal, undefined, prefetched?.response,
+                    ),
+                  ]);
                   abort.signal.throwIfAborted();
                   putActCache(initialAct.id, prepared);
                   return new XrShowAudio(prepared);
@@ -1605,12 +1613,17 @@ export function XrShowApp() {
                 }
               } catch (error) {
                 if (abort.signal.aborted) throw error;
+                const { XrShowAudio } = await audioModPromise;
+                abort.signal.throwIfAborted();
                 notice = `Audio unavailable for Act ${initialAct.actNumber} — playing visual lighting score.`;
                 return new XrShowAudio(null);
               }
             })()
             : (async () => {
-              const track = await probeDemoTrack(import.meta.env.BASE_URL, location.href, abort.signal);
+              const [{ XrShowAudio }, track] = await Promise.all([
+                import('./xrShowAudio'),
+                probeDemoTrack(import.meta.env.BASE_URL, location.href, abort.signal),
+              ]);
               const file = track && await fetchDemoTrackAudio(track, abort.signal).catch(() => null);
               abort.signal.throwIfAborted();
               signalTowerPrepared = track && file ? { map: track.map, file } : null;
