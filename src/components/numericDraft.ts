@@ -49,3 +49,22 @@ export function resolveNumericCommit(
     ...(result.value !== current ? { commit: result.value } : {}),
   };
 }
+
+/**
+ * `step` attribute actually put on the element. Decimal fields use "any": a numeric step
+ * is anchored at `min`, so stored values off that grid (0.18 with min 0.1 and step 0.05)
+ * would be natively :invalid and make the designer's Apply refuse. The nominal step is
+ * applied to ArrowUp/ArrowDown by {@link stepNumericDraft} instead.
+ */
+export function numericInputStepAttr(integer: boolean | undefined): number | 'any' {
+  return integer ? 1 : 'any';
+}
+
+/** Arrow-key increment for a draft, clamped to the range; undefined when the draft is not a number. */
+export function stepNumericDraft(raw: string, direction: 1 | -1, step: number, spec: NumericDraftSpec): string | undefined {
+  const parsed = parseNumericDraft(raw, spec);
+  if (!parsed.ok) return undefined;
+  const inc = spec.integer ? 1 : step;
+  const next = Math.max(spec.min, Math.min(spec.max, Math.round((parsed.value + direction * inc) * 1000) / 1000));
+  return formatNumericDraft(next, spec.integer);
+}

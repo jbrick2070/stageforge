@@ -10,7 +10,7 @@ const vite = await createServer({
 });
 after(() => vite.close());
 
-const { parseNumericDraft, resolveNumericCommit, numericInputStep, formatNumericDraft } =
+const { parseNumericDraft, resolveNumericCommit, numericInputStep, numericInputStepAttr, stepNumericDraft, formatNumericDraft } =
   await vite.ssrLoadModule('/src/components/numericDraft.ts');
 const { collectStageIds, ID_NAMESPACES } = await vite.ssrLoadModule('/src/data/collectIds.ts');
 const { RIG_TEMPLATES } = await vite.ssrLoadModule('/src/data/presets.ts');
@@ -81,4 +81,19 @@ test('QA U2: blurring an untouched box does not commit its rounded display value
   assert.deepEqual(resolveNumericCommit('4', 3.6, { min: 1, max: 80, integer: true }), { text: '4' });
   // A real edit that lands on the displayed text of a different stored value still commits.
   assert.deepEqual(resolveNumericCommit('1.236', 1.23456, spec), { text: '1.236', commit: 1.236 });
+});
+
+test('regression: decimal draft inputs use step "any" so off-grid stored values are never natively :invalid (blocked Apply design)', () => {
+  // Stair max riser: default 0.18 with min 0.1 is off the 0.05 grid anchored at min.
+  assert.equal(numericInputStepAttr(false), 'any');
+  assert.equal(numericInputStepAttr(true), 1);
+});
+
+test('regression: arrow keys step by the nominal step, clamped, and ignore unparseable drafts', () => {
+  const s = { min: 0.1, max: 0.24 };
+  assert.equal(stepNumericDraft('0.18', 1, 0.05, s), '0.23');
+  assert.equal(stepNumericDraft('0.23', 1, 0.05, s), '0.24');
+  assert.equal(stepNumericDraft('0.12', -1, 0.05, s), '0.1');
+  assert.equal(stepNumericDraft('', 1, 0.05, s), undefined);
+  assert.equal(stepNumericDraft('3.4', 1, 0.25, { min: 1, max: 9, integer: true }), '4');
 });

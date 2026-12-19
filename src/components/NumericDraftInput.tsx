@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { formatNumericDraft, numericInputStep, resolveNumericCommit } from './numericDraft';
+import { formatNumericDraft, numericInputStep, numericInputStepAttr, resolveNumericCommit, stepNumericDraft } from './numericDraft';
 
 export interface NumericDraftInputProps {
   label: string;
@@ -50,12 +50,18 @@ export function NumericDraftInput({
           aria-label={label}
           min={min}
           max={max}
-          step={numericInputStep(step, integer, 0.05)}
+          step={numericInputStepAttr(integer)}
           value={text}
           onChange={(e) => setText(e.target.value)}
           onBlur={(e) => commit(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') {
+            if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+              const stepped = stepNumericDraft(e.currentTarget.value, e.key === 'ArrowUp' ? 1 : -1, numericInputStep(step, integer, 0.05), { min, max, integer });
+              if (stepped !== undefined) {
+                e.preventDefault();
+                setText(stepped);
+              }
+            } else if (e.key === 'Enter') {
               e.preventDefault();
               commit(e.currentTarget.value);
             }
