@@ -13,6 +13,7 @@ export interface AvOutputPreviewModalProps {
   getPreviewSource: (mappingId: string) => CanvasImageSource | null;
   getMasterLevel: () => number;
   onToggleBlackout?: () => void;
+  blackoutKey?: 'SPACE' | 'K';
   onClose: () => void;
 }
 
@@ -23,6 +24,7 @@ export function AvOutputPreviewModal({
   getPreviewSource,
   getMasterLevel,
   onToggleBlackout,
+  blackoutKey = 'SPACE',
   onClose,
 }: AvOutputPreviewModalProps) {
   const projectors = stage?.av?.projectors ?? [];
@@ -255,7 +257,7 @@ export function AvOutputPreviewModal({
                 fontWeight: 600,
               }}
             >
-              {blackout ? 'Release Blackout' : 'Blackout (Space)'}
+              {blackout ? 'Release Blackout' : `Blackout (${blackoutKey === 'K' ? 'K' : 'Space'})`}
             </button>
           )}
           <button

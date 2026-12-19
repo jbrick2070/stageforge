@@ -85,7 +85,7 @@ This runbook covers preparing, running, and recovering a StageForge booth or tal
 ### Zero-MIDI fallback control surfaces (always ready offline)
 
 1. **On-screen APC40 performance desk (touch or mouse):** every pad, scene button, channel stop, track fader, **Blackout**, and **More controls** hold button on screen triggers the exact same lighting, laser, wall, hoist, and blackout actions as the hardware APC40 mkII.
-2. **Laptop keyboard live triggers (click the 3D stage canvas first so no button owns `Space`):** `Space` (operator blackout when no button/control has focus; otherwise click on-screen **Blackout**), `B` / `C` / `F` / `L` (hold blinders / CO₂ / smoke / laser hit), `Shift + S` / `Shift + D` (hold strobe / rig motor drop — `Shift`-gated so bare `WASD` stays 3D camera movement), `1–7` (show cameras), `H` (cinema mode), `?` (shortcut reference).
+2. **Laptop keyboard live triggers (click the 3D stage canvas first so no button owns `Space`):** `K` (operator blackout everywhere), `Space` (operator blackout in Pro/full levels or whenever live output is active; plays/pauses in Easy levels when live output is off), `B` / `C` / `F` / `L` (hold blinders / CO₂ / smoke / laser hit), `Shift + S` / `Shift + D` (hold strobe / rig motor drop — `Shift`-gated so bare `WASD` stays 3D camera movement), `1–7` (show cameras), `H` (cinema mode), `?` (shortcut reference).
 3. **USB or Bluetooth game controller (Xbox / PlayStation / Switch Pro):** press any button to connect (`A` / `✕` play/pause, D-pad left/right cues, D-pad up/down master dimmer, `LB` / `RB` cameras, right stick orbit, `B` / `X` / `Y` / `LT` / `RT` momentary FX holds).
 
 ---

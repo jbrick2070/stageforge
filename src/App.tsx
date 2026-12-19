@@ -1457,6 +1457,7 @@ export const App: React.FC = () => {
     try { s = localStorage.getItem(GUIDED_SHOW_KEY); } catch {}
     return shouldShowGuidedShow(location.search, { webdriver: Boolean(navigator.webdriver), viewer: viewerMode, stored: s });
   });
+  const [coachClipOpened, setCoachClipOpened] = useState(false);
   const [startPanelDontShow, setStartPanelDontShow] = useState<boolean>(readStartPanelDontShow);
   const [desktopRecentFiles, setDesktopRecentFiles] = useState<DesktopRecentFileBridge[]>([]);
   const [ldiSplashOpen, setLdiSplashOpen] = useState<boolean>(shouldOpenLdiSplashOnBoot);
@@ -3445,6 +3446,9 @@ export const App: React.FC = () => {
     stopTakeTransport();
     replaying.current = false;
     wallClock.set(timelineRef.current.playhead(), false);
+    beatGridAbortRef.current?.abort();
+    beatGridAbortRef.current = null;
+    setSongSections(SONG_NONE);
     audioEngineRef.current?.stopAll();
     engineRef.current?.restoreScreenTransport(false);
   };
@@ -5337,6 +5341,9 @@ export const App: React.FC = () => {
     }
     cancelDemoLoads();
     if (micActive) {
+      beatGridAbortRef.current?.abort();
+      beatGridAbortRef.current = null;
+      setSongSections(SONG_NONE);
       ae.stopAll();
       expectedMusic.current = NO_MUSIC;
       if (timelineRef.current.isRecording()) timelineRef.current.sampleNow();
@@ -5351,6 +5358,9 @@ export const App: React.FC = () => {
         return;
       }
       if (!ae.isSourceGenerationActive(generation)) return;
+      beatGridAbortRef.current?.abort();
+      beatGridAbortRef.current = null;
+      setSongSections(SONG_NONE);
       if (timelineRef.current.isRecording()) {
         timelineRef.current.sampleNow();
       } else {
@@ -5377,6 +5387,9 @@ export const App: React.FC = () => {
     cancelDemoLoads();
     const status = ae.getStatus();
     if (status.source === 'mic' && status.liveInput === 'system') {
+      beatGridAbortRef.current?.abort();
+      beatGridAbortRef.current = null;
+      setSongSections(SONG_NONE);
       ae.stopAll();
       expectedMusic.current = NO_MUSIC;
       if (timelineRef.current.isRecording()) timelineRef.current.sampleNow();
@@ -5393,6 +5406,9 @@ export const App: React.FC = () => {
         return;
       }
       if (!ae.isSourceGenerationActive(generation)) return;
+      beatGridAbortRef.current?.abort();
+      beatGridAbortRef.current = null;
+      setSongSections(SONG_NONE);
       if (timelineRef.current.isRecording()) {
         timelineRef.current.sampleNow();
       } else {
@@ -10644,6 +10660,8 @@ export const App: React.FC = () => {
 
       switch (target) {
         case 'easyBuild':
+          clearPhoneCompetitors();
+          setDesignerRig(null);
           openEasyBuild();
           return { ok: true };
         case 'stageDesigner':
@@ -10963,6 +10981,7 @@ export const App: React.FC = () => {
     if (!capabilitiesRef.current.edit) return;
     if (patch.brightness !== undefined) apcLevelHolds.current.commit('wall');
     if (!opts?.keepDirector) takeDesk();
+    else if (!autoDirRef.current) setCueModified(true);
     if (patch.visualMode !== undefined) stopLiveWallRef.current();
     editDeskLook(s => ({
       ...s,
@@ -12086,6 +12105,7 @@ export const App: React.FC = () => {
             getPreviewSource={(id) => engineRef.current?.getAvHost()?.getPreviewSource(id) ?? null}
             getMasterLevel={() => (showStateRef.current.blackout || operatorBlackoutRef.current) ? 0 : (engineRef.current?.getAvHost()?.getMasterLevel() ?? 1)}
             onToggleBlackout={() => applyOperatorBlackout()}
+            blackoutKey={resolveSpaceAction(uiDensity, helpOutputActive) === 'playPause' ? 'K' : 'SPACE'}
             onClose={() => setAvOutputPreview(null)}
           />
         </ErrorBoundary>
@@ -12144,9 +12164,13 @@ export const App: React.FC = () => {
             onUseMySong={(f) => { void handleUploadAudio(f); }}
             coach={guidedShow}
             playing={audioDiscrete.playing}
+            clipOpened={coachClipOpened}
             onCoachDone={() => {
               setGuidedShow(false);
-              if (!viewerMode && !/[?&]probe(?:=|&|$)/.test(location.search)) markGuidedShowDone(localStorage);
+              setCoachClipOpened(false);
+              if (!viewerMode && !/[?&]probe(?:=|&|$)/.test(location.search)) {
+                try { markGuidedShowDone(localStorage); } catch {}
+              }
             }}
             onSelectCamera={handleCamera}
             onOpenProDesigner={() => {
@@ -12158,6 +12182,7 @@ export const App: React.FC = () => {
                 showToast('Finish the recording first.');
                 return;
               }
+              setCoachClipOpened(true);
               closeEasyBuild();
               setCaptureStart({ tab: 'offline', resolution: 'vertical' });
               setCaptureOpen(true);

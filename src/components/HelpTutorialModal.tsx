@@ -606,7 +606,7 @@ const TUTORIAL_CHAPTERS: TutorialChapter[] = [
     title: 'Your first show in 4 steps',
     tagline: 'No lighting experience needed',
     icon: <Compass size={16} aria-hidden="true" />,
-    illustrationLabel: 'Interactive 4-step workflow: Build your rig, Build your show, Configure your controls, and Play',
+    illustrationLabel: 'Overview diagram for your first show: pick a starting stage, add your song, press Play it, and make a phone clip',
     getLaunchers: () => [
       { target: 'easyBuild', label: 'Open Easy Build', primary: true, icon: <Sparkles size={14} aria-hidden="true" /> },
     ],

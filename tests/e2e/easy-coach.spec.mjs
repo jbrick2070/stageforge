@@ -54,6 +54,18 @@ test('guided coach tracks steps 1 and 2 and dismisses on Skip', async ({ page })
   await expect(coach).toHaveCount(0);
 });
 
+test('guided coach preserves step 4 after closing Easy Build via Make a phone clip', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/?probe&no-sw&ui=focused&coach=1');
+  await page.getByTestId('mode-rail-build').click();
+  await page.getByTestId('easy-kit-club').click();
+  await page.getByTestId('easy-make-clip').click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByTestId('mode-rail-build').click();
+  await expect(page.getByTestId('easy-coach-step-4')).toHaveAttribute('data-done', 'true');
+});
+
 test.describe('phone guided coach', () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 

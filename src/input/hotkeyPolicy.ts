@@ -43,7 +43,11 @@ export function isInteractiveControlTarget(target: EventTarget | null, code: str
   }
   if (code === 'Space') {
     const control = el.closest('button,[role=button],summary,input[type=button],input[type=color],input[type=checkbox],a');
-    if (control && !(actionType === 'blackout' && control.matches('button[data-editor-blackout-space]'))) {
+    if (
+      control
+      && !(actionType === 'blackout' && control.matches('button[data-editor-blackout-space]'))
+      && !(actionType === 'playPause' && control.matches('button.cue-go'))
+    ) {
       return true;
     }
   }

@@ -58,6 +58,7 @@ export interface EasyBuildPanelProps {
   songStatus?: SongSectionsStatus;
   coach?: boolean;
   playing?: boolean;
+  clipOpened?: boolean;
   onCoachDone?: () => void;
   onSelectCamera: (cam: CameraPreset) => void;
   onOpenProDesigner: () => void;
@@ -190,6 +191,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   songStatus,
   coach = false,
   playing = false,
+  clipOpened = false,
   onCoachDone,
   onSelectCamera,
   onOpenProDesigner,
@@ -210,8 +212,11 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   const [popKeys, setPopKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [shareFallbackUrl, setShareFallbackUrl] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState(recipe?.name ?? '');
-  const [clipOpened, setClipOpened] = useState(false);
+  const recipeKey = recipe ? JSON.stringify(recipe) : '';
   const [pendingTruss, setPendingTruss] = useState<{ id: EasyTruss; lost: number } | null>(null);
+  useEffect(() => {
+    setPendingTruss(null);
+  }, [recipeKey]);
   const [aiOpen, setAiOpen] = useState(false);
   const [aiWish, setAiWish] = useState('');
   const [aiPaste, setAiPaste] = useState('');
@@ -731,8 +736,8 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
       const sheetTop = sheetRef.current?.getBoundingClientRect().top ?? window.innerHeight;
       return clientY >= sheetTop;
     }
-    const leftEdge = trayRef.current?.getBoundingClientRect().right ?? 132;
-    return clientX < leftEdge;
+    const r = trayRef.current?.getBoundingClientRect();
+    return r ? clientX < r.right && clientY >= r.top && clientY <= r.bottom : clientX < 132;
   };
 
   const resolveDragTarget = (curRecipe: EasyRecipe, letter: string, clientX: number, clientY: number): EasySlotRef | null => {
@@ -1633,7 +1638,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
                   type="button"
                   data-testid="easy-make-clip"
                   className="easy-btn"
-                  onClick={() => { setClipOpened(true); onMakeClip(); }}
+                  onClick={onMakeClip}
                 >
                   Make a phone clip
                 </button>
@@ -1879,7 +1884,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
                 type="button"
                 data-testid="easy-make-clip"
                 className="easy-btn"
-                onClick={() => { setClipOpened(true); onMakeClip(); }}
+                onClick={onMakeClip}
               >
                 Make a phone clip
               </button>

@@ -4,6 +4,7 @@ import { GUIDED_SHOW_KEY, markGuidedShowDone, shouldShowGuidedShow } from '../sr
 
 test('shouldShowGuidedShow respects ?coach=1, ?probe, webdriver, viewer, and stored flag', () => {
   assert.equal(shouldShowGuidedShow('?coach=1', { webdriver: true, viewer: false, stored: '1' }), true);
+  assert.equal(shouldShowGuidedShow('?coach=1', { webdriver: false, viewer: true, stored: null }), false);
   assert.equal(shouldShowGuidedShow('?probe', { webdriver: false, viewer: false, stored: null }), false);
   assert.equal(shouldShowGuidedShow('', { webdriver: false, viewer: false, stored: null }), true);
   assert.equal(shouldShowGuidedShow('', { webdriver: false, viewer: false, stored: '1' }), false);

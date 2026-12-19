@@ -4,9 +4,10 @@ export function shouldShowGuidedShow(
   search: string,
   opts: { webdriver: boolean; viewer: boolean; stored: string | null },
 ): boolean {
+  if (opts.viewer) return false;
   const params = new URLSearchParams(search);
   if (params.get('coach') === '1') return true;
-  if (params.has('probe') || opts.webdriver || opts.viewer || opts.stored === '1') return false;
+  if (params.has('probe') || opts.webdriver || opts.stored === '1') return false;
   return true;
 }
 

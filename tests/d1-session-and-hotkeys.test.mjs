@@ -592,3 +592,18 @@ test('createQuitDrain does not close admissions or drain when canProceed returns
   handler({ preventDefault() { prevented += 1; } });
   assert.equal(admissionsClosed, 1);
 });
+
+test('isInteractiveControlTarget lets Space play/pause when cue GO button is focused in Easy levels', () => {
+  const goBtn = {
+    closest: (sel) => (sel.includes('button') ? goBtn : null),
+    matches: (sel) => sel.includes('button.cue-go') || sel.includes('button[data-editor-blackout-space]'),
+  };
+  assert.equal(isInteractiveControlTarget(goBtn, 'Space', 'playPause'), false);
+  assert.equal(isInteractiveControlTarget(goBtn, 'Space', 'blackout'), false);
+
+  const plainBtn = {
+    closest: (sel) => (sel.includes('button') ? plainBtn : null),
+    matches: () => false,
+  };
+  assert.equal(isInteractiveControlTarget(plainBtn, 'Space', 'playPause'), true);
+});
