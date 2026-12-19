@@ -48,7 +48,7 @@ While Easy Build is open, every available mount position appears directly over t
 
 - **Glowing rings and centre marker:** Empty truss and floor slots show as 18 px glowing rings, with a larger 26 px ring and centre dot at the middle slot of each row (`slot 4` on straight/V/floor, `slot 3` on a ring). Placed parts show their real equipment thumbnail on the stage.
 - **Drag and mirror preview:** Drag any part from the tray toward the stage to snap within 48 px of the nearest slot. The target slot lights up in mint, and when **Mirror** is on its symmetric twin lights up in cyan and lands together with a subtle pop (suppressed under `prefers-reduced-motion`). You can still orbit the open stage freely between markers.
-- **Move, remove, tap menu, and Space evenly:** Drag an occupied marker to another ring to move or swap that single unit, or drag it off the open stage (such as back over the tray) to remove it. Tapping an empty ring opens a quick picker to place a compatible part; tapping an occupied part offers **Remove** and **Mirror it**. **Space evenly** buttons in the Stage panel redistribute parts evenly across each truss row or the stage floor.
+- **Move, remove, tap menu, and Space evenly:** Drag an occupied marker to another ring to move or swap that single unit, or drag it back over the parts tray to remove it (if you miss every ring on the stage, it is put back where it was). Changing the truss shape in a way that would remove placed parts asks first before deleting them. Tapping an empty ring opens a quick picker to place a compatible part; tapping an occupied part offers **Remove** and **Mirror it**. **Space evenly** buttons in the Stage panel redistribute parts evenly across each truss row or the stage floor.
 
 ## Share and Remix
 

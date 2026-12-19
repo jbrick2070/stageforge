@@ -131,6 +131,23 @@ test('3D stage snapping: drag from tray with twin preview, no double tap-to-plac
     )
     .toBe(1);
 
+  // Drag remaining occupied laser slot to an empty stage point far from every ring -> put back, count stays 1
+  const remaining = page.locator('.easy-slot-marker[data-occupied="l"]').first();
+  const remBox = await remaining.boundingBox();
+  expect(remBox).not.toBeNull();
+  await page.mouse.move(remBox.x + remBox.width / 2, remBox.y + remBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(640, 180, { steps: 12 });
+  await page.mouse.up();
+  await expect(page.getByTestId('easy-build-status')).toContainText('Put back. Drop it on the parts tray to remove it.');
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => window.stageforgeProbe.rig().trussPods[0].fixtures.find((f) => f.id === 'easy-r0-laser')?.count ?? 0,
+      ),
+    )
+    .toBe(1);
+
   // Click empty ring easy-slot-r0-0, then easy-slot-add-b -> mirrored beam count = 2
   await page.getByTestId('easy-slot-r0-0').click();
   await expect(page.getByTestId('easy-slot-menu')).toBeVisible();

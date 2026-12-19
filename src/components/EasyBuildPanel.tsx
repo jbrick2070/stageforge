@@ -13,6 +13,7 @@ import {
   easyNamePatch,
   easySlotsFor,
   easyTotals,
+  trussChangeLoss,
   maxSliderHeightForRoom,
   mirrorSlot,
   movePart,
@@ -202,6 +203,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   const [popKeys, setPopKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [shareFallbackUrl, setShareFallbackUrl] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState(recipe?.name ?? '');
+  const [pendingTruss, setPendingTruss] = useState<{ id: EasyTruss; lost: number } | null>(null);
   const [aiOpen, setAiOpen] = useState(false);
   const [aiWish, setAiWish] = useState('');
   const [aiPaste, setAiPaste] = useState('');
@@ -320,6 +322,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   }, [shareFallbackUrl]);
 
   const applyRecipe = (next: EasyRecipe, gesture?: symbol, popped: readonly EasySlotRef[] = []): boolean => {
+    setPendingTruss(null);
     const parsed = parseEasyRecipe(next);
     if (recipeRef.current && sameEasyRecipe(parsed, recipeRef.current)) {
       setStatus('');
@@ -714,6 +717,16 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     return clientX >= leftEdge && clientX <= rightEdge && clientY <= bottomEdge;
   };
 
+  const isPointOverTray = (clientX: number, clientY: number): boolean => {
+    if (!isPointInsideWindow(clientX, clientY)) return false;
+    if (phone) {
+      const sheetTop = sheetRef.current?.getBoundingClientRect().top ?? window.innerHeight;
+      return clientY >= sheetTop;
+    }
+    const leftEdge = trayRef.current?.getBoundingClientRect().right ?? 132;
+    return clientX < leftEdge;
+  };
+
   const resolveDragTarget = (curRecipe: EasyRecipe, letter: string, clientX: number, clientY: number): EasySlotRef | null => {
     if (!isPointInOpenStage(clientX, clientY)) return null;
     const allowed = easySlotsFor(curRecipe, letter);
@@ -824,11 +837,13 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
           if (sameSlotRef(session.fromRef, target)) return;
           const next = movePart(curRecipe, session.fromRef, target);
           applyRecipe(next, undefined, [target]);
-        } else if (isPointInsideWindow(ev.clientX, ev.clientY)) {
+        } else if (isPointOverTray(ev.clientX, ev.clientY)) {
           const next = removePart(curRecipe, session.fromRef, false);
           if (applyRecipe(next)) {
             setStatus('Removed');
           }
+        } else if (isPointInsideWindow(ev.clientX, ev.clientY)) {
+          setStatus('Put back. Drop it on the parts tray to remove it.');
         }
       }
     };
@@ -1139,13 +1154,47 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
               aria-checked={recipe.truss === item.id}
               data-testid={`easy-truss-${item.id}`}
               className="easy-pic-card"
-              onClick={() => applyRecipe(changeTruss(recipe, item.id))}
+              onClick={() => {
+                const lost = trussChangeLoss(recipe, item.id);
+                if (lost > 0) {
+                  setPendingTruss({ id: item.id, lost });
+                } else {
+                  applyRecipe(changeTruss(recipe, item.id));
+                }
+              }}
             >
               <TrussIcon id={item.id} />
               <span>{item.label}</span>
             </button>
           ))}
         </div>
+        {pendingTruss && (
+          <div data-testid="easy-confirm-change" role="alertdialog" aria-label="Confirm truss change" className="easy-confirm-box">
+            <p>This removes {pendingTruss.lost} parts. Change it?</p>
+            <div className="easy-confirm-actions">
+              <button
+                type="button"
+                data-testid="easy-confirm-yes"
+                className="easy-btn easy-btn--primary"
+                onClick={() => {
+                  const nextId = pendingTruss.id;
+                  setPendingTruss(null);
+                  applyRecipe(changeTruss(recipe, nextId));
+                }}
+              >
+                Change it
+              </button>
+              <button
+                type="button"
+                data-testid="easy-confirm-no"
+                className="easy-btn"
+                onClick={() => setPendingTruss(null)}
+              >
+                Keep my parts
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       <div>

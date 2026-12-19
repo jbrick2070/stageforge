@@ -1098,6 +1098,20 @@ export function changeTruss(recipe: EasyRecipe, truss: EasyTruss): EasyRecipe {
   return { ...recipe, truss, rows };
 }
 
+export function easyPartCount(recipe: Pick<EasyRecipe, 'rows'>): number {
+  let count = 0;
+  for (const row of recipe.rows) {
+    for (const ch of row) {
+      if (ch !== '.') count += 1;
+    }
+  }
+  return count;
+}
+
+export function trussChangeLoss(recipe: EasyRecipe, truss: EasyTruss): number {
+  return Math.max(0, easyPartCount(recipe) - easyPartCount(changeTruss(recipe, truss)));
+}
+
 export function setRowCount(recipe: EasyRecipe, n: number): EasyRecipe {
   const count = recipe.truss === 'ring' ? 1 : Math.max(1, Math.min(3, Math.round(n)));
   const slotCount = EASY_SLOT_COUNT[recipe.truss];

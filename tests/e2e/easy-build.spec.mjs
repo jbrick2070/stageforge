@@ -195,3 +195,25 @@ test('starter kit cards show phone badges before pick, and picker fits 390x844',
     await ctx.close();
   }
 });
+
+test('destructive truss change asks for confirmation before removing parts', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/?probe&no-sw&ui=focused');
+
+  await page.getByTestId('mode-rail-build').click();
+  await page.getByTestId('easy-kit-festival').click();
+  await page.getByTestId('easy-truss-ring').click();
+
+  const confirmBox = page.getByTestId('easy-confirm-change');
+  await expect(confirmBox).toBeVisible();
+  await expect(confirmBox).toContainText(/This removes \d+ parts/);
+  await page.screenshot({ path: test.info().outputPath('sprint124-truss-confirm-1280.png') });
+
+  await page.getByTestId('easy-confirm-no').click();
+  await expect(confirmBox).toHaveCount(0);
+  await expect(page.getByTestId('easy-truss-straight')).toHaveAttribute('aria-checked', 'true');
+
+  await page.getByTestId('easy-truss-ring').click();
+  await page.getByTestId('easy-confirm-yes').click();
+  await expect(page.getByTestId('easy-truss-ring')).toHaveAttribute('aria-checked', 'true');
+});

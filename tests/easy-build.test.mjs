@@ -33,6 +33,8 @@ const {
   removeOutermostPart,
   nextFreeSlots,
   spaceEvenly,
+  easyPartCount,
+  trussChangeLoss,
   changeTruss,
   setRowCount,
   easyTotals,
@@ -573,4 +575,23 @@ test('QA E1: customised names, motor limits and audio overrides make recipeFromR
     edit(rig);
     assert.equal(recipeFromRig(rig, look), null, field);
   }
+});
+
+test('Sprint 124: easyPartCount and trussChangeLoss match truss truncation rules', () => {
+  assert.equal(easyPartCount(EASY_KITS.empty), 0);
+  assert.equal(trussChangeLoss(EASY_KITS.club, 'v'), 0);
+
+  const threeRow = parseEasyRecipe({
+    ...EASY_KITS.empty,
+    rows: ['b.b.b.b.b', 'w.w.w.w.w', 'l.l.l.l.l'],
+  });
+  assert.equal(easyPartCount(threeRow), 15);
+  assert.equal(trussChangeLoss(threeRow, 'ring'), 10);
+
+  const fullRing = parseEasyRecipe({
+    ...EASY_KITS['laser-dome'],
+    rows: ['bbbbbbbbbbbb'],
+  });
+  assert.equal(easyPartCount(fullRing), 12);
+  assert.equal(trussChangeLoss(fullRing, 'straight'), 3);
 });

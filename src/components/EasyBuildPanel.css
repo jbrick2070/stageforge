@@ -840,3 +840,26 @@
   align-items: flex-start;
   gap: 6px;
 }
+
+.easy-confirm-box {
+  margin-top: 8px;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid #d99a3c;
+  background: rgba(88, 56, 16, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 11.5px;
+  color: #fde68a;
+}
+
+.easy-confirm-box p {
+  margin: 0;
+}
+
+.easy-confirm-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
