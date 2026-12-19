@@ -909,63 +909,52 @@ export function evaluateBlendEdgeGain(u: number, v: number, blend?: AvBlendEdge)
   return gain;
 }
 
-/**
- * Render the full-screen mapped projector output onto a 2D `<canvas>` using the shared homography
- * solver, projector `outputCorners` keystone, `blendEdge` soft-edge ramp, and immediate blackout.
- * Uses zero extra WebGL render targets (safe alongside XR and low-memory GPUs).
- */
-export function renderMappedProjectorOutput(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  height: number,
-  options: {
-    source: CanvasImageSource | null;
-    projector?: AvProjector;
-    mapping?: AvVideoMapping;
-    masterLevel: number;
-    showGrid?: boolean;
-  },
-): void {
-  ctx.save();
-  ctx.fillStyle = '#000000';
-  ctx.fillRect(0, 0, width, height);
+const WARP_GRID_STEPS = 8;
+const MAX_WARP_PLANS = 16;
 
-  if (options.masterLevel <= 0) {
-    ctx.restore();
-    return;
+interface WarpPlan {
+  polyPx: Array<[number, number]>;
+  forward: ReturnType<typeof computeQuadHomography>;
+  inverse: ReturnType<typeof invertMat3>;
+  /** Per triangle: affine a,b,c,d,e,f followed by destination x0,y0,x1,y1,x2,y2. */
+  triangles: Float64Array;
+  triangleCount: number;
+}
+
+const warpPlans = new Map<string, WarpPlan>();
+
+function isUnitQuad(corners: AvUvQuad): boolean {
+  for (let i = 0; i < 4; i++) {
+    if (Math.abs(corners[i][0] - UNIT_UV_QUAD[i][0]) > 1e-9 || Math.abs(corners[i][1] - UNIT_UV_QUAD[i][1]) > 1e-9) return false;
   }
+  return true;
+}
 
-  const corners: AvUvQuad = options.projector?.outputCorners ?? UNIT_UV_QUAD;
+/** Warp coefficients depend only on corners and canvas/source dimensions, so frames reuse them. */
+function getWarpPlan(corners: AvUvQuad, width: number, height: number, srcW: number, srcH: number): WarpPlan {
+  const key = `${corners.map((c) => `${c[0]},${c[1]}`).join('|')}#${width}x${height}#${srcW}x${srcH}`;
+  const cached = warpPlans.get(key);
+  if (cached) return cached;
   const forward = computeQuadHomography(UNIT_UV_QUAD, corners, true);
   const inverse = invertMat3(forward);
-
-  // Sample source onto an offscreen/direct subdivided mesh (12x12 grid gives crisp projective keystone on Canvas2D)
-  const src = options.source ?? createMappingTestCardCanvas(options.mapping?.label ?? options.projector?.label ?? 'OUTPUT');
-  const srcW = (src as HTMLVideoElement).videoWidth || (src as HTMLImageElement).naturalWidth || (src as HTMLCanvasElement).width || 1024;
-  const srcH = (src as HTMLVideoElement).videoHeight || (src as HTMLImageElement).naturalHeight || (src as HTMLCanvasElement).height || 576;
-
-  // Compute bounding rect of warped quad in canvas pixels (flipping V so UV v=0 is bottom, v=1 is top)
   const toPx = (u: number, v: number): [number, number] => [u * width, (1 - v) * height];
   const polyPx = corners.map(([u, v]) => toPx(u, v));
-
-  ctx.save();
-  ctx.beginPath();
-  ctx.moveTo(polyPx[0][0], polyPx[0][1]);
-  ctx.lineTo(polyPx[1][0], polyPx[1][1]);
-  ctx.lineTo(polyPx[2][0], polyPx[2][1]);
-  ctx.lineTo(polyPx[3][0], polyPx[3][1]);
-  ctx.closePath();
-  ctx.clip();
-
-  // Subdivide [0,1]^2 into perspective-accurate triangles using the forward homography
-  const steps = 8;
-  ctx.globalAlpha = Math.max(0, Math.min(1, options.masterLevel));
-  for (let iy = 0; iy < steps; iy++) {
-    const v0 = iy / steps;
-    const v1 = (iy + 1) / steps;
-    for (let ix = 0; ix < steps; ix++) {
-      const u0 = ix / steps;
-      const u1 = (ix + 1) / steps;
+  const triangles = new Float64Array(WARP_GRID_STEPS * WARP_GRID_STEPS * 2 * 12);
+  let triangleCount = 0;
+  const push = (s0: [number, number], s1: [number, number], s2: [number, number],
+    d0: [number, number], d1: [number, number], d2: [number, number]) => {
+    const affine = triangleAffine(s0, s1, s2, d0, d1, d2);
+    if (!affine) return;
+    const base = triangleCount++ * 12;
+    triangles.set(affine, base);
+    triangles.set([d0[0], d0[1], d1[0], d1[1], d2[0], d2[1]], base + 6);
+  };
+  for (let iy = 0; iy < WARP_GRID_STEPS; iy++) {
+    const v0 = iy / WARP_GRID_STEPS;
+    const v1 = (iy + 1) / WARP_GRID_STEPS;
+    for (let ix = 0; ix < WARP_GRID_STEPS; ix++) {
+      const u0 = ix / WARP_GRID_STEPS;
+      const u1 = (ix + 1) / WARP_GRID_STEPS;
       const p00 = applyHomography(forward, u0, v0);
       const p10 = applyHomography(forward, u1, v0);
       const p11 = applyHomography(forward, u1, v1);
@@ -980,82 +969,173 @@ export function renderMappedProjectorOutput(
       const s10: [number, number] = [u1 * srcW, (1 - v0) * srcH];
       const s11: [number, number] = [u1 * srcW, (1 - v1) * srcH];
       const s01: [number, number] = [u0 * srcW, (1 - v1) * srcH];
-      drawTexturedTriangle(ctx, src, s00, s10, s11, d00, d10, d11);
-      drawTexturedTriangle(ctx, src, s00, s11, s01, d00, d11, d01);
+      push(s00, s10, s11, d00, d10, d11);
+      push(s00, s11, s01, d00, d11, d01);
     }
   }
-  ctx.restore();
-
-  // Apply soft-edge blend masks (destination-in alpha ramps on left/right/top/bottom)
-  const blend = options.projector?.blendEdge;
-  if (blend && (blend.left || blend.right || blend.top || blend.bottom)) {
-    const drawEdgeShade = (x0: number, y0: number, x1: number, y1: number, rx: number, ry: number, rw: number, rh: number) => {
-      const grad = ctx.createLinearGradient(x0, y0, x1, y1);
-      const stops = 8;
-      for (let i = 0; i <= stops; i++) {
-        const f = i / stops;
-        const g = evaluateBlendEdgeGain(f, 0.5, { left: 1, gamma: blend.gamma });
-        grad.addColorStop(f, `rgba(0, 0, 0, ${(1 - g).toFixed(4)})`);
-      }
-      ctx.fillStyle = grad;
-      ctx.fillRect(rx, ry, rw, rh);
-    };
-    if (blend.left) drawEdgeShade(0, 0, blend.left * width, 0, 0, 0, blend.left * width, height);
-    if (blend.right) drawEdgeShade(width, 0, (1 - blend.right) * width, 0, (1 - blend.right) * width, 0, blend.right * width, height);
-    if (blend.top) drawEdgeShade(0, 0, 0, blend.top * height, 0, 0, width, blend.top * height);
-    if (blend.bottom) drawEdgeShade(0, height, 0, (1 - blend.bottom) * height, 0, (1 - blend.bottom) * height, width, blend.bottom * height);
-  }
-
-  // Optional calibration keystone outline + inverse-homography verification crosshair
-  if (options.showGrid) {
-    ctx.strokeStyle = '#38bdf8';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(polyPx[0][0], polyPx[0][1]);
-    ctx.lineTo(polyPx[1][0], polyPx[1][1]);
-    ctx.lineTo(polyPx[2][0], polyPx[2][1]);
-    ctx.lineTo(polyPx[3][0], polyPx[3][1]);
-    ctx.closePath();
-    ctx.stroke();
-
-    // Verify center point round-trips cleanly through inverse homography
-    const center = applyHomography(forward, 0.5, 0.5);
-    if (center && applyHomography(inverse, center[0], center[1])) {
-      const [cx, cy] = toPx(center[0], center[1]);
-      ctx.strokeStyle = '#facc15';
-      ctx.beginPath();
-      ctx.moveTo(cx - 14, cy); ctx.lineTo(cx + 14, cy);
-      ctx.moveTo(cx, cy - 14); ctx.lineTo(cx, cy + 14);
-      ctx.stroke();
-    }
-  }
-
-  ctx.restore();
+  const plan: WarpPlan = { polyPx, forward, inverse, triangles, triangleCount };
+  if (warpPlans.size >= MAX_WARP_PLANS) warpPlans.clear();
+  warpPlans.set(key, plan);
+  return plan;
 }
 
-function drawTexturedTriangle(
+/**
+ * Render the full-screen mapped projector output onto a 2D `<canvas>` using the shared homography
+ * solver, projector `outputCorners` keystone, `blendEdge` soft-edge ramp, and immediate blackout.
+ * Uses zero extra WebGL render targets (safe alongside XR and low-memory GPUs).
+ *
+ * Every `save()` is paired with a `restore()` in `finally`. If a draw throws, the whole canvas is
+ * painted black from a clean state before the error propagates, so a failed frame never leaves a
+ * half-clipped image or leaks canvas state into the next frame.
+ */
+export function renderMappedProjectorOutput(
   ctx: CanvasRenderingContext2D,
-  img: CanvasImageSource,
+  width: number,
+  height: number,
+  options: {
+    source: CanvasImageSource | null;
+    projector?: AvProjector;
+    mapping?: AvVideoMapping;
+    masterLevel: number;
+    showGrid?: boolean;
+  },
+): void {
+  ctx.save();
+  try {
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, width, height);
+    if (options.masterLevel <= 0) return;
+
+    const corners: AvUvQuad = options.projector?.outputCorners ?? UNIT_UV_QUAD;
+    const src = options.source ?? createMappingTestCardCanvas(options.mapping?.label ?? options.projector?.label ?? 'OUTPUT');
+    const srcW = (src as HTMLVideoElement).videoWidth || (src as HTMLImageElement).naturalWidth || (src as HTMLCanvasElement).width || 1024;
+    const srcH = (src as HTMLVideoElement).videoHeight || (src as HTMLImageElement).naturalHeight || (src as HTMLCanvasElement).height || 576;
+    const alpha = Math.max(0, Math.min(1, options.masterLevel));
+    const identity = isUnitQuad(corners);
+    const plan = identity ? null : getWarpPlan(corners, width, height, srcW, srcH);
+
+    ctx.save();
+    try {
+      ctx.globalAlpha = alpha;
+      if (!plan) {
+        // Identity keystone: one scaled blit instead of 128 triangle draws.
+        ctx.drawImage(src, 0, 0, width, height);
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(plan.polyPx[0][0], plan.polyPx[0][1]);
+        ctx.lineTo(plan.polyPx[1][0], plan.polyPx[1][1]);
+        ctx.lineTo(plan.polyPx[2][0], plan.polyPx[2][1]);
+        ctx.lineTo(plan.polyPx[3][0], plan.polyPx[3][1]);
+        ctx.closePath();
+        ctx.clip();
+        for (let i = 0; i < plan.triangleCount; i++) drawWarpedTriangle(ctx, src, plan.triangles, i * 12);
+      }
+    } finally {
+      ctx.restore();
+    }
+
+    // Apply soft-edge blend masks (destination-in alpha ramps on left/right/top/bottom)
+    const blend = options.projector?.blendEdge;
+    if (blend && (blend.left || blend.right || blend.top || blend.bottom)) {
+      const drawEdgeShade = (x0: number, y0: number, x1: number, y1: number, rx: number, ry: number, rw: number, rh: number) => {
+        const grad = ctx.createLinearGradient(x0, y0, x1, y1);
+        const stops = 8;
+        for (let i = 0; i <= stops; i++) {
+          const f = i / stops;
+          const g = evaluateBlendEdgeGain(f, 0.5, { left: 1, gamma: blend.gamma });
+          grad.addColorStop(f, `rgba(0, 0, 0, ${(1 - g).toFixed(4)})`);
+        }
+        ctx.fillStyle = grad;
+        ctx.fillRect(rx, ry, rw, rh);
+      };
+      if (blend.left) drawEdgeShade(0, 0, blend.left * width, 0, 0, 0, blend.left * width, height);
+      if (blend.right) drawEdgeShade(width, 0, (1 - blend.right) * width, 0, (1 - blend.right) * width, 0, blend.right * width, height);
+      if (blend.top) drawEdgeShade(0, 0, 0, blend.top * height, 0, 0, width, blend.top * height);
+      if (blend.bottom) drawEdgeShade(0, height, 0, (1 - blend.bottom) * height, 0, (1 - blend.bottom) * height, width, blend.bottom * height);
+    }
+
+    // Optional calibration keystone outline + inverse-homography verification crosshair
+    if (options.showGrid) {
+      const { polyPx, forward, inverse } = plan ?? getWarpPlan(corners, width, height, srcW, srcH);
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(polyPx[0][0], polyPx[0][1]);
+      ctx.lineTo(polyPx[1][0], polyPx[1][1]);
+      ctx.lineTo(polyPx[2][0], polyPx[2][1]);
+      ctx.lineTo(polyPx[3][0], polyPx[3][1]);
+      ctx.closePath();
+      ctx.stroke();
+
+      // Verify center point round-trips cleanly through inverse homography
+      const center = applyHomography(forward, 0.5, 0.5);
+      if (center && applyHomography(inverse, center[0], center[1])) {
+        const cx = center[0] * width;
+        const cy = (1 - center[1]) * height;
+        ctx.strokeStyle = '#facc15';
+        ctx.beginPath();
+        ctx.moveTo(cx - 14, cy); ctx.lineTo(cx + 14, cy);
+        ctx.moveTo(cx, cy - 14); ctx.lineTo(cx, cy + 14);
+        ctx.stroke();
+      }
+    }
+  } catch (error) {
+    // Inner scopes are already unwound, so this fill covers the full canvas with no inherited clip or transform.
+    try {
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(0, 0, width, height);
+    } catch { /* the original error is the one worth reporting */ }
+    throw error;
+  } finally {
+    ctx.restore();
+  }
+}
+
+/**
+ * Redraw gate for the static output preview: video and other moving sources always redraw, while a
+ * static source (test card, still image) redraws only when one of its inputs changed.
+ */
+export function createPreviewRedrawGate(): (isStatic: boolean, ...inputs: readonly unknown[]) => boolean {
+  let last: readonly unknown[] | null = null;
+  return (isStatic, ...inputs) => {
+    if (!isStatic) {
+      last = null;
+      return true;
+    }
+    if (last && last.length === inputs.length && inputs.every((value, i) => Object.is(value, last![i]))) return false;
+    last = inputs;
+    return true;
+  };
+}
+
+/** Affine matrix mapping source triangle `s` onto destination triangle `d`, or null for a degenerate source. */
+function triangleAffine(
   s0: [number, number], s1: [number, number], s2: [number, number],
   d0: [number, number], d1: [number, number], d2: [number, number],
-): void {
+): [number, number, number, number, number, number] | null {
   const denom = s0[0] * (s1[1] - s2[1]) + s1[0] * (s2[1] - s0[1]) + s2[0] * (s0[1] - s1[1]);
-  if (Math.abs(denom) < 1e-6) return;
+  if (Math.abs(denom) < 1e-6) return null;
   const a = (d0[0] * (s1[1] - s2[1]) + d1[0] * (s2[1] - s0[1]) + d2[0] * (s0[1] - s1[1])) / denom;
   const b = (d0[1] * (s1[1] - s2[1]) + d1[1] * (s2[1] - s0[1]) + d2[1] * (s0[1] - s1[1])) / denom;
   const c = (d0[0] * (s2[0] - s1[0]) + d1[0] * (s0[0] - s2[0]) + d2[0] * (s1[0] - s0[0])) / denom;
   const d = (d0[1] * (s2[0] - s1[0]) + d1[1] * (s0[0] - s2[0]) + d2[1] * (s1[0] - s0[0])) / denom;
   const e = (d0[0] * (s1[0] * s2[1] - s2[0] * s1[1]) + d1[0] * (s2[0] * s0[1] - s0[0] * s2[1]) + d2[0] * (s0[0] * s1[1] - s1[0] * s0[1])) / denom;
   const f = (d0[1] * (s1[0] * s2[1] - s2[0] * s1[1]) + d1[1] * (s2[0] * s0[1] - s0[0] * s2[1]) + d2[1] * (s0[0] * s1[1] - s1[0] * s0[1])) / denom;
+  return [a, b, c, d, e, f];
+}
 
+function drawWarpedTriangle(ctx: CanvasRenderingContext2D, img: CanvasImageSource, t: Float64Array, o: number): void {
   ctx.save();
-  ctx.beginPath();
-  ctx.moveTo(d0[0], d0[1]);
-  ctx.lineTo(d1[0], d1[1]);
-  ctx.lineTo(d2[0], d2[1]);
-  ctx.closePath();
-  ctx.clip();
-  ctx.transform(a, b, c, d, e, f);
-  ctx.drawImage(img, 0, 0);
-  ctx.restore();
+  try {
+    ctx.beginPath();
+    ctx.moveTo(t[o + 6], t[o + 7]);
+    ctx.lineTo(t[o + 8], t[o + 9]);
+    ctx.lineTo(t[o + 10], t[o + 11]);
+    ctx.closePath();
+    ctx.clip();
+    ctx.transform(t[o], t[o + 1], t[o + 2], t[o + 3], t[o + 4], t[o + 5]);
+    ctx.drawImage(img, 0, 0);
+  } finally {
+    ctx.restore();
+  }
 }

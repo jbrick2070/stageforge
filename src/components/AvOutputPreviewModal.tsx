@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { NativeStage } from '../data/showFile';
 import {
   createMappingTestCardCanvas,
+  createPreviewRedrawGate,
   renderMappedProjectorOutput,
 } from '../engine/avVideoMapping';
 
@@ -84,6 +85,7 @@ export function AvOutputPreviewModal({
   useEffect(() => {
     let rafId = 0;
     let alive = true;
+    const shouldRedraw = createPreviewRedrawGate();
     const render = () => {
       if (!alive) return;
       const canvas = canvasRef.current;
@@ -102,6 +104,7 @@ export function AvOutputPreviewModal({
         let source: CanvasImageSource | null = activeMapping
           ? getPreviewSource(activeMapping.id)
           : null;
+        let isStaticSource = false;
         if (!source) {
           const cardLabel = activeMapping?.label || activeProjector?.label || 'Mapped Output';
           if (!fallbackCardRef.current || fallbackCardRef.current.key !== cardLabel) {
@@ -111,18 +114,25 @@ export function AvOutputPreviewModal({
             };
           }
           source = fallbackCardRef.current.canvas;
+          isStaticSource = true;
+        } else if (typeof HTMLImageElement !== 'undefined' && source instanceof HTMLImageElement) {
+          // A still image that is still loading keeps redrawing until it is decodable.
+          isStaticSource = source.complete && source.naturalWidth > 0;
         }
-        try {
-          renderMappedProjectorOutput(ctx, canvas.width, canvas.height, {
-            source,
-            projector: activeProjector ?? undefined,
-            mapping: activeMapping ?? undefined,
-            masterLevel: isBlack ? 0 : getMasterLevel(),
-            showGrid,
-          });
-        } catch {
-          ctx.fillStyle = '#000000';
-          ctx.fillRect(0, 0, canvas.width, canvas.height);
+        const masterLevel = isBlack ? 0 : getMasterLevel();
+        // A static card/still only needs redrawing when its inputs change; blackout is an input, so it lands next frame.
+        if (shouldRedraw(isStaticSource, source, canvas.width, canvas.height, masterLevel, showGrid)) {
+          try {
+            renderMappedProjectorOutput(ctx, canvas.width, canvas.height, {
+              source,
+              projector: activeProjector ?? undefined,
+              mapping: activeMapping ?? undefined,
+              masterLevel,
+              showGrid,
+            });
+          } catch {
+            // The renderer already painted a full-canvas black fallback with balanced canvas state.
+          }
         }
       }
       rafId = requestAnimationFrame(render);

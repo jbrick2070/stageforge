@@ -397,6 +397,8 @@ function createShowControlService({
   }
 
   function handleArtNetTcDatagram(msg, rinfo) {
+    // A datagram racing a release (or arriving with receive turned off) must never reach the renderer.
+    if (!artnetTcRelease || !activeConfig.artnetTcRxEnabled) return;
     const senderKey = rinfo && rinfo.address ? rinfo.address : 'unknown';
     if (!takeTcToken(senderKey)) return;
     const decoded = decodeArtNetTimecode(msg);
@@ -437,6 +439,31 @@ function createShowControlService({
     ]);
   }
 
+  // An explicit receiver stop from the owning window takes effect even when another field of the same
+  // request is rejected. Other windows can never stop the owner's receivers.
+  async function honorExplicitReceiverStop(rawConfig, windowOwnerId) {
+    if (!rawConfig || ownerId !== (windowOwnerId ?? null)) return;
+    const stopOsc = rawConfig.oscRxEnabled === false && oscRxSocket;
+    const stopArtnet = rawConfig.artnetTcRxEnabled === false && artnetTcRelease;
+    if (!stopOsc && !stopArtnet) return;
+    const myGen = ++configGen;
+    if (stopOsc) {
+      activeConfig.oscRxEnabled = false;
+      await closeOscReceiver();
+    }
+    if (stopArtnet) {
+      activeConfig.artnetTcRxEnabled = false;
+      clearTcCoalesce();
+      const release = artnetTcRelease;
+      artnetTcRelease = null;
+      artnetTcBoundPort = null;
+      await release().catch(() => {});
+    }
+    if (configGen !== myGen) return;
+    if (!isActive()) ownerId = null;
+    emitStatus(windowOwnerId);
+  }
+
   function configure(rawConfig, windowOwnerId) {
     assertOnlyKeys(rawConfig, CONFIG_KEYS, 'Show control config');
     const run = opQueue.then(async () => {
@@ -444,13 +471,7 @@ function createShowControlService({
       try {
         nextConfig = validateShowControlConfig(rawConfig, { allowZeroPort });
       } catch (err) {
-        // An explicit stop from the owner still takes effect if another config field is rejected.
-        if (rawConfig.oscRxEnabled === false && oscRxSocket && ownerId === (windowOwnerId ?? null)) {
-          activeConfig.oscRxEnabled = false;
-          await closeOscReceiver();
-          if (!isActive()) ownerId = null;
-          emitStatus(windowOwnerId);
-        }
+        await honorExplicitReceiverStop(rawConfig, windowOwnerId);
         throw err;
       }
       return applyConfigure(nextConfig, windowOwnerId);

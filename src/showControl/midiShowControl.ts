@@ -13,6 +13,8 @@ import {
 } from './timecode';
 
 export const MSC_MAX_SYSEX_BYTES = 128;
+/** A locked MTC source that stays silent this long yields to another complete source. */
+export const MTC_LOCK_DROPOUT_MS = 500;
 
 export interface TimecodeEvent {
   source: 'mtc' | 'artnetTC' | 'ltc';
@@ -347,7 +349,11 @@ export class MidiShowControlClient {
   private selectedInputId: string = 'all';
   private selectedOutputId: string = '';
   private mscFilter: MscFilterOptions = { deviceId: 0x7f };
-  private mtcDecoder = new MtcDecoder();
+  /** One decoder per input port so partial frames from different ports never merge. */
+  private mtcDecoders = new Map<string, MtcDecoder>();
+  /** Chase follows exactly one source until it drops out or the operator changes selection. */
+  private mtcLockedInputId: string | null = null;
+  private mtcLockedAt = 0;
   private mtcTokens = 500;
   private mtcLastRefill = Date.now();
   private mscTokens = 500;
@@ -424,17 +430,19 @@ export class MidiShowControlClient {
     if (!data || data.byteLength === 0) return;
     const status = data[0];
     // Classify by status byte FIRST so unrelated CC/0xF8 MIDI clock floods cannot starve MTC/MSC (M4).
+    const port = (ev.currentTarget ?? ev.target) as { id?: string } | null;
+    const portId = port?.id ?? '';
     if (status === 0xf1 && data.byteLength >= 2) {
       if (!this.mtcEnabled || !this.takeMtcToken()) return;
-      const tc = this.mtcDecoder.feedQuarterFrame(data[1], Date.now());
-      if (tc) this.onEvent(tc);
+      const now = Date.now();
+      this.emitMtc(portId, this.decoderFor(portId).feedQuarterFrame(data[1], now), now);
       return;
     }
     if (status === 0xf0 && data.byteLength >= 7 && data.byteLength <= MSC_MAX_SYSEX_BYTES) {
       if (this.mtcEnabled && data.byteLength === 10 && data[3] === 0x01 && data[4] === 0x01) {
         if (!this.takeMtcToken()) return;
-        const tc = this.mtcDecoder.feedFullFrame(data, this.mscFilter.deviceId, Date.now());
-        if (tc) this.onEvent(tc);
+        const now = Date.now();
+        this.emitMtc(portId, this.decoderFor(portId).feedFullFrame(data, this.mscFilter.deviceId, now), now);
         return;
       }
       if (this.mscEnabled && data[3] === 0x02) {
@@ -445,18 +453,58 @@ export class MidiShowControlClient {
     }
   };
 
+  private decoderFor(portId: string): MtcDecoder {
+    let decoder = this.mtcDecoders.get(portId);
+    if (!decoder) {
+      decoder = new MtcDecoder();
+      this.mtcDecoders.set(portId, decoder);
+    }
+    return decoder;
+  }
+
+  /** Forward a complete timecode only from the locked source; a lock is released after MTC_LOCK_DROPOUT_MS of silence. */
+  private emitMtc(portId: string, tc: TimecodeEvent | null, now: number) {
+    if (!tc) return;
+    if (this.mtcLockedInputId !== null && this.mtcLockedInputId !== portId) {
+      if (now - this.mtcLockedAt <= MTC_LOCK_DROPOUT_MS) return;
+    }
+    this.mtcLockedInputId = portId;
+    this.mtcLockedAt = now;
+    this.onEvent(tc);
+  }
+
+  /** Drop all partial frames and the source lock (disconnect, reassignment, transport reset). */
+  resetTimecode() {
+    for (const decoder of this.mtcDecoders.values()) decoder.reset();
+    this.mtcDecoders.clear();
+    this.mtcLockedInputId = null;
+    this.mtcLockedAt = 0;
+  }
+
   private rebindInputs() {
     for (const input of this.boundInputs) {
       input.removeEventListener('midimessage', this.handleMidiMessage);
     }
     this.boundInputs.clear();
-    if (!this.access || (!this.mtcEnabled && !this.mscEnabled)) return;
-    this.access.inputs.forEach((input) => {
-      if (this.selectedInputId === 'all' || input.id === this.selectedInputId) {
-        input.addEventListener('midimessage', this.handleMidiMessage);
-        this.boundInputs.add(input);
+    if (this.access && (this.mtcEnabled || this.mscEnabled)) {
+      this.access.inputs.forEach((input) => {
+        if (input.state === 'disconnected') return;
+        if (this.selectedInputId === 'all' || input.id === this.selectedInputId) {
+          input.addEventListener('midimessage', this.handleMidiMessage);
+          this.boundInputs.add(input);
+        }
+      });
+    }
+    // Ports that vanished or were deselected lose their partial frames; a vanished lock owner releases the lock.
+    const boundIds = new Set<string>();
+    for (const input of this.boundInputs) boundIds.add(input.id);
+    for (const [id, decoder] of this.mtcDecoders) {
+      if (!boundIds.has(id)) {
+        decoder.reset();
+        this.mtcDecoders.delete(id);
       }
-    });
+    }
+    if (this.mtcLockedInputId !== null && !boundIds.has(this.mtcLockedInputId)) this.mtcLockedInputId = null;
   }
 
   async connect(): Promise<MidiStatus> {
@@ -500,12 +548,13 @@ export class MidiShowControlClient {
     outputId: string;
     deviceId: number;
   }) {
+    const nextInputId = opts.inputId || 'all';
+    if (!opts.mtcEnabled || nextInputId !== this.selectedInputId) this.resetTimecode();
     this.mtcEnabled = opts.mtcEnabled;
     this.mscEnabled = opts.mscEnabled;
-    this.selectedInputId = opts.inputId || 'all';
+    this.selectedInputId = nextInputId;
     this.selectedOutputId = opts.outputId || '';
     this.mscFilter = { deviceId: opts.deviceId };
-    if (!opts.mtcEnabled) this.mtcDecoder.reset();
     this.rebindInputs();
   }
 
@@ -593,6 +642,6 @@ export class MidiShowControlClient {
       this.access.onstatechange = null;
       this.access = null;
     }
-    this.mtcDecoder.reset();
+    this.resetTimecode();
   }
 }

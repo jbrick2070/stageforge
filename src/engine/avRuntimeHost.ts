@@ -37,6 +37,8 @@ export class AvRuntimeHost {
   private readonly cameraFrustums: AvCameraFrustumOverlay3D;
   private readonly cameraPip: AvCameraPipRenderer;
   private readonly transportStates = new Map<string, { playing: boolean; offsetSeconds: number; anchoredAtMs: number }>();
+  /** Mapping ids that have at least one authored screen cue; before their first cue they hold at offset 0. */
+  private readonly cuedTargets = new Set<string>();
   private overlayVisible = true;
   private lastStage?: NativeStage;
   private pipShot: ShowCameraShot | null = null;
@@ -58,9 +60,14 @@ export class AvRuntimeHost {
     this.lastStage = stage;
     const list = stage?.av?.videoMappings ?? [];
     try {
+      this.refreshCuedTargets(stage, list);
       this.mappings.sync(list);
       for (const [id, transport] of this.transportStates) {
         this.mappings.applyTransport(id, transport);
+      }
+      // Cued mappings that have not reached a cue yet must hold at zero, never free-run.
+      for (const id of this.cuedTargets) {
+        if (!this.transportStates.has(id)) this.holdUntilCued(id);
       }
     } catch (err) {
       this.mappingHost.onError?.(err instanceof Error ? err.message : 'Could not sync AV video mappings.');
@@ -75,6 +82,28 @@ export class AvRuntimeHost {
       return;
     }
     this.projectorOverlay.update(rig, stage, true);
+  }
+
+  private refreshCuedTargets(stage: NativeStage | undefined, list: readonly { id: string }[]): void {
+    const live = new Set(list.map((m) => m.id));
+    this.cuedTargets.clear();
+    for (const event of stage?.screenEvents ?? []) {
+      if (live.has(event.target)) this.cuedTargets.add(event.target);
+    }
+    for (const id of [...this.transportStates.keys()]) {
+      if (!live.has(id)) this.transportStates.delete(id);
+    }
+  }
+
+  private holdUntilCued(id: string): void {
+    const current = this.transportStates.get(id);
+    if (current && !current.playing && current.offsetSeconds === 0) {
+      this.mappings.applyTransport(id, current);
+      return;
+    }
+    const held = { playing: false, offsetSeconds: 0, anchoredAtMs: performance.now() };
+    this.transportStates.set(id, held);
+    this.mappings.applyTransport(id, held);
   }
 
   setOverlayVisible(visible: boolean, rig: RigConfig | undefined, stage: NativeStage | undefined, allowOverlay: boolean): void {
@@ -184,6 +213,9 @@ export class AvRuntimeHost {
         const transport = { playing: st.playing, offsetSeconds: st.offsetSeconds ?? 0, anchoredAtMs };
         this.transportStates.set(m.id, transport);
         this.mappings.applyTransport(m.id, transport);
+      } else if (this.cuedTargets.has(m.id)) {
+        // Before the first cue (including after a backward seek) a cued mapping is paused at zero; uncued ones keep looping.
+        this.holdUntilCued(m.id);
       }
     }
   }

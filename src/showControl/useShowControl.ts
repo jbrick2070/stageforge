@@ -16,6 +16,7 @@ import {
   type MidiStatus,
   type TimecodeEvent,
 } from './midiShowControl';
+import { isValidUnicastIpv4 } from './ipv4';
 import type { NormalizedTriggerEvent, OscWebSocketClient, OscWsState } from './oscCodec';
 import {
   DAY_MS,
@@ -118,13 +119,13 @@ export function loadShowControlSettings(): ShowControlSettings {
       oscPort: clampInt(parsed.oscPort, 1024, 65535, defaults.oscPort),
       oscAllowAllInterfaces: Boolean(parsed.oscAllowAllInterfaces),
       oscTxEnabled: Boolean(parsed.oscTxEnabled),
-      oscTxHost: typeof parsed.oscTxHost === 'string' && parsed.oscTxHost.length <= 64 ? parsed.oscTxHost : defaults.oscTxHost,
+      oscTxHost: typeof parsed.oscTxHost === 'string' && isValidUnicastIpv4(parsed.oscTxHost) ? parsed.oscTxHost : defaults.oscTxHost,
       oscTxPort: clampInt(parsed.oscTxPort, 1024, 65535, defaults.oscTxPort),
       oscWsUrl: typeof parsed.oscWsUrl === 'string' && parsed.oscWsUrl.length <= 256 ? parsed.oscWsUrl : defaults.oscWsUrl,
       midiInputId: typeof parsed.midiInputId === 'string' && parsed.midiInputId.length <= 128 ? parsed.midiInputId : defaults.midiInputId,
       midiOutputId: typeof parsed.midiOutputId === 'string' && parsed.midiOutputId.length <= 128 ? parsed.midiOutputId : defaults.midiOutputId,
       midiDeviceId: clampInt(parsed.midiDeviceId, 0, 127, defaults.midiDeviceId),
-      artnetTcTxHost: typeof parsed.artnetTcTxHost === 'string' && parsed.artnetTcTxHost.length <= 64 ? parsed.artnetTcTxHost : defaults.artnetTcTxHost,
+      artnetTcTxHost: typeof parsed.artnetTcTxHost === 'string' && isValidUnicastIpv4(parsed.artnetTcTxHost) ? parsed.artnetTcTxHost : defaults.artnetTcTxHost,
       frameRate,
       timecodeOffsetMs: clampInt(parsed.timecodeOffsetMs, 0, 86_399_999, defaults.timecodeOffsetMs),
       dropoutMs: clampInt(parsed.dropoutMs, 250, 500, defaults.dropoutMs),
@@ -283,6 +284,7 @@ export function useShowControl(
   const ltcCtrlRef = useRef<LtcLiveController | null>(null);
   const flagsRef = useRef({ oscRxEnabled: false, oscTxActive, artnetTcRxEnabled, artnetTcTxEnabled });
   const oscRxListeningRef = useRef(false);
+  const artnetTcRxListeningRef = useRef(false);
   const desktopConfigGen = useRef(0);
   const desktopConfigPending = useRef(false);
 
@@ -451,11 +453,13 @@ export function useShowControl(
 
   const receiveDesktopStatus = useCallback((st: ShowControlStatusBridge) => {
     oscRxListeningRef.current = st.oscRxListening;
+    artnetTcRxListeningRef.current = st.artnetTcRxListening === true;
     setDesktopStatus(st);
     if (!st.oscRxListening) {
       if (!desktopConfigPending.current) flagsRef.current.oscRxEnabled = false;
       cbRef.current.onClearBumpSource?.('osc-udp:');
     }
+    if (!st.artnetTcRxListening && !desktopConfigPending.current) flagsRef.current.artnetTcRxEnabled = false;
   }, []);
 
   // Subscribe to Electron main-process show control events & status.
@@ -465,6 +469,8 @@ export function useShowControl(
     const unsubEvents = bridge.onShowControlEvent((ev) => {
       if (!enabledRef.current) return;
       if (ev.source === 'osc' && (!flagsRef.current.oscRxEnabled || !oscRxListeningRef.current)) return;
+      // Art-Net timecode needs both the operator's intent and a confirmed listener before it may drive chase.
+      if (ev.source === 'artnetTC' && (!flagsRef.current.artnetTcRxEnabled || !artnetTcRxListeningRef.current)) return;
       if (ev.kind === 'timecode') {
         handleIncomingEvent({
           source: ev.source,
@@ -495,6 +501,7 @@ export function useShowControl(
       desktopConfigGen.current++;
       desktopConfigPending.current = false;
       oscRxListeningRef.current = false;
+      artnetTcRxListeningRef.current = false;
       unsubEvents();
       unsubStatus();
       cbRef.current.onClearBumpSource?.('osc-udp:');
@@ -683,6 +690,7 @@ export function useShowControl(
     // Switching clock mode cancels every timer, stops take playback, resets chase/dedupe, and fires nothing.
     chaseRef.current.reset();
     dedupeRef.current.reset();
+    midiRef.current?.resetTimecode();
     syncLockState('UNLOCKED');
     midiRef.current?.stopMtcOutput();
     clockModeRef.current = nextMode;

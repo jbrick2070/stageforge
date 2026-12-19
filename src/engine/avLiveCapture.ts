@@ -346,7 +346,7 @@ export class AvLiveCaptureManager {
       this.avHost = host;
 
       const latestMapping = opts.getMapping(mappingId);
-      if (!latestMapping) return false;
+      if (!latestMapping || latestMapping.receivers.length === 0) return false;
 
       // L1: Re-check live track state after async ensureAvHost() so a mid-load unplug never commits a dead track.
       if (track.readyState !== 'live') {
@@ -503,7 +503,8 @@ export class AvLiveCaptureManager {
    */
   reconcileMappings(mappings: readonly AvVideoMapping[], validWallIds?: ReadonlySet<string>): void {
     const byId = new Map(mappings.map((m) => [m.id, m]));
-    for (const mappingId of [...this.sessions.keys()]) {
+    // Pending permission/host requests count too: stopping one aborts its generation so a late grant is discarded.
+    for (const mappingId of new Set([...this.sessions.keys(), ...this.pending.keys()])) {
       const m = byId.get(mappingId);
       if (!m) {
         this.stop(mappingId);

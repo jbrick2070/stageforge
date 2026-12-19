@@ -48,6 +48,7 @@ const {
   AvVideoMappingController,
   evaluateBlendEdgeGain,
   patchLedMaterialForAvMapping,
+  createPreviewRedrawGate,
   renderMappedProjectorOutput,
   unpatchLedMaterialForAvMapping,
 } = await compiler.ssrLoadModule('/src/engine/avVideoMapping.ts');
@@ -57,6 +58,7 @@ const {
 } = await compiler.ssrLoadModule('/src/engine/avProjectorOverlay3D.ts');
 const { AV_RUNTIME_HOST_SENTINEL, AvRuntimeHost } = await compiler.ssrLoadModule('/src/engine/avRuntimeHost.ts');
 const { makeShowFileAsync, parseShowFileAsync } = await compiler.ssrLoadModule('/src/data/showFile.ts');
+const { secondaryScreensAt } = await compiler.ssrLoadModule('/src/data/showClock.ts');
 
 function makeLedShaderMaterial() {
   return new THREE.ShaderMaterial({
@@ -815,4 +817,163 @@ test('Wave N review regressions: offline export cue schedule (H1), anchored tran
     globalThis.document = origDoc;
     globalThis.Image = origImage;
   }
+});
+
+test('V2: cued mapped video holds at zero before its first cue, on load and on every backward seek, matching offline export', () => {
+  const origDoc = globalThis.document;
+  const videos = [];
+  globalThis.document = {
+    createElement: (tag) => {
+      if (tag !== 'video') {
+        return { width: 64, height: 64, getContext: () => new Proxy({}, { get: (o, k) => o[k] ?? (() => ({ addColorStop() {}, width: 10 })) }) };
+      }
+      const v = {
+        paused: true, currentTime: 0, duration: 120, readyState: 0, onloadedmetadata: null, onerror: null,
+        play() { this.paused = false; return Promise.resolve(); }, pause() { this.paused = true; },
+        removeAttribute() {}, load() {},
+      };
+      videos.push(v);
+      return v;
+    },
+  };
+  const material = makeLedShaderMaterial();
+  const idCued = 'A2000000-0000-4000-8000-000000000701';
+  const idLoose = 'A2000000-0000-4000-8000-000000000702';
+  const idGone = 'A2000000-0000-4000-8000-000000000703';
+  const mapping = (id, wall) => ({ id, label: id, source: { mediaName: `${id}.mp4` }, receivers: [{ id: `${id}-r`, wallId: wall }] });
+  const stage = {
+    walls: [],
+    screenEvents: [
+      { atMs: 10000, target: idCued, kind: 'video', name: 'cued.mp4', playing: true, offsetSeconds: 0 },
+      { atMs: 20000, target: idCued, kind: 'video', name: 'cued.mp4', playing: false, offsetSeconds: 10 },
+      { atMs: 30000, target: idGone, kind: 'video', name: 'gone.mp4', playing: true, offsetSeconds: 0 },
+    ],
+    av: { videoMappings: [mapping(idCued, 'w1'), mapping(idLoose, 'w2'), mapping(idGone, 'w3')] },
+  };
+  const host = new AvRuntimeHost(new THREE.Scene(), {
+    getLedMaterialForWall: () => material,
+    setWallBorrowedTexture() {},
+    resolveMediaByName: (name) => ({ kind: 'video', url: `blob:${name}` }),
+  });
+  try {
+    host.sync(BASE_RIG, stage, true);
+    const [cued, loose, gone] = videos;
+    const seek = (ms, s = stage) => host.syncSecondaryStates(
+      secondaryScreensAt(s, ms, true, (_, name) => `blob:${name}`));
+    const loaded = (v) => { v.readyState = 2; v.onloadedmetadata?.(); };
+    // Initial load: nothing may play before the first cue, but an uncued mapping keeps looping.
+    seek(0);
+    videos.forEach(loaded);
+    assert.deepEqual([cued.paused, gone.paused, loose.paused], [true, true, false]);
+    seek(15000);
+    assert.ok(!cued.paused && Math.abs(cued.currentTime - 5) < 0.2);
+    seek(25000);
+    assert.ok(cued.paused && Math.abs(cued.currentTime - 10) < 0.2);
+    // Backward seek before the first cue: paused at zero, same as offline export.
+    seek(5000);
+    assert.deepEqual([cued.paused, cued.currentTime], [true, 0]);
+    assert.equal(host.getOfflineExportVideos(5).find((e) => e.video === cued).targetSeconds, 0);
+    assert.equal(loose.paused, false, 'uncued looping video is untouched by seeks');
+    // Forward resume plays again from the cue offset.
+    seek(12000);
+    assert.ok(!cued.paused && Math.abs(cued.currentTime - 2) < 0.2);
+    // A removed mapping drops its cached transport and cue, and cannot be revived by a later sync.
+    const next = { ...stage, screenEvents: stage.screenEvents.filter((e) => e.target !== idGone),
+      av: { videoMappings: [mapping(idCued, 'w1'), mapping(idLoose, 'w2')] } };
+    host.sync(BASE_RIG, next, true);
+    assert.equal(host.transportStates.has(idGone), false);
+    seek(5000, next);
+    assert.deepEqual([cued.paused, cued.currentTime], [true, 0]);
+  } finally {
+    host.dispose();
+    material.dispose();
+    globalThis.document = origDoc;
+  }
+});
+
+function countingCanvas({ failDrawAt = 0 } = {}) {
+  const log = { draws: 0, depth: 0, maxDepth: 0, fills: [], alphaAtDraw: [], clipsAtFill: 0 };
+  let alpha = 1;
+  const stack = [];
+  const ctx = new Proxy({
+    save() { stack.push(alpha); log.depth++; log.maxDepth = Math.max(log.maxDepth, log.depth); },
+    restore() { alpha = stack.pop() ?? alpha; log.depth--; },
+    drawImage() { log.draws++; log.alphaAtDraw.push(alpha); if (failDrawAt && log.draws === failDrawAt) throw new Error('InvalidStateError'); },
+    fillRect(x, y, w, h) { log.fills.push([x, y, w, h, alpha, stack.length]); },
+    createLinearGradient: () => ({ addColorStop() {} }),
+    set globalAlpha(v) { alpha = v; }, get globalAlpha() { return alpha; },
+  }, { get: (o, k) => (k in o ? o[k] : () => {}), set: (o, k, v) => { o[k] = v; return true; } });
+  return { ctx, log };
+}
+const WARPED = [[0.05, 0.02], [0.95, 0.06], [0.9, 0.97], [0.1, 0.93]];
+
+test('V3: a failing warped draw unwinds every nested save, paints a clean full-canvas black fallback and the next frame renders', () => {
+  const projector = { id: 'p', label: 'P', outputCorners: WARPED };
+  for (const failDrawAt of [1, 37, 128]) {
+    const { ctx, log } = countingCanvas({ failDrawAt });
+    for (let frame = 0; frame < 5; frame++) {
+      try {
+        renderMappedProjectorOutput(ctx, 1280, 720, { masterLevel: 1, projector, source: { width: 1280, height: 720 } });
+        assert.ok(frame > 0, 'only the injected first frame fails');
+      } catch (error) {
+        assert.equal(error.message, 'InvalidStateError');
+        assert.equal(frame, 0);
+        const last = log.fills.at(-1);
+        assert.deepEqual(last.slice(0, 4), [0, 0, 1280, 720], 'black fallback covers the full canvas');
+        assert.equal(last[4], 1, 'fallback is not inherited from a clipped/translucent triangle scope');
+        assert.equal(last[5], 1, 'fallback paints only inside the outer scope');
+      }
+      assert.equal(log.depth, 0, `unbalanced save/restore on frame ${frame}`);
+    }
+  }
+});
+
+test('V3: a failing identity blit and a failing source size lookup also leave depth at zero', () => {
+  const { ctx, log } = countingCanvas({ failDrawAt: 1 });
+  assert.throws(() => renderMappedProjectorOutput(ctx, 640, 360, { masterLevel: 0.5, source: { width: 640, height: 360 } }), /InvalidStateError/);
+  assert.equal(log.depth, 0);
+  const bad = { id: 'p', label: 'P', outputCorners: [[0, 0], [1, 0], [0.5, 0.5], [0, 1]] };
+  assert.throws(() => renderMappedProjectorOutput(ctx, 640, 360, { masterLevel: 1, projector: bad, source: { width: 8, height: 8 } }));
+  assert.equal(log.depth, 0);
+});
+
+test('V4: an identity projection takes one scaled source blit per frame (was 128), keeping master, grid, edge blend and blackout', () => {
+  const frames = 60;
+  const run = (options) => {
+    const { ctx, log } = countingCanvas();
+    for (let i = 0; i < frames; i++) renderMappedProjectorOutput(ctx, 1280, 720, { source: { width: 1280, height: 720 }, ...options });
+    return log;
+  };
+  const identity = run({ masterLevel: 1 });
+  assert.equal(identity.draws, frames);
+  assert.equal(identity.depth, 0);
+  const dim = run({ masterLevel: 0.4 });
+  assert.equal(dim.draws, frames);
+  assert.ok(dim.alphaAtDraw.every((a) => Math.abs(a - 0.4) < 1e-9), 'master level applied to the single blit');
+  assert.equal(run({ masterLevel: 0 }).draws, 0, 'blackout draws no source');
+  const blend = run({ masterLevel: 1, showGrid: true, projector: { id: 'p', label: 'P', blendEdge: { left: 0.2, gamma: 2.2 } } });
+  assert.equal(blend.draws, frames);
+  assert.ok(blend.fills.length > frames, 'edge-blend gradient still painted');
+  const warped = run({ masterLevel: 1, projector: { id: 'p', label: 'P', outputCorners: WARPED } });
+  assert.equal(warped.draws / frames, 128, 'a real keystone still uses the full triangle mesh, from cached coefficients');
+});
+
+test('V4: warped output is identical across frames and the static preview gate redraws only on change', () => {
+  const projector = { id: 'p', label: 'P', outputCorners: WARPED };
+  const a = countingCanvas();
+  const b = countingCanvas();
+  const options = { masterLevel: 1, projector, source: { width: 800, height: 450 } };
+  renderMappedProjectorOutput(a.ctx, 1280, 720, options);
+  renderMappedProjectorOutput(b.ctx, 1280, 720, options);
+  assert.equal(a.log.draws, b.log.draws);
+  const gate = createPreviewRedrawGate();
+  const card = {};
+  assert.equal(gate(true, card, 1280, 720, 1, true), true, 'first frame draws');
+  for (let i = 0; i < 59; i++) assert.equal(gate(true, card, 1280, 720, 1, true), false, 'unchanged static card is not redrawn');
+  assert.equal(gate(true, card, 1280, 720, 0, true), true, 'blackout lands on the next frame');
+  assert.equal(gate(true, card, 1280, 720, 0, true), false);
+  assert.equal(gate(true, card, 1920, 1080, 0, true), true, 'resize redraws');
+  assert.equal(gate(false, card, 1920, 1080, 0, true), true, 'a moving source always redraws');
+  assert.equal(gate(false, card, 1920, 1080, 0, true), true);
+  assert.equal(gate(true, card, 1920, 1080, 0, true), true, 'returning to static redraws once');
 });

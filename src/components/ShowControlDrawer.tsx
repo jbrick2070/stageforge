@@ -8,6 +8,7 @@ import { createLtcLiveController, type ProgramAudioGraphRef } from '../showContr
 import type { AiBridgeApi } from '../aiBridge/useAiBridge';
 import type { AudioLtcConfig } from '../types/spectacleTypes';
 import { AiBridgeSection } from './AiBridgeSection';
+import { isValidUnicastIpv4 } from '../showControl/ipv4';
 
 interface ShowControlDrawerProps {
   open: boolean;
@@ -86,13 +87,6 @@ export const ShowControlDrawer: React.FC<ShowControlDrawerProps> = ({ open, cont
 
   if (!open) return null;
 
-  const isValidUnicastIpv4 = (ip: string) => {
-    const m = ip.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-    if (!m) return false;
-    const nums = m.slice(1).map(Number);
-    if (nums.some((n) => n < 0 || n > 255)) return false;
-    return nums[0] !== 0 && nums[0] < 224;
-  };
   const commitPort = (raw: string, fallback: number, field: 'oscPort' | 'oscTxPort', resetDraft: (v: string) => void) => {
     const n = Number(raw);
     const valid = Number.isInteger(n) && n >= 1024 && n <= 65535 ? n : fallback;

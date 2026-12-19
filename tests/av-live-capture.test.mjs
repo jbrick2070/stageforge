@@ -693,3 +693,68 @@ test('AvLiveCaptureManager drives multiple surfaces (incl. pitched A1 wall), res
     dom.restore();
   }
 });
+
+function pendingShareHarness(t) {
+  const original = globalThis.document;
+  globalThis.document = {
+    createElement: () => Object.assign(new EventTarget(), { readyState: 2, play: async () => {}, pause() {} }),
+  };
+  const manager = new AvLiveCaptureManager();
+  t.after(() => {
+    manager.dispose();
+    if (original === undefined) delete globalThis.document;
+    else globalThis.document = original;
+  });
+  const track = Object.assign(new EventTarget(), { readyState: 'live', stop() { this.readyState = 'ended'; } });
+  const stream = { getVideoTracks: () => [track], getTracks: () => [track] };
+  const mapping = { id: 'id', label: 'wall', receivers: [{ wallId: 'aux' }] };
+  const commits = { count: 0 };
+  const host = { commitLiveStream() { commits.count++; }, clearLiveStream() {}, getMappingReceiverWallIds: () => ['aux'] };
+  return { manager, track, stream, mapping, commits, host };
+}
+
+test('V1: delete then Undo while permission is pending never commits the old share', async (t) => {
+  const { manager, track, stream, mapping, commits, host } = pendingShareHarness(t);
+  const permission = Promise.withResolvers();
+  const opening = manager.start('id', 'window', {
+    canEdit: () => true, mediaDevices: { getDisplayMedia: () => permission.promise },
+    ensureAvHost: async () => host, getMapping: () => mapping,
+  });
+  manager.reconcileMappings([{ ...mapping, id: 'second' }], new Set(['aux']));
+  manager.reconcileMappings([mapping], new Set(['aux']));
+  permission.resolve(stream);
+  assert.deepEqual(
+    { opened: await opening, commits: commits.count, state: track.readyState, active: manager.getSnapshot().activeCount },
+    { opened: false, commits: 0, state: 'ended', active: 0 },
+  );
+});
+
+test('V1: delete then Undo while the AV host is still loading never commits and ends the track', async (t) => {
+  const { manager, track, stream, mapping, commits, host } = pendingShareHarness(t);
+  const hostReady = Promise.withResolvers();
+  const opening = manager.start('id', 'window', {
+    canEdit: () => true, mediaDevices: { getDisplayMedia: async () => stream },
+    ensureAvHost: () => hostReady.promise, getMapping: () => mapping,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  manager.reconcileMappings([], new Set(['aux']));
+  manager.reconcileMappings([mapping], new Set(['aux']));
+  hostReady.resolve(host);
+  assert.deepEqual(
+    { opened: await opening, commits: commits.count, state: track.readyState, active: manager.getSnapshot().activeCount },
+    { opened: false, commits: 0, state: 'ended', active: 0 },
+  );
+});
+
+test('V1: losing the last receiver aborts a pending share, while a still-attached mapping is untouched', async (t) => {
+  const { manager, track, stream, mapping, commits, host } = pendingShareHarness(t);
+  const permission = Promise.withResolvers();
+  const opening = manager.start('id', 'window', {
+    canEdit: () => true, mediaDevices: { getDisplayMedia: () => permission.promise },
+    ensureAvHost: async () => host, getMapping: () => mapping,
+  });
+  manager.reconcileMappings([mapping], new Set(['aux']));
+  manager.reconcileMappings([mapping], new Set(['other-wall']));
+  permission.resolve(stream);
+  assert.deepEqual({ opened: await opening, commits: commits.count, state: track.readyState }, { opened: false, commits: 0, state: 'ended' });
+});
