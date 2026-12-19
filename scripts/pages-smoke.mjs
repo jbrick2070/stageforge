@@ -46,8 +46,12 @@ async function smoke(distDir, base) {
   const server = serveUnderBase(distDir, base);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;
-  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  // CI runners have no GPU: use the same software GL as the e2e suite (playwright.config.mjs) so WebGL exists.
+  const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'] });
   const failures = [];
+  let current = 'launch';
+  let activePage;
+  const step = async (name, fn) => { current = name; return fn(); };
   try {
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     // Never let a smoke run reach the network beyond the loopback server.
@@ -56,6 +60,7 @@ async function smoke(distDir, base) {
       return target.origin === origin || ['blob:', 'data:'].includes(target.protocol) ? route.continue() : route.abort();
     });
     const page = await context.newPage();
+    activePage = page;
     page.setDefaultTimeout(30_000);
     page.on('pageerror', (error) => failures.push(`pageerror: ${error.message}`));
     page.on('response', (response) => {
@@ -66,16 +71,16 @@ async function smoke(distDir, base) {
       await page.waitForFunction(() => Boolean(window.stageforgeProbe?.rig));
     };
 
-    await open();
+    await step('open', open);
     const rigName = await page.evaluate(() => window.stageforgeProbe.rig().name);
 
     // Edit: store a cue so the document is dirty.
     const button = (root, name) => root.getByRole('button', { name, exact: true });
     const cues = button(page, 'Show cues');
-    if ((await cues.getAttribute('aria-selected')) !== 'true') await cues.click();
-    await page.getByRole('button', { name: /Store cue/i }).click();
-    await page.getByTestId('store-next-cue-btn').click();
-    await page.locator('main[data-file-dirty="true"]').waitFor();
+    await step('select cues tab', async () => { if ((await cues.getAttribute('aria-selected')) !== 'true') await cues.click(); });
+    await step('open store cue', () => page.getByRole('button', { name: /Store cue/i }).click());
+    await step('store next cue', () => page.getByTestId('store-next-cue-btn').click());
+    await step('wait dirty', () => page.locator('main[data-file-dirty="true"]').waitFor());
 
     // Save: a memory-only file handle captures the exact bytes the app writes.
     await page.evaluate(() => {
@@ -94,11 +99,11 @@ async function smoke(distDir, base) {
       };
       window.showSaveFilePicker = async () => handle;
     });
-    await button(page, 'Show files').click();
+    await step('open show files', () => button(page, 'Show files').click());
     const dialog = page.getByRole('dialog', { name: 'Show files' });
     await dialog.waitFor();
-    await button(dialog, 'Save show JSON').click();
-    await page.waitForFunction(() => window.__saved !== null);
+    await step('save show JSON', () => button(dialog, 'Save show JSON').click());
+    await step('wait saved bytes', () => page.waitForFunction(() => window.__saved !== null));
     const saved = await page.evaluate(() => window.__saved);
     const savedShow = JSON.parse(saved);
     if (!Array.isArray(savedShow.cues) || savedShow.cues.length < 1) failures.push('saved show has no cues');
@@ -106,6 +111,8 @@ async function smoke(distDir, base) {
     // Reopen: a fresh page loads the saved bytes and must show the same rig and cue count.
     await page.close();
     const next = await context.newPage();
+    activePage = next;
+    current = 'reopen';
     next.setDefaultTimeout(30_000);
     next.on('pageerror', (error) => failures.push(`pageerror: ${error.message}`));
     await next.goto(`${origin}${base}?probe`);
@@ -120,6 +127,10 @@ async function smoke(distDir, base) {
     const reopened = await next.evaluate(() => window.stageforgeProbe.rig().name);
     if (reopened !== savedShow.rig?.name) failures.push(`reopened rig "${reopened}" != saved "${savedShow.rig?.name}"`);
     if (!rigName) failures.push('no rig on first open');
+  } catch (error) {
+    // Step name plus Playwright's call log (it names any element intercepting the click), and a screenshot for CI.
+    failures.push(`smoke aborted at "${current}": ${error.message.split('\n').slice(0, 12).join(' | ')}`);
+    await activePage?.screenshot({ path: 'test-results/pages-smoke-failure.png', fullPage: true }).catch(() => {});
   } finally {
     await browser.close();
     await new Promise((resolve) => server.close(resolve));

@@ -49,6 +49,13 @@ jobs:
         env:
           PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path }}
         run: node scripts/pages-smoke.mjs dist "${PAGES_BASE_PATH%/}/"
+      - name: Keep the smoke failure screenshot
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pages-smoke-failure
+          path: test-results/pages-smoke-failure.png
+          if-no-files-found: ignore
       - uses: actions/upload-pages-artifact@v5
         with:
           path: dist
