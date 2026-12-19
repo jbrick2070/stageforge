@@ -51,6 +51,12 @@ test('Use my song in Easy Build shows reading then found status and attaches son
   await expect(status).toContainText(/Lights follow your song: \d+ parts found/, { timeout: 30_000 });
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe.songMap() !== null), { timeout: 30_000 }).toBe(true);
   await page.screenshot({ path: test.info().outputPath('sprint121-song-found-1280.png') });
+
+  // Regression (Round 2 M1): switching to Play synth demo clears the song status
+  await page.getByRole('button', { name: 'Audio settings', exact: true }).click();
+  const settings = page.getByRole('region', { name: 'Audio settings', exact: true });
+  await settings.getByRole('button', { name: 'Play synth demo', exact: true }).click();
+  await expect(page.getByTestId('easy-song-status')).toHaveCount(0);
 });
 
 test('Use my song with a 5-second clip shows plain not-found message', async ({ page }) => {

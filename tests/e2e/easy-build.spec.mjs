@@ -179,8 +179,15 @@ test('starter kit cards show phone badges before pick, and picker fits 390x844',
   try {
     await page.goto('/?probe&no-sw&ui=focused');
     await page.getByTestId('cinema-build').click();
-    await expect(page.getByTestId('easy-kit-badge-empty')).toHaveAttribute('data-friendly', 'true');
-    await expect(page.getByTestId('easy-kit-badge-festival')).toHaveAttribute('data-friendly', 'false');
+    for (const id of ['club', 'festival', 'laser-dome']) {
+      const badge = page.getByTestId(`easy-kit-badge-${id}`);
+      await expect(badge).toHaveAttribute('data-friendly', 'false');
+      await expect(badge).toContainText('Best on a computer');
+    }
+    const emptyBadge = page.getByTestId('easy-kit-badge-empty');
+    await expect(emptyBadge).toHaveAttribute('data-friendly', 'true');
+    await expect(emptyBadge).toContainText('Runs well on phones');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     await page.screenshot({ path: test.info().outputPath('sprint123-kits-390.png') });
     await page.getByTestId('easy-kit-empty').click();
     await expect(page.getByTestId('easy-phone-badge')).toContainText('Runs well on phones');

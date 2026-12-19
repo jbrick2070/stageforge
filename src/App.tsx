@@ -3313,22 +3313,22 @@ export const App: React.FC = () => {
   }, [applyDeskBpm]);
 
   const handleNudgeGrid = useCallback((deltaMs: number) => {
-    setSongSections(SONG_NONE);
     if (!capabilitiesRef.current.edit) return;
     if (audioEngineRef.current?.isDemoTrackActive()) return;
     const current = audioEngineRef.current?.getBeatGrid();
     if (!current) return;
+    setSongSections(SONG_NONE);
     const nudged = nudgeBeatGrid(current, deltaMs);
     audioEngineRef.current?.setBeatGrid(nudged);
     setBeatGridStatus({ state: 'ready', grid: nudged });
   }, []);
 
   const handleSetDownbeat = useCallback(() => {
-    setSongSections(SONG_NONE);
     if (!capabilitiesRef.current.edit) return;
     if (audioEngineRef.current?.isDemoTrackActive()) return;
     const current = audioEngineRef.current?.getBeatGrid();
     if (!current || !audioEngineRef.current) return;
+    setSongSections(SONG_NONE);
     const anchored = setBeatGridDownbeat(current, audioEngineRef.current.getPlaybackMs());
     audioEngineRef.current.setBeatGrid(anchored);
     setBeatGridStatus({ state: 'ready', grid: anchored });
@@ -4699,6 +4699,7 @@ export const App: React.FC = () => {
       // Abort any prior upload's beat-grid analysis only once the demo track has taken over.
       beatGridAbortRef.current?.abort();
       beatGridAbortRef.current = null;
+      setSongSections(SONG_NONE);
       const map = available.map;
       const grid = { bpm: map.bpm, offsetMs: map.firstDownbeatMs, source: 'manual' as const };
       setBeatGridStatus({ state: 'ready', grid });
@@ -4925,6 +4926,7 @@ export const App: React.FC = () => {
       registerAsset('file', loaded.file);
       beatGridAbortRef.current?.abort();
       beatGridAbortRef.current = null;
+      setSongSections(SONG_NONE);
       const grid = { bpm: loaded.map.bpm, offsetMs: loaded.map.firstDownbeatMs, source: 'manual' as const };
       setBeatGridStatus({ state: 'ready', grid });
       directorArmed.current = true;
@@ -5211,6 +5213,7 @@ export const App: React.FC = () => {
     cancelDemoLoads();
     beatGridAbortRef.current?.abort();
     beatGridAbortRef.current = null;
+    setSongSections(SONG_NONE);
     try {
       const loaded = await ae.loadFileSource(file);
       if (epoch !== sessionEpochRef.current || !capabilitiesRef.current.edit) {
@@ -6995,6 +6998,7 @@ export const App: React.FC = () => {
     audioEngineRef.current?.stopAll();
     beatGridAbortRef.current?.abort();
     beatGridAbortRef.current = null;
+    setSongSections(SONG_NONE);
     void syncDesktopViewerMode(false).then((ok) => {
       if (!ok) showToast('Could not unlock desktop menus — reload the window to restore File menu items.');
     });
@@ -12191,15 +12195,17 @@ export const App: React.FC = () => {
             }}
             onBuildStage={openEasyBuildFromStart}
             onUseMySong={(file) => {
-              openEasyBuildFromStart();
+              if (capabilitiesRef.current.edit && timelineRef.current.mode !== 'playing') {
+                openEasyBuildFromStart();
+              }
               void handleUploadAudio(file);
             }}
             onEmptyStage={(emptyRig, look, haze) => {
-              openEasyBuildFromStart();
-              changeRigFromBuilder(emptyRig, true, undefined, undefined, true, () => {
+              const ok = changeRigFromBuilder(emptyRig, true, undefined, undefined, true, () => {
                 patchDeskState(look);
                 patchDeskAtmo({ hazeLevel: haze });
               });
+              if (ok) openEasyBuildFromStart();
             }}
             onNewShow={() => {
               if (handleNewShow()) dismissStartPanel();
