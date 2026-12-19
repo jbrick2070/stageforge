@@ -83,6 +83,7 @@ interface BottomConsoleProps {
   bloomDisabledReason?: string;
   bump: BumpState;
   operatorBlackout: boolean;
+  blackoutKey?: 'SPACE' | 'K';
   onOperatorBlackout: () => void;
   rig: RigConfig;
   cues: ShowCue[];
@@ -317,6 +318,7 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
   bloomDisabledReason,
   bump,
   operatorBlackout,
+  blackoutKey = 'SPACE',
   onOperatorBlackout,
   rig,
   cues,
@@ -608,7 +610,7 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                   </div>
                   <div className="cue-actions cue-transport">
                     <button disabled={!cues.length || take.mode === 'playing' || clockMode === 'chase'} onClick={onBack}>Back</button>
-                    <button className="cue-go" data-editor-blackout-space title="Enter to GO. Space toggles operator blackout." disabled={!cues.length || take.mode === 'playing' || clockMode === 'chase'} onClick={onGo}>GO</button>
+                    <button className="cue-go" data-editor-blackout-space title={blackoutKey === 'K' ? 'Enter to GO. K toggles operator blackout.' : 'Enter to GO. Space toggles operator blackout.'} disabled={!cues.length || take.mode === 'playing' || clockMode === 'chase'} onClick={onGo}>GO</button>
                     {phone ? (
                       <button ref={moreButton} className="cue-more" type="button" aria-label="More"
                         aria-expanded={moreOpen} aria-controls="phone-cue-options"
@@ -1402,7 +1404,7 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
               }`}
             >
               <Power className="w-4 h-4" />
-              {operatorBlackout ? 'BLACKOUT HOLD ACTIVE [SPACE]' : 'BLACKOUT HOLD [SPACE]'}
+              {operatorBlackout ? `BLACKOUT HOLD ACTIVE [${blackoutKey}]` : `BLACKOUT HOLD [${blackoutKey}]`}
             </button>
 
             <div className="grid grid-cols-2 gap-1.5 flex-1">

@@ -1458,6 +1458,8 @@ export const App: React.FC = () => {
       stored: readStoredUiDensity(),
     },
   ));
+  const uiDensityRef = useRef(uiDensity);
+  uiDensityRef.current = uiDensity;
   const handleChangeUiDensity = useCallback((next: UiDensity) => {
     setEasyBuildOpen(false);
     setUiDensity(next);
@@ -4441,6 +4443,7 @@ export const App: React.FC = () => {
         metaKey: e.metaKey,
         altKey: e.altKey,
         repeat: e.repeat,
+        spaceAction: uiDensityRef.current === 'focused' ? 'playPause' : 'blackout',
       }, capabilitiesRef.current);
       if (!action || (e.repeat && action.type !== 'blackout')) return;
       if (isInteractiveControlTarget(e.target, e.code, action.type)) return;
@@ -12236,6 +12239,7 @@ export const App: React.FC = () => {
             : renderSettings.bloom === 'off' ? 'Bloom is off in Display settings.' : undefined}
           bump={liveBump}
           operatorBlackout={operatorBlackout}
+          blackoutKey={uiDensity === 'focused' ? 'K' : 'SPACE'}
           onOperatorBlackout={() => applyOperatorBlackout()}
           rig={rig}
           cues={cues}

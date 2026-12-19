@@ -15,6 +15,7 @@ export interface HotkeyResolveInput {
   readonly metaKey?: boolean;
   readonly altKey?: boolean;
   readonly repeat?: boolean;
+  readonly spaceAction?: 'blackout' | 'playPause';
 }
 
 export type ExtendedHotkeyAction =
@@ -73,9 +74,16 @@ export function resolveStageForgeHotkey(
     return { type: 'fitStage' };
   }
 
+  if (input.code === 'KeyK' && !input.shiftKey && capabilities.mutatingHotkeys) {
+    return { type: 'blackout' };
+  }
+
   const base = resolveGlobalHotkey(input.code, capabilities, { shiftKey: input.shiftKey });
   if (!base) return null;
   if (base.type === 'blackout' && input.shiftKey) return null;
+  if (input.code === 'Space' && base.type === 'blackout' && input.spaceAction === 'playPause') {
+    return { type: 'playPause' };
+  }
   if (base.type === 'gizmo' && input.shiftKey) return null;
   if (base.type === 'bump' && !SHIFT_GATED_BUMP_CODES.has(input.code) && input.shiftKey) return null;
   return base;
@@ -161,7 +169,8 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = Object.freeze([
     entries: [
       { keys: 'Enter / → / PageDown', label: 'GO (advance to next cue)', mode: 'both' },
       { keys: '← / PageUp', label: 'Back (previous cue)', mode: 'both' },
-      { keys: 'Space', label: 'Operator Blackout (Editor) · Play / Pause (Pitch Viewer)', mode: 'both' },
+      { keys: 'Space', label: 'Operator Blackout (Pro) · Play / Pause (Watch, Lights, Build and Pitch Viewer)', mode: 'both' },
+      { keys: 'K', label: 'Operator Blackout (every level)', mode: 'editor' },
       { keys: 'H', label: 'Toggle HUD / Cinema clean viewport', mode: 'both' },
       { keys: 'Ctrl/Cmd + Z · Shift + Z', label: 'Undo / Redo document edits', mode: 'editor' },
       { keys: '?', label: 'Show / hide this shortcut reference', mode: 'both' },

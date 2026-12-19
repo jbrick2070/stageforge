@@ -3,9 +3,11 @@
 StageForge offers four clear studio levels in the top mode rail so newcomers and hobbyists can enjoy shows or assemble a stage without learning a full DMX console first:
 
 - **Watch** hides the lighting desk for a clean cinema view of the stage (with a quick **Build** button in the bottom-left corner).
-- **Play** shows the focused lighting desk, looks, and cues.
+- **Lights** shows the focused lighting desk, looks, and cues.
 - **Build** opens **Easy Build** directly over the live 3D stage.
 - **Pro** switches to the full studio toolbar; clicking **Easy** in the brand block returns to the focused view.
+
+In **Watch**, **Lights**, and **Build**, **Space** plays and pauses the music, while **K** toggles operator blackout at every level (in **Pro**, **Space** stays operator blackout).
 
 ## Starter Kits
 

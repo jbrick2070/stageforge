@@ -380,6 +380,33 @@ test('isInteractiveControlTarget protects focused buttons/sliders/selects while 
   assert.equal(isInteractiveControlTarget(select, 'KeyB', 'bump'), true);
 });
 
+test('Easy levels: Space plays, K blacks out, Pro unchanged', () => {
+  assert.deepEqual(
+    resolveStageForgeHotkey({ code: 'Space', key: ' ', shiftKey: false, spaceAction: 'playPause' }, EDITOR_CAPABILITIES),
+    { type: 'playPause' },
+  );
+  assert.deepEqual(
+    resolveStageForgeHotkey({ code: 'Space', key: ' ', shiftKey: false, spaceAction: 'blackout' }, EDITOR_CAPABILITIES),
+    { type: 'blackout' },
+  );
+  assert.deepEqual(
+    resolveStageForgeHotkey({ code: 'Space', key: ' ', shiftKey: false }, EDITOR_CAPABILITIES),
+    { type: 'blackout' },
+  );
+  assert.deepEqual(
+    resolveStageForgeHotkey({ code: 'KeyK', key: 'k', shiftKey: false }, EDITOR_CAPABILITIES),
+    { type: 'blackout' },
+  );
+  assert.equal(
+    resolveStageForgeHotkey({ code: 'KeyK', key: 'k', shiftKey: false }, VIEWER_CAPABILITIES),
+    null,
+  );
+  assert.equal(
+    resolveStageForgeHotkey({ code: 'KeyK', key: 'K', shiftKey: true }, EDITOR_CAPABILITIES),
+    null,
+  );
+});
+
 // =========================================================================
 // DL0: Non-VR Cinema Planet Zoo 3D Movement
 // =========================================================================

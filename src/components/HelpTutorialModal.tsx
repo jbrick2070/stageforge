@@ -579,7 +579,7 @@ const ReferenceIllustration = () => (
     <rect width="640" height="190" rx="12" fill="#0b1019" />
     <text x="26" y="34" fill="#99edd8" fontSize="11" fontWeight="700" fontFamily="monospace">DESK HOTKEYS</text>
     {[
-      { x: 24, y: 46, w: 94, k: 'SPACE', label: 'Blackout toggle' },
+      { x: 24, y: 46, w: 94, k: 'K', label: 'Blackout toggle' },
       { x: 126, y: 46, w: 68, k: 'B', label: 'Blinder' },
       { x: 202, y: 46, w: 74, k: '1 – 7', label: 'Cameras' },
       { x: 284, y: 46, w: 68, k: 'H', label: 'Cinema' },
@@ -788,7 +788,7 @@ const TUTORIAL_CHAPTERS: TutorialChapter[] = [
     steps: [
       {
         title: 'Desk hotkeys',
-        detail: 'Space toggles operator blackout, B holds momentary blinder, keys 1–7 jump between camera presets, H toggles Cinema mode, T taps tempo, and G / R toggle 3D Move / Rotate gizmos for selected fixtures or custom GLBs in Linked Plan mode.',
+        detail: 'Space toggles operator blackout in Pro. In Watch, Lights and Build, Space plays and pauses, and K toggles blackout at every level. B holds momentary blinder, keys 1–7 jump between camera presets, H toggles Cinema mode, T taps tempo, and G / R toggle 3D Move / Rotate gizmos for selected fixtures or custom GLBs in Linked Plan mode.',
       },
       {
         title: 'Pitch Viewer hotkeys',

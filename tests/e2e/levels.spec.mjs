@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test('levels switch between Watch, Play and Pro', async ({ page }) => {
+test('levels switch between Watch, Lights and Pro', async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'webdriver', { get: () => false });
     window.sessionStorage.setItem('stageforge.ldiSplashDismissed.v1', '1');
@@ -23,6 +23,7 @@ test('levels switch between Watch, Play and Pro', async ({ page }) => {
     'mode-rail-pro',
     'mode-rail-vr',
   ]);
+  await expect(rail.getByTestId('mode-rail-light')).toContainText('Lights');
 
   await header.screenshot({ path: test.info().outputPath('levels-header-1280.png') });
 

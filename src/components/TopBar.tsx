@@ -657,7 +657,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             className="studio-mode-pill mode-easy-btn"
             data-testid="mode-rail-easy"
             aria-label="Easy"
-            title="Easy: back to Watch, Play and Build"
+            title="Easy: back to Watch, Lights and Build"
             onClick={() => onChangeUiDensity('focused')}
           >
             <Sparkles aria-hidden="true" />
@@ -683,11 +683,11 @@ export const TopBar: React.FC<TopBarProps> = ({
             className="studio-mode-pill"
             data-testid="mode-rail-light"
             aria-pressed={studioMode === 'light'}
-            title="Play: lighting desk, looks and cues"
+            title="Lights: lighting desk, looks and cues"
             onClick={() => onSelectLightMode?.()}
           >
             <Sparkles aria-hidden="true" />
-            <span className="mode-pill-label">Play</span>
+            <span className="mode-pill-label">Lights</span>
           </button>
           <button
             type="button"

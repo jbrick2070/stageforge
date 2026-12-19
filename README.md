@@ -86,7 +86,8 @@ To explore before playing, select a camera, tap a cue or open **Motors & FX**. *
 
 | Keyboard | Action |
 | --- | --- |
-| Space | Toggle blackout |
+| Space | Toggle blackout (Pro) · play/pause (Easy levels) |
+| K | Toggle blackout |
 | B / S | Hold blinders / strobe |
 | C / F | Hold CO₂ / smoke |
 | L / D | Hold laser hit / rig drop |
