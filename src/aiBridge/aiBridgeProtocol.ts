@@ -326,51 +326,85 @@ function stableStringify(value: unknown): string {
   return `{${parts.join(',')}}`;
 }
 
-/**
- * Authored-document revision hash (rig, stage, interchange, cues, timeline).
- * Excludes volatile runtime playback state (live look, activeCueId, masterDimmer, blackout)
- * so running cues, adjusting master, or playing a take does not invalidate pending proposals (M6).
- */
-export function computeAuthoredRevision(desk: Pick<
+type AuthoredRevisionInput = Pick<
   AiDeskSnapshot,
-  'rig' | 'stage' | 'crowd' | 'interchange' | 'cues' | 'timeline' | 'cameraShots' | 'spectacle' | 'cableBook'
->): string {
-  const payload = stableStringify({
+  'rig' | 'stage' | 'crowd' | 'interchange' | 'cues' | 'timeline' | 'cameraShots' | 'spectacle' | 'audioLtc' | 'cableBook'
+>;
+
+/**
+ * The single selector of persisted, authored document fields shared by both revision hashes.
+ * stableStringify skips undefined, so optional roots (spectacle, audioLtc, cableBook) that are absent keep
+ * the hash older documents already had.
+ */
+function selectAuthoredFields(desk: AuthoredRevisionInput) {
+  return {
     rig: desk.rig,
     stage: desk.stage ?? null,
     crowd: desk.crowd ?? null,
     interchange: desk.interchange ?? null,
     cues: desk.cues,
     cameraShots: desk.cameraShots ?? null,
-    // Show v24/v27: stableStringify skips undefined, so documents without spectacle/cableBook keep their revision.
     spectacle: desk.spectacle,
+    audioLtc: desk.audioLtc,
     cableBook: desk.cableBook,
     timeline: desk.timeline ?? null,
-  });
-  return `doc-${fnv1aHex(payload)}-${payload.length}`;
+  };
 }
 
 /**
- * Full desk revision hash covering rig, stage, cues, current look, timeline, activeCueId, and interchange.
+ * Authored-document revision hash (rig, stage, interchange, cues, timeline, audio LTC, ...).
+ * Excludes volatile runtime playback state (live look, activeCueId, masterDimmer, blackout)
+ * so running cues, adjusting master, or playing a take does not invalidate pending proposals (M6).
+ */
+export function computeAuthoredRevision(desk: AuthoredRevisionInput): string {
+  const payload = stableStringify(selectAuthoredFields(desk));
+  return `doc-${fnv1aHex(payload)}-${payload.length}`;
+}
+
+const AUTHORED_ROOT_KEYS = [
+  'rig', 'stage', 'crowd', 'interchange', 'cues', 'timeline', 'cameraShots', 'spectacle', 'audioLtc', 'cableBook',
+] as const satisfies ReadonlyArray<keyof AuthoredRevisionInput>;
+
+export interface AuthoredRevisionCache {
+  /**
+   * Revision of the authored roots. Re-serializes only when an authored root changed identity or the
+   * caller's mutation counter moved (use the counter for roots that are edited in place, e.g. the timeline).
+   */
+  get(desk: AuthoredRevisionInput, mutationCounter?: number): string;
+  /** Number of full serializations performed (instrumentation). */
+  readonly computeCount: number;
+}
+
+export function createAuthoredRevisionCache(
+  compute: (desk: AuthoredRevisionInput) => string = computeAuthoredRevision,
+): AuthoredRevisionCache {
+  let roots: unknown[] | null = null;
+  let counter = 0;
+  let value = '';
+  let computeCount = 0;
+  return {
+    get computeCount() { return computeCount; },
+    get(desk, mutationCounter = 0) {
+      const next = AUTHORED_ROOT_KEYS.map((key) => desk[key]);
+      if (roots && counter === mutationCounter && next.every((root, i) => root === roots![i])) return value;
+      value = compute(desk);
+      computeCount += 1;
+      roots = next;
+      counter = mutationCounter;
+      return value;
+    },
+  };
+}
+
+/**
+ * Full desk revision hash covering the authored fields plus the current look and activeCueId.
  * Intentionally distinct from `computePreflightRevision` (which excludes runtime look and timeline).
  */
-export function computeDeskRevision(desk: Pick<
-  AiDeskSnapshot,
-  'rig' | 'stage' | 'crowd' | 'interchange' | 'cues' | 'look' | 'activeCueId' | 'timeline' | 'cameraShots' | 'spectacle' | 'cableBook'
->): string {
+export function computeDeskRevision(desk: AuthoredRevisionInput & Pick<AiDeskSnapshot, 'look' | 'activeCueId'>): string {
   const payload = stableStringify({
-    rig: desk.rig,
-    stage: desk.stage ?? null,
-    crowd: desk.crowd ?? null,
-    interchange: desk.interchange ?? null,
-    cues: desk.cues,
-    cameraShots: desk.cameraShots ?? null,
-    // Show v24/v27: stableStringify skips undefined, so documents without spectacle/cableBook keep their revision.
-    spectacle: desk.spectacle,
-    cableBook: desk.cableBook,
+    ...selectAuthoredFields(desk),
     look: desk.look,
     activeCueId: desk.activeCueId,
-    timeline: desk.timeline ?? null,
   });
   return `desk-${fnv1aHex(payload)}-${payload.length}`;
 }

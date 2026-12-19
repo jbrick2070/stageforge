@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AudioMetrics, CameraPreset, MusicRef, RigConfig, ScreenRef, ShowCue, ShowState } from '../types/show';
-import { ensureAiProposalSchemas, type NativeStage, type ShowInterchange, type ShowTimeline } from '../data/showFile';
+import type { NativeStage, ShowInterchange, ShowTimeline } from '../data/showFile';
 import type { PreflightReport } from '../data/preflight';
 import { allows, type ClockMode } from '../showControl/clockOwner';
 import {
@@ -12,13 +12,9 @@ import {
   buildAiCatalogSummary,
   buildAiSafetyReport,
   buildAiStateSummary,
-  compileAudioMappingProposal,
-  compileCueProposal,
   compileLookProposal,
-  compileShowProposal,
-  compileTakeProposal,
-  compileWallCueProposal,
   computeAuthoredRevision,
+  createAuthoredRevisionCache,
   createAiRevertSnapshot,
   formatToolLogText,
   summarizeToolArgs,
@@ -29,6 +25,7 @@ import {
   type AiRevertSnapshot,
   type AiToolLogEntry,
 } from './aiBridgeProtocol';
+import { compileProposalRequest } from './aiProposalPipeline';
 
 export const DEFAULT_AI_BRIDGE_PORT = 47821;
 export type { AiRevertSnapshot };
@@ -61,6 +58,11 @@ export interface AiBridgeCallbacks {
   onSetMaster: (value: number) => number;
   onSetBpm: (bpm: number) => { ok: boolean; bpm: number; message?: string };
   onToast: (message: string) => void;
+  /**
+   * Optional counter that increases on every in-place edit of an authored root (e.g. timeline edits that keep
+   * the same object identity). Roots replaced immutably need no counter.
+   */
+  getAuthoredMutationCounter?: () => number;
 }
 
 export interface AiBridgeApi {
@@ -141,6 +143,10 @@ export function useAiBridge(
   const [toolLog, setToolLog] = useState<AiToolLogEntry[]>([]);
   const nextLogIdRef = useRef(1);
   const documentEpochRef = useRef(1);
+  const revisionCacheRef = useRef(createAuthoredRevisionCache());
+  const authoredRevision = useCallback((desk: AiDeskSnapshot): string => (
+    revisionCacheRef.current.get(desk, cbRef.current.getAuthoredMutationCounter?.() ?? 0)
+  ), []);
   const queueRef = useRef<Promise<void>>(Promise.resolve());
   const mountedRef = useRef(true);
 
@@ -187,9 +193,9 @@ export function useAiBridge(
   const isProposalStale = useCallback((proposal: AiProposalRecord): boolean => {
     if (proposal.bridgeGeneration !== statusRef.current.generation) return true;
     if (proposal.documentEpoch !== documentEpochRef.current) return true;
-    const currentRev = computeAuthoredRevision(cbRef.current.getDeskSnapshot());
+    const currentRev = authoredRevision(cbRef.current.getDeskSnapshot());
     return proposal.baseRevision !== currentRev;
-  }, []);
+  }, [authoredRevision]);
 
   const canChangeDesk = useCallback(() => {
     if (!capRef.current) return false;
@@ -220,6 +226,7 @@ export function useAiBridge(
       return false;
     }
     const currentDesk = cbRef.current.getDeskSnapshot();
+    // Recompute on accept: the render-time cache keys on root identity and could miss an in-place edit.
     const currentRev = computeAuthoredRevision(currentDesk);
     if (rec.baseRevision !== currentRev) {
       cbRef.current.onToast('Show document changed since this AI proposal was created. Reject it or ask the AI to re-propose.');
@@ -305,7 +312,7 @@ export function useAiBridge(
     } finally {
       if (!retainedForRevert) preApplySnapshot.bundleAssets?.release();
     }
-  }, [canChangeDesk, snapshotCurrentDesk, syncPendingState]);
+  }, [authoredRevision, canChangeDesk, snapshotCurrentDesk, syncPendingState]);
 
   const rejectProposal = useCallback((id: string) => {
     const rec = proposalStoreRef.current.transition(id, 'rejected');
@@ -331,7 +338,7 @@ export function useAiBridge(
     cbRef.current.onToast('Reverted desk to snapshot taken before first AI change.');
   }, [canChangeDesk, clearPendingAndAutoAccept]);
 
-  const handleToolCall = useCallback(async (req: AiBridgeRequestBridge): Promise<unknown> => {
+  const handleToolCall = useCallback(async (req: AiBridgeRequestBridge, requestEpoch: number = documentEpochRef.current): Promise<unknown> => {
     const { tool, arguments: rawArgs, bridgeGeneration, deadlineMs } = req;
     const args = rawArgs && typeof rawArgs === 'object' ? rawArgs : {};
 
@@ -343,6 +350,9 @@ export function useAiBridge(
       }
       if (outputBlockingRef.current) {
         throw new Error('Live DMX output is active; AI bridge requests are blocked.');
+      }
+      if (requestEpoch !== documentEpochRef.current) {
+        throw new Error('Another show was opened; the request was cancelled.');
       }
       if (Date.now() > deadlineMs) {
         throw new Error('Request deadline exceeded.');
@@ -420,42 +430,17 @@ export function useAiBridge(
       case 'propose_take':
       case 'propose_wall_cue':
       case 'propose_audio_mapping': {
-        await ensureAiProposalSchemas(tool, args.show);
-        verifyActive();
-        const freshDesk = cbRef.current.getDeskSnapshot();
-        const summaryArg = typeof args.summary === 'string' ? args.summary : undefined;
-        let compiled: { summary: string; diffLines: string[]; candidate: AiProposalCandidate };
-        if (tool === 'propose_show') {
-          compiled = compileShowProposal(args.show, summaryArg, freshDesk);
-        } else if (tool === 'propose_look') {
-          compiled = compileLookProposal(args.patch, summaryArg, freshDesk);
-        } else if (tool === 'propose_cue') {
-          compiled = compileCueProposal(
-            args as Parameters<typeof compileCueProposal>[0],
-            freshDesk,
-          );
-        } else if (tool === 'propose_take') {
-          compiled = compileTakeProposal(args.timeline, summaryArg, freshDesk);
-        } else if (tool === 'propose_wall_cue') {
-          compiled = compileWallCueProposal(
-            args as Parameters<typeof compileWallCueProposal>[0],
-            freshDesk,
-          );
-        } else {
-          compiled = compileAudioMappingProposal(
-            args as Parameters<typeof compileAudioMappingProposal>[0],
-            freshDesk,
-          );
-        }
-
-        verifyActive();
-        const baseRevision = computeAuthoredRevision(freshDesk);
+        const { compiled, freshDesk } = await compileProposalRequest(tool, args, {
+          getDesk: () => cbRef.current.getDeskSnapshot(),
+          verifyActive,
+        });
+        const baseRevision = authoredRevision(freshDesk);
         const proposalId = crypto.randomUUID();
         const rec = proposalStoreRef.current.add({
           id: proposalId,
           tool,
           bridgeGeneration,
-          documentEpoch: documentEpochRef.current,
+          documentEpoch: requestEpoch,
           baseRevision,
           summary: compiled.summary,
           diffLines: compiled.diffLines,
@@ -640,13 +625,15 @@ export function useAiBridge(
     });
 
     const unsubReq = bridge.onAiBridgeRequest((req) => {
+      // A request belongs to the document that was open when it arrived, however long it waits in the queue.
+      const requestEpoch = documentEpochRef.current;
       // Serialize renderer-side tool mutations so two concurrent HTTP calls cannot interleave desk edits.
       queueRef.current = queueRef.current
         .catch(() => {})
         .then(async () => {
           if (!mountedRef.current) return;
           try {
-            const result = await handleToolCall(req);
+            const result = await handleToolCall(req, requestEpoch);
             const isErrObj = Boolean(result && typeof result === 'object' && (result as { isError?: boolean }).isError);
             const summary = isErrObj
               ? String((result as { message?: string }).message ?? 'error')

@@ -1018,3 +1018,70 @@ test('Codex review-03 R2 & R4 regressions: AI revert preserves MVR resources and
   assert.equal(archiveMod.readArchive(fallback.bytes).has(customSpec.toLowerCase()), false);
   assert.ok(fallback.notes.some(note => note.includes(`generic StageForge profile (${first.group.type}, ${first.patch.width} slot`)));
 });
+
+// ---------------------------------------------------------------------------
+// QA c98cf40 A1 / A2 / A3
+// ---------------------------------------------------------------------------
+const pipelineMod = await compiler.ssrLoadModule('/src/aiBridge/aiProposalPipeline.ts');
+
+test('A1: audioLtc is part of both revisions; absent keeps the legacy hash; runtime fields stay excluded', () => {
+  const desk = makeFakeDesk();
+  const ltc = { enabled: true, source: 'program-audio-channel', channel: 1, frameRate: 30, latencyCompensationMs: 0 };
+  const edits = [
+    { ...ltc, enabled: false }, { ...ltc, channel: 2 }, { ...ltc, frameRate: 25 }, { ...ltc, latencyCompensationMs: 40 },
+  ];
+  for (const revision of [protocol.computeAuthoredRevision, protocol.computeDeskRevision]) {
+    const base = revision({ ...desk, audioLtc: ltc });
+    assert.notEqual(base, revision(desk), 'enable');
+    for (const edit of edits) assert.notEqual(revision({ ...desk, audioLtc: edit }), base);
+    assert.equal(revision({ ...desk, audioLtc: undefined }), revision(desk), 'removal returns to the legacy hash');
+  }
+  const base = protocol.computeAuthoredRevision({ ...desk, audioLtc: ltc });
+  assert.equal(protocol.computeAuthoredRevision({
+    ...desk, audioLtc: ltc, activeCueId: 'x', look: { ...desk.look, masterDimmer: 0.1, blackout: true },
+  }), base);
+});
+
+test('A2: revision cache serializes once per authored edit, never for runtime-only changes', () => {
+  const desk = makeFakeDesk();
+  let serializations = 0;
+  const cache = protocol.createAuthoredRevisionCache((d) => { serializations++; return protocol.computeAuthoredRevision(d); });
+  const first = cache.get(desk);
+  for (let i = 0; i < 100; i++) {
+    assert.equal(cache.get({ ...desk, activeCueId: String(i), look: { ...desk.look, masterDimmer: i / 100 } }), first);
+  }
+  assert.equal(serializations, 1, 'runtime-only changes must not re-serialize');
+  const edited = { ...desk, cues: [...desk.cues, { ...desk.cues[0], id: 'extra' }] };
+  const second = cache.get(edited);
+  assert.notEqual(second, first);
+  assert.equal(second, protocol.computeAuthoredRevision(edited));
+  assert.equal(serializations, 2);
+  // In-place timeline edits are signalled by the mutation counter.
+  cache.get(edited, 1);
+  cache.get(edited, 1);
+  assert.equal(serializations, 3);
+  assert.equal(cache.computeCount, 3);
+});
+
+test('A3: a show switch during a deferred schema load yields no proposal and no compile on the new show', async () => {
+  let epoch = 1;
+  const requestEpoch = epoch;
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let desksRead = 0;
+  const verifyActive = () => { if (requestEpoch !== epoch) throw new Error('Another show was opened'); };
+  const pending = pipelineMod.compileProposalRequest('propose_look', { patch: { masterDimmer: 0.5 } }, {
+    ensureSchemas: () => gate,
+    getDesk: () => { desksRead++; return makeFakeDesk(); },
+    verifyActive,
+  });
+  epoch += 1; // show B opened while A is pending
+  release();
+  await assert.rejects(pending, /Another show was opened/);
+  assert.equal(desksRead, 0, 'show B desk must never be read for show A request');
+  // Same request on an unchanged document still compiles.
+  const ok = await pipelineMod.compileProposalRequest('propose_look', { patch: { masterDimmer: 0.5 } }, {
+    ensureSchemas: async () => {}, getDesk: makeFakeDesk, verifyActive: () => {},
+  });
+  assert.ok(ok.compiled.candidate);
+});
