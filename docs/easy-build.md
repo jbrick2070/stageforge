@@ -94,3 +94,7 @@ Clicking **Share** in Easy Build opens three choices:
 - **Share my stage:** copies a Remix link (`?build=`) anyone can open and edit a copy of. Your stage name is in the link; your song isn't.
 - **Share a video:** opens the 9:16 phone clip box, including your song.
 - **Send the whole show:** saves a `.sfshow` file containing everything, including your song, to open in StageForge.
+
+## Make my version
+
+While watching the Detroit 7-Act Concert, open the acts sheet and click **Make my version**. StageForge leaves the concert (asking first if you changed the preview) and opens Easy Build with a stage styled after that act's colours, haze, truss shape, lights, and title on the big screen. One **Undo** restores the previous stage.

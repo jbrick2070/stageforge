@@ -10995,6 +10995,24 @@ export const App: React.FC = () => {
     dismissStartPanel();
     openEasyBuild();
   };
+  const makeMyVersion = (index: number) => {
+    const act = DETROIT_CONCERT_ACTS[index];
+    if (!act) return;
+    void import('./data/actRecipes').then(({ buildActVersion }) => {
+      const v = buildActVersion(act.id);
+      if (!v) return;
+      const ok = changeRigFromBuilder(v.rig, true, undefined, undefined, true, () => {
+        patchDeskState(v.look);
+        patchDeskAtmo({ hazeLevel: v.haze });
+        patchDeskLed(v.led, { keepDirector: true });
+      });
+      if (!ok) return;
+      setCinemaMode(false);
+      setViewMode('perspective');
+      setEasyBuildOpen(true);
+      showToast(`Your version of Act ${act.actNumber}. Change anything you like.`);
+    });
+  };
   const patchDeskLed = (patch: Partial<ShowState['led']>, opts?: { keepDirector?: boolean }) => {
     if (!capabilitiesRef.current.edit) return;
     if (patch.brightness !== undefined) apcLevelHolds.current.commit('wall');
@@ -11310,6 +11328,7 @@ export const App: React.FC = () => {
           vrBaseUrl: import.meta.env.BASE_URL,
           onSelectAct: (index) => void startConcertAct(index, false, true),
           onLeaveConcert: exitConcert,
+          onMakeMyVersion: makeMyVersion,
         } : undefined}
       />
       {showApc && <ApcPerformance open={apcDeskOpen} phone={phone}

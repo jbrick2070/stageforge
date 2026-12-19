@@ -13,6 +13,7 @@ export interface ConcertNavProps {
   vrBaseUrl: string;
   onSelectAct: (index: number) => void;
   onLeaveConcert: () => void;
+  onMakeMyVersion?: (index: number) => void;
 }
 
 export interface StudioNavHintProps {
@@ -250,6 +251,20 @@ export function ShowOverlay({ audioStore, controller, cinema, showControllerGuid
             <div className="concert-dock-sheet-footer">
               {!confirmLeave ? (
                 <>
+                  {concertNav.onMakeMyVersion && (
+                    <button
+                      type="button"
+                      data-testid="concert-make-my-version"
+                      className="concert-dock-leave-trigger"
+                      disabled={concertNav.loading || concertNav.leaveDisabled}
+                      onClick={() => {
+                        setActsOpen(false);
+                        concertNav.onMakeMyVersion?.(concertNav.activeActIndex);
+                      }}
+                    >
+                      Make my version
+                    </button>
+                  )}
                   <a
                     href={`${concertNav.vrBaseUrl}xr-show.html?concert=detroit&act=${activeAct.actNumber}`}
                     className="concert-dock-vr-sheet-link"
