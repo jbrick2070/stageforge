@@ -11392,6 +11392,7 @@ export const App: React.FC = () => {
         getLinkedMusic={readMusic}
         getTrackDuration={() => audioEngineRef.current?.trackDuration() ?? 0}
         onSeekTrack={handleTopBarSeekTrack}
+        getSongTimeline={() => audioEngineRef.current?.getSongTimeline() ?? null}
         volume={volume}
         bpm={showState.bpm}
         tempo={tempoProps}

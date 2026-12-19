@@ -1,6 +1,14 @@
 import type { AudioMetrics, MusicRef } from '../types/show';
-import { DEMO_TOTAL_STEPS, getDemoPosition } from '../data/demoShow';
-import { demoTrackStepAtMs, getDemoTrackPosition, type DemoTrackMap } from '../data/demoTrack';
+import { DEMO_TOTAL_STEPS, getDemoPosition, type DemoSectionId } from '../data/demoShow';
+import { demoTrackMsForStep, demoTrackStepAtMs, getDemoTrackPosition, type DemoTrackMap } from '../data/demoTrack';
+
+export interface SongTimelinePart {
+  index: number;
+  role: DemoSectionId;
+  label: string;
+  startMs: number;
+  endMs: number;
+}
 import {
   analyserSmoothingForDt,
   computeAudioMetrics,
@@ -728,6 +736,18 @@ export class AudioEngine {
     }
     const m = this.activeFile.demoTrack;
     return { title: m.title, bpm: m.bpm, roles: m.sections.map((s) => s.role) };
+  }
+
+  public getSongTimeline(): readonly SongTimelinePart[] | null {
+    const m = this.source === 'file' && this.songMapDetected ? this.activeFile?.demoTrack : undefined;
+    if (!m) return null;
+    return m.timeline.sections.map((s) => ({
+      index: s.index,
+      role: s.role,
+      label: s.label,
+      startMs: demoTrackMsForStep(m, s.startStep),
+      endMs: demoTrackMsForStep(m, s.startStep + s.steps),
+    }));
   }
 
   public isSeeking(): boolean {

@@ -12,6 +12,10 @@ import { DisplaySettingsPopover, type DisplaySettingsPopoverProps } from './Disp
 import { DETROIT_CONCERT_ACTS, getConcertAct } from '../data/concertSetlist';
 import { formatDprLabel, useViewportResolution } from '../hooks/useViewportResolution';
 import { XR_TAKE_PLAYBACK_ENABLED } from '../xr/xrTakeFlag';
+import { deferredComponent } from './deferred';
+import type { SongTimelinePart } from '../audio/AudioEngine';
+
+const SongPartsStrip = deferredComponent(() => import('./SongPartsStrip').then((m) => m.SongPartsStrip));
 
 // Popovers and floating stage banners share the toolbar's bottom edge, even when its buttons wrap.
 export function fitTransportPopovers(header: HTMLElement | null) {
@@ -75,6 +79,7 @@ interface TopBarProps {
   getLinkedMusic: () => MusicRef;
   getTrackDuration: () => number;
   onSeekTrack: (seconds: number) => void;
+  getSongTimeline?: () => readonly SongTimelinePart[] | null;
   volume: number;
   bpm: number;
   tempo: TempoControlProps;
@@ -165,7 +170,7 @@ function clockTime(seconds: number) {
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
-  fpsStore, fixtureCount, laserCount, audioStore, getLinkedMusic, getTrackDuration, onSeekTrack, volume, bpm, tempo,
+  fpsStore, fixtureCount, laserCount, audioStore, getLinkedMusic, getTrackDuration, onSeekTrack, getSongTimeline, volume, bpm, tempo,
   showcase, openingBar, openingTotalBars, openingBeforeDownbeat, blackout, autoDirector, audioReactive,
   activeCamera, rigDrawerOpen, dmxDrawerOpen, psnPanelOpen, showControlOpen, clockMode, costModalOpen, oneNightCostLabel,
   cinemaMode, measureEnabled = false, preflightLabel, preflightStatus = 'not_checked', availableDemoTrackTitle, demoTrackSectionCount = 0, demoTrackLoading, demoTrackProgress, concert, recordedTake, onNavigateVrLink, takeTransport,
@@ -771,6 +776,16 @@ export const TopBar: React.FC<TopBarProps> = ({
                     value={Math.min(safeTrackDuration, Math.max(0, linkedMusic.offsetSeconds ?? 0))} onChange={e => onSeekTrack(Number(e.target.value))} />
                   <output>{clockTime(linkedMusic.offsetSeconds ?? 0)} / {clockTime(safeTrackDuration)}</output>
                 </label>}
+                {(() => {
+                  const songParts = !demoTrackActive && audio.demo ? getSongTimeline?.() ?? null : null;
+                  return songParts ? (
+                    <SongPartsStrip
+                      parts={songParts}
+                      activeIndex={audio.demo?.beforeDownbeat ? null : audio.demo?.sectionIndex ?? null}
+                      onJump={(ms) => onSeekTrack(ms / 1000)}
+                    />
+                  ) : null;
+                })()}
                 {demoTrackActive && onJumpDemoSection && (
                   <div className="audio-options" role="group" aria-label="Demo track sections">
                     <button type="button" className="transport-btn" disabled={!canPrevSection} onClick={() => onJumpDemoSection(-1)} aria-label="Previous section">
