@@ -50,7 +50,8 @@ test('Spotlight picks one mounted beam, drags across the stage, sweeps and relea
   await page.clock.install();
   await openSpotlight(page);
   await page.evaluate(() => window.stageforgeProbe.setCameraPose([2, 6.8, 14], [-2, 3.9, -1]));
-  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 100);
+  // Margin covers contended workers: pauseAt rejects a target the fake clock has already passed.
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 2_000);
   await button(controls(page), 'Pick in preview').press('Enter');
   await expect(layer(page)).toBeVisible();
   const pick = await page.evaluate(() => {
@@ -358,7 +359,8 @@ test('Spotlight aim leaves an admitted Art-Net External Levels blinder and its r
   const source = page.getByRole('combobox', { name: 'Level source', exact: true });
   await expect(source.locator('option[value="external"]')).toBeEnabled();
   await source.selectOption('external');
-  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 100);
+  // Margin covers contended workers: pauseAt rejects a target the fake clock has already passed.
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 2_000);
   await page.evaluate(() => window.spotlightInput.emit(255));
   await expect(rx.getByTestId('artnet-input-slot-345')).toHaveAttribute('aria-label', 'U3.345: 255');
   await button(dmx, 'Close DMX monitor').press('Enter');
