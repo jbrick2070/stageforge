@@ -1134,6 +1134,17 @@ function evaluateRunElectrical(
   };
 }
 
+const ADAPTER_BLOCKING_CODES: ReadonlySet<CableDiagnosticCode> = new Set<CableDiagnosticCode>([
+  'DANGLING_TARGET',
+  'DANGLING_PORT',
+  'OPEN_ENDPOINT',
+  'SELF_LOOP_SAME_PORT',
+  'SIGNAL_MISMATCH',
+  'DIRECTION_CONFLICT',
+  'CONNECTOR_MISMATCH',
+  'DUPLICATE_PORT_ATTACHMENT',
+]);
+
 /**
  * Verify explicit adapter / fanout bridges: when a device with `role === 'adapter' | 'fanout'`
  * connects two runs via an explicit internal link whose port connectors & signals match their attached runs,
@@ -1142,6 +1153,7 @@ function evaluateRunElectrical(
 function evaluateAdapters(
   devices: readonly CableDevice[],
   runs: readonly ResolvedCableRun[],
+  blockedRunIds: ReadonlySet<string>,
 ): CableDiagnostic[] {
   const diagnostics: CableDiagnostic[] = [];
   for (const device of devices) {
@@ -1171,6 +1183,10 @@ function evaluateAdapters(
       const outRuns = attachedByPort.get(toPort.id) ?? [];
       if (inRuns.length === 0 || outRuns.length === 0) continue;
       const bridgeSignal = link.signal ?? fromPort.signal;
+      // A positive verdict is only valid when every attached run is itself clean
+      // (both endpoints connected; no signal, direction, connector or occupancy conflict).
+      const attached = [...inRuns, ...outRuns];
+      if (attached.some((r) => blockedRunIds.has(r.run.id))) continue;
       const allCompatible =
         signalsCompatible(fromPort.signal, toPort.signal) &&
         inRuns.every((r) => signalsCompatible(r.run.signal, bridgeSignal)) &&
@@ -1451,7 +1467,11 @@ export function diagnoseCableBook(
   }
 
   // Explicit compatible adapter / fanout verification.
-  const adapterDiags = evaluateAdapters(book?.devices ?? [], resolved.runs);
+  const blockedRunIds = new Set<string>();
+  for (const [id, d] of runById) {
+    if (d.diagnostics.some((x) => ADAPTER_BLOCKING_CODES.has(x.code))) blockedRunIds.add(id);
+  }
+  const adapterDiags = evaluateAdapters(book?.devices ?? [], resolved.runs, blockedRunIds);
   for (const diag of adapterDiags) {
     globalDiagnostics.push(diag);
     for (const id of diag.runIds) runById.get(id)?.diagnostics.push(diag);

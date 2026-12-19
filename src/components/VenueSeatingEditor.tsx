@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { RigConfig } from '../types/show';
 import type {
   VenueAisleKind,
@@ -10,8 +10,10 @@ import type {
   VenueWheelchairSpot,
 } from '../types/venueTypes';
 import type { NativeStage } from '../data/showFile';
+import { collectStageIds, ID_NAMESPACES } from '../data/collectIds';
+import { NumericDraftInput } from './NumericDraftInput';
 import type { CrowdLayout } from '../data/crowdPlacement';
-import { ensureNativeStage, layoutObjects, pruneNativeStage, pruneVenueArchitecture } from '../data/studioGeometry';
+import { ensureNativeStage, pruneNativeStage, pruneVenueArchitecture } from '../data/studioGeometry';
 import {
   allocateVenueUuid,
   computeSeatingInventory,
@@ -26,97 +28,6 @@ const MATERIAL_STYLES: ReadonlyArray<{ value: VenueSeatingMaterialStyle; label: 
   { value: 'theatre', label: 'Theatre (Sprint 88 crimson)' },
   { value: 'club', label: 'Club (dark matte)' },
 ];
-
-function collectUsedIds(rig: RigConfig, stage?: NativeStage): Set<string> {
-  const ids = new Set<string>();
-  for (const g of [...rig.floorFx, ...rig.trussPods.flatMap((p) => p.fixtures)]) {
-    for (const u of g.unitOverrides ?? []) {
-      if (u.unitId) ids.add(u.unitId.toUpperCase());
-    }
-  }
-  if (stage?.layout) {
-    for (const item of layoutObjects(stage.layout)) {
-      if (item.id) ids.add(item.id.toUpperCase());
-    }
-  }
-  if (stage?.organization) {
-    for (const l of stage.organization.layers) ids.add(l.id.toUpperCase());
-    for (const c of stage.organization.classes) ids.add(c.id.toUpperCase());
-  }
-  for (const w of stage?.venue?.shell?.walls ?? []) {
-    ids.add(w.id.toUpperCase());
-    for (const op of w.openings ?? []) ids.add(op.id.toUpperCase());
-  }
-  for (const b of stage?.venue?.seating?.blocks ?? []) {
-    ids.add(b.id.toUpperCase());
-    for (const a of b.aisles ?? []) ids.add(a.id.toUpperCase());
-    for (const s of b.wheelchairSpots ?? []) ids.add(s.id.toUpperCase());
-  }
-  return ids;
-}
-
-function SeatNumInput({
-  label,
-  value,
-  min,
-  max,
-  step = 0.05,
-  integer = false,
-  unit = 'm',
-  onCommit,
-}: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  step?: number;
-  integer?: boolean;
-  unit?: string;
-  onCommit: (next: number) => void;
-}) {
-  const fmt = (v: number) => String(integer ? Math.round(v) : Number(v.toFixed(3)));
-  const [text, setText] = useState(fmt(value));
-  useEffect(() => {
-    setText(fmt(value));
-  }, [value, integer]);
-
-  const commit = (raw: string) => {
-    const parsed = Number(raw);
-    if (!Number.isFinite(parsed)) {
-      setText(fmt(value));
-      return;
-    }
-    const norm = integer ? Math.round(parsed) : Math.round(parsed * 1000) / 1000;
-    const clamped = Math.max(min, Math.min(max, norm));
-    setText(fmt(clamped));
-    if (clamped !== value) onCommit(clamped);
-  };
-
-  return (
-    <label className="sd-field">
-      <span>{label}</span>
-      <div className="sd-input-unit">
-        <input
-          type="number"
-          aria-label={label}
-          min={min}
-          max={max}
-          step={integer ? 1 : step}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onBlur={(e) => commit(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault();
-              commit(e.currentTarget.value);
-            }
-          }}
-        />
-        {unit && <span>{unit}</span>}
-      </div>
-    </label>
-  );
-}
 
 export interface VenueSeatingEditorProps {
   rig: RigConfig;
@@ -181,7 +92,7 @@ export function VenueSeatingEditor({
       setError(`Maximum of ${VENUE_V4_LIMITS.MAX_SEATING_BLOCKS} seating blocks reached.`);
       return;
     }
-    const block = createDefaultSeatingBlock(rig, collectUsedIds(rig, stage), blocks.length);
+    const block = createDefaultSeatingBlock(rig, collectStageIds(rig, stage, ID_NAMESPACES), blocks.length);
     const nextSeating: VenueSeating = {
       ...(seating ?? { blocks: [] }),
       blocks: [...blocks, block],
@@ -239,7 +150,7 @@ export function VenueSeatingEditor({
       return;
     }
     const aisle: VenueSeatingAisle = {
-      id: allocateVenueUuid(collectUsedIds(rig, stage)),
+      id: allocateVenueUuid(collectStageIds(rig, stage, ID_NAMESPACES)),
       kind,
       afterIndex,
       widthM: 1.2,
@@ -298,7 +209,7 @@ export function VenueSeatingEditor({
       return;
     }
     const spot: VenueWheelchairSpot = {
-      id: allocateVenueUuid(collectUsedIds(rig, stage)),
+      id: allocateVenueUuid(collectStageIds(rig, stage, ID_NAMESPACES)),
       row: found.row,
       seat: found.seat,
       spanSeats: found.spanSeats,
@@ -462,15 +373,15 @@ export function VenueSeatingEditor({
             />
           </label>
           <div className="sd-fields">
-            <SeatNumInput label="Block X" value={selectedBlock.origin.x} min={-70} max={70} onCommit={(x) => updateBlock(selectedBlock.id, { origin: { ...selectedBlock.origin, x } })} />
-            <SeatNumInput label="Block Y" value={selectedBlock.origin.y} min={0} max={30} onCommit={(y) => updateBlock(selectedBlock.id, { origin: { ...selectedBlock.origin, y } })} />
-            <SeatNumInput label="Block Z" value={selectedBlock.origin.z} min={-70} max={70} onCommit={(z) => updateBlock(selectedBlock.id, { origin: { ...selectedBlock.origin, z } })} />
-            <SeatNumInput label="Block yaw" value={selectedBlock.yawDeg} min={-180} max={180} step={1} unit="°" onCommit={(yawDeg) => updateBlock(selectedBlock.id, { yawDeg })} />
-            <SeatNumInput label="Rows" value={selectedBlock.rows} min={1} max={80} integer unit="" onCommit={(rows) => updateBlock(selectedBlock.id, { rows })} />
-            <SeatNumInput label="Seats per row" value={selectedBlock.seatsPerRow} min={1} max={120} integer unit="" onCommit={(seatsPerRow) => updateBlock(selectedBlock.id, { seatsPerRow })} />
-            <SeatNumInput label="Row pitch" value={selectedBlock.rowPitchM} min={0.6} max={3} onCommit={(rowPitchM) => updateBlock(selectedBlock.id, { rowPitchM })} />
-            <SeatNumInput label="Seat pitch" value={selectedBlock.seatPitchM} min={0.42} max={1.5} onCommit={(seatPitchM) => updateBlock(selectedBlock.id, { seatPitchM })} />
-            <SeatNumInput label="Rise per row (rake)" value={selectedBlock.risePerRowM} min={0} max={1.2} onCommit={(risePerRowM) => updateBlock(selectedBlock.id, { risePerRowM })} />
+            <NumericDraftInput label="Block X" value={selectedBlock.origin.x} min={-70} max={70} onCommit={(x) => updateBlock(selectedBlock.id, { origin: { ...selectedBlock.origin, x } })} />
+            <NumericDraftInput label="Block Y" value={selectedBlock.origin.y} min={0} max={30} onCommit={(y) => updateBlock(selectedBlock.id, { origin: { ...selectedBlock.origin, y } })} />
+            <NumericDraftInput label="Block Z" value={selectedBlock.origin.z} min={-70} max={70} onCommit={(z) => updateBlock(selectedBlock.id, { origin: { ...selectedBlock.origin, z } })} />
+            <NumericDraftInput label="Block yaw" value={selectedBlock.yawDeg} min={-180} max={180} step={1} unit="°" onCommit={(yawDeg) => updateBlock(selectedBlock.id, { yawDeg })} />
+            <NumericDraftInput label="Rows" value={selectedBlock.rows} min={1} max={80} integer unit="" onCommit={(rows) => updateBlock(selectedBlock.id, { rows })} />
+            <NumericDraftInput label="Seats per row" value={selectedBlock.seatsPerRow} min={1} max={120} integer unit="" onCommit={(seatsPerRow) => updateBlock(selectedBlock.id, { seatsPerRow })} />
+            <NumericDraftInput label="Row pitch" value={selectedBlock.rowPitchM} min={0.6} max={3} onCommit={(rowPitchM) => updateBlock(selectedBlock.id, { rowPitchM })} />
+            <NumericDraftInput label="Seat pitch" value={selectedBlock.seatPitchM} min={0.42} max={1.5} onCommit={(seatPitchM) => updateBlock(selectedBlock.id, { seatPitchM })} />
+            <NumericDraftInput label="Rise per row (rake)" value={selectedBlock.risePerRowM} min={0} max={1.2} onCommit={(risePerRowM) => updateBlock(selectedBlock.id, { risePerRowM })} />
             <label className="sd-field">
               <span>Seat material</span>
               <select
@@ -506,7 +417,7 @@ export function VenueSeatingEditor({
                   </button>
                 </div>
                 <div className="sd-fields">
-                  <SeatNumInput
+                  <NumericDraftInput
                     label={`Aisle ${ai + 1} after ${aisle.kind === 'vertical' ? 'seat' : 'row'}`}
                     value={aisle.afterIndex}
                     min={1}
@@ -515,7 +426,7 @@ export function VenueSeatingEditor({
                     unit=""
                     onCommit={(afterIndex) => updateAisle(selectedBlock, aisle.id, { afterIndex })}
                   />
-                  <SeatNumInput
+                  <NumericDraftInput
                     label={`Aisle ${ai + 1} width`}
                     value={aisle.widthM}
                     min={0.4}
@@ -543,10 +454,10 @@ export function VenueSeatingEditor({
                   </button>
                 </div>
                 <div className="sd-fields">
-                  <SeatNumInput label={`ADA ${wi + 1} row`} value={spot.row} min={1} max={selectedBlock.rows} integer unit="" onCommit={(row) => updateWheelchairSpot(selectedBlock, spot.id, { row })} />
-                  <SeatNumInput label={`ADA ${wi + 1} seat`} value={spot.seat} min={1} max={selectedBlock.seatsPerRow} integer unit="" onCommit={(seat) => updateWheelchairSpot(selectedBlock, spot.id, { seat })} />
-                  <SeatNumInput label={`ADA ${wi + 1} span seats`} value={spot.spanSeats} min={1} max={6} integer unit="" onCommit={(spanSeats) => updateWheelchairSpot(selectedBlock, spot.id, { spanSeats })} />
-                  <SeatNumInput label={`ADA ${wi + 1} span rows`} value={spot.spanRows ?? 1} min={1} max={4} integer unit="" onCommit={(spanRows) => updateWheelchairSpot(selectedBlock, spot.id, { spanRows })} />
+                  <NumericDraftInput label={`ADA ${wi + 1} row`} value={spot.row} min={1} max={selectedBlock.rows} integer unit="" onCommit={(row) => updateWheelchairSpot(selectedBlock, spot.id, { row })} />
+                  <NumericDraftInput label={`ADA ${wi + 1} seat`} value={spot.seat} min={1} max={selectedBlock.seatsPerRow} integer unit="" onCommit={(seat) => updateWheelchairSpot(selectedBlock, spot.id, { seat })} />
+                  <NumericDraftInput label={`ADA ${wi + 1} span seats`} value={spot.spanSeats} min={1} max={6} integer unit="" onCommit={(spanSeats) => updateWheelchairSpot(selectedBlock, spot.id, { spanSeats })} />
+                  <NumericDraftInput label={`ADA ${wi + 1} span rows`} value={spot.spanRows ?? 1} min={1} max={4} integer unit="" onCommit={(spanRows) => updateWheelchairSpot(selectedBlock, spot.id, { spanRows })} />
                 </div>
               </div>
             ))}
@@ -557,8 +468,8 @@ export function VenueSeatingEditor({
               <strong>Removed seats ({selectedBlock.removedSeats?.length ?? 0})</strong>
             </div>
             <div className="sd-fields">
-              <SeatNumInput label="Remove row" value={removeRow} min={1} max={selectedBlock.rows} integer unit="" onCommit={setRemoveRow} />
-              <SeatNumInput label="Remove seat" value={removeSeat} min={1} max={selectedBlock.seatsPerRow} integer unit="" onCommit={setRemoveSeat} />
+              <NumericDraftInput label="Remove row" value={removeRow} min={1} max={selectedBlock.rows} integer unit="" onCommit={setRemoveRow} />
+              <NumericDraftInput label="Remove seat" value={removeSeat} min={1} max={selectedBlock.seatsPerRow} integer unit="" onCommit={setRemoveSeat} />
             </div>
             <button type="button" onClick={() => addRemovedSeat(selectedBlock)} data-testid="venue-remove-seat-btn">
               Remove seat R{removeRow}S{removeSeat}

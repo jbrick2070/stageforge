@@ -554,3 +554,23 @@ test('Sprint 116 easyNamePatch round-trips custom tour text and empty default wa
   const clearedLook = { ...namedLook, led: { ...namedLook.led, ...easyNamePatch('') } };
   assert.equal(recipeFromRig(rig, clearedLook)?.name, '');
 });
+
+test('QA E1: customised names, motor limits and audio overrides make recipeFromRig return null', () => {
+  const kit = EASY_KITS.club;
+  const look = { ...showSeedMod.INITIAL_SHOW_STATE, ...easyLookPatch(kit), atmo: { ...showSeedMod.INITIAL_SHOW_STATE.atmo, hazeLevel: kit.haze } };
+  const fresh = () => buildRigFromRecipe(kit);
+  assert.ok(recipeFromRig(fresh(), look), 'pristine rig still round-trips');
+  const edits = {
+    platformName: r => { r.platforms[0].name = 'Star deck'; },
+    podName: r => { r.trussPods[0].name = 'Front bridge'; },
+    podMotorized: r => { r.trussPods[0].motorized = true; },
+    podMotorMax: r => { r.trussPods[0].motorMaxY += 1; },
+    speakerProfile: r => { r.audioRig.speakerProfile = r.audioRig.speakerProfile === 'k2' ? 'touring' : 'k2'; },
+    audioExtraKey: r => { r.audioRig.speakerProfileOverrides = { main: { gain: 3 } }; },
+  };
+  for (const [field, edit] of Object.entries(edits)) {
+    const rig = fresh();
+    edit(rig);
+    assert.equal(recipeFromRig(rig, look), null, field);
+  }
+});

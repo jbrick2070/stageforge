@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { RigConfig } from '../types/show';
 import type {
   VenueArchitecture,
@@ -11,7 +11,9 @@ import type {
 } from '../types/venueTypes';
 import type { NativeStage } from '../data/showFile';
 import type { CrowdLayout } from '../data/crowdPlacement';
-import { ensureNativeStage, layoutObjects, pruneNativeStage, pruneVenueArchitecture } from '../data/studioGeometry';
+import { ensureNativeStage, pruneNativeStage, pruneVenueArchitecture } from '../data/studioGeometry';
+import { collectStageIds, ID_NAMESPACES } from '../data/collectIds';
+import { NumericDraftInput, type NumericDraftInputProps } from './NumericDraftInput';
 import { computeVenueBounds } from '../data/venueBounds';
 import {
   allocateVenueUuid,
@@ -38,93 +40,8 @@ const MATERIAL_LABELS: Readonly<Record<VenueWallMaterial, string>> = {
   wood: 'Wood',
 };
 
-function collectUsedIds(rig: RigConfig, stage?: NativeStage): Set<string> {
-  const ids = new Set<string>();
-  for (const g of [...rig.floorFx, ...rig.trussPods.flatMap((p) => p.fixtures)]) {
-    for (const u of g.unitOverrides ?? []) {
-      if (u.unitId) ids.add(u.unitId.toUpperCase());
-    }
-  }
-  if (stage?.layout) {
-    for (const item of layoutObjects(stage.layout)) {
-      if (item.id) ids.add(item.id.toUpperCase());
-    }
-  }
-  if (stage?.organization) {
-    for (const l of stage.organization.layers) ids.add(l.id.toUpperCase());
-    for (const c of stage.organization.classes) ids.add(c.id.toUpperCase());
-  }
-  for (const w of stage?.venue?.shell?.walls ?? []) {
-    ids.add(w.id.toUpperCase());
-    for (const op of w.openings ?? []) ids.add(op.id.toUpperCase());
-  }
-  for (const b of stage?.venue?.seating?.blocks ?? []) {
-    ids.add(b.id.toUpperCase());
-    for (const a of b.aisles ?? []) ids.add(a.id.toUpperCase());
-    for (const s of b.wheelchairSpots ?? []) ids.add(s.id.toUpperCase());
-  }
-  return ids;
-}
-
-function NumInput({
-  label,
-  value,
-  min,
-  max,
-  step = 0.1,
-  unit = 'm',
-  onCommit,
-}: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  step?: number;
-  unit?: string;
-  onCommit: (next: number) => void;
-}) {
-  const [text, setText] = useState(String(Number(value.toFixed(3))));
-  useEffect(() => {
-    setText(String(Number(value.toFixed(3))));
-  }, [value]);
-
-  const commit = (raw: string) => {
-    const parsed = Number(raw);
-    if (!Number.isFinite(parsed)) {
-      setText(String(Number(value.toFixed(3))));
-      return;
-    }
-    const clamped = Math.max(min, Math.min(max, Math.round(parsed * 1000) / 1000));
-    setText(String(clamped));
-    if (clamped !== value) onCommit(clamped);
-  };
-
-  return (
-    <label className="sd-field">
-      <span>{label}</span>
-      <div className="sd-input-unit">
-        <input
-          type="number"
-          aria-label={label}
-          min={min}
-          max={max}
-          step={step}
-          value={text}
-          onChange={(e) => {
-            const raw = e.target.value;
-            setText(raw);
-            const parsed = Number(raw);
-            if (raw !== '' && raw !== '-' && Number.isFinite(parsed) && parsed >= min && parsed <= max) {
-              const rounded = Math.round(parsed * 1000) / 1000;
-              if (rounded !== value) onCommit(rounded);
-            }
-          }}
-          onBlur={(e) => commit(e.target.value)}
-        />
-        {unit && <span>{unit}</span>}
-      </div>
-    </label>
-  );
+function NumInput(props: Omit<NumericDraftInputProps, 'step'> & { step?: number }) {
+  return <NumericDraftInput step={0.1} {...props} />;
 }
 
 export interface VenueShellEditorProps {
@@ -195,7 +112,7 @@ export function VenueShellEditor({
       maxZ,
       heightM,
       replaceProcedural: shell?.replaceProcedural ?? bounds.hasPhysicalWalls,
-      usedIds: collectUsedIds(rig, stage),
+      usedIds: collectStageIds(rig, stage, ID_NAMESPACES),
     });
     if (applyShell(nextShell, 'Created 4-wall room shell with rear doors and ceiling.')) {
       onSelectWall(nextShell.walls?.[0]?.id ?? null);
@@ -207,7 +124,7 @@ export function VenueShellEditor({
       setError(`Maximum of ${VENUE_V4_LIMITS.MAX_WALLS} venue walls reached.`);
       return;
     }
-    const id = allocateVenueUuid(collectUsedIds(rig, stage));
+    const id = allocateVenueUuid(collectStageIds(rig, stage, ID_NAMESPACES));
     const zPos = Math.min(VENUE_V4_LIMITS.COORD_MAX - 1, Math.round((rig.stageDepth / 2 + 6 + walls.length * 1.5) * 100) / 100);
     const newWall: VenueWallSegment = {
       id,
@@ -273,7 +190,7 @@ export function VenueShellEditor({
       return;
     }
     const op: VenueWallOpening = {
-      id: allocateVenueUuid(collectUsedIds(rig, stage)),
+      id: allocateVenueUuid(collectStageIds(rig, stage, ID_NAMESPACES)),
       kind: widthM >= 1.6 ? 'double_door' : 'single_door',
       startOffsetM: chosen,
       widthM,

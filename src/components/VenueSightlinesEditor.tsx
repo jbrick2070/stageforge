@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { RigConfig } from '../types/show';
 import type {
   VenueArchitecture,
@@ -12,7 +12,9 @@ import type {
 } from '../types/venueTypes';
 import type { CrowdLayout } from '../data/crowdPlacement';
 import type { NativeStage } from '../data/showFile';
-import { ensureNativeStage, layoutObjects, pruneNativeStage, pruneVenueArchitecture } from '../data/studioGeometry';
+import { collectStageIds, ID_NAMESPACES } from '../data/collectIds';
+import { NumericDraftInput } from './NumericDraftInput';
+import { ensureNativeStage, pruneNativeStage, pruneVenueArchitecture } from '../data/studioGeometry';
 import { allocateVenueUuid, resolveSeatingBlock, validateVenueSchema, VENUE_V4_LIMITS } from '../data/venueArchitecture';
 import {
   createSightlineTargetPreset,
@@ -22,103 +24,6 @@ import {
   sightlinesCsv,
   type UnresolvedSightlineViewpoint,
 } from '../data/venueSightlines';
-
-function collectUsedIds(rig: RigConfig, stage?: NativeStage): Set<string> {
-  const ids = new Set<string>();
-  for (const g of [...rig.floorFx, ...rig.trussPods.flatMap((p) => p.fixtures)]) {
-    for (const u of g.unitOverrides ?? []) {
-      if (u.unitId) ids.add(u.unitId.toUpperCase());
-    }
-  }
-  if (stage?.layout) {
-    for (const item of layoutObjects(stage.layout)) {
-      if (item.id) ids.add(item.id.toUpperCase());
-    }
-  }
-  if (stage?.organization) {
-    for (const l of stage.organization.layers) ids.add(l.id.toUpperCase());
-    for (const c of stage.organization.classes) ids.add(c.id.toUpperCase());
-  }
-  const v = stage?.venue;
-  for (const w of v?.shell?.walls ?? []) {
-    ids.add(w.id.toUpperCase());
-    for (const op of w.openings ?? []) ids.add(op.id.toUpperCase());
-  }
-  for (const b of v?.seating?.blocks ?? []) {
-    ids.add(b.id.toUpperCase());
-    for (const a of b.aisles ?? []) ids.add(a.id.toUpperCase());
-    for (const s of b.wheelchairSpots ?? []) ids.add(s.id.toUpperCase());
-  }
-  for (const t of v?.sightlines?.targets ?? []) ids.add(t.id.toUpperCase());
-  for (const vp of v?.sightlines?.viewpoints ?? []) ids.add(vp.id.toUpperCase());
-  for (const s of v?.stairs ?? []) ids.add(s.id.toUpperCase());
-  for (const r of v?.ramps ?? []) ids.add(r.id.toUpperCase());
-  for (const d of v?.drapes ?? []) ids.add(d.id.toUpperCase());
-  return ids;
-}
-
-function SlNumInput({
-  label,
-  value,
-  min,
-  max,
-  step = 0.05,
-  integer = false,
-  unit = 'm',
-  onCommit,
-}: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  step?: number;
-  integer?: boolean;
-  unit?: string;
-  onCommit: (next: number) => void;
-}) {
-  const fmt = (v: number) => String(integer ? Math.round(v) : Number(v.toFixed(3)));
-  const [text, setText] = useState(fmt(value));
-  useEffect(() => {
-    setText(fmt(value));
-  }, [value, integer]);
-
-  const commit = (raw: string) => {
-    const parsed = Number(raw);
-    if (!Number.isFinite(parsed)) {
-      setText(fmt(value));
-      return;
-    }
-    const norm = integer ? Math.round(parsed) : Math.round(parsed * 1000) / 1000;
-    const clamped = Math.max(min, Math.min(max, norm));
-    setText(fmt(clamped));
-    if (clamped !== value) onCommit(clamped);
-  };
-
-  return (
-    <label className="sd-field">
-      <span>{label}</span>
-      <div className="sd-input-unit">
-        <input
-          type="number"
-          aria-label={label}
-          min={min}
-          max={max}
-          step={integer ? 1 : 'any'}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onBlur={(e) => commit(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault();
-              commit(e.currentTarget.value);
-            }
-          }}
-        />
-        {unit && <span>{unit}</span>}
-      </div>
-    </label>
-  );
-}
 
 export interface VenueSightlinesEditorProps {
   rig: RigConfig;
@@ -182,7 +87,7 @@ export function VenueSightlinesEditor({
       setError(`Maximum of ${VENUE_V4_LIMITS.MAX_SIGHTLINE_TARGETS} sightline targets reached.`);
       return;
     }
-    const target = createSightlineTargetPreset(kind, rig, stage, collectUsedIds(rig, stage));
+    const target = createSightlineTargetPreset(kind, rig, stage, collectStageIds(rig, stage, ID_NAMESPACES));
     applySightlines({ ...(sightlines ?? {}), targets: [...targets, target] }, `Added sightline target "${target.label}".`);
   };
 
@@ -201,7 +106,7 @@ export function VenueSightlinesEditor({
       setError(`Maximum of ${VENUE_V4_LIMITS.MAX_SIGHTLINE_VIEWPOINTS} sightline viewpoints reached.`);
       return;
     }
-    const id = allocateVenueUuid(collectUsedIds(rig, stage));
+    const id = allocateVenueUuid(collectStageIds(rig, stage, ID_NAMESPACES));
     const vp: VenueSightlineViewpoint = {
       id,
       label: `Floor viewpoint ${viewpoints.length + 1}`,
@@ -223,7 +128,7 @@ export function VenueSightlinesEditor({
     const block = blocks[0];
     const resolved = resolveSeatingBlock(block);
     const chosen = resolved.seats[resolved.seats.length - 1] ?? { row: block.rows, seat: Math.ceil(block.seatsPerRow / 2) };
-    const id = allocateVenueUuid(collectUsedIds(rig, stage));
+    const id = allocateVenueUuid(collectStageIds(rig, stage, ID_NAMESPACES));
     const vp: VenueSightlineViewpoint = {
       id,
       label: `${block.label} R${chosen.row} S${chosen.seat}`,
@@ -243,7 +148,7 @@ export function VenueSightlinesEditor({
       setError(`Maximum of ${VENUE_V4_LIMITS.MAX_SIGHTLINE_VIEWPOINTS} sightline viewpoints reached.`);
       return;
     }
-    const id = allocateVenueUuid(collectUsedIds(rig, stage));
+    const id = allocateVenueUuid(collectStageIds(rig, stage, ID_NAMESPACES));
     const vp: VenueSightlineViewpoint = {
       id,
       label: `${spotEntry.block.label} ${spotEntry.spot.label ?? 'ADA'}`,
@@ -401,7 +306,7 @@ export function VenueSightlinesEditor({
           </select>
         </label>
         <div className="sd-venue-grid-2">
-          <SlNumInput
+          <NumericDraftInput
             label="Seated eye height"
             value={criteria.eyeHeightSeatedM ?? DEFAULT_SIGHTLINE_CRITERIA.eyeHeightSeatedM}
             min={0.6}
@@ -409,7 +314,7 @@ export function VenueSightlinesEditor({
             step={0.05}
             onCommit={(v) => updateCriteria({ eyeHeightSeatedM: v })}
           />
-          <SlNumInput
+          <NumericDraftInput
             label="Standing eye height"
             value={criteria.eyeHeightStandingM ?? DEFAULT_SIGHTLINE_CRITERIA.eyeHeightStandingM}
             min={1.0}
@@ -417,7 +322,7 @@ export function VenueSightlinesEditor({
             step={0.05}
             onCommit={(v) => updateCriteria({ eyeHeightStandingM: v })}
           />
-          <SlNumInput
+          <NumericDraftInput
             label="Wheelchair eye height"
             value={criteria.eyeHeightWheelchairM ?? DEFAULT_SIGHTLINE_CRITERIA.eyeHeightWheelchairM}
             min={0.6}
@@ -425,7 +330,7 @@ export function VenueSightlinesEditor({
             step={0.05}
             onCommit={(v) => updateCriteria({ eyeHeightWheelchairM: v })}
           />
-          <SlNumInput
+          <NumericDraftInput
             label="Head above eye"
             value={criteria.headAboveEyeM ?? DEFAULT_SIGHTLINE_CRITERIA.headAboveEyeM}
             min={0.05}
@@ -433,7 +338,7 @@ export function VenueSightlinesEditor({
             step={0.01}
             onCommit={(v) => updateCriteria({ headAboveEyeM: v })}
           />
-          <SlNumInput
+          <NumericDraftInput
             label="Grazing margin"
             value={criteria.grazingMarginM ?? DEFAULT_SIGHTLINE_CRITERIA.grazingMarginM}
             min={0}
@@ -441,7 +346,7 @@ export function VenueSightlinesEditor({
             step={0.02}
             onCommit={(v) => updateCriteria({ grazingMarginM: v })}
           />
-          <SlNumInput
+          <NumericDraftInput
             label="Max down angle"
             value={criteria.maxDownAngleDeg ?? DEFAULT_SIGHTLINE_CRITERIA.maxDownAngleDeg}
             min={5}
@@ -450,7 +355,7 @@ export function VenueSightlinesEditor({
             unit="°"
             onCommit={(v) => updateCriteria({ maxDownAngleDeg: v })}
           />
-          <SlNumInput
+          <NumericDraftInput
             label="Max up angle"
             value={criteria.maxUpAngleDeg ?? DEFAULT_SIGHTLINE_CRITERIA.maxUpAngleDeg}
             min={5}
@@ -459,7 +364,7 @@ export function VenueSightlinesEditor({
             unit="°"
             onCommit={(v) => updateCriteria({ maxUpAngleDeg: v })}
           />
-          <SlNumInput
+          <NumericDraftInput
             label="Max horizontal angle"
             value={criteria.maxHorizontalAngleDeg ?? DEFAULT_SIGHTLINE_CRITERIA.maxHorizontalAngleDeg}
             min={15}
@@ -510,9 +415,9 @@ export function VenueSightlinesEditor({
               />
             </label>
             <div className="sd-venue-grid-2">
-              <SlNumInput label={`Target ${idx + 1} X`} value={t.x} min={-200} max={200} step={0.25} onCommit={(x) => updateTarget(t.id, { x })} />
-              <SlNumInput label={`Target ${idx + 1} Y`} value={t.y} min={0} max={50} step={0.1} onCommit={(y) => updateTarget(t.id, { y })} />
-              <SlNumInput label={`Target ${idx + 1} Z`} value={t.z} min={-200} max={200} step={0.25} onCommit={(z) => updateTarget(t.id, { z })} />
+              <NumericDraftInput label={`Target ${idx + 1} X`} value={t.x} min={-200} max={200} step={0.25} onCommit={(x) => updateTarget(t.id, { x })} />
+              <NumericDraftInput label={`Target ${idx + 1} Y`} value={t.y} min={0} max={50} step={0.1} onCommit={(y) => updateTarget(t.id, { y })} />
+              <NumericDraftInput label={`Target ${idx + 1} Z`} value={t.z} min={-200} max={200} step={0.25} onCommit={(z) => updateTarget(t.id, { z })} />
             </div>
           </div>
         ))}
@@ -560,7 +465,7 @@ export function VenueSightlinesEditor({
             </label>
             {vp.position && (
               <div className="sd-venue-grid-2">
-                <SlNumInput
+                <NumericDraftInput
                   label={`Viewpoint ${idx + 1} X`}
                   value={vp.position.x}
                   min={-200}
@@ -568,7 +473,7 @@ export function VenueSightlinesEditor({
                   step={0.25}
                   onCommit={(x) => updateViewpoint(vp.id, { position: { ...vp.position!, x } })}
                 />
-                <SlNumInput
+                <NumericDraftInput
                   label={`Viewpoint ${idx + 1} Y (floor)`}
                   value={vp.position.y}
                   min={0}
@@ -576,7 +481,7 @@ export function VenueSightlinesEditor({
                   step={0.1}
                   onCommit={(y) => updateViewpoint(vp.id, { position: { ...vp.position!, y } })}
                 />
-                <SlNumInput
+                <NumericDraftInput
                   label={`Viewpoint ${idx + 1} Z`}
                   value={vp.position.z}
                   min={-200}
@@ -588,7 +493,7 @@ export function VenueSightlinesEditor({
             )}
             {vp.seatRef && (
               <div className="sd-venue-grid-2">
-                <SlNumInput
+                <NumericDraftInput
                   label={`Viewpoint ${idx + 1} row`}
                   value={vp.seatRef.row}
                   min={1}
@@ -597,7 +502,7 @@ export function VenueSightlinesEditor({
                   unit=""
                   onCommit={(row) => updateViewpoint(vp.id, { seatRef: { ...vp.seatRef!, row } })}
                 />
-                <SlNumInput
+                <NumericDraftInput
                   label={`Viewpoint ${idx + 1} seat`}
                   value={vp.seatRef.seat}
                   min={1}

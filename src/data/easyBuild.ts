@@ -523,6 +523,19 @@ export function buildRigFromRecipe(rawRecipe: EasyRecipe): RigConfig {
   return rigSoFar;
 }
 
+function looseEqual(a: unknown, b: unknown): boolean {
+  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) <= 0.02;
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const ao = a as Record<string, unknown>;
+  const bo = b as Record<string, unknown>;
+  for (const k of new Set([...Object.keys(ao), ...Object.keys(bo)])) {
+    if (!looseEqual(ao[k], bo[k])) return false;
+  }
+  return true;
+}
+
 export function recipeFromRig(rig: RigConfig, look: ShowState): EasyRecipe | null {
   if (!rig || !look) return null;
   if (!EASY_ROOMS.includes(rig.venue as EasyRoom)) return null;
@@ -782,6 +795,15 @@ export function recipeFromRig(rig: RigConfig, look: ShowState): EasyRecipe | nul
       name,
     });
     const rebuilt = buildRigFromRecipe(parsed);
+    // Fields a recipe cannot represent (names, speaker profile overrides, motor
+    // limits, ...) must match the canonical rebuild or the rig is customised.
+    if (!looseEqual(rebuilt.platforms, rig.platforms)) return null;
+    if (!looseEqual(rebuilt.audioRig, rig.audioRig)) return null;
+    for (let r = 0; r < rebuilt.trussPods.length && r < rig.trussPods.length; r++) {
+      const { fixtures: _rf, ...rebuiltPod } = rebuilt.trussPods[r];
+      const { fixtures: _af, ...actualPod } = rig.trussPods[r];
+      if (!looseEqual(rebuiltPod, actualPod)) return null;
+    }
     if (rebuilt.trussPods.length !== rig.trussPods.length || rebuilt.floorFx.length !== rig.floorFx.length) {
       return null;
     }

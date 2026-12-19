@@ -1,5 +1,5 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Cable, Link2, Plus, Trash2, Unlink } from 'lucide-react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Cable, Plus, Trash2 } from 'lucide-react';
 import type {
   CableBookDocument,
   CableBookSettings,
@@ -12,6 +12,7 @@ import type {
   CablePortDirection,
   CableRuleProfile,
   CableSignal,
+  CableRun,
   CableStockTable,
 } from '../types/cableBookTypes';
 import type { RigConfig } from '../types/show';
@@ -41,8 +42,6 @@ import {
   updateCableDevice,
   updateCableRun,
   type CableDevicePresetId,
-  type ResolvedCableEndpoint,
-  type ResolvedCableTarget,
 } from '../data/cableBook';
 import {
   BUILTIN_RULE_PROFILES,
@@ -52,10 +51,14 @@ import {
   CABLE_INSTALLATION_OPTIONS,
   DEFAULT_SLACK_M,
   diagnoseCableBook,
-  type CableDiagnostic,
-  type RunLengthEstimate,
 } from '../data/cableDiagnostics';
+import { BlurNumberInput, BlurTextInput, diagClassFor, formatPos, slugifyPortId } from './cableBookControls';
+import { CableRunCard } from './CableRunCard';
+import { NewCableRunForm, type NewCableRunDraft } from './NewCableRunForm';
 import './cableBookPanel.css';
+
+/** Run cards rendered at once; the full list stays in the document and exports. */
+export const RUNS_PAGE_SIZE = 50;
 
 export interface CableBookCommit {
   cableBook: CableBookDocument | undefined;
@@ -73,257 +76,7 @@ export interface CableBookPanelProps {
   onNotify?: (message: string) => void;
 }
 
-function formatPos(pos: { x: number; y: number; z: number } | null): string {
-  if (!pos) return 'Unplaced';
-  return `(${pos.x.toFixed(2)}, ${pos.y.toFixed(2)}, ${pos.z.toFixed(2)}) m`;
-}
 
-function slugifyPortId(raw: string, existingIds: ReadonlySet<string>): string {
-  const cleaned = raw
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9._:-]+/g, '-')
-    .replace(/^[^a-z0-9]+/, '')
-    .slice(0, 56);
-  const base = cleaned || 'port';
-  if (!existingIds.has(base)) return base;
-  let n = 2;
-  while (existingIds.has(`${base}-${n}`)) n += 1;
-  return `${base}-${n}`;
-}
-
-interface BlurTextInputProps {
-  value: string;
-  placeholder?: string;
-  ariaLabel: string;
-  disabled?: boolean;
-  maxLength?: number;
-  className?: string;
-  onCommit: (next: string) => void;
-}
-
-/** Commit text edits on blur or Enter so D2 undo history never records per-keystroke edits. */
-const BlurTextInput: React.FC<BlurTextInputProps> = ({
-  value,
-  placeholder,
-  ariaLabel,
-  disabled,
-  maxLength = 80,
-  className,
-  onCommit,
-}) => {
-  const [draft, setDraft] = useState(value);
-  const [editing, setEditing] = useState(false);
-  const cancellingRef = useRef(false);
-  const shown = editing ? draft : value;
-
-  const commit = () => {
-    setEditing(false);
-    if (cancellingRef.current) {
-      cancellingRef.current = false;
-      setDraft(value);
-      return;
-    }
-    const cleaned = sanitizeCableText(draft, maxLength);
-    if (cleaned !== value) onCommit(cleaned);
-  };
-
-  return (
-    <input
-      type="text"
-      aria-label={ariaLabel}
-      value={shown}
-      placeholder={placeholder}
-      maxLength={maxLength}
-      disabled={disabled}
-      onFocus={() => {
-        cancellingRef.current = false;
-        setDraft(value);
-        setEditing(true);
-      }}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') {
-          e.currentTarget.blur();
-        } else if (e.key === 'Escape') {
-          cancellingRef.current = true;
-          setDraft(value);
-          setEditing(false);
-          e.currentTarget.blur();
-        }
-      }}
-      className={className}
-    />
-  );
-};
-
-interface BlurNumberInputProps {
-  value: number | undefined;
-  placeholder?: string;
-  ariaLabel: string;
-  disabled?: boolean;
-  min?: number;
-  max?: number;
-  step?: number;
-  className?: string;
-  onCommit: (next: number | undefined) => void;
-}
-
-const BlurNumberInput: React.FC<BlurNumberInputProps> = ({
-  value,
-  placeholder,
-  ariaLabel,
-  disabled,
-  min,
-  max,
-  step = 0.1,
-  className,
-  onCommit,
-}) => {
-  const formatted = value === undefined ? '' : String(value);
-  const [draft, setDraft] = useState(formatted);
-  const [editing, setEditing] = useState(false);
-  const cancellingRef = useRef(false);
-  const shown = editing ? draft : formatted;
-
-  const commit = () => {
-    setEditing(false);
-    if (cancellingRef.current) {
-      cancellingRef.current = false;
-      setDraft(formatted);
-      return;
-    }
-    const trimmed = draft.trim();
-    if (!trimmed) {
-      if (value !== undefined) onCommit(undefined);
-      return;
-    }
-    const parsed = Number(trimmed);
-    if (!Number.isFinite(parsed)) return;
-    const clamped =
-      (min !== undefined && parsed < min) ? min : (max !== undefined && parsed > max) ? max : parsed;
-    if (clamped !== value) onCommit(clamped);
-  };
-
-  return (
-    <input
-      type="number"
-      aria-label={ariaLabel}
-      value={shown}
-      placeholder={placeholder}
-      min={min}
-      max={max}
-      step={step}
-      disabled={disabled}
-      onFocus={() => {
-        cancellingRef.current = false;
-        setDraft(formatted);
-        setEditing(true);
-      }}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') e.currentTarget.blur();
-        else if (e.key === 'Escape') {
-          cancellingRef.current = true;
-          setDraft(formatted);
-          setEditing(false);
-          e.currentTarget.blur();
-        }
-      }}
-      className={className}
-    />
-  );
-};
-
-function EndpointSummary({
-  side,
-  resolved,
-}: {
-  side: 'From' | 'To';
-  resolved: ResolvedCableEndpoint;
-}) {
-  if (resolved.status === 'open') {
-    return (
-      <div
-        className="cb-endpoint cb-endpoint--open"
-        data-cable-endpoint={side.toLowerCase()}
-        data-cable-open="true"
-      >
-        <span className="cb-endpoint-side">{side}</span>
-        <div className="cb-row">
-          <Unlink size={12} aria-hidden="true" />
-          <span>Open / unconnected</span>
-        </div>
-      </div>
-    );
-  }
-  if (resolved.status === 'dangling-target' || resolved.status === 'dangling-port') {
-    const isTarget = resolved.status === 'dangling-target';
-    return (
-      <div
-        role="status"
-        data-cable-endpoint={side.toLowerCase()}
-        data-cable-dangling={isTarget ? 'target' : 'port'}
-        className="cb-endpoint cb-endpoint--dangling"
-      >
-        <div className="cb-row cb-row--between">
-          <span className="cb-endpoint-side">{side}</span>
-          <span className="cb-badge cb-badge--warn font-mono-tech">
-            <AlertTriangle size={11} aria-hidden="true" />
-            {isTarget ? 'DANGLING ENDPOINT' : 'PORT MISSING'}
-          </span>
-        </div>
-        <div>
-          <strong>{resolved.endpoint.labelSnapshot ?? resolved.endpoint.target}</strong> ·{' '}
-          <span className="font-mono-tech">{resolved.endpoint.portId}</span>
-        </div>
-        <div className="cb-subtle cb-warn-text">{resolved.message}</div>
-      </div>
-    );
-  }
-  return (
-    <div
-      data-cable-endpoint={side.toLowerCase()}
-      data-cable-connected="true"
-      className="cb-endpoint cb-endpoint--connected"
-    >
-      <div className="cb-row cb-row--between">
-        <span className="cb-endpoint-side">{side}</span>
-        <span className="font-mono-tech cb-muted">{formatPos(resolved.position)}</span>
-      </div>
-      <div><strong>{resolved.target.displayLabel}</strong></div>
-      <div className="cb-subtle">
-        {resolved.port.label} ({CABLE_CONNECTOR_LABELS[resolved.port.connector]} · {CABLE_DIRECTION_LABELS[resolved.port.direction]})
-      </div>
-    </div>
-  );
-}
-
-function formatLengthBadge(length: RunLengthEstimate): { text: string; tone: 'ok' | 'warn' | 'muted' } {
-  if (length.stockStatus === 'rounded' && length.rentalPullLengthM !== null) {
-    return { text: `Rental pull: ${length.rentalPullLengthM.toFixed(1)} m`, tone: 'ok' };
-  }
-  if (length.stockStatus === 'empty-stock-table') {
-    return { text: 'Rental pull: N/A (empty stock table)', tone: 'warn' };
-  }
-  if (length.stockStatus === 'exceeds-longest-stock') {
-    return { text: `Exceeds longest stock (max ${length.longestStockM} m)`, tone: 'warn' };
-  }
-  if (length.stockStatus === 'missing-stock-table') {
-    return { text: 'Missing stock table', tone: 'warn' };
-  }
-  return { text: 'Unpositioned', tone: 'muted' };
-}
-
-function diagClassFor(severity: CableDiagnostic['severity']): string {
-  return severity === 'error'
-    ? 'cb-diag-item cb-diag-item--error'
-    : severity === 'warn'
-      ? 'cb-diag-item cb-diag-item--warn'
-      : 'cb-diag-item cb-diag-item--info';
-}
 
 export const CableBookPanel: React.FC<CableBookPanelProps> = ({
   rig,
@@ -336,15 +89,10 @@ export const CableBookPanel: React.FC<CableBookPanelProps> = ({
 }) => {
   const [subView, setSubView] = useState<'runs' | 'devices' | 'rules' | 'targets'>('runs');
   const [expandedRunId, setExpandedRunId] = useState<string | null>(null);
+  const [runPageRaw, setRunPage] = useState(0);
   const [presetId, setPresetId] = useState<CableDevicePresetId>('power_distro');
   const [newDeviceName, setNewDeviceName] = useState('');
 
-  const [newRunSignal, setNewRunSignal] = useState<CableSignal>('dmx512');
-  const [newRunLabel, setNewRunLabel] = useState('');
-  const [fromTargetKey, setFromTargetKey] = useState('');
-  const [fromPortId, setFromPortId] = useState('');
-  const [toTargetKey, setToTargetKey] = useState('');
-  const [toPortId, setToPortId] = useState('');
 
   const [addingPortForDevice, setAddingPortForDevice] = useState<string | null>(null);
   const [newPortLabel, setNewPortLabel] = useState('');
@@ -376,13 +124,18 @@ export const CableBookPanel: React.FC<CableBookPanelProps> = ({
     [cableBook?.profiles],
   );
 
+  const runPageCount = Math.max(1, Math.ceil(report.runs.length / RUNS_PAGE_SIZE));
+  const runPage = Math.min(runPageRaw, runPageCount - 1);
+  const pagedRuns = useMemo(
+    () => report.runs.slice(runPage * RUNS_PAGE_SIZE, (runPage + 1) * RUNS_PAGE_SIZE),
+    [report.runs, runPage],
+  );
+
   const attachableTargets = useMemo(
     () => resolved.targets.filter((t) => t.ports.length > 0),
     [resolved.targets],
   );
 
-  const selectedFromTarget = fromTargetKey ? resolved.targetByKey.get(fromTargetKey) : undefined;
-  const selectedToTarget = toTargetKey ? resolved.targetByKey.get(toTargetKey) : undefined;
 
   const commitBook = (next: CableBookDocument | undefined, nextRig?: RigConfig, nextStage?: NativeStage): boolean => {
     if (readOnly || !onCommit) return false;
@@ -461,30 +214,18 @@ export const CableBookPanel: React.FC<CableBookPanelProps> = ({
     commitBook(nextBook);
   };
 
-  const handleSelectTarget = (side: 'from' | 'to', key: string) => {
-    const target: ResolvedCableTarget | undefined = key ? resolved.targetByKey.get(key) : undefined;
-    const defaultPort = target?.ports[0]?.id ?? '';
-    if (side === 'from') {
-      setFromTargetKey(key);
-      setFromPortId(defaultPort);
-      if (target?.ports[0]) setNewRunSignal(target.ports[0].signal);
-    } else {
-      setToTargetKey(key);
-      setToPortId(defaultPort);
-    }
-  };
-
-  const handleAddRun = () => {
-    if (readOnly) return;
+  const handleAddRun = (draft: NewCableRunDraft): boolean => {
+    if (readOnly) return false;
     let nextRig = rig;
     let nextStage = stage;
     let fromEndpoint: CableEndpoint | undefined;
     let toEndpoint: CableEndpoint | undefined;
 
     try {
-      if (selectedFromTarget) {
-        const chosenPort = fromPortId || selectedFromTarget.ports[0]?.id;
-        if (!chosenPort) return;
+      if (draft.from) {
+        const selectedFromTarget = draft.from.target;
+        const chosenPort = draft.from.portId;
+        if (!chosenPort) return false;
         const ensured = ensureCableEndpointTarget(nextRig, nextStage, selectedFromTarget, legacyFixtureUuids);
         nextRig = ensured.rig;
         nextStage = ensured.stage;
@@ -494,9 +235,10 @@ export const CableBookPanel: React.FC<CableBookPanelProps> = ({
           labelSnapshot: ensured.labelSnapshot,
         };
       }
-      if (selectedToTarget) {
-        const chosenPort = toPortId || selectedToTarget.ports[0]?.id;
-        if (!chosenPort) return;
+      if (draft.to) {
+        const selectedToTarget = draft.to.target;
+        const chosenPort = draft.to.portId;
+        if (!chosenPort) return false;
         const ensured = ensureCableEndpointTarget(nextRig, nextStage, selectedToTarget, legacyFixtureUuids);
         nextRig = ensured.rig;
         nextStage = ensured.stage;
@@ -508,29 +250,48 @@ export const CableBookPanel: React.FC<CableBookPanelProps> = ({
       }
     } catch (error) {
       onNotify?.(error instanceof Error ? error.message : 'Could not attach cable endpoint.');
-      return;
+      return false;
     }
 
-    const label = sanitizeCableText(newRunLabel, 120);
+    const label = sanitizeCableText(draft.label, 120);
     const runId = mintCableUuid();
     const nextBook = addCableRun(cableBook, {
       id: runId,
       ...(label ? { label: label.slice(0, 120) } : {}),
-      signal: newRunSignal,
+      signal: draft.signal,
       ...(fromEndpoint ? { from: fromEndpoint } : {}),
       ...(toEndpoint ? { to: toEndpoint } : {}),
     });
     if (!commitBook(nextBook, nextRig !== rig ? nextRig : undefined, nextStage !== stage ? nextStage : undefined)) {
-      return;
+      return false;
     }
-    setNewRunLabel('');
-    setFromTargetKey('');
-    setFromPortId('');
-    setToTargetKey('');
-    setToPortId('');
     setSubView('runs');
     onNotify?.(`Added cable run${label ? ` "${label}"` : ''}.`);
+    return true;
   };
+
+  const bookRef = useRef({ cableBook, readOnly, onCommit, onNotify });
+  bookRef.current = { cableBook, readOnly, onCommit, onNotify };
+  // Stable handlers for memoised run cards: they read the latest book from a ref.
+  const updateRun = useCallback((runId: string, update: (run: CableRun) => CableRun) => {
+    const { cableBook: book, readOnly: ro, onCommit: commit } = bookRef.current;
+    if (ro || !commit || !book) return;
+    const next = updateCableRun(book, runId, update);
+    const sizeErr = cableBookSizeError(next);
+    if (sizeErr) {
+      bookRef.current.onNotify?.(sizeErr);
+      return;
+    }
+    commit({ cableBook: next });
+  }, []);
+  const removeRun = useCallback((runId: string) => {
+    const { cableBook: book, readOnly: ro, onCommit: commit } = bookRef.current;
+    if (ro || !commit || !book) return;
+    commit({ cableBook: removeCableRun(book, runId) });
+  }, []);
+  const toggleRun = useCallback((runId: string) => {
+    setExpandedRunId((cur) => (cur === runId ? null : runId));
+  }, []);
 
   const updateSettings = (patch: Partial<CableBookSettings>) => {
     if (readOnly) return;
@@ -695,111 +456,11 @@ export const CableBookPanel: React.FC<CableBookPanelProps> = ({
         {subView === 'runs' && (
           <>
             {!readOnly && (
-              <section aria-label="Add cable run" className="cb-card">
-                <div className="cb-row">
-                  <Link2 size={14} aria-hidden="true" />
-                  <strong>New cable run</strong>
-                </div>
-                <div className="cb-grid-4">
-                  <label className="cb-field">
-                    <span>Signal</span>
-                    <select
-                      aria-label="New run signal"
-                      value={newRunSignal}
-                      onChange={(e) => setNewRunSignal(e.target.value as CableSignal)}
-                      className="cb-input"
-                    >
-                      {CABLE_SIGNAL_OPTIONS.map((sig) => (
-                        <option key={sig} value={sig}>{CABLE_SIGNAL_LABELS[sig]}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="cb-field">
-                    <span>Run label (optional)</span>
-                    <input
-                      type="text"
-                      aria-label="New run label"
-                      value={newRunLabel}
-                      onChange={(e) => setNewRunLabel(e.target.value)}
-                      placeholder="e.g. DMX-101 or PWR-FOH"
-                      maxLength={120}
-                      className="cb-input"
-                    />
-                  </label>
-                  <label className="cb-field">
-                    <span>From target</span>
-                    <select
-                      aria-label="From target"
-                      value={fromTargetKey}
-                      onChange={(e) => handleSelectTarget('from', e.target.value)}
-                      className="cb-input"
-                    >
-                      <option value="">(Open / unconnected)</option>
-                      {attachableTargets.map((t) => (
-                        <option key={t.target} value={t.target}>
-                          {t.displayLabel} ({t.source})
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="cb-field">
-                    <span>From port</span>
-                    <select
-                      aria-label="From port"
-                      value={fromPortId}
-                      disabled={!selectedFromTarget}
-                      onChange={(e) => setFromPortId(e.target.value)}
-                      className="cb-input"
-                    >
-                      {!selectedFromTarget && <option value="">—</option>}
-                      {selectedFromTarget?.ports.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.label} ({CABLE_CONNECTOR_LABELS[p.connector]} · {CABLE_DIRECTION_LABELS[p.direction]})
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="cb-field">
-                    <span>To target</span>
-                    <select
-                      aria-label="To target"
-                      value={toTargetKey}
-                      onChange={(e) => handleSelectTarget('to', e.target.value)}
-                      className="cb-input"
-                    >
-                      <option value="">(Open / unconnected)</option>
-                      {attachableTargets.map((t) => (
-                        <option key={t.target} value={t.target}>
-                          {t.displayLabel} ({t.source})
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="cb-field">
-                    <span>To port</span>
-                    <select
-                      aria-label="To port"
-                      value={toPortId}
-                      disabled={!selectedToTarget}
-                      onChange={(e) => setToPortId(e.target.value)}
-                      className="cb-input"
-                    >
-                      {!selectedToTarget && <option value="">—</option>}
-                      {selectedToTarget?.ports.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.label} ({CABLE_CONNECTOR_LABELS[p.connector]} · {CABLE_DIRECTION_LABELS[p.direction]})
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <div className="cb-field cb-row--end">
-                    <button type="button" onClick={handleAddRun} className="cb-btn-primary">
-                      <Plus size={14} aria-hidden="true" />
-                      Add cable run
-                    </button>
-                  </div>
-                </div>
-              </section>
+              <NewCableRunForm
+                targets={attachableTargets}
+                targetByKey={resolved.targetByKey}
+                onSubmit={handleAddRun}
+              />
             )}
 
             {resolved.runs.length === 0 ? (
@@ -808,436 +469,43 @@ export const CableBookPanel: React.FC<CableBookPanelProps> = ({
               </div>
             ) : (
               <div className="cb-body" style={{ padding: 0 }} data-cable-runs-list>
-                {report.runs.map(({ resolved: rRun, length, electrical, diagnostics }) => {
-                  const { run, from, to, hasDangling } = rRun;
-                  const pullBadge = formatLengthBadge(length);
-                  const isExpanded = expandedRunId === run.id;
-                  const totalDrops =
-                    length.manualDropFromM + length.manualDropToM + length.autoDropFromM + length.autoDropToM;
-                  const runDiags = diagnostics.filter(
-                    (d) => d.code !== 'DANGLING_TARGET' && d.code !== 'DANGLING_PORT' && d.code !== 'OPEN_ENDPOINT',
-                  );
-                  return (
-                  <article
-                    key={run.id}
-                    data-cable-run-id={run.id}
-                    className={`cb-card${hasDangling ? ' cb-card--dangling' : ''}`}
-                  >
-                    <div className="cb-row cb-row--between">
-                      <div className="cb-row">
-                        <BlurTextInput
-                          ariaLabel={`Cable run label ${run.id.slice(0, 8)}`}
-                          value={run.label ?? ''}
-                          placeholder={`Run #${run.id.slice(0, 6)}`}
-                          disabled={readOnly}
-                          maxLength={120}
-                          onCommit={(next) => {
-                            if (!cableBook) return;
-                            commitBook(
-                              updateCableRun(cableBook, run.id, (r) => ({
-                                ...r,
-                                label: next || undefined,
-                              })),
-                            );
-                          }}
-                          className="cb-input cb-input--name"
-                        />
-                        <span className="cb-badge cb-badge--signal font-mono-tech">
-                          {CABLE_SIGNAL_LABELS[run.signal]}
-                        </span>
-                        <span className="cb-subtle font-mono-tech">#{run.id.slice(0, 8)}</span>
-                      </div>
-                      <div className="cb-row">
-                        <button
-                          type="button"
-                          aria-expanded={isExpanded}
-                          aria-label={`Route & specs for ${run.label ?? run.id.slice(0, 8)}`}
-                          onClick={() => setExpandedRunId(isExpanded ? null : run.id)}
-                          className="cb-btn-link"
-                        >
-                          {isExpanded ? 'Hide route & specs' : 'Route & specs'}
-                        </button>
-                        {!readOnly && (
-                          <button
-                            type="button"
-                            aria-label={`Delete cable run ${run.label ?? run.id.slice(0, 8)}`}
-                            onClick={() => {
-                              if (!cableBook) return;
-                              commitBook(removeCableRun(cableBook, run.id));
-                            }}
-                            className="cb-btn-danger"
-                          >
-                            <Trash2 size={12} aria-hidden="true" />
-                            Delete
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                    <div className="cb-grid-2">
-                      <EndpointSummary side="From" resolved={from} />
-                      <EndpointSummary side="To" resolved={to} />
-                    </div>
-
-                    {/* G2 Route length breakdown strip */}
-                    <div className="cb-length-strip font-mono-tech" data-cable-run-length={run.id}>
-                      {length.geometricLengthM !== null ? (
-                        <>
-                          <span>
-                            Geometric: <strong>{length.geometricLengthM.toFixed(2)} m</strong>
-                            {length.source === 'override'
-                              ? length.slackM > 0
-                                ? ' (override + slack)'
-                                : ' (override)'
-                              : totalDrops > 0
-                                ? ` (poly ${length.polylineLengthM?.toFixed(2)} + drops ${totalDrops.toFixed(2)})`
-                                : ''}
-                          </span>
-                          <span className="cb-muted">Slack: +{length.slackM.toFixed(2)} m</span>
-                          <span>Required: {length.requiredLengthM?.toFixed(2)} m</span>
-                        </>
-                      ) : (
-                        <span className="cb-muted">Geometric: —</span>
-                      )}
-                      <span
-                        data-cable-stock-status={length.stockStatus}
-                        className={`cb-badge${
-                          pullBadge.tone === 'ok'
-                            ? ' cb-badge--ok'
-                            : pullBadge.tone === 'warn'
-                              ? ' cb-badge--warn'
-                              : ''
-                        }`}
-                      >
-                        {pullBadge.text}
-                      </span>
-                      {electrical.isPowerSignal && electrical.estimatedAmps !== null && (
-                        <span className="cb-muted">
-                          {electrical.hasUnknownDownstreamLoad ? '≥ ' : ''}
-                          {electrical.downstreamWatts} W · {electrical.hasUnknownDownstreamLoad ? '≥ ' : ''}
-                          {electrical.estimatedAmps.toFixed(1)} A
-                          {electrical.voltageDropPct !== null
-                            ? ` · ΔV ${electrical.hasUnknownDownstreamLoad ? '≥ ' : ''}${electrical.voltageDropPct.toFixed(2)}%`
-                            : ''}
-                        </span>
-                      )}
-                    </div>
-
-                    {/* G2 Advisory diagnostics on this run */}
-                    {runDiags.length > 0 && (
-                      <div className="cb-diag-list">
-                        {runDiags.map((diag, idx) => (
-                          <div
-                            key={`${diag.code}-${idx}`}
-                            data-cable-diag-code={diag.code}
-                            className={diagClassFor(diag.severity)}
-                          >
-                            <strong className="font-mono-tech">{diag.code}</strong>
-                            <span>{diag.message}</span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* Expandable G2 Route, Waypoints, Stock, Profile & Installation editor */}
-                    {isExpanded && (
-                      <div className="cb-route-drawer">
-                        <div className="cb-grid-4">
-                          <label className="cb-field">
-                            <span>Drop from (m, opt)</span>
-                            <BlurNumberInput
-                              ariaLabel={`Drop from ${run.id.slice(0, 8)}`}
-                              value={run.dropFromM}
-                              placeholder="Auto"
-                              min={0}
-                              max={500}
-                              disabled={readOnly}
-                              onCommit={(val) => {
-                                if (!cableBook) return;
-                                commitBook(updateCableRun(cableBook, run.id, (r) => ({ ...r, dropFromM: val })));
-                              }}
-                              className="cb-input"
-                            />
-                          </label>
-                          <label className="cb-field">
-                            <span>Drop to (m, opt)</span>
-                            <BlurNumberInput
-                              ariaLabel={`Drop to ${run.id.slice(0, 8)}`}
-                              value={run.dropToM}
-                              placeholder="Auto"
-                              min={0}
-                              max={500}
-                              disabled={readOnly}
-                              onCommit={(val) => {
-                                if (!cableBook) return;
-                                commitBook(updateCableRun(cableBook, run.id, (r) => ({ ...r, dropToM: val })));
-                              }}
-                              className="cb-input"
-                            />
-                          </label>
-                          <label className="cb-field">
-                            <span>Slack (m, once)</span>
-                            <BlurNumberInput
-                              ariaLabel={`Slack ${run.id.slice(0, 8)}`}
-                              value={run.slackM}
-                              placeholder={String(cableBook?.settings?.defaultSlackM ?? DEFAULT_SLACK_M)}
-                              min={0}
-                              max={500}
-                              disabled={readOnly}
-                              onCommit={(val) => {
-                                if (!cableBook) return;
-                                commitBook(updateCableRun(cableBook, run.id, (r) => ({ ...r, slackM: val })));
-                              }}
-                              className="cb-input"
-                            />
-                          </label>
-                          <label className="cb-field">
-                            <span>Length override (m)</span>
-                            <BlurNumberInput
-                              ariaLabel={`Length override ${run.id.slice(0, 8)}`}
-                              value={run.lengthOverrideM}
-                              placeholder="Computed"
-                              min={0}
-                              max={10000}
-                              disabled={readOnly}
-                              onCommit={(val) => {
-                                if (!cableBook) return;
-                                commitBook(updateCableRun(cableBook, run.id, (r) => ({ ...r, lengthOverrideM: val })));
-                              }}
-                              className="cb-input"
-                            />
-                          </label>
-                          <label className="cb-field">
-                            <span>Stock table</span>
-                            <select
-                              aria-label={`Stock table ${run.id.slice(0, 8)}`}
-                              value={run.stockTableId ?? ''}
-                              disabled={readOnly}
-                              onChange={(e) => {
-                                if (!cableBook) return;
-                                const nextId = e.target.value || undefined;
-                                commitBook(updateCableRun(cableBook, run.id, (r) => ({ ...r, stockTableId: nextId })));
-                              }}
-                              className="cb-input"
-                            >
-                              <option value="">Default ({length.stockTableName ?? 'built-in'})</option>
-                              {allStockTables.map((t) => (
-                                <option key={t.id} value={t.id}>
-                                  {t.name} ({t.lengthsM.length ? `${t.lengthsM.join(', ')} m` : 'empty'})
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                          <label className="cb-field">
-                            <span>Rule profile</span>
-                            <select
-                              aria-label={`Rule profile ${run.id.slice(0, 8)}`}
-                              value={run.profileId ?? ''}
-                              disabled={readOnly}
-                              onChange={(e) => {
-                                if (!cableBook) return;
-                                const nextId = e.target.value || undefined;
-                                commitBook(updateCableRun(cableBook, run.id, (r) => ({ ...r, profileId: nextId })));
-                              }}
-                              className="cb-input"
-                            >
-                              <option value="">Auto by signal</option>
-                              {allProfiles.map((p) => (
-                                <option key={p.id} value={p.id}>{p.name}</option>
-                              ))}
-                            </select>
-                          </label>
-                          <label className="cb-field">
-                            <span>Installation</span>
-                            <select
-                              aria-label={`Installation ${run.id.slice(0, 8)}`}
-                              value={run.installation ?? ''}
-                              disabled={readOnly}
-                              onChange={(e) => {
-                                if (!cableBook) return;
-                                const next = (e.target.value || undefined) as CableInstallation | undefined;
-                                commitBook(updateCableRun(cableBook, run.id, (r) => ({ ...r, installation: next })));
-                              }}
-                              className="cb-input"
-                            >
-                              <option value="">Default ({CABLE_INSTALLATION_LABELS[electrical.installation]})</option>
-                              {CABLE_INSTALLATION_OPTIONS.map((inst) => (
-                                <option key={inst} value={inst}>{CABLE_INSTALLATION_LABELS[inst]}</option>
-                              ))}
-                            </select>
-                          </label>
-                          <label className="cb-field">
-                            <span>Redundancy</span>
-                            <select
-                              aria-label={`Redundancy ${run.id.slice(0, 8)}`}
-                              value={run.redundancy?.kind ?? ''}
-                              disabled={readOnly}
-                              onChange={(e) => {
-                                if (!cableBook) return;
-                                const kind = e.target.value as '' | 'ring' | 'backup';
-                                commitBook(
-                                  updateCableRun(cableBook, run.id, (r) => ({
-                                    ...r,
-                                    redundancy: kind ? { id: r.redundancy?.id ?? 'ring-1', kind } : undefined,
-                                  })),
-                                );
-                              }}
-                              className="cb-input"
-                            >
-                              <option value="">None</option>
-                              <option value="ring">Network ring</option>
-                              <option value="backup">Backup path</option>
-                            </select>
-                          </label>
-                          {run.redundancy && (
-                            <label className="cb-field">
-                              <span>Redundancy group ID</span>
-                              <BlurTextInput
-                                ariaLabel={`Redundancy group ${run.id.slice(0, 8)}`}
-                                value={run.redundancy.id}
-                                disabled={readOnly}
-                                maxLength={64}
-                                onCommit={(val) => {
-                                  if (!cableBook || !run.redundancy) return;
-                                  const cleaned = slugifyPortId(val || 'ring-1', new Set());
-                                  commitBook(
-                                    updateCableRun(cableBook, run.id, (r) => ({
-                                      ...r,
-                                      redundancy: r.redundancy ? { ...r.redundancy, id: cleaned } : undefined,
-                                    })),
-                                  );
-                                }}
-                                className="cb-input"
-                              />
-                            </label>
-                          )}
-                          <label className="cb-field">
-                            <span>Gauge (AWG, opt)</span>
-                            <BlurNumberInput
-                              ariaLabel={`Gauge AWG ${run.id.slice(0, 8)}`}
-                              value={run.gaugeAwg}
-                              placeholder="Unrated"
-                              min={0.5}
-                              max={40}
-                              step={1}
-                              disabled={readOnly}
-                              onCommit={(val) => {
-                                if (!cableBook) return;
-                                commitBook(updateCableRun(cableBook, run.id, (r) => ({ ...r, gaugeAwg: val })));
-                              }}
-                              className="cb-input"
-                            />
-                          </label>
-                          <label className="cb-field">
-                            <span>Max amps (A, opt)</span>
-                            <BlurNumberInput
-                              ariaLabel={`Max amps ${run.id.slice(0, 8)}`}
-                              value={run.maxAmps}
-                              placeholder="Unrated"
-                              min={0.1}
-                              max={2000}
-                              step={1}
-                              disabled={readOnly}
-                              onCommit={(val) => {
-                                if (!cableBook) return;
-                                commitBook(updateCableRun(cableBook, run.id, (r) => ({ ...r, maxAmps: val })));
-                              }}
-                              className="cb-input"
-                            />
-                          </label>
-                          <label className="cb-field">
-                            <span>Media description</span>
-                            <BlurTextInput
-                              ariaLabel={`Media ${run.id.slice(0, 8)}`}
-                              value={run.media ?? ''}
-                              placeholder="e.g. 12AWG SOOW / Cat6A"
-                              disabled={readOnly}
-                              maxLength={80}
-                              onCommit={(val) => {
-                                if (!cableBook) return;
-                                commitBook(updateCableRun(cableBook, run.id, (r) => ({ ...r, media: val || undefined })));
-                              }}
-                              className="cb-input"
-                            />
-                          </label>
-                        </div>
-
-                        {/* Metric 3D Waypoints */}
-                        <div className="cb-row cb-row--between">
-                          <strong>Waypoints ({run.waypoints?.length ?? 0} / 64)</strong>
-                          {!readOnly && (run.waypoints?.length ?? 0) < 64 && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (!cableBook) return;
-                                const p0 = from.status === 'connected' && from.position ? from.position : { x: 0, y: 0, z: 0 };
-                                const last = run.waypoints?.at(-1) ?? p0;
-                                commitBook(
-                                  updateCableRun(cableBook, run.id, (r) => ({
-                                    ...r,
-                                    waypoints: [...(r.waypoints ?? []), { x: last.x, y: last.y, z: last.z }],
-                                  })),
-                                );
-                              }}
-                              className="cb-btn-link"
-                            >
-                              + Add waypoint
-                            </button>
-                          )}
-                        </div>
-                        {(run.waypoints?.length ?? 0) > 0 && (
-                          <div className="cb-diag-list">
-                            {run.waypoints!.map((wp, wpIdx) => (
-                              <div key={wpIdx} className="cb-wp-row">
-                                <span className="font-mono-tech cb-muted">WP{wpIdx + 1}</span>
-                                {(['x', 'y', 'z'] as const).map((axis) => (
-                                  <BlurNumberInput
-                                    key={axis}
-                                    ariaLabel={`Waypoint ${wpIdx + 1} ${axis}`}
-                                    value={wp[axis]}
-                                    min={axis === 'y' ? -1000 : -10000}
-                                    max={axis === 'y' ? 1000 : 10000}
-                                    disabled={readOnly}
-                                    onCommit={(val) => {
-                                      if (!cableBook || val === undefined) return;
-                                      commitBook(
-                                        updateCableRun(cableBook, run.id, (r) => ({
-                                          ...r,
-                                          waypoints: (r.waypoints ?? []).map((pt, i) =>
-                                            i === wpIdx ? { ...pt, [axis]: val } : pt,
-                                          ),
-                                        })),
-                                      );
-                                    }}
-                                    className="cb-input"
-                                  />
-                                ))}
-                                {!readOnly && (
-                                  <button
-                                    type="button"
-                                    aria-label={`Remove waypoint ${wpIdx + 1}`}
-                                    onClick={() => {
-                                      if (!cableBook) return;
-                                      commitBook(
-                                        updateCableRun(cableBook, run.id, (r) => {
-                                          const nextWps = (r.waypoints ?? []).filter((_, i) => i !== wpIdx);
-                                          return { ...r, waypoints: nextWps.length ? nextWps : undefined };
-                                        }),
-                                      );
-                                    }}
-                                    className="cb-btn-danger"
-                                  >
-                                    ×
-                                  </button>
-                                )}
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </article>
-                  );
-                })}
+                {pagedRuns.map((entry) => (
+                  <CableRunCard
+                    key={entry.resolved.run.id}
+                    entry={entry}
+                    isExpanded={expandedRunId === entry.resolved.run.id}
+                    readOnly={readOnly}
+                    stockTables={allStockTables}
+                    profiles={allProfiles}
+                    defaultSlackM={cableBook?.settings?.defaultSlackM ?? DEFAULT_SLACK_M}
+                    onToggle={toggleRun}
+                    onUpdate={updateRun}
+                    onRemove={removeRun}
+                  />
+                ))}
+                {report.runs.length > RUNS_PAGE_SIZE && (
+                  <nav className="cb-row cb-row--between" aria-label="Cable run pages" data-cable-runs-pager>
+                    <button
+                      type="button"
+                      className="cb-btn-link"
+                      disabled={runPage <= 0}
+                      onClick={() => setRunPage(runPage - 1)}
+                    >
+                      Previous {RUNS_PAGE_SIZE}
+                    </button>
+                    <span className="cb-subtle font-mono-tech" aria-live="polite">
+                      Runs {runPage * RUNS_PAGE_SIZE + 1}–{Math.min(report.runs.length, (runPage + 1) * RUNS_PAGE_SIZE)} of {report.runs.length}
+                    </span>
+                    <button
+                      type="button"
+                      className="cb-btn-link"
+                      disabled={runPage >= runPageCount - 1}
+                      onClick={() => setRunPage(runPage + 1)}
+                    >
+                      Next {RUNS_PAGE_SIZE}
+                    </button>
+                  </nav>
+                )}
               </div>
             )}
           </>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { RigConfig } from '../types/show';
 import type {
   VenueArchitecture,
@@ -12,8 +12,10 @@ import type {
 } from '../types/venueTypes';
 import type { CrowdLayout } from '../data/crowdPlacement';
 import type { NativeStage } from '../data/showFile';
+import { collectStageIds, ID_NAMESPACES } from '../data/collectIds';
+import { NumericDraftInput } from './NumericDraftInput';
 import { getPlatforms } from '../data/stageDesign';
-import { ensureNativeStage, layoutObjects, pruneNativeStage, pruneVenueArchitecture } from '../data/studioGeometry';
+import { ensureNativeStage, pruneNativeStage, pruneVenueArchitecture } from '../data/studioGeometry';
 import {
   drapeOccludesSightlines,
   resolveDrapeFabric,
@@ -28,101 +30,6 @@ import {
   evaluateVenueAccessAndDrapes,
   type UnresolvedVenueAccess,
 } from '../data/venueAccessDrapes';
-
-function collectUsedIds(rig: RigConfig, stage?: NativeStage): Set<string> {
-  const ids = new Set<string>();
-  for (const g of [...rig.floorFx, ...rig.trussPods.flatMap((p) => p.fixtures)]) {
-    for (const u of g.unitOverrides ?? []) {
-      if (u.unitId) ids.add(u.unitId.toUpperCase());
-    }
-  }
-  if (stage?.layout) {
-    for (const item of layoutObjects(stage.layout)) {
-      if (item.id) ids.add(item.id.toUpperCase());
-    }
-  }
-  if (stage?.organization) {
-    for (const l of stage.organization.layers) ids.add(l.id.toUpperCase());
-    for (const c of stage.organization.classes) ids.add(c.id.toUpperCase());
-  }
-  const v = stage?.venue;
-  for (const w of v?.shell?.walls ?? []) {
-    ids.add(w.id.toUpperCase());
-    for (const op of w.openings ?? []) ids.add(op.id.toUpperCase());
-  }
-  for (const b of v?.seating?.blocks ?? []) {
-    ids.add(b.id.toUpperCase());
-    for (const a of b.aisles ?? []) ids.add(a.id.toUpperCase());
-    for (const s of b.wheelchairSpots ?? []) ids.add(s.id.toUpperCase());
-  }
-  for (const t of v?.sightlines?.targets ?? []) ids.add(t.id.toUpperCase());
-  for (const vp of v?.sightlines?.viewpoints ?? []) ids.add(vp.id.toUpperCase());
-  for (const s of v?.stairs ?? []) ids.add(s.id.toUpperCase());
-  for (const r of v?.ramps ?? []) ids.add(r.id.toUpperCase());
-  for (const d of v?.drapes ?? []) ids.add(d.id.toUpperCase());
-  return ids;
-}
-
-function AdNumInput({
-  label,
-  value,
-  min,
-  max,
-  integer = false,
-  unit = 'm',
-  onCommit,
-}: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  integer?: boolean;
-  unit?: string;
-  onCommit: (next: number) => void;
-}) {
-  const fmt = (v: number) => String(integer ? Math.round(v) : Number(v.toFixed(3)));
-  const [text, setText] = useState(fmt(value));
-  useEffect(() => {
-    setText(fmt(value));
-  }, [value, integer]);
-
-  const commit = (raw: string) => {
-    const parsed = Number(raw);
-    if (!Number.isFinite(parsed)) {
-      setText(fmt(value));
-      return;
-    }
-    const norm = integer ? Math.round(parsed) : Math.round(parsed * 1000) / 1000;
-    const clamped = Math.max(min, Math.min(max, norm));
-    setText(fmt(clamped));
-    if (clamped !== value) onCommit(clamped);
-  };
-
-  return (
-    <label className="sd-field">
-      <span>{label}</span>
-      <div className="sd-input-unit">
-        <input
-          type="number"
-          aria-label={label}
-          min={min}
-          max={max}
-          step={integer ? 1 : 'any'}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onBlur={(e) => commit(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault();
-              commit(e.currentTarget.value);
-            }
-          }}
-        />
-        {unit && <span>{unit}</span>}
-      </div>
-    </label>
-  );
-}
 
 const DECK_EDGES: ReadonlyArray<{ value: VenueAccessEdge; label: string }> = [
   { value: 'front', label: 'Front (+Z)' },
@@ -226,7 +133,7 @@ export function VenueAccessDrapesEditor({
       setError(`Maximum of ${VENUE_V4_LIMITS.MAX_STAIRS} stairs reached.`);
       return;
     }
-    const created = createDefaultVenueStair(rig, collectUsedIds(rig, stage), mode, stairs.length);
+    const created = createDefaultVenueStair(rig, collectStageIds(rig, stage, ID_NAMESPACES), mode, stairs.length);
     applyVenuePatch({ stairs: [...stairs, created] }, `Added "${created.label}".`);
   };
 
@@ -245,7 +152,7 @@ export function VenueAccessDrapesEditor({
       setError(`Maximum of ${VENUE_V4_LIMITS.MAX_RAMPS} ramps reached.`);
       return;
     }
-    const created = createDefaultVenueRamp(rig, collectUsedIds(rig, stage), mode, ramps.length);
+    const created = createDefaultVenueRamp(rig, collectStageIds(rig, stage, ID_NAMESPACES), mode, ramps.length);
     applyVenuePatch({ ramps: [...ramps, created] }, `Added "${created.label}".`);
   };
 
@@ -359,7 +266,7 @@ export function VenueAccessDrapesEditor({
       setError(`Maximum of ${VENUE_V4_LIMITS.MAX_DRAPES} drapes reached.`);
       return;
     }
-    const created = createDefaultVenueDrape(rig, collectUsedIds(rig, stage), kind, drapes.length);
+    const created = createDefaultVenueDrape(rig, collectStageIds(rig, stage, ID_NAMESPACES), kind, drapes.length);
     applyVenuePatch({ drapes: [...drapes, created] }, `Added "${created.label}".`);
   };
 
@@ -515,23 +422,23 @@ export function VenueAccessDrapesEditor({
                       {DECK_EDGES.map((e) => <option key={e.value} value={e.value}>{e.label}</option>)}
                     </select>
                   </label>
-                  <AdNumInput label={`Stair ${idx + 1} offset`} value={st.offsetAlongEdgeM ?? 0} min={-50} max={50} onCommit={(offsetAlongEdgeM) => updateStair(st.id, { offsetAlongEdgeM })} />
-                  <AdNumInput label={`Stair ${idx + 1} width`} value={st.widthM} min={0.6} max={6} onCommit={(widthM) => updateStair(st.id, { widthM })} />
+                  <NumericDraftInput label={`Stair ${idx + 1} offset`} value={st.offsetAlongEdgeM ?? 0} min={-50} max={50} onCommit={(offsetAlongEdgeM) => updateStair(st.id, { offsetAlongEdgeM })} />
+                  <NumericDraftInput label={`Stair ${idx + 1} width`} value={st.widthM} min={0.6} max={6} onCommit={(widthM) => updateStair(st.id, { widthM })} />
                 </div>
               ) : (
                 <div className="sd-venue-grid-2">
-                  <AdNumInput label={`Stair ${idx + 1} X`} value={st.origin?.x ?? 0} min={-150} max={150} onCommit={(x) => updateStair(st.id, { origin: { ...(st.origin ?? { x: 0, y: 0, z: 0 }), x } })} />
-                  <AdNumInput label={`Stair ${idx + 1} Z`} value={st.origin?.z ?? 0} min={-150} max={150} onCommit={(z) => updateStair(st.id, { origin: { ...(st.origin ?? { x: 0, y: 0, z: 0 }), z } })} />
-                  <AdNumInput label={`Stair ${idx + 1} bottom Y`} value={st.origin?.y ?? 0} min={0} max={20} onCommit={(y) => updateStair(st.id, { origin: { ...(st.origin ?? { x: 0, y: 0, z: 0 }), y } })} />
-                  <AdNumInput label={`Stair ${idx + 1} top Y`} value={st.topY ?? 1.2} min={0.15} max={25} onCommit={(topY) => updateStair(st.id, { topY })} />
-                  <AdNumInput label={`Stair ${idx + 1} yaw`} value={st.yawDeg ?? 0} min={-180} max={180} unit="°" onCommit={(yawDeg) => updateStair(st.id, { yawDeg })} />
-                  <AdNumInput label={`Stair ${idx + 1} top landing`} value={st.topLandingM ?? 0} min={0} max={6} onCommit={(topLandingM) => updateStair(st.id, { topLandingM: topLandingM > 0 ? topLandingM : undefined })} />
-                  <AdNumInput label={`Stair ${idx + 1} width`} value={st.widthM} min={0.6} max={6} onCommit={(widthM) => updateStair(st.id, { widthM })} />
+                  <NumericDraftInput label={`Stair ${idx + 1} X`} value={st.origin?.x ?? 0} min={-150} max={150} onCommit={(x) => updateStair(st.id, { origin: { ...(st.origin ?? { x: 0, y: 0, z: 0 }), x } })} />
+                  <NumericDraftInput label={`Stair ${idx + 1} Z`} value={st.origin?.z ?? 0} min={-150} max={150} onCommit={(z) => updateStair(st.id, { origin: { ...(st.origin ?? { x: 0, y: 0, z: 0 }), z } })} />
+                  <NumericDraftInput label={`Stair ${idx + 1} bottom Y`} value={st.origin?.y ?? 0} min={0} max={20} onCommit={(y) => updateStair(st.id, { origin: { ...(st.origin ?? { x: 0, y: 0, z: 0 }), y } })} />
+                  <NumericDraftInput label={`Stair ${idx + 1} top Y`} value={st.topY ?? 1.2} min={0.15} max={25} onCommit={(topY) => updateStair(st.id, { topY })} />
+                  <NumericDraftInput label={`Stair ${idx + 1} yaw`} value={st.yawDeg ?? 0} min={-180} max={180} unit="°" onCommit={(yawDeg) => updateStair(st.id, { yawDeg })} />
+                  <NumericDraftInput label={`Stair ${idx + 1} top landing`} value={st.topLandingM ?? 0} min={0} max={6} onCommit={(topLandingM) => updateStair(st.id, { topLandingM: topLandingM > 0 ? topLandingM : undefined })} />
+                  <NumericDraftInput label={`Stair ${idx + 1} width`} value={st.widthM} min={0.6} max={6} onCommit={(widthM) => updateStair(st.id, { widthM })} />
                 </div>
               )}
               <div className="sd-venue-grid-2">
-                <AdNumInput label={`Stair ${idx + 1} max riser`} value={st.maxRiserM ?? 0.18} min={0.1} max={0.24} onCommit={(maxRiserM) => updateStair(st.id, { maxRiserM })} />
-                <AdNumInput label={`Stair ${idx + 1} tread`} value={st.treadDepthM ?? 0.28} min={0.22} max={0.45} onCommit={(treadDepthM) => updateStair(st.id, { treadDepthM })} />
+                <NumericDraftInput label={`Stair ${idx + 1} max riser`} value={st.maxRiserM ?? 0.18} min={0.1} max={0.24} onCommit={(maxRiserM) => updateStair(st.id, { maxRiserM })} />
+                <NumericDraftInput label={`Stair ${idx + 1} tread`} value={st.treadDepthM ?? 0.28} min={0.22} max={0.45} onCommit={(treadDepthM) => updateStair(st.id, { treadDepthM })} />
                 <label className="sd-field">
                   <span>Handrails</span>
                   <select
@@ -606,24 +513,24 @@ export function VenueAccessDrapesEditor({
                       {DECK_EDGES.map((e) => <option key={e.value} value={e.value}>{e.label}</option>)}
                     </select>
                   </label>
-                  <AdNumInput label={`Ramp ${idx + 1} offset`} value={rm.offsetAlongEdgeM ?? 0} min={-50} max={50} onCommit={(offsetAlongEdgeM) => updateRamp(rm.id, { offsetAlongEdgeM })} />
-                  <AdNumInput label={`Ramp ${idx + 1} width`} value={rm.widthM} min={0.9} max={6} onCommit={(widthM) => updateRamp(rm.id, { widthM })} />
+                  <NumericDraftInput label={`Ramp ${idx + 1} offset`} value={rm.offsetAlongEdgeM ?? 0} min={-50} max={50} onCommit={(offsetAlongEdgeM) => updateRamp(rm.id, { offsetAlongEdgeM })} />
+                  <NumericDraftInput label={`Ramp ${idx + 1} width`} value={rm.widthM} min={0.9} max={6} onCommit={(widthM) => updateRamp(rm.id, { widthM })} />
                 </div>
               ) : (
                 <div className="sd-venue-grid-2">
-                  <AdNumInput label={`Ramp ${idx + 1} X`} value={rm.origin?.x ?? 0} min={-150} max={150} onCommit={(x) => updateRamp(rm.id, { origin: { ...(rm.origin ?? { x: 0, y: 0, z: 0 }), x } })} />
-                  <AdNumInput label={`Ramp ${idx + 1} Z`} value={rm.origin?.z ?? 0} min={-150} max={150} onCommit={(z) => updateRamp(rm.id, { origin: { ...(rm.origin ?? { x: 0, y: 0, z: 0 }), z } })} />
-                  <AdNumInput label={`Ramp ${idx + 1} bottom Y`} value={rm.origin?.y ?? 0} min={0} max={20} onCommit={(y) => updateRamp(rm.id, { origin: { ...(rm.origin ?? { x: 0, y: 0, z: 0 }), y } })} />
-                  <AdNumInput label={`Ramp ${idx + 1} top Y`} value={rm.topY ?? 1.2} min={0.1} max={25} onCommit={(topY) => updateRamp(rm.id, { topY })} />
-                  <AdNumInput label={`Ramp ${idx + 1} yaw`} value={rm.yawDeg ?? 0} min={-180} max={180} unit="°" onCommit={(yawDeg) => updateRamp(rm.id, { yawDeg })} />
-                  <AdNumInput label={`Ramp ${idx + 1} width`} value={rm.widthM} min={0.9} max={6} onCommit={(widthM) => updateRamp(rm.id, { widthM })} />
+                  <NumericDraftInput label={`Ramp ${idx + 1} X`} value={rm.origin?.x ?? 0} min={-150} max={150} onCommit={(x) => updateRamp(rm.id, { origin: { ...(rm.origin ?? { x: 0, y: 0, z: 0 }), x } })} />
+                  <NumericDraftInput label={`Ramp ${idx + 1} Z`} value={rm.origin?.z ?? 0} min={-150} max={150} onCommit={(z) => updateRamp(rm.id, { origin: { ...(rm.origin ?? { x: 0, y: 0, z: 0 }), z } })} />
+                  <NumericDraftInput label={`Ramp ${idx + 1} bottom Y`} value={rm.origin?.y ?? 0} min={0} max={20} onCommit={(y) => updateRamp(rm.id, { origin: { ...(rm.origin ?? { x: 0, y: 0, z: 0 }), y } })} />
+                  <NumericDraftInput label={`Ramp ${idx + 1} top Y`} value={rm.topY ?? 1.2} min={0.1} max={25} onCommit={(topY) => updateRamp(rm.id, { topY })} />
+                  <NumericDraftInput label={`Ramp ${idx + 1} yaw`} value={rm.yawDeg ?? 0} min={-180} max={180} unit="°" onCommit={(yawDeg) => updateRamp(rm.id, { yawDeg })} />
+                  <NumericDraftInput label={`Ramp ${idx + 1} width`} value={rm.widthM} min={0.9} max={6} onCommit={(widthM) => updateRamp(rm.id, { widthM })} />
                 </div>
               )}
               <div className="sd-venue-grid-2">
-                <AdNumInput label={`Ramp ${idx + 1} slope ratio`} value={rm.slopeRatio} min={6} max={20} unit=":1" onCommit={(slopeRatio) => updateRamp(rm.id, { slopeRatio })} />
-                <AdNumInput label={`Ramp ${idx + 1} max rise/run`} value={rm.maxRisePerRunM ?? 0.75} min={0.3} max={3} onCommit={(maxRisePerRunM) => updateRamp(rm.id, { maxRisePerRunM })} />
-                <AdNumInput label={`Ramp ${idx + 1} mid landing`} value={rm.intermediateLandingM ?? 1.5} min={0.9} max={6} onCommit={(intermediateLandingM) => updateRamp(rm.id, { intermediateLandingM })} />
-                <AdNumInput label={`Ramp ${idx + 1} bottom landing`} value={rm.bottomLandingM ?? 0} min={0} max={6} onCommit={(bottomLandingM) => updateRamp(rm.id, { bottomLandingM: bottomLandingM > 0 ? bottomLandingM : undefined })} />
+                <NumericDraftInput label={`Ramp ${idx + 1} slope ratio`} value={rm.slopeRatio} min={6} max={20} unit=":1" onCommit={(slopeRatio) => updateRamp(rm.id, { slopeRatio })} />
+                <NumericDraftInput label={`Ramp ${idx + 1} max rise/run`} value={rm.maxRisePerRunM ?? 0.75} min={0.3} max={3} onCommit={(maxRisePerRunM) => updateRamp(rm.id, { maxRisePerRunM })} />
+                <NumericDraftInput label={`Ramp ${idx + 1} mid landing`} value={rm.intermediateLandingM ?? 1.5} min={0.9} max={6} onCommit={(intermediateLandingM) => updateRamp(rm.id, { intermediateLandingM })} />
+                <NumericDraftInput label={`Ramp ${idx + 1} bottom landing`} value={rm.bottomLandingM ?? 0} min={0} max={6} onCommit={(bottomLandingM) => updateRamp(rm.id, { bottomLandingM: bottomLandingM > 0 ? bottomLandingM : undefined })} />
                 <label className="sd-field">
                   <span>Handrails</span>
                   <select
@@ -701,15 +608,15 @@ export function VenueAccessDrapesEditor({
                     ))}
                   </select>
                 </label>
-                <AdNumInput label={`Drape ${idx + 1} X1`} value={dr.x1} min={-150} max={150} onCommit={(x1) => updateDrape(dr.id, { x1 })} />
-                <AdNumInput label={`Drape ${idx + 1} Z1`} value={dr.z1} min={-150} max={150} onCommit={(z1) => updateDrape(dr.id, { z1 })} />
-                <AdNumInput label={`Drape ${idx + 1} X2`} value={dr.x2} min={-150} max={150} onCommit={(x2) => updateDrape(dr.id, { x2 })} />
-                <AdNumInput label={`Drape ${idx + 1} Z2`} value={dr.z2} min={-150} max={150} onCommit={(z2) => updateDrape(dr.id, { z2 })} />
-                <AdNumInput label={`Drape ${idx + 1} bottom Y`} value={dr.bottomY} min={0} max={40} onCommit={(bottomY) => updateDrape(dr.id, { bottomY })} />
-                <AdNumInput label={`Drape ${idx + 1} height`} value={dr.heightM} min={0.5} max={30} onCommit={(heightM) => updateDrape(dr.id, { heightM })} />
-                <AdNumInput label={`Drape ${idx + 1} fullness`} value={dr.fullness ?? 1.5} min={1.0} max={2.5} unit="×" onCommit={(fullness) => updateDrape(dr.id, { fullness })} />
+                <NumericDraftInput label={`Drape ${idx + 1} X1`} value={dr.x1} min={-150} max={150} onCommit={(x1) => updateDrape(dr.id, { x1 })} />
+                <NumericDraftInput label={`Drape ${idx + 1} Z1`} value={dr.z1} min={-150} max={150} onCommit={(z1) => updateDrape(dr.id, { z1 })} />
+                <NumericDraftInput label={`Drape ${idx + 1} X2`} value={dr.x2} min={-150} max={150} onCommit={(x2) => updateDrape(dr.id, { x2 })} />
+                <NumericDraftInput label={`Drape ${idx + 1} Z2`} value={dr.z2} min={-150} max={150} onCommit={(z2) => updateDrape(dr.id, { z2 })} />
+                <NumericDraftInput label={`Drape ${idx + 1} bottom Y`} value={dr.bottomY} min={0} max={40} onCommit={(bottomY) => updateDrape(dr.id, { bottomY })} />
+                <NumericDraftInput label={`Drape ${idx + 1} height`} value={dr.heightM} min={0.5} max={30} onCommit={(heightM) => updateDrape(dr.id, { heightM })} />
+                <NumericDraftInput label={`Drape ${idx + 1} fullness`} value={dr.fullness ?? 1.5} min={1.0} max={2.5} unit="×" onCommit={(fullness) => updateDrape(dr.id, { fullness })} />
                 {(dr.kind === 'cyclorama' || dr.kind === 'backdrop') && (
-                  <AdNumInput label={`Drape ${idx + 1} curve depth`} value={dr.curveDepthM ?? 0} min={0} max={Math.min(10, Math.max(0, maxCurve))} onCommit={(curveDepthM) => updateDrape(dr.id, { curveDepthM: curveDepthM > 0 ? curveDepthM : undefined })} />
+                  <NumericDraftInput label={`Drape ${idx + 1} curve depth`} value={dr.curveDepthM ?? 0} min={0} max={Math.min(10, Math.max(0, maxCurve))} onCommit={(curveDepthM) => updateDrape(dr.id, { curveDepthM: curveDepthM > 0 ? curveDepthM : undefined })} />
                 )}
                 <label className="sd-field">
                   <span>Color</span>

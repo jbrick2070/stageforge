@@ -1087,6 +1087,17 @@ export function removeCableDevice(book: CableBookDocument, deviceId: string): Ca
   });
 }
 
+/**
+ * Signal for a run being authored: an explicit user choice wins, otherwise the
+ * signal of the active source port, otherwise DMX512.
+ */
+export function resolveNewRunSignal(
+  activePort: { readonly signal: CableSignal } | undefined,
+  override: CableSignal | null | undefined,
+): CableSignal {
+  return override ?? activePort?.signal ?? 'dmx512';
+}
+
 export function addCableRun(book: CableBookDocument | undefined, run: CableRun): CableBookDocument {
   const base = book ?? createEmptyCableBook();
   return { ...base, runs: [...base.runs, run] };

@@ -875,3 +875,47 @@ test('Wave J Opus review regressions: schema guard (64 tables/profiles + control
   assert.ok(trimmedRingReport.diagnostics.some((d) => d.code === 'VALID_NETWORK_RING'));
   assert.equal(trimmedRingReport.diagnostics.some((d) => d.code === 'UNMANAGED_NETWORK_LOOP'), false);
 });
+
+test('QA C1 compatible-adapter verdict is suppressed for broken, disconnected and conflicting runs but kept for a valid pair', () => {
+  const rig = structuredClone(RIG_TEMPLATES.club_stage);
+  const id = (n) => `30000000-0000-4000-8000-00000000010${n}`;
+  const preset = (p, n) => CABLE_DEVICE_PRESETS.find((x) => x.id === p).create(id(n));
+  const fixture = makeDevice(id(3), '3-Pin Mover', { x: 0, y: 5, z: 0 }, [
+    { id: 'dmx-in', label: 'DMX 3-pin In', connector: 'xlr3_m', signal: 'dmx512', direction: 'in' },
+  ]);
+  const end = (n, portId) => ({ target: `device:${id(n)}`, portId });
+  const codesFor = (devices, runs) => {
+    const report = diagnoseCableBook(rig, undefined, { devices, runs });
+    return report.diagnostics.map((d) => d.code);
+  };
+  const run = (n, from, to) => ({ id: id(n + 4), label: `r${n}`, signal: 'dmx512', from, to });
+
+  // broken: console -> adapter -> second console (direction + connector conflict)
+  const broken = codesFor(
+    [preset('lighting_console', 1), preset('adapter_xlr5_xlr3', 2), preset('lighting_console', 3)],
+    [run(1, end(1, 'dmx-a'), end(2, 'in-5p')), run(2, end(2, 'out-3p'), end(3, 'dmx-a'))],
+  );
+  assert.ok(broken.includes('DIRECTION_CONFLICT') || broken.includes('CONNECTOR_MISMATCH'));
+  assert.ok(!broken.includes('COMPATIBLE_ADAPTER'), broken.join(' '));
+
+  // disconnected: second run has no far endpoint
+  const disconnected = codesFor(
+    [preset('lighting_console', 1), preset('adapter_xlr5_xlr3', 2), fixture],
+    [run(1, end(1, 'dmx-a'), end(2, 'in-5p')), run(2, end(2, 'out-3p'), undefined)],
+  );
+  assert.ok(!disconnected.includes('COMPATIBLE_ADAPTER'), disconnected.join(' '));
+
+  // dangling: second run points at a missing device
+  const dangling = codesFor(
+    [preset('lighting_console', 1), preset('adapter_xlr5_xlr3', 2), fixture],
+    [run(1, end(1, 'dmx-a'), end(2, 'in-5p')), run(2, end(2, 'out-3p'), end(9, 'dmx-in'))],
+  );
+  assert.ok(!dangling.includes('COMPATIBLE_ADAPTER'), dangling.join(' '));
+
+  // valid pair still reports the verified bridge
+  const valid = codesFor(
+    [preset('lighting_console', 1), preset('adapter_xlr5_xlr3', 2), fixture],
+    [run(1, end(1, 'dmx-a'), end(2, 'in-5p')), run(2, end(2, 'out-3p'), end(3, 'dmx-in'))],
+  );
+  assert.ok(valid.includes('COMPATIBLE_ADAPTER'), valid.join(' '));
+});
