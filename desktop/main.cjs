@@ -741,7 +741,8 @@ function createWindow(initialBounds) {
     unloadPromptPending = true;
     const closeRequested = closeInFlight;
     const targetRead = wc.executeJavaScript('(() => { const t = globalThis.__sfNavTarget ?? null; globalThis.__sfNavTarget = null; return t; })()')
-      .then((t) => (typeof t === 'string' && isAppPage(t) ? t : null), () => null);
+      // undefined: nothing recorded (a reload, which raises no navigate event); null: a target the app does not own.
+      .then((t) => (typeof t === 'string' ? (isAppPage(t) ? t : null) : undefined), () => null);
     void dialog.showMessageBox(win, {
       type: 'warning',
       buttons: ['Stay in editor', 'Leave without saving'],
@@ -762,6 +763,9 @@ function createWindow(initialBounds) {
         } else if (navUrl) {
           unloadConfirmedOnce = true;
           void win.loadURL(navUrl);
+        } else if (navUrl === undefined) {
+          unloadConfirmedOnce = true;
+          wc.reload();
         }
         return;
       }

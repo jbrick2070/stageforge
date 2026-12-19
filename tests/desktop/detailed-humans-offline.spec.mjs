@@ -142,6 +142,9 @@ test('built Desktop restores a custom audience GLB from the local design cache',
           promotions: [{ id: 'explicit:crowd-person', lod: 'near' }] });
     };
     await expectLoaded();
+    // The reload can beat the recovery checkpoint, so Desktop asks Stay/Leave (D3). Leave: the design cache is under test,
+    // and Leave must re-issue the vetoed reload.
+    await app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false }); });
     await page.reload();
     await expectLoaded();
     expect(errors).toEqual([]);

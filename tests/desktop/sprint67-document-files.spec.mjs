@@ -141,8 +141,9 @@ test('a second native Open cannot detach the file installed by the first Open', 
     const parse = JSON.parse;
     let reads = 0;
     JSON.parse = function (input, reviver) {
-      // The first parse preloads the schema. The second runs synchronously past the replacement guard.
-      if (input === source && ++reads === 2) {
+      // Opens parse the document once (B4). The schema is already cached by earlier opens, so the continuation
+      // past the replacement guard runs in microtasks: the queued second picker result cannot interleave.
+      if (input === source && ++reads === 1) {
         JSON.parse = parse;
         console.info('Second native show is installing');
         const until = performance.now() + 1500;
