@@ -134,6 +134,8 @@ import {
   type SessionRecoveryEnvelope,
   type SessionRecoveryMediaMeta,
 } from './data/sessionRecovery';
+import { deriveShowShotDocumentId } from './data/savedShots';
+import { createFileCommitQueue, type FileCommitOutcome } from './data/fileCommitQueue';
 import {
   beginDocumentReplacement,
   openWebSavePicker,
@@ -409,17 +411,6 @@ function hasZipContainerMagic(bytes: Uint8Array): boolean {
       || (bytes[2] === 0x07 && bytes[3] === 0x08)
     )
   );
-}
-
-function deriveShowShotDocumentId(rig: RigConfig): string {
-  if (isSignalTower(rig)) return 'workspace:signal-tower';
-  const signature = `${rig.venue}|${rig.name.trim().toLowerCase() || 'untitled'}`;
-  let hash = 2166136261;
-  for (let i = 0; i < signature.length; i++) {
-    hash ^= signature.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return `show:${rig.venue}:${(hash >>> 0).toString(16).padStart(8, '0')}`;
 }
 
 const EMPTY_AUDIO: AudioMetrics = {
@@ -1969,9 +1960,8 @@ export const App: React.FC = () => {
   );
   // Stable per-show Saved Camera Shots key: invariant across cue/rig edits, browser restarts, and
   // save/reopen cycles (and carries shots forward lazily if the rig is renamed in-place).
-  const [shotDocumentId, setShotDocumentId] = useState<string>(() => deriveShowShotDocumentId(rig));
-  const shotDocumentIdRef = useRef(shotDocumentId);
-  shotDocumentIdRef.current = shotDocumentId;
+  // Derived from the active rig so Undo/Redo and every document replacement restore the key with the rig (QA S2).
+  const shotDocumentId = useMemo(() => deriveShowShotDocumentId(rig), [rig]);
   const ownedSessionDocIdsRef = useRef<Set<string>>(new Set([sessionDocIdRef.current]));
   const sessionRevisionRef = useRef(0);
   const takeRevisionRef = useRef(0);
@@ -6294,17 +6284,15 @@ export const App: React.FC = () => {
     if (replacing || !hasMainWall(next, nativeStage.current)) stopLiveWallRef.current();
     if (replacing) stopAllAvLiveRef.current();
     if (replacing) advanceInputDocument();
-    const nextShotDocId = deriveShowShotDocumentId(next);
-    if (!deskSnapshotRef.current && (mode === 'preset' || mode === 'replace')) {
-      shotDocumentIdRef.current = nextShotDocId;
-      setShotDocumentId(nextShotDocId);
-    } else if (mode === 'edit' && !deskSnapshotRef.current && nextShotDocId !== shotDocumentIdRef.current) {
-      const prevShotDocId = shotDocumentIdRef.current;
-      shotDocumentIdRef.current = nextShotDocId;
-      setShotDocumentId(nextShotDocId);
-      void import('./data/savedShots')
-        .then((m) => m.migrateSavedShotsDocumentKey(prevShotDocId, nextShotDocId))
-        .catch(() => {});
+    if (mode === 'edit' && !deskSnapshotRef.current) {
+      // Only a deliberate rename/venue edit carries saved shots to the new key; history and replacements just re-derive it.
+      const prevShotDocId = deriveShowShotDocumentId(rigRef.current);
+      const nextShotDocId = deriveShowShotDocumentId(next);
+      if (nextShotDocId !== prevShotDocId) {
+        void import('./data/savedShots')
+          .then((m) => m.migrateSavedShotsDocumentKey(prevShotDocId, nextShotDocId))
+          .catch(() => {});
+      }
     }
     if (mode !== 'concert') cancelDemoTrackLoad();
     if (mode !== 'document' && mode !== 'transient') {
@@ -7103,27 +7091,14 @@ export const App: React.FC = () => {
           maxRevision: takeRevisionRef.current,
           adopted: adoptedTakeRef.current,
         };
-        const presentedTake = recoverableTakeRef.current;
+        // Only the outgoing document's own checkpoint is consumed here. A recovery offer still on screen belongs to
+        // another (closed) document: it stays presented and stored until explicitly dismissed or adopted (QA D2).
         window.clearTimeout(recoveryTimerRef.current);
         takeSavePendingRef.current = { requested: false, nonDraftRequested: false };
         recoveryEpochRef.current += 1;
         takeRevisionRef.current = 0;
         adoptedTakeRef.current = null;
-        recoverableTakeRef.current = null;
-        setRecoverableTake(null);
         void defaultTakeRecoveryStore.clearOwned(outgoingTake);
-        if (presentedTake) {
-          void defaultTakeRecoveryStore.clearPresented({
-            requesterTabId: sessionTabIdRef.current,
-            envelope: {
-              ownerTabId: presentedTake.ownerTabId,
-              documentId: presentedTake.documentId,
-              revision: presentedTake.revision,
-              showSha256: presentedTake.showSha256,
-              savedAt: presentedTake.savedAt,
-            },
-          });
-        }
       }
       if (!options?.preserveSession) {
         const outgoingSession: SessionOwnershipMatch = {
@@ -7133,18 +7108,8 @@ export const App: React.FC = () => {
           maxRevision: Number.MAX_SAFE_INTEGER,
           adopted: adoptedSessionRef.current,
         };
-        const presentedSession = recoverableSessionRef.current ?? pendingSessionOfferRef.current;
         adoptedSessionRef.current = null;
-        pendingSessionOfferRef.current = null;
-        recoverableSessionRef.current = null;
-        setRecoverableSession(null);
         void defaultSessionRecoveryStore.clearOwned(outgoingSession);
-        if (presentedSession) {
-          void defaultSessionRecoveryStore.clearPresented({
-            requesterTabId: sessionTabIdRef.current,
-            envelope: presentedSession,
-          });
-        }
       }
       installStage(file.stage);
       installCrowd(file.crowd);
@@ -7161,9 +7126,6 @@ export const App: React.FC = () => {
       clearAllBumps();
       expectedMusic.current = file.media?.music ?? NO_MUSIC;
       applyRig(nextRig, false, 'document');
-      const openedShotDocId = deriveShowShotDocumentId(nextRig);
-      shotDocumentIdRef.current = openedShotDocId;
-      setShotDocumentId(openedShotDocId);
       installCues(file.cues); setActiveCueId(file.activeCueId);
       installDocLayers(file);
       setCueModified(differsFromCue(look, file.cues.find(c => c.id === file.activeCueId), wall));
@@ -8298,9 +8260,15 @@ export const App: React.FC = () => {
   // A temporary Viewer session may still have a dirty desk behind it.
   const hasDirtyDesk = fileDirty && (capabilities.edit || (viewerMode && !!deskSnapshotRef.current));
   useEffect(() => {
-    if ((!hasDirtyDesk && concertActIndex === null) || window.stageforgeDesktop) return;
+    if (!hasDirtyDesk && concertActIndex === null) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       if (!fileDirtyRef.current && !concertEditedRef.current) return;
+      if (vrLeaveApprovedRef.current) return;
+      if (window.stageforgeDesktop && !deskSnapshotRef.current) {
+        // Desktop shows its native Stay/Leave box only when armed: arm just while no checkpoint covers this revision.
+        const saved = savedCheckpointRef.current;
+        if (saved?.id === sessionDocIdRef.current && saved.revision === sessionDirtyMutationRevRef.current) return;
+      }
       e.preventDefault();
       e.returnValue = '';
     };
@@ -8390,15 +8358,56 @@ export const App: React.FC = () => {
     });
   }, [scheduleSessionCheckpoint]);
 
+  // One checked transition for every route into the XR page (QA D3). Desktop skips the browser unload prompt,
+  // so the renderer itself must prove the current revision is checkpointed or that the user chose to discard it.
+  const vrLeaveApprovedRef = useRef(false);
+  const deskCoveredForLeave = useCallback((discardedRevision: number | null): boolean => {
+    if (!fileDirtyRef.current || deskSnapshotRef.current) return true;
+    const saved = savedCheckpointRef.current;
+    if (saved?.id === sessionDocIdRef.current && saved.revision === sessionDirtyMutationRevRef.current) return true;
+    return discardedRevision === sessionDirtyMutationRevRef.current;
+  }, []);
+
+  /** Flush recovery, then require a matching checkpoint or an explicit discard. Resolves the approved discard revision, or `false` to stay. */
+  const prepareDeskForVrLeave = useCallback(async (): Promise<{ discardedRevision: number | null } | false> => {
+    await Promise.all([flushTakeRecovery(1500), flushSessionCheckpoint(1500)]);
+    if (deskCoveredForLeave(null)) return { discardedRevision: null };
+    const revision = sessionDirtyMutationRevRef.current;
+    const leave = window.confirm(
+      'StageForge could not save a local recovery copy of your unsaved changes. Leave the editor for VR and discard them?',
+    );
+    return leave ? { discardedRevision: revision } : false;
+  }, [flushTakeRecovery, flushSessionCheckpoint, deskCoveredForLeave]);
+
   const handleNavigateVrLink = useCallback((href: string) => {
     if (timelineRef.current.isRecording()) {
       showToast('Stop recording first.');
       return;
     }
-    void Promise.all([flushTakeRecovery(1500), flushSessionCheckpoint(1500)]).finally(() => {
-      window.location.assign(href);
-    });
-  }, [flushTakeRecovery, flushSessionCheckpoint, showToast]);
+    if (walkInVrBusyRef.current) return;
+    walkInVrBusyRef.current = true;
+    const startDocEpoch = desktopDocEpochRef.current;
+    const startOpenReq = openRequestRef.current;
+    void (async () => {
+      try {
+        const prepared = await prepareDeskForVrLeave();
+        if (!prepared) return;
+        if (
+          desktopDocEpochRef.current !== startDocEpoch
+          || openRequestRef.current !== startOpenReq
+          || timelineRef.current.isRecording()
+          || !deskCoveredForLeave(prepared.discardedRevision)
+        ) {
+          showToast('VR navigation cancelled because the current show changed.');
+          return;
+        }
+        vrLeaveApprovedRef.current = prepared.discardedRevision !== null;
+        window.location.assign(href);
+      } finally {
+        walkInVrBusyRef.current = false;
+      }
+    })();
+  }, [prepareDeskForVrLeave, deskCoveredForLeave, showToast]);
 
   const handleWalkInVr = useCallback(async (options?: { preferRecordedTake?: boolean }) => {
     if (walkInVrBusyRef.current) return;
@@ -8439,9 +8448,12 @@ export const App: React.FC = () => {
       return false;
     };
     try {
-      await Promise.all([flushTakeRecovery(1500), flushSessionCheckpoint(1500)]);
+      const prepared = await prepareDeskForVrLeave();
+      if (!prepared) return;
+      const { discardedRevision } = prepared;
       if (walkStale()) return;
       if (concertActIndexRef.current !== null && !options?.preferRecordedTake) {
+        vrLeaveApprovedRef.current = discardedRevision !== null;
         window.location.assign(
           `${import.meta.env.BASE_URL}xr-show.html?concert=detroit&act=${concertActIndexRef.current + 1}`,
         );
@@ -8465,14 +8477,19 @@ export const App: React.FC = () => {
         showToast(saved.reason ?? 'Could not prepare custom stage VR handoff.');
         return;
       }
+      if (!deskCoveredForLeave(discardedRevision)) {
+        showToast('Walk in VR cancelled because the current show changed while loading.');
+        return;
+      }
       if (saved.warnings?.length) showToast(saved.warnings[0]);
+      vrLeaveApprovedRef.current = discardedRevision !== null;
       window.location.assign(`${import.meta.env.BASE_URL}xr-show.html?walk=${encodeURIComponent(saved.id)}`);
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Could not open Walk in VR.');
     } finally {
       walkInVrBusyRef.current = false;
     }
-  }, [rig, cues, showState, activeCueId, activeCamera, volume, timeline, showToast, flushTakeRecovery, flushSessionCheckpoint]);
+  }, [rig, cues, showState, activeCueId, activeCamera, volume, timeline, showToast, prepareDeskForVrLeave, deskCoveredForLeave]);
 
   const serializeCurrentShow = async (
     format: ShowSaveFormat,
@@ -8494,6 +8511,7 @@ export const App: React.FC = () => {
     }
   };
 
+  const [webFileCommitQueue] = useState(createFileCommitQueue);
   const STALE_SAVE_MSG = 'The active show changed while saving; save again.';
 
   const captureSave = () => {
@@ -8678,20 +8696,24 @@ export const App: React.FC = () => {
       }
 
       if (webPicker.mode === 'picked') {
+        let outcome: FileCommitOutcome;
         try {
-          const writable = await webPicker.handle.createWritable();
-          await writable.write(serialized.blob ?? serialized.text!);
-          await writable.close();
+          // Per-file serialized queue: a slow older writer can neither close after a newer one nor clear dirty state.
+          outcome = await webFileCommitQueue.commit(webPicker.handle, serialized.blob ?? serialized.text!, isStale);
         } catch (err) {
           if ((err as { name?: string } | null)?.name === 'AbortError') return;
           throw err;
         }
-        if (isStale()) {
+        const savedLabel = webPicker.handle.name || `${serialized.rigName}.${stageArchiveExtension(action)}`;
+        if (outcome === 'aborted') {
           showToast(STALE_SAVE_MSG);
           return;
         }
+        if (isStale()) {
+          showToast(`${STALE_SAVE_MSG} ${savedLabel} holds the earlier version; newer edits remain unsaved.`);
+          return;
+        }
         markConfirmedDiskSave(ownership);
-        const savedLabel = webPicker.handle.name || `${serialized.rigName}.${stageArchiveExtension(action)}`;
         if (action === 'show' && hasCustomGlbs(serialized.file)) {
           showToast(`Saved ${savedLabel}. Custom 3D GLB files travel in Show Bundles (.sfshow / .stageforge.zip).`);
         } else {

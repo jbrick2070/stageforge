@@ -58,19 +58,60 @@ export const PreflightPanel: React.FC<PreflightPanelProps> = ({
   onClose,
 }) => {
   const closeBtnRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  // Initial focus and restoration to whatever opened the panel (launcher or shortcut). Runs only while open.
+  useEffect(() => {
+    if (!open) return undefined;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    closeBtnRef.current?.focus();
+    return () => {
+      if (opener?.isConnected) opener.focus();
+    };
+  }, [open]);
   useEffect(() => {
     if (open && focusRequest) closeBtnRef.current?.focus();
   }, [open, focusRequest]);
+  const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const focusable = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>(
+      'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])',
+    ) ?? []).filter(el => el.getClientRects().length > 0);
+    if (focusable.length === 0) {
+      event.preventDefault();
+      return;
+    }
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    const active = document.activeElement;
+    if (!dialogRef.current?.contains(active)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    } else if (event.shiftKey && active === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && active === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
   if (!open) return null;
 
   const checkedCurrent = report.checked && !report.stale;
 
   return (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-labelledby="preflight-panel-title"
       data-testid="preflight-panel"
+      onKeyDown={onKeyDown}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3"
     >
       <div className="bg-zinc-950/95 w-full max-w-2xl max-h-[86vh] rounded-xl border border-white/15 shadow-2xl flex flex-col overflow-hidden font-mono-tech text-[11px] text-zinc-100">

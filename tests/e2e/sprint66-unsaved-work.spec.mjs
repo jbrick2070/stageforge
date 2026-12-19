@@ -549,3 +549,85 @@ test('Wave A: discarding a document clears a checkpoint already waiting to write
   await expect.poll(async () => (await readSessionDb(page)).current).toBeNull();
   expect((await readSessionDb(page)).previous).toBeNull();
 });
+
+test('QA D1: an older delayed web save cannot overwrite a newer save to the same file @safety', async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.goto('/?probe&no-sw');
+  await storeNextCue(page);
+  await expect(page.locator('main')).toHaveAttribute('data-file-dirty', 'true');
+  await page.evaluate(() => {
+    window.commits = [];
+    window.opens = 0;
+    const handle = {
+      name: 'same.stageforge.show.json',
+      async isSameEntry(other) { return other === handle; },
+      async createWritable() {
+        const seq = ++window.opens;
+        if (seq === 1) await new Promise((done) => { window.releaseFirst = done; });
+        let body;
+        return {
+          async write(data) { body = typeof data === 'string' ? data : await data.text(); },
+          async close() { window.commits.push({ seq, cues: JSON.parse(body).cues.length }); },
+          async abort() { window.aborts = (window.aborts ?? 0) + 1; },
+        };
+      },
+    };
+    window.showSaveFilePicker = async () => handle;
+  });
+  const baseCues = await page.locator('.cue-list-row').count();
+  let files = await openFiles(page);
+  await files.getByRole('button', { name: 'Save show JSON', exact: true }).click();
+  await page.waitForFunction(() => !!window.releaseFirst);
+  await files.getByRole('button', { name: 'Close Show files' }).click();
+  await storeNextCue(page);
+  await expect(page.locator('.cue-list-row')).toHaveCount(baseCues + 1);
+  files = await openFiles(page);
+  await files.getByRole('button', { name: 'Save show JSON', exact: true }).click();
+  await page.evaluate(() => window.releaseFirst());
+  await page.waitForFunction(() => window.commits.some((entry) => entry.seq === 2));
+  const result = await page.evaluate(() => ({ commits: window.commits, dirty: document.querySelector('main').dataset.fileDirty }));
+  expect(result.commits.at(-1)).toEqual({ seq: 2, cues: baseCues + 1 });
+  expect(result.dirty).toBe('false');
+});
+
+test('QA D2: opening another show keeps an undismissed recovery offer from a closed tab @safety', async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.goto('/?probe&no-sw');
+  await storeNextCue(page);
+  await expect(page.locator('main')).toHaveAttribute('data-session-recovery', 'saved');
+  const context = page.context();
+  const before = (await readSessionDb(page)).current;
+  await page.close();
+  const next = await context.newPage();
+  await next.goto('/?probe&no-sw');
+  await expect(next.getByTestId('session-recovery-banner')).toBeVisible();
+  const files = await openFiles(next);
+  await files.getByLabel('Open show file').setInputFiles(nativeV3File);
+  await expect(files).toBeHidden();
+  await expect(next.getByTestId('session-recovery-banner')).toBeVisible();
+  const afterOpen = (await readSessionDb(next)).current;
+  expect(afterOpen?.documentId).toBe(before.documentId);
+  expect(afterOpen?.ownerTabId).toBe(before.ownerTabId);
+  expect(afterOpen?.showSha256).toBe(before.showSha256);
+  await next.reload();
+  await expect(next.getByTestId('session-recovery-banner')).toBeVisible();
+});
+
+test('QA U1: Pre-flight launcher contains focus, closes on Escape and restores the opener', async ({ page }) => {
+  await page.goto('/?probe&no-sw');
+  const launcher = page.getByRole('button', { name: /^Pre-flight status:/ });
+  await launcher.click();
+  const panel = page.getByTestId('preflight-panel');
+  await expect(panel).toBeVisible();
+  const inside = () => panel.evaluate((el) => el.contains(document.activeElement));
+  await expect.poll(inside).toBe(true);
+  for (let i = 0; i < 40; i++) {
+    await page.keyboard.press('Tab');
+    expect(await inside()).toBe(true);
+  }
+  await page.keyboard.press('Shift+Tab');
+  expect(await inside()).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(panel).toBeHidden();
+  await expect.poll(() => launcher.evaluate((el) => el === document.activeElement)).toBe(true);
+});

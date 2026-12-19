@@ -171,3 +171,25 @@ test('rig history restores retired mappings and keeps later changes to surviving
   ]));
   assert.deepEqual(restoreLaserReferences(undone, before, after), live);
 });
+
+test('QA S2: the saved camera-shot key follows the active rig so history restores the matching list', async () => {
+  const { deriveShowShotDocumentId, saveSavedShots, loadSavedShots, migrateSavedShotsDocumentKey } = await server.ssrLoadModule('/src/data/savedShots.ts');
+  const { RIG_TEMPLATES } = await server.ssrLoadModule('/src/data/presets.ts');
+  const club = { ...RIG_TEMPLATES.arena_mainstage, name: 'Venue A' };
+  const festival = { ...club, venue: 'club' };
+  const clubKey = deriveShowShotDocumentId(club);
+  const festivalKey = deriveShowShotDocumentId(festival);
+  assert.notEqual(clubKey, festivalKey);
+  // Undo restores the same rig value, so the same key is derived without any stored state to restore.
+  assert.equal(deriveShowShotDocumentId({ ...club }), clubKey);
+  const memory = new Map();
+  const storage = { getItem: key => memory.get(key) ?? null, setItem: (key, value) => { memory.set(key, value); } };
+  const shot = name => ({ id: name, name, position: [1, 2, 3], target: [0, 0, 0], fov: 50, zoom: 1, projection: 'perspective', createdAt: 1 });
+  saveSavedShots(clubKey, [shot('club-a')], storage);
+  saveSavedShots(festivalKey, [shot('fest-a')], storage);
+  // A deliberate edit never overwrites a populated target list, and leaves the source list in place.
+  assert.equal(migrateSavedShotsDocumentKey(clubKey, festivalKey, storage), false);
+  saveSavedShots(clubKey, [...loadSavedShots(clubKey, storage), shot('club-b')], storage);
+  assert.deepEqual(loadSavedShots(clubKey, storage).map(s => s.name), ['club-a', 'club-b']);
+  assert.deepEqual(loadSavedShots(festivalKey, storage).map(s => s.name), ['fest-a']);
+});

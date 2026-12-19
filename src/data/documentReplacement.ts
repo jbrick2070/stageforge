@@ -210,6 +210,7 @@ export interface WebSaveWritableStream {
 export interface WebSaveFileHandle {
   readonly name?: string;
   createWritable(): Promise<WebSaveWritableStream>;
+  isSameEntry?(other: unknown): Promise<boolean>;
 }
 
 export interface WebSavePickerWindow {
