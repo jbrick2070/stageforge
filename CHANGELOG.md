@@ -2,6 +2,41 @@
 
 All notable releases of StageForge 3D are documented here.
 
+## [1.6.2] — QA c98cf40 remediation (reliability, data safety, performance)
+
+Fixes the 49 findings of the c98cf40 audit (see `docs/qa-c98cf40-tracker.md` for per-finding status, tests and commits). No schema changes; v1–v24 show files and older bundles still open.
+
+### Fixed — data loss and wrong output
+- **Saves (D1):** browser saves to the same file are serialized; an older slow save can no longer overwrite a newer one, and only the current successful commit clears the unsaved flag. Editing during a save still writes the earlier version and keeps the show marked unsaved.
+- **Recovery (D2, D3):** opening another show no longer deletes an unclaimed recovery from a closed tab, and the new show keeps checkpointing. Walk in VR from a dirty desk needs a matching checkpoint or an explicit discard; the desktop app asks Stay/Leave without freezing output.
+- **Bundles (B1–B4):** opening a bundle verifies drone trajectory assets (role, ID, SHA-256, size); clips used only by AV mappings are carried, reported missing and relinkable; Discard in the designer no longer replaces a live clip; plain JSON opens parse once.
+- **Desktop exports (T1, R2, R3, R4):** PNG stills, recordings and controller presets are saved through confirmed routes and report success only after completion; Cancel during finalization cannot commit a file; closed windows cannot acquire export handles; video-only exports show the missing-audio notice and saved filenames.
+- **Live inputs (M1, M2, V1, V2):** MIDI timecode is decoded per input with source locking; turning off Art-Net timecode always releases the receiver; Undo cannot revive a deleted window share; mapped video holds at zero until its first cue, including after seeks.
+- **AI bridge (A1, A3):** Audio LTC edits stale pending proposals; requests stay pinned to the show they arrived in.
+- **Recorder (R1):** the hard size cap covers every chunk including the final flush.
+
+### Fixed — reliability
+- XR startup times out on a stalled demo-track body (X1); Easy Build refuses rigs whose Pro metadata it would erase (E1); camera-shot storage survives failed reads and follows Undo (S1, S2); drape textures resolving in XR survive exit (G3); fountain history is preserved (F1); projector draw failures restore canvas state (V3); Finale CSV with quoted `;`/tab delimiters imports (I1); single-sample drones keep their time (I2); cable diagnostics and new-run signals are correct (C1, C2); Pre-flight traps focus and closes on Escape (U1); numeric venue fields no longer commit zero when cleared and honour their step (U2); offline caches are scoped per deployment (W1); release tags are parsed strictly (Q1).
+
+### Performance
+- Proposal review no longer reserializes the show on render (A2: 35–38 ms per call → 0 serializations for runtime-only changes).
+- Identity projector quads draw once per frame (V4: 7,680 → 60 blits per 60 frames).
+- Worker-free drone CSV fallback completes 200,000 points in ~0.2–2 s instead of timing out at 10 s (I3).
+- Fountain idle frames: 204,600 slot reads and 60 texture uploads per 60 frames → 0 (F1).
+- Cable book renders 50 runs per page (C3: 84,081 → 8,562 SSR elements for 2,048 runs).
+- Offline seeks slice a Blob instead of copying the track (W2: 16.35 → 0.54 ms per small seek, 16 MiB entry).
+- Web export memory sink is chosen by projected size and paged (R5); batched render parity restored (G1: 0.014066 → 9.5e-7); XR renderer textures within budget (G2).
+
+### Tests and tooling
+- Supplied audit checks live in `tests/qa/` and run in the wave/ship gates; ~100 new unit tests and new Playwright/desktop cases.
+- `noUnusedLocals` and `noUnusedParameters` enabled (Q2: 42 diagnostics → 0).
+- Gate: `@dev-probe` coverage step, executed-safety accounting, 4-vs-1 worker parity mode, JSON reports (Q8). Release workflow proves the packaged app starts before upload; Pages runs a base-path smoke (Q4).
+
+### Known open items
+- G4 (phone look-output CPU budget) remains unverified: the controlled benchmark stays inconclusive on the available machines; profiling found no slower function.
+- `show-file.spec:229` (Sprint 43 async schema guards) stays timing-flaky under 4-worker load; it fails as often at c98cf40 and passes alone.
+- Signing, notarization, store submission and physical headset/phone/MIDI/DMX checks were not performed.
+
 ## [1.6.1] — Wave G (Gate Reliability & Shared Studio Timeline Overview)
 
 ### Changed
