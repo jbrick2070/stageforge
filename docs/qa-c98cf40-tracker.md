@@ -1,0 +1,81 @@
+# QA c98cf40 remediation tracker
+
+Source audit: `QA.md` / `Evidence.md` for commit c98cf40 (v1.6.1). Supplied checks live in
+`tests/qa-c98cf40-regressions.test.mjs` (unit gate), `tests/qa/browser-checks.mjs` and `tests/qa/desktop-checks.mjs`.
+
+Status: `todo` → `wip` → `fixed` (code + test) → `verified` (gate run) · `partial` / `blocked` need a note.
+Workstreams own disjoint files; one writer per file.
+
+Baseline 2026-12-18: supplied module checks 1 pass / 20 fail (A2 is a profile).
+
+| # | ID | Pri | Workstream | Status | Commit | Note |
+|---|---|---|---|---|---|---|
+| 01 | D1 | P1 | W1 editor | todo | | slow save overwrites newer save |
+| 02 | D2 | P1 | W1 editor | todo | | opening show deletes unclaimed recovery |
+| 03 | B2 | P1 | W2 bundle | todo | | mapping-only clips lost in portable save |
+| 04 | B3 | P1 | W2 bundle | todo | | discard still replaces live clip |
+| 05 | B1 | P1 | W2 bundle | todo | | swapped trajectory accepted on open |
+| 06 | T1 | P1 | W4 desktop + W3 capture | todo | | desktop cancels anchor downloads |
+| 07 | R2 | P1 | W3 capture | todo | | cancel during finalize still commits |
+| 08 | V1 | P1 | W5 live | todo | | undo revives deleted window share |
+| 09 | M1 | P1 | W5 live | todo | | two MIDI inputs merge MTC |
+| 10 | M2 | P1 | W5 live | todo | | Art-Net receiver keeps listening |
+| 11 | D3 | P1 | W1 editor + W4 desktop | todo | | Walk in VR abandons dirty desk |
+| 12 | A1 | P1 | W6 ai | todo | | audioLtc missing from authored hash |
+| 13 | V2 | P1 | W5 live | todo | | mapped video plays early / survives seek |
+| 14 | R1 | P1 | W3 capture | todo | | recorder cap drops/overflows chunk |
+| 15 | X1 | P2 | W7 import | todo | | XR body stall hangs startup |
+| 16 | E1 | P2 | W8 easy | todo | | Easy width edit erases Pro metadata |
+| 17 | S1 | P2 | W3 capture | todo | | failed shot read wipes other shows |
+| 18 | S2 | P2 | W1 editor | todo | | undo targets wrong venue shots |
+| 19 | R3 | P2 | W4 desktop | todo | | closed window acquires export handle |
+| 20 | R4 | P2 | W3 capture | todo | | video-only export hides audio warning |
+| 21 | F1 | P2 | W7 import | todo | | fountain cache mismatch |
+| 22 | V3 | P2 | W5 live | todo | | projector draw leaks canvas state |
+| 23 | I1 | P2 | W7 import | todo | | quoted ; / tab Finale files fail |
+| 24 | I2 | P2 | W7 import | todo | | single drone point becomes 20 ms |
+| 25 | C1 | P2 | W8 easy | todo | | cable diag calls invalid path compatible |
+| 26 | C2 | P2 | W8 easy | todo | | source port change saves wrong signal |
+| 27 | U1 | P2 | W1 editor | todo | | Pre-flight focus not contained |
+| 28 | U2 | P2 | W8 easy | todo | | blank dimension commits zero; step ignored |
+| 29 | A3 | P2 | W6 ai | todo | | bridge request lands in other show |
+| 30 | W1 | P2 | W9 pwa/ci | todo | | reset removes other deployment caches |
+| 31 | Q1 | P2 | W9 pwa/ci | todo | | prerelease tag picks signed lane |
+| 32 | A2 | Perf | W6 ai | todo | | proposal review rehashes show |
+| 33 | B4 | Perf | W2 bundle | todo | | JSON open parses 4x |
+| 34 | C3 | Perf | W8 easy | todo | | every cable run renders while typing |
+| 35 | I3 | Perf | W7 import | todo | | worker-free CSV path times out |
+| 36 | V4 | Perf | W5 live | todo | | identity quad 128 draws/frame |
+| 37 | R5 | Perf | W3 capture | todo | | web fallback allocates ~2 GiB |
+| 38 | W2 | Perf | W9 pwa/ci | todo | | offline seek loads full track |
+| 39 | Q2 | Maint | Phase 4 (all) | todo | | 44 unused-symbol diagnostics |
+| 40 | Q3 | Maint | W8 (ID collector) + W1 (save hook) | todo | | duplicated ID / save logic |
+| 41 | Q4 | Maint | W9 pwa/ci | todo | | release skips packaged startup test |
+| 42 | G1 | Suite | W10 engine | todo | | batch rebuild changes image |
+| 43 | G2 | Suite | W10 engine | todo | | stereo texture budget 37/38 > 26 |
+| 44 | G3 | Suite | W10 engine | todo | | drape textures lost after XR exit |
+| 45 | Q5 | Suite | W10 engine | todo | | cyclorama test finds mesh by color |
+| 46 | Q6 | Suite | W10 engine | todo | | beam test samples fade start |
+| 47 | Q7 | Suite | W10 engine | todo | | neon benchmark unpaired |
+| 48 | G4 | Suite | W10 engine | todo | | phone look output CPU regression |
+| 49 | Q8 | Suite | W9 pwa/ci | todo | | gate skips dev-only coverage, flaky |
+
+## Additional defects found
+
+| ID | Workstream | Status | Commit | Note |
+|---|---|---|---|---|
+
+## Performance before / after
+
+| Item | Before | After | Method |
+|---|---|---|---|
+| A2 | 33–60 ms per call, 16 MiB take | | supplied profile |
+| B4 | 101–113 ms, 4 parses | | 16 MiB fixture |
+| C3 | 84,081 elements, 551–672 ms SSR | | 2,048 runs |
+| I3 | 10,012 ms timeout, 13,071 yields | | 200k points fallback |
+| V4 | 7,680 blits / 60 frames | | identity quad |
+| F1 | 204,600 slot reads, 60 tex versions / 60 frames | | mock runtime |
+| R5 | ~1.98 GiB projected peak | | estimate |
+| W2 | full-track arrayBuffer per range | | synthetic cache |
+
+Resume here: baseline + launch workstreams W1–W10 (Sonnet), Q2 last. Local commits only (AGENTS.md: never push).
