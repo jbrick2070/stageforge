@@ -38,6 +38,8 @@ export interface DisplaySettingsPopoverProps {
   showWebXrSetting: boolean;
   effectiveReducedEffects: boolean;
   reducedEffectsReason: 'preference' | 'low-tier' | 'reduced-motion' | null;
+  calmLights?: boolean;
+  onChangeCalmLights?: (on: boolean) => void;
   onSetFullRateOptIn: (enabled: boolean) => void;
   uiDensity?: UiDensity;
   onChangeUiDensity?: (density: UiDensity) => void;

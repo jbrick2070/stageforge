@@ -15,6 +15,7 @@ const demoShowMod = await vite.ssrLoadModule('/src/data/demoShow.ts');
 const demoLightingMod = await vite.ssrLoadModule('/src/data/demoLighting.ts');
 const demoLooksMod = await vite.ssrLoadModule('/src/data/demoLooks.ts');
 const demoTrackMod = await vite.ssrLoadModule('/src/data/demoTrack.ts');
+const movingGroupsMod = await vite.ssrLoadModule('/src/data/movingGroups.ts');
 const presetsMod = { ...(await vite.ssrLoadModule('/src/data/presets.ts')), ...(await vite.ssrLoadModule('/src/data/showSeed.ts')) };
 
 const {
@@ -26,7 +27,8 @@ const {
   compileDemoTimeline,
   getDemoPosition,
 } = demoShowMod;
-const { applyDemoLighting, DEMO_BLACKOUT_STEPS, demoFade } = demoLightingMod;
+const { applyDemoLighting, DEMO_BLACKOUT_STEPS, demoFade, setDemoCalm } = demoLightingMod;
+const { headLook } = movingGroupsMod;
 const { DEMO_PALETTES } = demoLooksMod;
 const {
   DEMO_TRACK_FORMAT,
@@ -760,4 +762,63 @@ test('X1 abort listener is removed after completion and a direct fetch that neve
   } finally {
     globalThis.fetch = original;
   }
+});
+
+test('Sprint 135: setDemoCalm caps blinders at 0.15, suppresses CO2, and scales head movement speeds by 0.6 across all 1/8 steps', () => {
+  const firstPos = getDemoPosition(0);
+  const firstOff = applyDemoLighting(INITIAL_SHOW_STATE, firstPos, true);
+  let sawHighBlinder = false;
+  let sawCo2 = false;
+
+  const stripCalmFields = (look) => ({
+    ...look,
+    blinderLevel: 0,
+    movementSpeed: 0,
+    movingGroups: {
+      ...look.movingGroups,
+      beam: { ...look.movingGroups.beam, movementSpeed: 0 },
+      wash: { ...look.movingGroups.wash, movementSpeed: 0 },
+    },
+    atmo: { ...look.atmo, co2Active: false },
+  });
+
+  try {
+    for (let tick = 0; tick <= DEMO_TOTAL_STEPS * 8; tick++) {
+      const step = tick / 8;
+      const pos = getDemoPosition(step);
+      setDemoCalm(false);
+      const off = applyDemoLighting(INITIAL_SHOW_STATE, pos, true);
+      if (off.blinderLevel > 0.15) sawHighBlinder = true;
+      if (off.atmo.co2Active) sawCo2 = true;
+
+      setDemoCalm(true);
+      const calm = applyDemoLighting(INITIAL_SHOW_STATE, pos, true);
+
+      assert.equal(calm.blinderLevel, Math.min(0.15, off.blinderLevel), `blinderLevel at step ${step}`);
+      assert.equal(calm.atmo.co2Active, false, `co2Active at step ${step}`);
+      assert.ok(
+        Math.abs(calm.movementSpeed - off.movementSpeed * 0.6) < 1e-9,
+        `movementSpeed at step ${step}: ${calm.movementSpeed} vs ${off.movementSpeed * 0.6}`,
+      );
+      assert.ok(
+        Math.abs((calm.movingGroups.beam.movementSpeed ?? 0) - (off.movingGroups.beam.movementSpeed ?? 0) * 0.6) < 1e-9,
+        `beam.movementSpeed at step ${step}`,
+      );
+      assert.ok(
+        Math.abs((calm.movingGroups.wash.movementSpeed ?? 0) - (off.movingGroups.wash.movementSpeed ?? 0) * 0.6) < 1e-9,
+        `wash.movementSpeed at step ${step}`,
+      );
+      assert.ok(
+        Math.abs(headLook(calm, 'beam').movementSpeed - headLook(off, 'beam').movementSpeed * 0.6) < 1e-9,
+        `headLook beam speed at step ${step}`,
+      );
+      assert.deepStrictEqual(stripCalmFields(calm), stripCalmFields(off), `non-calm fields at step ${step}`);
+    }
+  } finally {
+    setDemoCalm(false);
+  }
+
+  assert.equal(sawHighBlinder, true, 'expected at least one step with off blinderLevel > 0.15');
+  assert.equal(sawCo2, true, 'expected at least one step with off co2Active === true');
+  assert.deepStrictEqual(applyDemoLighting(INITIAL_SHOW_STATE, firstPos, true), firstOff, 'off output unchanged after reset');
 });

@@ -84,6 +84,10 @@ When your uploaded song has its parts detected, **Audio settings** shows a colou
 
 Tap any part on the timeline strip to pick its lighting mood underneath: **Big drop**, **Build up**, **Groove**, or **Quiet breakdown**. **Automatic** restores every part to what StageForge detected. Mood changes last until the song or its tempo changes, are not saved to show files, apply to exported clips, and Auto-LD never strobes.
 
+## Calm lights
+
+Open **Display and safety settings** and tick **Calm lights** (right under **Reduced effects**) to soften every automatic show (Detroit, Signal Tower, or your own song): blinders stay capped at 15%, CO₂ bursts stay off, and moving heads move at 60% speed. It resets to off when you reload, is not saved to show files, and does not carry into VR (**Walk in VR** opens the separate VR page with calm off). Auto-LD never strobes with or without it.
+
 ## Phone clip box
 
 Clicking **Make a phone clip** in Easy Build opens a quick 9:16 highlight clip box: pick **10**, **15**, or **30 seconds** (15 by default), start **From the drop** (when your song's parts are detected) or **From the start**, confirm the sound summary, and press **Export clip**. Choose **More settings** to open the full offline export controls.

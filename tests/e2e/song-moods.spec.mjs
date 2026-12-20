@@ -61,5 +61,4 @@ test('tapping a song part lets the user change its mood and reset to Automatic',
 
   await page.getByTestId('song-mood-reset').click();
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.songMap()?.roles[0])).toBe(initialRole);
-  await expect(page.getByTestId('song-calm-lights')).toHaveCount(0);
 });

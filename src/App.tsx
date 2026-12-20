@@ -80,7 +80,7 @@ import {
   type CueFadeLevels,
   type ResolvedCuePreview,
 } from './data/cueFade';
-import { applyDemoLighting, isDemoOpeningBlack, detroitActCamera, signalTowerCamera } from './data/demoLighting';
+import { applyDemoLighting, isDemoOpeningBlack, detroitActCamera, signalTowerCamera, setDemoCalm } from './data/demoLighting';
 import { getDemoPosition } from './data/demoShow';
 import {
   demoTrackMsForStep,
@@ -817,6 +817,11 @@ export const App: React.FC = () => {
   // Desktop session-only opt-in. XR entry forces this off; the in-world menu owns a separate
   // warning-acknowledged, non-persistent override and clears it on hide/exit.
   const [fullRateStrobeOptIn, setFullRateStrobeOptIn] = useState(false);
+  const [calmLights, setCalmLights] = useState(false);
+  useEffect(() => {
+    setDemoCalm(calmLights);
+    return () => setDemoCalm(false);
+  }, [calmLights]);
   const [webglContextLost, setWebglContextLost] = useState(false);
   const [captureOpen, setCaptureOpen] = useState(false);
   const [captureStart, setCaptureStart] = useState<{
@@ -4186,6 +4191,14 @@ export const App: React.FC = () => {
         motorSpeed: showStateRef.current.motors.speed,
         tourText: showStateRef.current.led.tourText,
       }),
+      autoLightLevels: (step: number) => {
+        const res = applyDemoLighting({ ...showStateRef.current, autoDirector: true }, getDemoPosition(step), true);
+        return {
+          blinderLevel: res.blinderLevel,
+          movementSpeed: res.movingGroups?.beam?.movementSpeed ?? res.movementSpeed,
+          co2Active: res.atmo.co2Active,
+        };
+      },
       takeState: () => {
         const tl = timelineRef.current;
         const durationMs = Math.max(tl.timeline?.durationMs ?? 0, nativeStage.current?.screenEvents.at(-1)?.atMs ?? 0);
@@ -11647,6 +11660,8 @@ export const App: React.FC = () => {
           showWebXrSetting: !window.stageforgeDesktop,
           effectiveReducedEffects: effectiveLookOutput.reducedEffects,
           reducedEffectsReason: effectiveLookOutput.reducedReason,
+          calmLights,
+          onChangeCalmLights: setCalmLights,
           onSetFullRateOptIn: (enabled: boolean) => {
             if (captureInterlockRef.current) return;
             setFullRateStrobeOptIn(enabled);

@@ -52,6 +52,12 @@ export function signalTowerCanopyTargets(ascent: number): ShowState['motors']['p
 
 // The director owns show fixtures. The operator keeps the master, blackout, camera and media.
 // Section timing metadata (sectionBars, stepInSection, openingStep, beforeDownbeat) is carried on `pos` by getDemoPosition().
+let demoCalm = false;
+
+export function setDemoCalm(on: boolean): void {
+  demoCalm = on;
+}
+
 // Pass the rig (not just the Signal Tower flag) so a named Easy Build stage keeps its name on the wall.
 export function applyDemoLighting(
   state: ShowState,
@@ -62,8 +68,13 @@ export function applyDemoLighting(
   const signalTower = rig ? isSignalTower(rig) : signalTowerOrRig === true;
   const resolved = resolveActiveDemoPhrase(pos);
   const { phrase, primaryColor, accentColor } = resolved;
-  const beamGroup = resolveHeadSpec(phrase.beamHead, primaryColor, accentColor, signalTower);
-  const washGroup = resolveHeadSpec(phrase.washHead, accentColor, primaryColor, false);
+  const calmScale = demoCalm ? 0.6 : 1;
+  const calmGroup = <T extends { movementSpeed?: number }>(group: T): T => (
+    demoCalm ? { ...group, movementSpeed: (group.movementSpeed ?? 0) * calmScale } : group
+  );
+  const beamGroup = calmGroup(resolveHeadSpec(phrase.beamHead, primaryColor, accentColor, signalTower));
+  const washGroup = calmGroup(resolveHeadSpec(phrase.washHead, accentColor, primaryColor, false));
+  const moveSpeed = phrase.beamHead.movementSpeed * calmScale;
   // App feeds this function's output back in as the next frame's state, so with a rig the choice comes
   // from the rig and the name text, never from led.visualMode (that latched the wall on text after the
   // first tour_text phrase). 'Easy Build stage' is the rig name buildRigFromRecipe() gives (easyBuild.ts).
@@ -93,7 +104,7 @@ export function applyDemoLighting(
       washIntensity: 0,
       beamZoom: phrase.zoom[0],
       movementMode: phrase.beamHead.movementMode,
-      movementSpeed: phrase.beamHead.movementSpeed,
+      movementSpeed: moveSpeed,
       movementSpread: phrase.beamHead.movementSpread,
       manualPan: phrase.beamHead.manualPan ?? 0,
       manualTilt: phrase.beamHead.manualTilt ?? 0,
@@ -167,8 +178,9 @@ export function applyDemoLighting(
   const ledSpeed = Math.min(0.35, 0.10 + Math.max(resolved.beamBusLevel, resolved.ledLevel) * 0.22);
 
   const co2Active = Boolean(
-    active && (signalTower || pos.lightingProfileId) && phrase.allowCo2Downbeat && resolved.stepInPhrase < 12,
+    !demoCalm && active && (signalTower || pos.lightingProfileId) && phrase.allowCo2Downbeat && resolved.stepInPhrase < 12,
   );
+  const rawBlinder = active ? resolved.blinderLevel : 0;
 
   const tourText = phrase.tourTextOverride
     ? phrase.tourTextOverride
@@ -187,14 +199,14 @@ export function applyDemoLighting(
     washIntensity: active ? resolved.washLevel : 0,
     beamZoom: resolved.zoom,
     movementMode: phrase.beamHead.movementMode,
-    movementSpeed: phrase.beamHead.movementSpeed,
+    movementSpeed: moveSpeed,
     movementSpread: phrase.beamHead.movementSpread,
     manualPan: phrase.beamHead.manualPan ?? 0,
     manualTilt: phrase.beamHead.manualTilt ?? 0,
     focusMarkId: null,
     goboPrism: Boolean(active && phrase.prism),
     strobeRate: 0,
-    blinderLevel: active ? resolved.blinderLevel : 0,
+    blinderLevel: demoCalm ? Math.min(0.15, rawBlinder) : rawBlinder,
     laser,
     motors: { ...state.motors, mode: motorMode, speed: phrase.motorSpeed, podTargets },
     atmo: {

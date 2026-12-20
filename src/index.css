@@ -1409,7 +1409,7 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
     :where(button, select, summary, input:not([type="file"], [type="hidden"], [type="checkbox"], [type="radio"])) {
       min-height: 36px;
     }
-    label:has(> :is(input[type="checkbox"], input[type="radio"])) { min-height: 36px; }
+    label:has(> :is(input[type="checkbox"], input[type="radio"])):not(.min-h-\[44px\]) { min-height: 36px; }
     :is(.text-zinc-500, .text-zinc-600, .text-zinc-700) { color: #acb3bf; }
     :is(.flex, .inline-flex, .grid):has(> :is(button, label, input, select) ~ :is(button, label, input, select)) { gap: 6px; }
   }

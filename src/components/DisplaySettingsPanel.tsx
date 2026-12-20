@@ -68,6 +68,8 @@ export const DisplaySettingsPanel: React.FC<DisplaySettingsPanelProps> = ({
   showWebXrSetting,
   effectiveReducedEffects,
   reducedEffectsReason,
+  calmLights,
+  onChangeCalmLights,
   onSetFullRateOptIn,
   uiDensity,
   onChangeUiDensity,
@@ -395,6 +397,21 @@ export const DisplaySettingsPanel: React.FC<DisplaySettingsPanelProps> = ({
               Reduced effects <span className="text-zinc-400">(less bloom and decorative motion)</span>
             </span>
           </label>
+
+          {calmLights !== undefined && onChangeCalmLights && (
+            <label className="flex items-center gap-2 min-h-[44px] cursor-pointer text-zinc-200">
+              <input
+                type="checkbox"
+                data-testid="render-calm-lights-checkbox"
+                checked={calmLights}
+                onChange={(e) => onChangeCalmLights(e.target.checked)}
+                className="h-4 w-4 accent-cyan-400"
+              />
+              <span>
+                Calm lights <span className="text-zinc-400">(low blinders, no CO₂, slower moves in automatic shows)</span>
+              </span>
+            </label>
+          )}
 
           <div className="sr-only" role="status" aria-live="polite" data-testid="look-accessibility-status">
             {settings.trueColour
