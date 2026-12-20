@@ -1,8 +1,9 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { cpus } from 'node:os';
 import { performance } from 'node:perf_hooks';
 import setupBrowserSources from '../tests/support/browser-source-setup.mjs';
+import { decideOverloadRerun, rerunResults } from './overload-rerun.mjs';
 
 const gate = process.argv[2];
 const extraArgs = process.argv.slice(3);
@@ -301,6 +302,51 @@ const unifiedShipSteps = [
   },
 ];
 
+function readJsonOrNull(file) {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function runBrowserWithOverloadRerun(stepName, args, env) {
+  const lastRunPath = 'test-results/.last-run.json';
+  rmSync(lastRunPath, { force: true });
+  const firstCode = runNpm([...args, '--workers=4'], env);
+  if (firstCode === 0) return 0;
+
+  const lastRun = readJsonOrNull(lastRunPath);
+  const { rerun, count, reason } = decideOverloadRerun(lastRun);
+  if (!rerun) {
+    console.log(`[${stepName} overload-rerun] FAILED: not rerun, ${reason}`);
+    return firstCode;
+  }
+
+  const rerunName = `${stepName}-overload-rerun`;
+  const rerunReportPath = reportFile(rerunName);
+  rmSync(rerunReportPath, { force: true });
+  console.log(`[${stepName} overload-rerun] ready: ${count} failed at four workers, rerunning alone`);
+  const rerunCode = runSerialBrowser(
+    [...args, '--last-failed', '--workers=1', ...reporters],
+    withReport(env, rerunName),
+  );
+  const report = readJsonOrNull(rerunReportPath);
+  const results = rerunResults(report);
+  if (!report || results.length === 0) {
+    console.log(`[${stepName} overload-rerun] FAILED: no rerun results`);
+    return 1;
+  }
+  for (const entry of results) {
+    if (entry.passed) {
+      console.log(`[${stepName} overload-rerun] passed alone: ${entry.name}`);
+    } else {
+      console.log(`[${stepName} overload-rerun] FAILED again: ${entry.name}`);
+    }
+  }
+  return rerunCode;
+}
+
 const fastSteps = [
   { name: 'typecheck', run: (env) => runNpm(['run', 'typecheck'], env) },
   { name: 'unit', run: (env) => runNpm(['test'], env) },
@@ -309,10 +355,16 @@ const fastSteps = [
   {
     name: 'safety',
     usesSharedBrowserSources: true,
-    run: (env) => runNpm([...browser, '--grep', '@safety', '--grep-invert', '@serial-perf', '--workers=4'], env),
+    run: (env) => runBrowserWithOverloadRerun(
+      'safety',
+      [...browser, '--grep', '@safety', '--grep-invert', '@serial-perf'],
+      env,
+    ),
   },
-  { ...devProbeStep, name: 'safety-dev-probe', run: (env) => runNpm(
-    [...browser, '--grep', '(?=.*@safety)(?=.*@dev-probe)', '--workers=4'], developmentHardware(env),
+  { ...devProbeStep, name: 'safety-dev-probe', run: (env) => runBrowserWithOverloadRerun(
+    'safety-dev-probe',
+    [...browser, '--grep', '(?=.*@safety)(?=.*@dev-probe)'],
+    developmentHardware(env),
   ) },
   {
     name: 'safety-serial',

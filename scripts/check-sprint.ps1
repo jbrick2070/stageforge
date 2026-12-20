@@ -2,6 +2,8 @@
 Token-saving gate + Pages `/stageforge/` bundle verifier for StageForge.
 Saves full output to %TEMP%\stageforge-overnight\ and prints only step summaries (or failure tail)
 so coding agents do not burn tens of thousands of tokens ingesting passing test logs.
+The fast gate reruns up to 35 four-worker overload failures alone at one worker
+and prints `overload-rerun` lines with each test's name and final outcome.
 
 Examples:
   scripts\check-sprint.ps1 -Gate fast
