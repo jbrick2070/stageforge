@@ -336,8 +336,12 @@ import {
   type LiveCamera, type LiveWallSource,
 } from './data/liveWall';
 import {
+  helpTargetNeedsPro,
+  isProAllowed,
+  PRO_ON_PHONE_NOTICE,
   readStoredUiDensity,
   resolveInitialUiDensity,
+  shownUiDensity,
   writeStoredUiDensity,
   type UiDensity,
 } from './data/uiDensity';
@@ -1473,8 +1477,9 @@ export const App: React.FC = () => {
     },
   ));
   const uiDensityRef = useRef(uiDensity);
-  uiDensityRef.current = uiDensity;
+  const proAllowedRef = useRef(true);
   const handleChangeUiDensity = useCallback((next: UiDensity) => {
+    if (next === 'full' && !proAllowedRef.current) return;
     setEasyBuildOpen(false);
     setUiDensity(next);
     writeStoredUiDensity(next);
@@ -10447,6 +10452,21 @@ export const App: React.FC = () => {
   const apcDeskOpen = showApc && apcOpen && apcPanel;
 
   const helpOutputActive = liveDmx.armed || liveDmx.isLive || liveDmx.busy || liveDmx.hasOutputActivity();
+  const sr = showControl.runtime;
+  const showControlBusy =
+    showControl.clockMode !== 'master' ||
+    sr.oscRxEnabled || sr.oscTxActive || sr.oscWsState === 'connected' ||
+    sr.midiMtcRxEnabled || sr.midiMscRxEnabled || sr.midiMtcTxEnabled ||
+    sr.artnetTcRxEnabled || sr.artnetTcTxEnabled;
+  const proAllowed = isProAllowed(phone, helpOutputActive || showControlBusy);
+  proAllowedRef.current = proAllowed;
+  const shownDensity = shownUiDensity(uiDensity, proAllowed);
+  uiDensityRef.current = shownDensity;
+  const guardPro = () => {
+    if (proAllowedRef.current) return false;
+    showToast(PRO_ON_PHONE_NOTICE);
+    return true;
+  };
   const helpApcAvailable = capabilities.controllers && apcRig.recognized;
   const helpDraftBlockingReason = designerRig
     ? 'Close Stage Designer before jumping to another tool.'
@@ -10498,6 +10518,7 @@ export const App: React.FC = () => {
     outputArmed: liveDmx.armed,
     dmxMonitorVisible: helpDmxMonitorVisible,
     draftBlockingReason: helpDraftBlockingReason,
+    proAllowed,
   };
   const helpLiveRef = useRef({
     draftBlockingReason: helpDraftBlockingReason,
@@ -10586,6 +10607,7 @@ export const App: React.FC = () => {
       if (target === 'dmxMonitor' && liveState.dmxMonitorVisible) return null;
       return 'Physical DMX output is active or arming — stop output above before switching tools.';
     }
+    if (!proAllowedRef.current && helpTargetNeedsPro(target)) return PRO_ON_PHONE_NOTICE;
     if (liveState.draftBlockingReason) return liveState.draftBlockingReason;
     if (target === 'cueList' && !liveState.cueListAvailable) {
       return 'Stop or pause take playback/recording before editing the cue list.';
@@ -10772,6 +10794,7 @@ export const App: React.FC = () => {
       preflightStatus={preflightReport?.overallStatus}
       liveViolationMessage={liveSafetyViolation}
       onOpenPreflight={() => {
+        if (guardPro()) return;
         if (helpOpenRef.current) {
           helpLaunchEpochRef.current += 1;
           setHelpOpen(false);
@@ -10789,6 +10812,7 @@ export const App: React.FC = () => {
       }}
       onDismissNotice={liveDmx.dismissStoppedNotice}
       onOpenOutput={() => {
+        if (guardPro()) return;
         if (helpOpenRef.current) {
           helpLaunchEpochRef.current += 1;
           setHelpOpen(false);
@@ -11308,6 +11332,7 @@ export const App: React.FC = () => {
                 setGizmoMode(next);
               }}
               onEdit={target => {
+                if (guardPro()) return;
                 setDesignerLinkedTarget(target);
                 setDesignerRig(rig);
               }}
@@ -11503,7 +11528,7 @@ export const App: React.FC = () => {
         onStartDemoTrack={() => void startDemoTrack(false)}
         onJumpDemoSection={handleJumpDemoSection}
         layerMenu={layerViewportMenu}
-        linkedViews={linkedDesk && <LinkedViewsBar mode={viewMode} section={section} sectionRange={sectionRange} linked={linkedEnabled} luxEnabled={luxEnabled}
+        linkedViews={linkedDesk && (proAllowed || linkedEnabled || luxEnabled || viewMode !== 'perspective' || section.enabled) && <LinkedViewsBar mode={viewMode} section={section} sectionRange={sectionRange} linked={linkedEnabled} luxEnabled={luxEnabled}
           onMode={mode => {
         if (mode !== 'perspective') cameraDirectorRef.current?.onManualOrbit();
         setViewMode(mode);
@@ -11589,7 +11614,8 @@ export const App: React.FC = () => {
           setCaptureOpen((v) => !v);
         }}
         audioOpenRequest={audioOpenRequest}
-        uiDensity={uiDensity}
+        uiDensity={shownDensity}
+        proAllowed={proAllowed}
         onChangeUiDensity={handleChangeUiDensity}
         studioMode={easyBuildOpen || designerRig || linkedEnabled || rigDrawerOpen ? 'build' : 'light'}
         remixReady={remixReady}
@@ -11623,8 +11649,8 @@ export const App: React.FC = () => {
             if (captureInterlockRef.current) return;
             setFullRateStrobeOptIn(enabled);
           },
-          uiDensity,
-          onChangeUiDensity: handleChangeUiDensity,
+          uiDensity: proAllowed ? uiDensity : undefined,
+          onChangeUiDensity: proAllowed ? handleChangeUiDensity : undefined,
           crowdCastMode,
           onChangeCrowdCastMode: handleChangeCrowdCastMode,
           qualityPreset: qualityState.preset,
@@ -11648,14 +11674,14 @@ export const App: React.FC = () => {
         {missing.length} missing media {missing.length === 1 ? 'file' : 'files'} · Relink
       </button>}
       {filesOpen && <ErrorBoundary label="Show files" onReset={closeShowFilesModal} {...recoveryExports}><ShowFiles name={rig.name} rigExportIssue={rigExportIssue} localDesign={localDesignControls} media={media} stage={studioStage} timeline={timeline.timeline} missing={missing} bundleAssets={activeBundleAssets.current} trajectoryAssets={fxRef.current.spectacle?.assets} onReplaceAsset={replaceAttachedAsset} cueNames={new Map(cues.map(c => [c.id, c.name]))}
-        gdtf={{ rig, bindings: gdtfBindings, modes: gdtfModes, prepare: prepareGdtfAttachment, apply: applyGdtfPersonality }}
+        gdtf={proAllowed ? { rig, bindings: gdtfBindings, modes: gdtfModes, prepare: prepareGdtfAttachment, apply: applyGdtfPersonality } : undefined}
         lastMvrSummary={lastMvrReport ? {
           fileName: lastMvrReport.fileName,
           warnings: lastMvrReport.report.findings.filter(f => f.severity === 'warn').length,
           blocks: lastMvrReport.report.findings.filter(f => f.severity === 'block').length,
         } : undefined}
         onViewMvrReport={() => setViewingMvrReport(true)}
-        onOpenMvrXchange={mvrXchange.available && deskExchangeAllowed() ? () => { closeShowFilesModal(); setMvrXchangeOpen(!remoteMvrRef.current); } : undefined}
+        onOpenMvrXchange={proAllowed && mvrXchange.available && deskExchangeAllowed() ? () => { closeShowFilesModal(); setMvrXchangeOpen(!remoteMvrRef.current); } : undefined}
         focusAction={showFilesFocusAction}
         recentFiles={window.stageforgeDesktop?.documentAction ? desktopRecentFiles : undefined}
         onOpenRecent={window.stageforgeDesktop?.documentAction ? async (recentId) => {
@@ -12154,7 +12180,7 @@ export const App: React.FC = () => {
             getPreviewSource={(id) => engineRef.current?.getAvHost()?.getPreviewSource(id) ?? null}
             getMasterLevel={() => (showStateRef.current.blackout || operatorBlackoutRef.current) ? 0 : (engineRef.current?.getAvHost()?.getMasterLevel() ?? 1)}
             onToggleBlackout={() => applyOperatorBlackout()}
-            blackoutKey={resolveSpaceAction(uiDensity, helpOutputActive) === 'playPause' ? 'K' : 'SPACE'}
+            blackoutKey={resolveSpaceAction(shownDensity, helpOutputActive) === 'playPause' ? 'K' : 'SPACE'}
             onClose={() => setAvOutputPreview(null)}
           />
         </ErrorBoundary>
@@ -12223,6 +12249,7 @@ export const App: React.FC = () => {
             }}
             onSelectCamera={handleCamera}
             onOpenProDesigner={() => {
+              if (guardPro()) return;
               closeEasyBuild();
               setDesignerRig(rig);
             }}
@@ -12408,7 +12435,7 @@ export const App: React.FC = () => {
             : renderSettings.bloom === 'off' ? 'Bloom is off in Display settings.' : undefined}
           bump={liveBump}
           operatorBlackout={operatorBlackout}
-          blackoutKey={resolveSpaceAction(uiDensity, helpOutputActive) === 'playPause' ? 'K' : 'SPACE'}
+          blackoutKey={resolveSpaceAction(shownDensity, helpOutputActive) === 'playPause' ? 'K' : 'SPACE'}
           onOperatorBlackout={() => applyOperatorBlackout()}
           rig={rig}
           cues={cues}

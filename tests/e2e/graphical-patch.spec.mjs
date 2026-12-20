@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { withProSize } from '../support/pro-size.mjs';
 import { readFile } from 'node:fs/promises';
 import { installApcMidiMock } from '../support/apc40-midi.mjs';
 import { p2Rehearsal, schema } from '../support/p2-rehearsal.mjs';
@@ -48,7 +49,7 @@ async function openShow(page, show, viewer = false) {
 }
 
 async function openEditor(page) {
-  await button(page, 'Rig builder').click();
+  await withProSize(page, () => button(page, 'Rig builder').click());
   return reopenEditor(page);
 }
 

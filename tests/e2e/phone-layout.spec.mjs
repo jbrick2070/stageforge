@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { withProSize } from '../support/pro-size.mjs';
 
 const sizes = [
   { width: 375, height: 667 },
@@ -110,10 +111,12 @@ for (const viewport of sizes) {
       await expect(page.getByRole('status', { name: 'Controller connection' })).toBeHidden();
       const dock = page.getByRole('region', { name: 'Lighting desk' });
       await auditControls(workstation, 'Desk shown');
-      await expect(page.getByTestId('topbar-preflight-badge').locator('.preflight-status-dot')).toBeVisible();
+      await expect(page.locator('header.stage-transport')).toHaveAttribute('data-ui-density', 'focused');
+      await expect(page.getByTestId('topbar-preflight-badge')).toHaveCount(0);
       for (const name of ['Rig builder', 'DMX monitor', 'Gear, cost and crew', 'Show control']) {
-        await expect(button(page, name).locator('svg')).toBeVisible();
+        await expect(button(page, name)).toHaveCount(0);
       }
+      await expect(page.getByTestId('phone-auto-ld')).toBeVisible();
       if (capture || !portrait) await screenshot(page, info, 'desk');
 
       const row = dock.locator('.desk-tabs-scroll');
@@ -232,7 +235,7 @@ for (const viewport of sizes) {
       await closeDesk.tap();
       await expect(button(dock, 'Spectacle')).toHaveAttribute('aria-pressed', 'true');
 
-      await button(page, 'Rig builder').tap();
+      await withProSize(page, () => button(page, 'Rig builder').tap());
       const sheet = page.getByRole('dialog', { name: 'Rig Builder' });
       const closeSheet = button(sheet, 'Close Rig Builder');
       await expect(closeSheet).toBeInViewport({ ratio: 1 });
@@ -258,7 +261,7 @@ for (const viewport of sizes) {
       await auditControls(sheet, 'Rig Builder at the bottom');
       await page.keyboard.press('Escape');
       await expect(sheet).toBeHidden();
-      await button(page, 'Rig builder').tap();
+      await withProSize(page, () => button(page, 'Rig builder').tap());
       await closeSheet.tap();
       await expect(sheet).toBeHidden();
       expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
@@ -351,7 +354,7 @@ test.describe('phone header and details regressions', () => {
     await button(desk, 'Edit mapping').tap();
     await expectGaps(desk.locator('.apc-mapping'));
     await button(desk, 'Hide desk').tap();
-    await button(page, 'Rig builder').tap();
+    await withProSize(page, () => button(page, 'Rig builder').tap());
     const rows = page.locator('.rig-fixture-rows');
     await expect(rows.first()).toBeAttached();
     const rowGaps = await rows.evaluateAll(lists => lists.flatMap(list =>
@@ -375,7 +378,7 @@ test.describe('phone header and details regressions', () => {
     await button(page, 'Show files').tap();
     await button(page, 'Open Steamboat Willie example').tap();
     await expect.poll(() => page.evaluate(() => window.stageforgeProbe.crowd().authored)).toBe(true);
-    await button(page, 'Rig builder').tap();
+    await withProSize(page, () => button(page, 'Rig builder').tap());
     const sheet = page.getByRole('dialog', { name: 'Rig Builder' });
     await expect(sheet.getByTestId('live-dmx-stopped-badge')).toBeVisible();
     await sheet.getByTestId('live-dmx-stopped-dismiss').tap();

@@ -1,10 +1,11 @@
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
+import { withProSize } from '../support/pro-size.mjs';
 
 const PHONE = { width: 390, height: 844 };
 
 async function openGearModal(page) {
-  await page.getByRole('button', { name: 'Gear, cost and crew', exact: true }).click();
+  await withProSize(page, () => page.getByRole('button', { name: 'Gear, cost and crew', exact: true }).click());
   const dialog = page.getByRole('dialog', { name: 'Gear & production' });
   await expect(dialog).toBeVisible();
   return dialog;

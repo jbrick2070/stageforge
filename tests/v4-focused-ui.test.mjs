@@ -11,7 +11,13 @@ const compiler = await createServer({
 });
 after(() => compiler.close());
 
-const { resolveInitialUiDensity } = await compiler.ssrLoadModule('/src/data/uiDensity.ts');
+const {
+  helpTargetNeedsPro,
+  isProAllowed,
+  PRO_ON_PHONE_NOTICE,
+  resolveInitialUiDensity,
+  shownUiDensity,
+} = await compiler.ssrLoadModule('/src/data/uiDensity.ts');
 const { SHIPPED_SPRINTS, UPCOMING_SPRINTS, XR_HEADLINER_TEASER } = await compiler.ssrLoadModule('/src/data/sprintBoard.ts');
 
 test('resolveInitialUiDensity defaults real users to focused and automation/?probe/?view to full, with URL & storage overrides', () => {
@@ -33,6 +39,37 @@ test('resolveInitialUiDensity defaults real users to focused and automation/?pro
   assert.equal(resolveInitialUiDensity('?density=focused', { webdriver: true, stored: null }), 'focused');
   assert.equal(resolveInitialUiDensity('?ui=full', { webdriver: false, stored: 'focused' }), 'full');
   assert.equal(resolveInitialUiDensity('?density=full', { webdriver: false, stored: null }), 'full');
+});
+
+test('phone Pro gate helpers block Pro only on idle phone layouts and classify Pro help targets', () => {
+  assert.equal(typeof PRO_ON_PHONE_NOTICE, 'string');
+  assert.ok(PRO_ON_PHONE_NOTICE.length > 0);
+  assert.equal(isProAllowed(true, false), false);
+  assert.equal(isProAllowed(true, true), true);
+  assert.equal(isProAllowed(false, false), true);
+  assert.equal(isProAllowed(false, true), true);
+
+  assert.equal(shownUiDensity('full', false), 'focused');
+  assert.equal(shownUiDensity('full', true), 'full');
+  assert.equal(shownUiDensity('focused', false), 'focused');
+  assert.equal(shownUiDensity('focused', true), 'focused');
+
+  for (const target of ['stageDesigner', 'rigBuilder', 'showControl', 'dmxMonitor', 'preflight', 'paperwork']) {
+    assert.equal(helpTargetNeedsPro(target), true, `${target} should need Pro`);
+  }
+  for (const target of [
+    'easyBuild',
+    'showFiles',
+    'importMvr',
+    'audioSettings',
+    'cueList',
+    'openDesk',
+    'apcDesk',
+    'playDemo',
+    'enterCinema',
+  ]) {
+    assert.equal(helpTargetNeedsPro(target), false, `${target} should not need Pro`);
+  }
 });
 
 test('public splash and sprint board copy remain executive-grade and free of overclaims or forbidden copy', async () => {

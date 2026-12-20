@@ -1056,6 +1056,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
               >
                 Ask your AI
               </button>
+              {!phone && (
               <button
                 type="button"
                 data-testid="easy-build-pro-designer"
@@ -1064,6 +1065,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
               >
                 Stage designer
               </button>
+              )}
             </div>
             {renderAiSection(true)}
           </div>
@@ -1816,6 +1818,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
                   {renderAiSection(false)}
                   {renderStageCardsAndSliders()}
                   {renderViewButtons()}
+                  {!phone && (
                   <button
                     type="button"
                     data-testid="easy-build-pro-designer"
@@ -1824,6 +1827,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
                   >
                     Stage designer
                   </button>
+                  )}
                 </>
               )}
               {phoneTab === 'mood' && renderMoodAndHaze()}
@@ -1964,6 +1968,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
                 Make a phone clip
               </button>
             )}
+            {!phone && (
             <button
               type="button"
               data-testid="easy-build-pro-designer"
@@ -1972,6 +1977,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
             >
               Stage designer
             </button>
+            )}
             <button
               type="button"
               data-testid="easy-build-play"

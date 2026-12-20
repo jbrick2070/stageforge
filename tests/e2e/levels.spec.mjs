@@ -67,7 +67,8 @@ test.describe('phone level rail', () => {
 
     const pills = header.locator('[data-testid^="mode-rail-"]');
     const count = await pills.count();
-    expect(count).toBe(5);
+    expect(count).toBe(4);
+    await expect(header.getByTestId('mode-rail-pro')).toHaveCount(0);
     for (let i = 0; i < count; i++) {
       const box = await pills.nth(i).boundingBox();
       expect(box).not.toBeNull();

@@ -38,7 +38,7 @@
 .lux-legend-states i { width: 13px; height: 8px; border: 1px solid #8995a3; border-radius: 2px; }
 .lux-legend-cell { color: #c6e9fa; }
 
-@media (max-width: 700px) {
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
   .stage-workstation:has(.lux-overlay-legend) {
     --lux-hud-clearance: 185px;
   }
@@ -52,5 +52,15 @@
   .stage-workstation:has(.lux-overlay-legend) > .stage-measure-overlay { clip-path: inset(0 0 var(--lux-hud-clearance)); }
   .stage-workstation:has(.lux-overlay-legend) .stage-measure-overlay [data-testid="measure-panel"] {
     max-height: calc(100% - var(--lux-hud-clearance) - 10px);
+  }
+}
+@media (pointer: coarse) and (max-height: 500px) {
+  .lux-overlay-legend {
+    gap: 2px;
+    padding: 4px 8px;
+    line-height: 1.18;
+  }
+  .stage-workstation:has(.controller-guide summary:not([data-connected="true"])) .lux-overlay-legend {
+    width: min(520px, calc(100% - 114px));
   }
 }

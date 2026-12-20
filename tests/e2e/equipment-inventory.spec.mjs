@@ -1,5 +1,6 @@
 import { openLegacyArena } from '../support/open-legacy-arena.mjs';
 import { expect, test } from '@playwright/test';
+import { withProSize } from '../support/pro-size.mjs';
 import { readFile } from 'node:fs/promises';
 
 test('Gear & production modal defaults to Inventory, supports ARIA tabs, focus trap, Escape restore, print sheet, and CSV export', async ({ page }) => {
@@ -150,7 +151,7 @@ test.describe('mobile 390x844 phone usability', () => {
       await showDesk.click();
     }
 
-    await page.getByRole('button', { name: 'Gear, cost and crew', exact: true }).click();
+    await withProSize(page, () => page.getByRole('button', { name: 'Gear, cost and crew', exact: true }).click());
     const dialog = page.getByRole('dialog', { name: 'Gear & production' });
     await expect(dialog).toBeVisible();
 

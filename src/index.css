@@ -1110,8 +1110,11 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
   }
   .stage-transport[data-ui-density="focused"] .studio-mode-pill { min-height: 34px; min-width: 0; }
 }
+.stage-workstation[data-phone="true"] .stage-transport[data-ui-density="focused"] .transport-brand { grid-row: 1; grid-column: 1; min-width: 0; }
+.stage-workstation[data-phone="true"] .stage-transport[data-ui-density="focused"] .transport-playback { grid-row: 1; grid-column: 2; justify-self: end; }
+.stage-workstation[data-phone="true"] .stage-transport[data-ui-density="focused"] .studio-mode-rail { grid-row: 2; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
 .stage-workstation[data-phone="true"] .stage-transport[data-ui-density="focused"] .studio-mode-pill {
-  min-height: 40px;
+  min-height: 44px;
   padding-inline: 6px;
 }
 @media (width < 480px) {

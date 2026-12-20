@@ -192,6 +192,7 @@ p6-gdtf-playback.spec.mjs > P6 external playback decodes both bytes and survives
 p6-gdtf-playback.spec.mjs > P6 profile relink, attachment, Viewer and document history retain the selected digest @safety
 phone-frame-pacing.spec.mjs > phone viewport > phone pacing skips draws while the demo cues and beat follow audio @safety
 phone-frame-pacing.spec.mjs > the high-tier StageEngine stays at full rate under sustained slow callbacks @safety
+phone-gate.spec.mjs > phone Pro gate > a phone never shows a Pro door @safety
 phone-layout.spec.mjs > 375×667 touch layout > the dock, performance desk and Rig Builder fit and remain operable @safety
 phone-layout.spec.mjs > 402×874 touch layout > the dock, performance desk and Rig Builder fit and remain operable @safety
 phone-layout.spec.mjs > 430×932 touch layout > the dock, performance desk and Rig Builder fit and remain operable @safety

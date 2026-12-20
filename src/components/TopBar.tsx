@@ -151,6 +151,7 @@ interface TopBarProps {
   audioOpenRequest?: number;
   displaySettings?: DisplaySettingsPopoverProps;
   uiDensity?: UiDensity;
+  proAllowed?: boolean;
   onChangeUiDensity?: (density: UiDensity) => void;
   studioMode?: 'build' | 'light';
   onOpenEasyBuild?: () => void;
@@ -181,7 +182,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onTogglePlay, onStartDemo, onStartDemoTrack, onJumpDemoSection, onUndo, onRedo, layerMenu, linkedViews, onDesignStage, onShowFiles, onUploadAudio, onToggleMic, onToggleSystemAudio, onVolumeChange, onBpmChange,
   onToggleAutoDirector, onToggleAudioReactive, onSelectCamera, onToggleRigDrawer,
   onToggleDmxDrawer, onTogglePsnPanel, onToggleShowControl, onToggleCostModal, onToggleCinemaMode, onToggleMeasure, onOpenPreflight, helpOpen = false, onToggleHelp, captureOpen = false, captureRecording = false, onToggleCapture, audioOpenRequest, displaySettings,
-  uiDensity = 'full', onChangeUiDensity, studioMode = 'light', onOpenEasyBuild, remixReady = false, onSelectLightMode, onWalkInVr,
+  uiDensity = 'full', proAllowed = true, onChangeUiDensity, studioMode = 'light', onOpenEasyBuild, remixReady = false, onSelectLightMode, onWalkInVr,
 }) => {
   const fps = useLive(fpsStore);
   const audio = useLive(audioStore);
@@ -256,8 +257,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   }, [proMenuOpen]);
 
   useEffect(() => {
-    if (!focused && proMenuOpen) setProMenuOpen(false);
-  }, [focused, proMenuOpen]);
+    if ((!focused || !proAllowed) && proMenuOpen) setProMenuOpen(false);
+  }, [focused, proAllowed, proMenuOpen]);
 
   useEffect(() => {
     setShowsOpen(false);
@@ -709,7 +710,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             <DraftingCompass aria-hidden="true" />
             <span className="mode-pill-label">Build</span>
           </button>
-          {onChangeUiDensity && (
+          {proAllowed && onChangeUiDensity && (
             <button
               type="button"
               className="studio-mode-pill"
@@ -994,6 +995,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         {linkedViews}
         {focused ? (
           <>
+            {proAllowed ? (
             <div
               ref={proMenuRef}
               className="pro-tools-wrap"
@@ -1194,6 +1196,21 @@ export const TopBar: React.FC<TopBarProps> = ({
                 </section>
               )}
             </div>
+            ) : (
+            <div className="pro-tools-wrap">
+              <button
+                type="button"
+                className="transport-btn"
+                data-testid="phone-auto-ld"
+                aria-label="Auto-LD"
+                title="Auto-LD runs show cues automatically"
+                aria-pressed={autoDirector}
+                onClick={onToggleAutoDirector}
+              >
+                <Sparkles aria-hidden="true" /><span>Auto-LD</span>
+              </button>
+            </div>
+            )}
             {captureButton}
             {displaySettings && <DisplaySettingsPopover {...displaySettings} />}
             <button

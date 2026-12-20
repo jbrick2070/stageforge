@@ -30,7 +30,8 @@ test('a touch phone opens on playback and can switch to the desk', async ({ brow
     await page.goto('/');
     await expect(page.getByRole('button', { name: 'Play demo', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Show desk' }).click();
-    await expect(page.getByRole('button', { name: 'Design stage' })).toBeVisible();
+    await expect(page.getByTestId('mode-rail-light')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Design stage' })).toHaveCount(0);
   } finally {
     await context.close();
   }

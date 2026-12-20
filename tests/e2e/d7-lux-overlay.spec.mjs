@@ -296,10 +296,18 @@ for (const viewport of [{ width: 375, height: 667 }, { width: 874, height: 402 }
     test.use({ viewport, isMobile: true, hasTouch: true });
 
     test('applies the phone cell cap before sampling and fits the Lux control and legend @safety', async ({ page }) => {
+      await page.setViewportSize({ width: 1024, height: 768 });
       await openDesk(page);
-      await expect(page.locator('.stage-workstation')).toHaveAttribute('data-phone', 'true');
-      await setLux(page, true, true);
+      await setLux(page, true);
       await expect.poll(async () => (await lux(page)).sampleCount).toBeGreaterThan(0);
+      const before = (await lux(page)).sampleCount;
+
+      await page.setViewportSize(viewport);
+      await expect(page.locator('.stage-workstation')).toHaveAttribute('data-phone', 'true');
+      await expect.poll(async () => {
+        const s = await lux(page);
+        return s.phone === true && s.grid !== null && s.sampleCount > before;
+      }).toBe(true);
       const summary = await lux(page);
       expect(summary.phone).toBe(true);
       expect(summary.grid.cellCount).toBeGreaterThan(0);

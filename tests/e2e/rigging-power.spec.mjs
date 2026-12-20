@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { withProSize } from '../support/pro-size.mjs';
 
 const PHONE = { width: 390, height: 844 };
 
@@ -10,7 +11,7 @@ async function openRigBuilder(page) {
 }
 
 async function openGearModal(page) {
-  await page.getByRole('button', { name: 'Gear, cost and crew', exact: true }).click();
+  await withProSize(page, () => page.getByRole('button', { name: 'Gear, cost and crew', exact: true }).click());
   const dialog = page.getByRole('dialog', { name: 'Gear & production' });
   await expect(dialog).toBeVisible();
   return dialog;
@@ -93,7 +94,7 @@ test.describe('phone layout', () => {
     await page.getByTitle('Show desk (H)', { exact: true }).tap();
 
     // 1. Rig Builder selects have >= 44px height on phone.
-    await page.getByRole('button', { name: 'Rig builder', exact: true }).tap();
+    await withProSize(page, () => page.getByRole('button', { name: 'Rig builder', exact: true }).tap());
     const drawer = page.getByRole('dialog', { name: 'Rig Builder' });
     await expect(drawer).toBeVisible();
     const trussSelect = drawer.locator('select[aria-label^="Truss profile for "]').first();

@@ -4,6 +4,7 @@ import {
   FileSpreadsheet, FolderOpen, Gamepad2, Keyboard, Loader2, Music2,
   Pause, Play, Radio, ShieldCheck, SlidersHorizontal, Sparkles, Wrench, X,
 } from 'lucide-react';
+import { helpTargetNeedsPro } from '../data/uiDensity';
 
 export type HelpChapterId = 'easy' | 'start' | 'rig' | 'show' | 'controls' | 'play' | 'reference';
 
@@ -45,6 +46,7 @@ export interface HelpLiveContext {
   outputArmed: boolean;
   dmxMonitorVisible: boolean;
   draftBlockingReason: string | null;
+  proAllowed: boolean;
 }
 
 export interface HelpTutorialModalProps {
@@ -135,12 +137,16 @@ const WorkflowJourneyHero: React.FC<{
     ? 'apcDesk'
     : context.dmxMonitorVisible && context.outputActive
       ? 'dmxMonitor'
-      : 'showControl';
+      : !context.proAllowed
+        ? 'openDesk'
+        : 'showControl';
   const step3Label = context.apcAvailable
     ? 'Open APC40 Desk'
     : context.dmxMonitorVisible && context.outputActive
       ? 'Focus DMX Monitor'
-      : 'Open Show Control';
+      : !context.proAllowed
+        ? 'Show Desk'
+        : 'Open Show Control';
 
   const step4Target: HelpLaunchTarget = context.demoEligible
     ? 'playDemo'
@@ -168,8 +174,8 @@ const WorkflowJourneyHero: React.FC<{
       chapterId: 'rig',
       title: 'Build your rig',
       summary: 'Choose a venue or truss preset, hang moving heads, lasers & LED walls, and patch or focus individual units.',
-      target: 'stageDesigner',
-      actionLabel: 'Open Stage Designer',
+      target: context.proAllowed ? 'stageDesigner' : 'easyBuild',
+      actionLabel: context.proAllowed ? 'Open Stage Designer' : 'Open Easy Build',
       tone: 'cyan',
       scene: (
         <svg viewBox="0 0 260 94" className="help-mini-svg" aria-hidden="true">
@@ -956,7 +962,10 @@ export const HelpTutorialModal: React.FC<HelpTutorialModalProps> = ({ context, o
     : `${context.fixtureCount} fixtures`;
   const cueSummary = `${context.cueCount} ${context.cueCount === 1 ? 'cue' : 'cues'}`;
 
-  const launchers = chapter.getLaunchers ? chapter.getLaunchers(context) : [];
+  const rawLaunchers = chapter.getLaunchers ? chapter.getLaunchers(context) : [];
+  const launchers = context.proAllowed
+    ? rawLaunchers
+    : rawLaunchers.filter((action) => !helpTargetNeedsPro(action.target));
 
   return (
     <div

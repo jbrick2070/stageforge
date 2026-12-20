@@ -98,3 +98,7 @@ Clicking **Share** in Easy Build opens three choices:
 ## Make my version
 
 While watching the Detroit 7-Act Concert, open the acts sheet and click **Make my version**. StageForge leaves the concert (asking first if you changed the preview) and opens Easy Build with a stage styled after that act's colours, haze, truss shape, lights, and title on the big screen. One **Undo** restores the previous stage.
+
+## On a phone
+
+On a phone, StageForge keeps **Watch**, **Lights**, **Build** (Easy Build), the **APC40** touch desk, and **Walk in VR**, with a shorter header where the name and Play share the top row. Pro authoring and lighting I/O tools need a tablet or computer; a screen that shrinks to phone size keeps anything already open, and keeps Pro controls while live output is active. **Auto-LD** is the sparkle button in the header so you can hand the lights back to the music by touch.

@@ -151,7 +151,7 @@ for (const vp of [{ width: 375, height: 667 }, { width: 390, height: 844 }]) {
   test.describe(`Phone touch layout (${vp.width}x${vp.height})`, () => {
     test.use({ viewport: vp, isMobile: true, hasTouch: true });
 
-    test('Cinema launch shows prominent ? Help with visible label in one row, and launches Rig Builder cleanly', async ({ page }) => {
+    test('Cinema launch shows prominent ? Help with visible label in one row, and offers Easy Build instead of Pro tools', async ({ page }) => {
       await page.goto('/?probe');
       await expect(page.locator('main')).toHaveAttribute('data-phone', 'true');
       await expect(page.locator('main')).toHaveAttribute('data-cinema', 'true');
@@ -192,14 +192,11 @@ for (const vp of [{ width: 375, height: 667 }, { width: 390, height: 844 }]) {
       const overflow = await dialog.evaluate((el) => el.scrollWidth - el.clientWidth);
       expect(overflow).toBeLessThanOrEqual(1);
 
-      // Launch Rig Builder directly from Help on phone (exits Cinema and opens Rig Builder sheet)
-      await dialog.getByRole('button', { name: '1. Build your rig' }).tap();
-      await dialog.getByRole('button', { name: 'Open Rig Builder' }).tap();
+      // Launch Easy Build directly from Help on phone (exits Cinema and opens Easy Build)
+      await dialog.locator('.help-journey-card').first().getByRole('button', { name: 'Open Easy Build' }).tap();
       await expect(dialog).toBeHidden({ timeout: 15_000 });
       await expect(page.locator('main')).toHaveAttribute('data-cinema', 'false');
-      const closeRigBtn = page.getByRole('dialog', { name: 'Rig Builder' }).getByRole('button', { name: 'Close Rig Builder', exact: true });
-      await expect(closeRigBtn).toBeVisible({ timeout: 15_000 });
-      await expect(closeRigBtn).toBeFocused();
+      await expect(page.getByTestId('easy-build-panel')).toBeVisible({ timeout: 15_000 });
     });
   });
 }

@@ -52,3 +52,27 @@ export function writeStoredUiDensity(density: UiDensity): void {
     // Ignore storage quota or private-mode restrictions.
   }
 }
+
+export const PRO_ON_PHONE_NOTICE =
+  'Pro tools need a bigger screen. Use a tablet or computer for stage design, rigging and output.';
+
+const PRO_HELP_TARGETS = [
+  'stageDesigner',
+  'rigBuilder',
+  'showControl',
+  'dmxMonitor',
+  'preflight',
+  'paperwork',
+];
+
+export function isProAllowed(phoneLayout: boolean, ioActive: boolean): boolean {
+  return !(phoneLayout && !ioActive);
+}
+
+export function shownUiDensity(density: UiDensity, proAllowed: boolean): UiDensity {
+  return proAllowed ? density : 'focused';
+}
+
+export function helpTargetNeedsPro(target: string): boolean {
+  return PRO_HELP_TARGETS.includes(target);
+}
