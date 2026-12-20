@@ -1,6 +1,6 @@
 import { isSignalTower, signalTowerLaser, SIGNAL_TOWER_STAGE } from './data/signalTower';
 import { createPortal, flushSync } from 'react-dom';
-import React, { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { StageEngine } from './engine/StageEngine';
 import { createStudioEngineRuntime } from './engine/engineStudioKit';
 import type { EnginePostPipelineLike, StageEngineRuntime } from './engine/engineRuntime';
@@ -56,7 +56,17 @@ import { useViewportResolution } from './hooks/useViewportResolution';
 import { ShowOverlay } from './components/ShowOverlay';
 import { ClockBadge } from './components/ClockBadge';
 import { allows, createChaseTransportHandlers, type ClockMode } from './showControl/clockOwner';
-import { useShowControl } from './showControl/useShowControl';
+import { useShowControl, type ShowControlApi } from './showControl/useShowControl';
+
+function isShowControlBusy(sc: Pick<ShowControlApi, 'clockMode' | 'runtime'>): boolean {
+  const r = sc.runtime;
+  return (
+    sc.clockMode !== 'master' ||
+    r.oscRxEnabled || r.oscTxActive || r.oscWsState === 'connected' ||
+    r.midiMtcRxEnabled || r.midiMscRxEnabled || r.midiMtcTxEnabled ||
+    r.artnetTcRxEnabled || r.artnetTcTxEnabled
+  );
+}
 import { useShowGamepad } from './input/useShowGamepad';
 import { BumpLedger, EMPTY_BUMP_STATE as EMPTY_BUMP, sameBumpState, type BumpSourceClass } from './input/bumpLedger';
 import { applyTimelineLookPatch, cueLook, differsFromCue, isFullLookSnapshot } from './data/cueLook';
@@ -697,6 +707,7 @@ export const App: React.FC = () => {
   const editorInputAllowed = useCallback(() => !viewerModeRef.current && pendingViewerEntriesRef.current === 0 &&
     !isViewerUrlSearch(window.location.search), []);
   const psnInput = usePsnInput(!viewerMode, syncPsnPreview, editorInputAllowed);
+  const psnBusy = useSyncExternalStore(psnInput.store.subscribe, () => psnInput.store.get().phase !== 'off');
   const { invalidateDocument: invalidatePsnDocument } = psnInput;
   const [mvrXchangeOpen, setMvrXchangeOpen] = useState(false);
   const [remoteMvr, setRemoteMvr] = useState<{
@@ -723,6 +734,7 @@ export const App: React.FC = () => {
   const deliverRemoteMvr = useCallback<RemoteMvrDelivery>((...args) => prepareRemoteMvr.current(...args), []);
   const deskExchangeAllowed = useCallback(() => editorInputAllowed() && !deskSnapshotRef.current, [editorInputAllowed]);
   const mvrXchange = useMvrXchange(!viewerMode, deskExchangeAllowed, deliverRemoteMvr, clearRemoteMvr);
+  const mvrBusy = useSyncExternalStore(mvrXchange.store.subscribe, () => mvrXchange.store.get().phase !== 'off');
   const resetMvrDocument = () => {
     mvrXchange.invalidateDocument();
     mvrShowIdRef.current = nextMvrShowId();
@@ -4197,20 +4209,7 @@ export const App: React.FC = () => {
         });
       },
       setDirectorView: (enabled: boolean) => handleToggleDirectorViewRef.current(Boolean(enabled)),
-      showControlActive: () => {
-        const sc = showControlRef.current;
-        return (
-          sc.clockMode !== 'master' ||
-          sc.runtime.oscRxEnabled ||
-          sc.runtime.oscTxActive ||
-          sc.runtime.oscWsState === 'connected' ||
-          sc.runtime.midiMtcRxEnabled ||
-          sc.runtime.midiMscRxEnabled ||
-          sc.runtime.midiMtcTxEnabled ||
-          sc.runtime.artnetTcRxEnabled ||
-          sc.runtime.artnetTcTxEnabled
-        );
-      },
+      showControlActive: () => isShowControlBusy(showControlRef.current),
       setBatching: (enabled: boolean, options?: { proxies?: boolean }) => engine.setBatching(enabled, options),
       setGlareEnabled: (enabled: boolean) => engine.setGlareEnabled(enabled),
       setGoboProjection: (enabled: boolean, slot?: number, focusLod?: number) =>
@@ -10452,13 +10451,16 @@ export const App: React.FC = () => {
   const apcDeskOpen = showApc && apcOpen && apcPanel;
 
   const helpOutputActive = liveDmx.armed || liveDmx.isLive || liveDmx.busy || liveDmx.hasOutputActivity();
-  const sr = showControl.runtime;
-  const showControlBusy =
-    showControl.clockMode !== 'master' ||
-    sr.oscRxEnabled || sr.oscTxActive || sr.oscWsState === 'connected' ||
-    sr.midiMtcRxEnabled || sr.midiMscRxEnabled || sr.midiMtcTxEnabled ||
-    sr.artnetTcRxEnabled || sr.artnetTcTxEnabled;
-  const proAllowed = isProAllowed(phone, helpOutputActive || showControlBusy);
+  const ltc = showControl.runtime.ltc;
+  const proAllowed = isProAllowed(
+    phone,
+    helpOutputActive ||
+      isShowControlBusy(showControl) ||
+      aiBridge.enabled ||
+      Boolean(ltc?.busy || ltc?.enabled || (ltc?.phase && ltc.phase !== 'off')) ||
+      psnBusy ||
+      mvrBusy,
+  );
   proAllowedRef.current = proAllowed;
   const shownDensity = shownUiDensity(uiDensity, proAllowed);
   uiDensityRef.current = shownDensity;
@@ -11940,10 +11942,12 @@ export const App: React.FC = () => {
             onOpen={previewRig}
             onClose={() => setRigDrawer('closed')}
             onDesignStage={() => {
+              if (guardPro()) return;
               if (phone) setRigDrawer('closed');
               setDesignerRig(rig);
             }}
             onOpenSavedDesign={savedDesign.status === 'ready' ? () => {
+              if (guardPro()) return;
               if (phone) setRigDrawer('closed');
               const draft = savedDesign.record.current;
               setDesignerSavedDraft(draft);

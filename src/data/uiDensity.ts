@@ -1,4 +1,5 @@
 import { isViewerUrlSearch } from '../viewer/capabilities';
+import type { HelpLaunchTarget } from '../components/HelpTutorialModal';
 
 export type UiDensity = 'focused' | 'full';
 
@@ -56,7 +57,7 @@ export function writeStoredUiDensity(density: UiDensity): void {
 export const PRO_ON_PHONE_NOTICE =
   'Pro tools need a bigger screen. Use a tablet or computer for stage design, rigging and output.';
 
-const PRO_HELP_TARGETS = [
+const PRO_HELP_TARGETS: readonly HelpLaunchTarget[] = [
   'stageDesigner',
   'rigBuilder',
   'showControl',
@@ -74,5 +75,5 @@ export function shownUiDensity(density: UiDensity, proAllowed: boolean): UiDensi
 }
 
 export function helpTargetNeedsPro(target: string): boolean {
-  return PRO_HELP_TARGETS.includes(target);
+  return PRO_HELP_TARGETS.includes(target as HelpLaunchTarget);
 }

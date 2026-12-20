@@ -279,4 +279,55 @@ test.describe('shrinking from Pro size to phone size', () => {
     await expect(header).toHaveAttribute('data-ui-density', 'focused');
     await expect(button(header, 'DMX monitor')).toHaveCount(0);
   });
+
+  test('Rig Builder sheet cannot open Stage Designer on an idle phone', async ({ page }) => {
+    await page.goto('/?probe');
+    await expect(page.locator('main')).toHaveAttribute('data-phone', 'false');
+    await button(page, 'Rig builder').click();
+    await expect(page.getByRole('complementary', { name: 'Rig Builder' })).toBeVisible();
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.locator('main')).toHaveAttribute('data-phone', 'true');
+    const sheet = page.getByRole('dialog', { name: 'Rig Builder' });
+    await expect(sheet).toBeVisible();
+    await button(sheet, 'Edit stage plan').tap();
+    await expect(page.getByTestId('toast-queue')).toContainText(PRO_ON_PHONE_NOTICE);
+    await expect(page.getByRole('dialog', { name: 'Stage designer' })).toHaveCount(0);
+  });
+
+  test('a screen that shrinks while PSN is listening keeps Pro controls until stopped', async ({ page }) => {
+    await page.addInitScript(() => {
+      let authority;
+      window.stageforgeDesktop = {
+        setViewerMode: async () => true,
+        onRigCommand: () => () => {},
+        psnInput: async (command) => {
+          if (command.type === 'listInterfaces') return [{ name: 'Loopback', address: '127.0.0.1' }];
+          if (command.type !== 'start') return true;
+          authority = command.authority;
+          return { authority, phase: 'listening', port: command.config.port, error: null, anchorMs: performance.now() };
+        },
+        onPsnInputStatus: () => () => {},
+        onPsnInputBatch: () => () => {},
+        ackPsnInput: () => {},
+      };
+    });
+    await page.goto('/?probe');
+    await expect(page.locator('main')).toHaveAttribute('data-phone', 'false');
+    await button(page, 'PosiStageNet tracking').click();
+    const drawer = page.getByRole('complementary', { name: 'DMX monitor' });
+    await expect(drawer).toBeVisible();
+    await button(drawer, 'Start listening').click();
+    await expect(button(drawer, 'Stop listening')).toBeVisible();
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.locator('main')).toHaveAttribute('data-phone', 'true');
+    const header = page.locator('header.stage-transport');
+    await expect(header).toHaveAttribute('data-ui-density', 'full');
+    await expect(button(header, 'PosiStageNet tracking')).toBeVisible();
+
+    await button(drawer, 'Stop listening').tap();
+    await expect(header).toHaveAttribute('data-ui-density', 'focused');
+    await expect(button(header, 'PosiStageNet tracking')).toHaveCount(0);
+  });
 });
