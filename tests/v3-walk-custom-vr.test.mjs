@@ -140,7 +140,7 @@ test('ensureClearXrViewpoints synthesizes a clear FOH fallback from venue bounds
     const raw = deriveXrShowViewpoints(rig, undefined, giantObstacles);
     assert.ok(raw.every(v => v.blocked), `${rig.name} raw viewpoints should report blocked under total obstruction`);
     const views = ensureClearXrViewpoints(raw, rig);
-    assert.equal(views.length, 4);
+    assert.equal(views.length, 5);
     const clear = views.filter(v => !v.blocked);
     assert.ok(clear.length >= 1, `${rig.name} must always yield at least one unblocked viewpoint`);
     assert.equal(clear[0].id, 'foh');

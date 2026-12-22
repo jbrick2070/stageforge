@@ -349,7 +349,7 @@ test('XR2 gives OLED display glasses and a 375 × 667 browser the cinema HUD and
   await expect(hud.getByText('SAFETY LIMIT ≤3/s ACTIVE')).toBeVisible();
   await expect(hud.getByRole('button', { name: /limit|override/i })).toHaveCount(0);
   expect(await overflow()).toBe(0);
-  for (const [key, viewpoint] of [['1', 'front-row'], ['2', 'foh'], ['3', 'on-stage'], ['4', 'balcony']]) {
+  for (const [key, viewpoint] of [['1', 'front-row'], ['2', 'foh'], ['3', 'on-stage'], ['4', 'balcony'], ['5', 'crowd']]) {
     await page.keyboard.press(key);
     await expectShow(page, { viewpoint });
     // Wait out the brief fade-in before starting the next manual snap.

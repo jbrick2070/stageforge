@@ -101,7 +101,7 @@ test('XR choreography uses all 11 shipped sections, preserves dark-stage solos, 
   assert.deepEqual(customBreakdown.motors.podTargets, {});
   assert.equal(customBreakdown.motors.mode, 'low');
   const customViews = deriveXrShowViewpoints(customRig);
-  assert.deepEqual(customViews.map(v => v.id), ['front-row', 'foh', 'on-stage', 'balcony']);
+  assert.deepEqual(customViews.map(v => v.id), ['front-row', 'foh', 'on-stage', 'balcony', 'crowd']);
   assert.ok(customViews.every(v => Number.isFinite(v.x) && Number.isFinite(v.z) && Number.isFinite(v.yawRad)));
 });
 
@@ -180,7 +180,7 @@ test('XR choreography follows the incremental rock-build arc, preserves authored
 test('XR viewpoints stay clear of the rail, stock deck hardware and occupied landings', () => {
   const views = deriveXrShowViewpoints();
   const [front, foh, deck, balcony] = views;
-  assert.deepEqual(views.map(view => view.id), ['front-row', 'foh', 'on-stage', 'balcony']);
+  assert.deepEqual(views.map(view => view.id), ['front-row', 'foh', 'on-stage', 'balcony', 'crowd']);
   assert.deepEqual(views, deriveXrShowViewpoints());
   assert.ok(views.every(view => !view.blocked && Number.isFinite(view.yawRad) && Number.isFinite(view.pitchRad)));
   assert.ok(front.z > SIGNAL_TOWER.stageDepth / 2 + 2.4 + 0.225 + 0.25);
@@ -516,8 +516,8 @@ test('XR transient-pointer and gaze taps route their target space pose through t
 });
 
 test('XR show host shortcuts and standard gamepad buttons dispatch on rising edges', () => {
-  assert.deepEqual([' ', '1', '2', '3', '4', 'N', 'M', 'F', 'Escape', 'a'].map(xrShowKeyboardAction), [
-    'play-pause', 'seat:front-row', 'seat:foh', 'seat:on-stage', 'seat:balcony', 'next-section',
+  assert.deepEqual([' ', '1', '2', '3', '4', '5', 'N', 'M', 'F', 'Escape', 'a'].map(xrShowKeyboardAction), [
+    'play-pause', 'seat:front-row', 'seat:foh', 'seat:on-stage', 'seat:balcony', 'seat:crowd', 'next-section',
     'mute', 'fullscreen', 'exit', null,
   ]);
   const state = createXrShowGamepadState();

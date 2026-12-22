@@ -5,7 +5,7 @@ import { installFakeWebXr } from '../support/fake-webxr.mjs';
 const url = '/xr-show.html?probe&no-sw&concert=detroit&act=1';
 const poll = { timeout: 15_000 };
 const OLD_FULL_MENU_IDS = [
-  'seat:front-row', 'seat:foh', 'seat:on-stage', 'seat:balcony', 'snap:left', 'reset', 'snap:right', 'vignette',
+  'seat:front-row', 'seat:foh', 'seat:on-stage', 'seat:balcony', 'seat:crowd', 'snap:left', 'reset', 'snap:right', 'vignette',
   'eye:seated', 'eye:standing', 'spatial-audio', 'prev-section', 'play-pause', 'next-section', 'restart', 'mute',
   'prev-look', 'next-look', 'seek:-15', 'seek:+15', 'crowd-dance', 'prev-act',
   'act:1', 'act:2', 'act:3', 'act:4', 'act:5', 'act:6', 'act:7', 'next-act', 'hide-hud', 'exit',

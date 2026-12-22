@@ -226,7 +226,7 @@ export function deriveXrShowViewpoints(
   obstacles: readonly XrAudienceObstacle[] = [],
 ): XrShowViewpoint[] {
   const signalTower = isSignalTower(rig);
-  const [front, , , defaultBalcony, frontOfHouse] = deriveAudienceViewpoints(rig, foh, obstacles);
+  const [front, floor, , defaultBalcony, frontOfHouse] = deriveAudienceViewpoints(rig, foh, obstacles);
   const onStage = onStageLanding(rig, obstacles);
   const balcony = signalTower && rig.venue === 'arena'
     ? signalTowerArenaBalcony(rig, obstacles)
@@ -249,6 +249,7 @@ export function deriveXrShowViewpoints(
     aim('foh', 'FOH', frontOfHouse, fohTarget),
     aim('on-stage', 'On-Stage', onStage, stageTarget),
     aim('balcony', 'Balcony', balcony, balconyTarget),
+    aim('crowd', 'In the Crowd', floor, frontTarget),
   ];
 }
 

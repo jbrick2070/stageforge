@@ -56,6 +56,7 @@ The show page opens on the show with the menu closed. This section is about that
 - **Controllers:** the thumbstick turns 30 degrees, once per push, the same as Snap. It must come back inside 0.35 before it turns again. A or X opens and closes the menu. B or Y plays or pauses, and if the browser refuses to restart the sound from a button, TAP FOR SOUND shows. None of these act during a seat change, an intermission or the fade in, and a button already held on arrival is ignored. Forward and back on the stick do nothing.
 - **Buzz:** a controller that has a motor gives a soft tick when the ray moves onto a button and a firmer one on a press. A missing or failing motor is ignored.
 - **Room colour:** the venue floor, walls and crowd take a soft tint of the show's lighting colour while still going dark on blackout.
+- **In the Crowd seat:** a fifth seat, **CROWD** (key `5`), stands on the audience floor facing the stage.
 - **Flat view:** on a desktop or phone, the `Headphones? Turn on Spatial Audio` offer sits inside the controls panel and is hidden with it.
 - **Picture size:** on a Quest the show starts at three quarters of full size. It grows while frames arrive in time and shrinks when they come late. If the browser ignores that, the edges of the picture get softer instead.
 
@@ -70,7 +71,7 @@ No real headset has tried this show yet, so one short visit tells us more than a
 3. Is the picture sharp enough from the mixing desk seat?
 4. Does the hint go away, and does the trigger open the small menu?
 5. Does the thumbstick turn you, one step for each push?
-6. Try all four seats. Is any of them wrong or uncomfortable?
+6. Try all five seats. Is any of them wrong or uncomfortable?
 7. Go to Act 4. Do the wristbands in the crowd light up?
 8. Watch Act 5 and Act 7 past their peaks. Do they stay smooth?
 9. Leave VR. Under the Enter button, press Copy report and send it to yourself.

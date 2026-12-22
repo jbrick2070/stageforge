@@ -515,7 +515,7 @@ test('Restrained palette ladder, delayed saturation/blinders/full-spectrum clima
   for (const [name, rig] of Object.entries(RIG_TEMPLATES)) {
     if (isSignalTower(rig)) continue;
     const views = deriveXrShowViewpoints(rig);
-    assert.deepEqual(views.map(v => v.id), ['front-row', 'foh', 'on-stage', 'balcony'], name);
+    assert.deepEqual(views.map(v => v.id), ['front-row', 'foh', 'on-stage', 'balcony', 'crowd'], name);
     for (const step of [0, 64, 16 * 16, 36 * 16, 44 * 16, 56 * 16, 62 * 16]) {
       const pos = getDemoPosition(step, DEFAULT_DEMO_TIMELINE);
       const look = applyXrShowChoreography(INITIAL_SHOW_STATE, pos, rig);

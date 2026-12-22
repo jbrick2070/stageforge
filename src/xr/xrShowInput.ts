@@ -1,6 +1,6 @@
 import type { XrPoint3, XrQuaternion } from './audienceExperience';
 
-export type XrShowViewpointId = 'front-row' | 'foh' | 'on-stage' | 'balcony';
+export type XrShowViewpointId = 'front-row' | 'foh' | 'on-stage' | 'balcony' | 'crowd';
 export type XrShowInputTier = 'gaze-dwell' | 'transient-pointer' | 'tracked-pointer' | 'host';
 export type XrShowControlId = `seat:${XrShowViewpointId}` | 'snap:left' | 'snap:right' | 'reset' | 'vignette'
   | 'eye:seated' | 'eye:standing' | 'spatial-audio' | 'crowd-bed' | 'dismiss-spatial-hint'
@@ -21,6 +21,7 @@ export const XR_SHOW_CONTROL_ROWS: readonly (readonly XrShowControl[])[] = [
     { id: 'seat:foh', label: 'FOH' },
     { id: 'seat:on-stage', label: 'ON-STAGE' },
     { id: 'seat:balcony', label: 'BALCONY' },
+    { id: 'seat:crowd', label: 'CROWD' },
   ],
   [
     { id: 'snap:left', label: 'SNAP -30°' },
@@ -171,6 +172,7 @@ export function xrShowKeyboardAction(key: string): XrShowActionId | null {
     case '2': return 'seat:foh';
     case '3': return 'seat:on-stage';
     case '4': return 'seat:balcony';
+    case '5': return 'seat:crowd';
     case 'p': return 'prev-section';
     case 'n': return 'next-section';
     case 'j': return 'seek:-15';
