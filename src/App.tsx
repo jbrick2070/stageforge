@@ -80,6 +80,7 @@ import {
   type CueFadeLevels,
   type ResolvedCuePreview,
 } from './data/cueFade';
+import { isEasyStageRig } from './data/concertLighting';
 import { applyDemoLighting, isDemoOpeningBlack, detroitActCamera, signalTowerCamera, setDemoCalm } from './data/demoLighting';
 import { getDemoPosition } from './data/demoShow';
 import {
@@ -11010,8 +11011,12 @@ export const App: React.FC = () => {
     }, { replaceLook: replacing || Boolean(onReplacedLook), gesture });
     return true;
   };
-  const patchDeskState = (patch: Partial<ShowState>) => {
+  const patchDeskState = (patch: Partial<ShowState>, opts?: { keepDirector?: boolean }) => {
     if (!capabilitiesRef.current.edit) return;
+    if (opts?.keepDirector && autoDirRef.current && isEasyStageRig(rigRef.current)) {
+      editDeskLook((s) => applyDeskPatch(s, patch));
+      return;
+    }
     if (patch.beamIntensity !== undefined) apcLevelHolds.current.commit('beamIntensity');
     if (patch.washIntensity !== undefined) apcLevelHolds.current.commit('washIntensity');
     if (patch.movementSpeed !== undefined) apcLevelHolds.current.commit('movementSpeed');
@@ -11020,8 +11025,12 @@ export const App: React.FC = () => {
     else { previewRig(); setCueModified(true); }
     editDeskLook((s) => applyDeskPatch(s, patch));
   };
-  const patchDeskAtmo = (patch: Partial<ShowState['atmo']>) => {
+  const patchDeskAtmo = (patch: Partial<ShowState['atmo']>, opts?: { keepDirector?: boolean }) => {
     if (!capabilitiesRef.current.edit) return;
+    if (opts?.keepDirector && autoDirRef.current && isEasyStageRig(rigRef.current)) {
+      editDeskLook((s) => ({ ...s, atmo: { ...s.atmo, ...patch } }));
+      return;
+    }
     if (patch.hazeLevel !== undefined) apcLevelHolds.current.commit('haze');
     takeDesk();
     editDeskLook((s) => ({ ...s, atmo: { ...s.atmo, ...patch } }));
@@ -12249,8 +12258,8 @@ export const App: React.FC = () => {
             onUndo={undoHandler}
             onRedo={redoHandler}
             onApplyRig={(next, replace, gesture, onLook) => changeRigFromBuilder(next, replace, undefined, gesture, replace, onLook)}
-            onPatchState={patchDeskState}
-            onPatchAtmo={patchDeskAtmo}
+            onPatchState={(p) => patchDeskState(p, { keepDirector: true })}
+            onPatchAtmo={(p) => patchDeskAtmo(p, { keepDirector: true })}
             onPatchLed={(p) => patchDeskLed(p, { keepDirector: true })}
             autoLights={showState.autoDirector}
             onResumeAutoLights={resumeAutoLights}

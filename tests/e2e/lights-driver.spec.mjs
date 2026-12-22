@@ -27,8 +27,20 @@ test('lights driver chip shows Auto-LD vs manual, keeps Auto-LD on rename, and r
   // Capture desktop screenshot with the Easy Build lights-driver chip visible
   await page.screenshot({ path: test.info().outputPath('sprint122-chip-auto-1280.png') });
 
-  // Changing a mood takes manual control
+  // Changing mood or haze in Easy Build keeps Auto-LD running
   await page.getByTestId('easy-mood-1').click();
+  await expect(easyChip).toHaveAttribute('data-auto', 'true');
+  await expect.poll(async () => page.evaluate(() => window.stageforgeProbe.showStateSummary().primaryColor)).toBe('#38ecc1');
+
+  const hazeSlider = page.getByTestId('easy-haze');
+  await hazeSlider.fill('0.7');
+  await page.waitForTimeout(1000);
+  await expect(easyChip).toHaveAttribute('data-auto', 'true');
+  await expect(hazeSlider).toHaveValue('0.7');
+
+  // Taking over via Auto-LD in the Pro tools menu gives Manual lights · Resume
+  await page.getByTestId('pro-tools-toggle').click();
+  await page.getByRole('button', { name: 'Auto-LD', exact: true }).click();
   await expect(easyChip).toHaveAttribute('data-auto', 'false');
   await expect(easyChip).toContainText('Manual lights · Resume');
 
