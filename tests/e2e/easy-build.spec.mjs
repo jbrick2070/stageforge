@@ -337,3 +337,58 @@ test('desktop picker shows four kit pictures without phone badges; landscape pho
     await phoneCtx.close();
   }
 });
+
+test('Easy Build hides nav hint, controller guide, and idle pill, and wraps bottom bar without sideways scroll', async ({ browser }) => {
+  const checkBar = async (page, vw, vh) => {
+    const bar = page.locator('.easy-build-bottom');
+    await expect(bar).toBeVisible();
+    const dims = await bar.evaluate((el) => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth }));
+    expect(dims.scrollWidth).toBe(dims.clientWidth);
+    const buttons = bar.locator('button:visible');
+    const count = await buttons.count();
+    expect(count).toBeGreaterThan(0);
+    for (let i = 0; i < count; i++) {
+      const box = await buttons.nth(i).boundingBox();
+      expect(box).not.toBeNull();
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(vw + 0.5);
+      expect(box.y).toBeGreaterThanOrEqual(0);
+      expect(box.y + box.height).toBeLessThanOrEqual(vh + 0.5);
+      expect(box.height).toBeGreaterThanOrEqual(28);
+    }
+  };
+
+  for (const [vw, vh] of [[1280, 800], [1024, 768]]) {
+    const ctx = await browser.newContext({ viewport: { width: vw, height: vh } });
+    const page = await ctx.newPage();
+    try {
+      await page.goto('/?probe&no-sw&ui=focused');
+      await expect(page.getByTestId('studio-nav-hint')).toBeVisible();
+      const hasMidi = await page.evaluate(() => typeof navigator.requestMIDIAccess === 'function');
+      if (hasMidi) {
+        await expect(page.locator('.apc-link[data-link="off"]')).toBeVisible();
+      }
+      await page.getByTestId('mode-rail-build').click();
+      await expect(page.getByTestId('studio-nav-hint')).toHaveCount(0);
+      await expect(page.locator('.controller-guide')).toHaveCount(0);
+      await expect(page.locator('.apc-link[data-link="off"]')).toHaveCount(0);
+      await page.getByTestId('easy-kit-festival').click();
+      await expect(page.getByTestId('studio-nav-hint')).toHaveCount(0);
+      await expect(page.locator('.controller-guide')).toHaveCount(0);
+      await expect(page.locator('.apc-link[data-link="off"]')).toHaveCount(0);
+      await checkBar(page, vw, vh);
+
+      if (vw === 1280) {
+        const hazeSlider = page.getByTestId('easy-haze');
+        await hazeSlider.fill('0');
+        await expect(page.locator('.easy-build-bottom').getByTestId('easy-haze-hint')).toBeVisible();
+        await checkBar(page, vw, vh);
+      }
+
+      await page.getByTestId('easy-build-close').click();
+      await expect(page.getByTestId('studio-nav-hint')).toBeVisible();
+    } finally {
+      await ctx.close();
+    }
+  }
+});

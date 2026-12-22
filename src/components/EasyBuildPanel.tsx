@@ -1903,7 +1903,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
             {renderViewButtons()}
           </div>
 
-          <div className="easy-bottom-group">
+          <div className="easy-bottom-group easy-bottom-group--info">
             {renderLightsDriverChip()}
             <span data-testid="easy-totals" className="easy-totals-text">
               {totalsText}

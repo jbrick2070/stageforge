@@ -5,7 +5,7 @@
   pointer-events: none;
   display: grid;
   grid-template-columns: 132px minmax(0, 1fr) 260px;
-  grid-template-rows: minmax(0, 1fr) 56px;
+  grid-template-rows: minmax(0, 1fr) auto;
   color: #e4e8ee;
   font-family: 'Inter', system-ui, sans-serif;
 }
@@ -54,15 +54,16 @@
 .easy-build-bottom {
   grid-column: 1 / -1;
   grid-row: 2;
-  height: 56px;
+  min-height: 56px;
   background: rgba(18, 20, 24, 0.97);
   border-top: 1px solid #30343c;
-  padding: 0 12px;
+  padding: 6px 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
-  overflow-x: auto;
+  row-gap: 6px;
 }
 
 .easy-build-kits-wrap {
@@ -386,6 +387,12 @@
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
+}
+
+.easy-bottom-group--info {
+  flex-shrink: 1;
+  min-width: 0;
+  flex-wrap: wrap;
 }
 
 .easy-btn {
@@ -844,6 +851,7 @@
 .easy-lights-driver {
   display: inline-flex;
   align-items: center;
+  min-height: 28px;
   border-radius: 999px;
   padding: 4px 10px;
   font-size: 11px;

@@ -11372,8 +11372,8 @@ export const App: React.FC = () => {
         audioStore={live.audio}
         controller={controller}
         cinema={cinemaMode}
-        showControllerGuide={capabilities.controllers}
-        navHint={!viewerMode && !navHintDismissed && !phone && !isMeasureOverlayActive(measureOptions) ? {
+        showControllerGuide={capabilities.controllers && !easyBuildOpen}
+        navHint={!viewerMode && !navHintDismissed && !phone && !easyBuildOpen && !isMeasureOverlayActive(measureOptions) ? {
           onFitStage: frameLinkedView,
           onOpenShortcuts: () => setShortcutsOpen(true),
           onDismiss: dismissNavHint,
@@ -11389,7 +11389,7 @@ export const App: React.FC = () => {
           onMakeMyVersion: makeMyVersion,
         } : undefined}
       />
-      {showApc && <ApcPerformance open={apcDeskOpen} phone={phone}
+      {showApc && <ApcPerformance open={apcDeskOpen} phone={phone} hideIdleLink={easyBuildOpen}
         showName={isSignalTower(rig) ? 'Signal Tower' : 'Deep House'}
         look={showState} rig={apcRig} cues={cues} cueId={apcCueId} midi={apcMidi} stopped={apcStopped} desk={apcDesk}
         blackout={operatorBlackout}

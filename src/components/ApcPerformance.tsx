@@ -67,10 +67,11 @@ function HoldButton({ active, disabled, onDown, onUp, children }: {
     onBlur={release}>{children}</button>;
 }
 
-export function ApcPerformance({ open, phone, toggle, look, rig, cues, cueId, available, send, midi, stopped, desk, blackout, spotlight, showName, focusRequest }: {
+export function ApcPerformance({ open, phone, hideIdleLink, toggle, look, rig, cues, cueId, available, send, midi, stopped, desk, blackout, spotlight, showName, focusRequest }: {
   showName: string;
   open: boolean;
   phone: boolean;
+  hideIdleLink?: boolean;
   toggle: () => void;
   look: ShowState;
   rig: ApcRig;
@@ -197,7 +198,7 @@ export function ApcPerformance({ open, phone, toggle, look, rig, cues, cueId, av
         <button ref={toggleRef} type="button" className="transport-btn apc-toggle" onClick={togglePhoneDesk} aria-expanded={open}>
           {open ? 'Hide desk' : <><Grid3x3 size={14} aria-hidden="true" /><span className="apc-toggle-label">Show desk</span></>}
         </button>
-        {!open && (canConnect || midi.link !== 'off') && link}
+        {!open && (canConnect || midi.link !== 'off') && !(hideIdleLink && midi.link === 'off') && link}
       </div>}
       {open && <div className="apc-desk">
         <header>
