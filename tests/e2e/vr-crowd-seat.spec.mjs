@@ -7,64 +7,142 @@ test.use({
   isMobile: true,
 });
 
+const enterXr = async (page, url) => {
+  await page.goto(url);
+  await page.getByRole('button', { name: 'Enter XR Show', exact: true }).click({ timeout: 60_000 });
+  await page.waitForFunction(() => {
+    const show = window.stageforgeXrShowProbe?.read();
+    return show?.mode === 'xr' && show.xr?.lastViews === 2 && show.orientationFadeComplete;
+  }, undefined, { timeout: 60_000 });
+};
+
+const selectSeat = async (page, seatId) => {
+  await page.waitForFunction(() => window.stageforgeXrShowProbe.read().xr.audience?.inputEnabled, undefined, { timeout: 15_000 });
+  await page.evaluate((id) => window.stageforgeXrShowProbe.transientPointer(`seat:${id}`, 'transient-pointer'), seatId);
+  await page.waitForFunction((id) => {
+    const show = window.stageforgeXrShowProbe.read();
+    return show.viewpoint === id && show.xr.audience?.blink === null;
+  }, seatId, { timeout: 10_000 });
+};
+
+const checkAllSections = async (page) => {
+  for (let section = 0; ; section++) {
+    const row = await page.evaluate(async (index) => {
+      const probe = window.stageforgeXrShowProbe;
+      probe.jumpToSection(index);
+      if (probe.read().sectionIndex !== index) return null;
+      const frames = (count) => new Promise((resolve) => {
+        const step = () => (count-- > 0 ? requestAnimationFrame(step) : resolve());
+        step();
+      });
+      await frames(6);
+      probe.resetXrBudgetPeak();
+      await frames(24);
+      const show = probe.read();
+      return {
+        act: show.actNumber,
+        section: show.sectionLabel,
+        maxEyeCalls: show.xr.budgetPeak.maxEyeCalls,
+        maxEyeTriangles: show.xr.budgetPeak.maxEyeTriangles,
+        dropped: show.xr.droppedOptics ?? [],
+      };
+    }, section);
+    if (!row) break;
+    expect(row.maxEyeCalls, `Act ${row.act} ${row.section} calls`).toBeLessThanOrEqual(165);
+    expect(row.maxEyeTriangles, `Act ${row.act} ${row.section} tris`).toBeLessThanOrEqual(420_000);
+    expect(row.dropped, `Act ${row.act} ${row.section} dropped`).toEqual([]);
+  }
+};
+
 test('crowd seat stays inside the headset budget across every section of Acts 2, 4, 5 and 6', async ({ page }) => {
   test.setTimeout(240_000);
   const errors = [];
-  page.on('pageerror', error => errors.push(error.message));
+  page.on('pageerror', (error) => errors.push(error.message));
   await installFakeWebXr(page);
   await page.addInitScript(() => {
     for (const [key, value] of [['deviceMemory', 4], ['hardwareConcurrency', 6]]) {
       Object.defineProperty(navigator, key, { configurable: true, get: () => value });
     }
   });
-  await page.goto('/xr-show.html?concert=detroit&act=2&probe&no-sw');
-  await page.getByRole('button', { name: 'Enter XR Show', exact: true }).click({ timeout: 60_000 });
-  await page.waitForFunction(() => {
-    const show = window.stageforgeXrShowProbe?.read();
-    return show?.mode === 'xr' && show.xr?.lastViews === 2 && show.orientationFadeComplete;
-  }, undefined, { timeout: 60_000 });
+  await enterXr(page, '/xr-show.html?concert=detroit&act=2&probe&no-sw');
 
   for (const actIndex of [1, 3, 4, 5]) {
     if (actIndex !== 1) {
-      await page.evaluate(index => window.stageforgeXrShowProbe.jumpToAct(index), actIndex);
-      await page.waitForFunction(index => {
+      await page.evaluate((index) => window.stageforgeXrShowProbe.jumpToAct(index), actIndex);
+      await page.waitForFunction((index) => {
         const show = window.stageforgeXrShowProbe.read();
         return show.actIndex === index && !show.actLoading && !show.intermissionActive && show.xr?.lastCalls > 0;
       }, actIndex, { timeout: 30_000 });
     }
-    await page.waitForFunction(() => window.stageforgeXrShowProbe.read().xr.audience?.inputEnabled, undefined, { timeout: 15_000 });
-    await page.evaluate(() => window.stageforgeXrShowProbe.transientPointer('seat:crowd', 'transient-pointer'));
-    await page.waitForFunction(() => {
-      const show = window.stageforgeXrShowProbe.read();
-      return show.viewpoint === 'crowd' && show.xr.audience?.blink === null;
-    }, undefined, { timeout: 10_000 });
-
-    for (let section = 0; ; section++) {
-      const row = await page.evaluate(async index => {
-        const probe = window.stageforgeXrShowProbe;
-        probe.jumpToSection(index);
-        if (probe.read().sectionIndex !== index) return null;
-        const frames = count => new Promise(resolve => {
-          const step = () => (count-- > 0 ? requestAnimationFrame(step) : resolve());
-          step();
-        });
-        await frames(6);
-        probe.resetXrBudgetPeak();
-        await frames(24);
-        const show = probe.read();
-        return {
-          act: show.actNumber,
-          section: show.sectionLabel,
-          maxEyeCalls: show.xr.budgetPeak.maxEyeCalls,
-          maxEyeTriangles: show.xr.budgetPeak.maxEyeTriangles,
-          dropped: show.xr.droppedOptics ?? [],
-        };
-      }, section);
-      if (!row) break;
-      expect(row.maxEyeCalls, `Act ${row.act} ${row.section} calls`).toBeLessThanOrEqual(165);
-      expect(row.maxEyeTriangles, `Act ${row.act} ${row.section} tris`).toBeLessThanOrEqual(420_000);
-      expect(row.dropped, `Act ${row.act} ${row.section} dropped`).toEqual([]);
-    }
+    await selectSeat(page, 'crowd');
+    await checkAllSections(page);
   }
+  expect(errors).toEqual([]);
+});
+
+test('Act 5 crowd seat shows 12 dressed neighbours, balcony hides them, and next act keeps 12', async ({ page }) => {
+  test.setTimeout(180_000);
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await installFakeWebXr(page);
+  await page.addInitScript(() => {
+    for (const [key, value] of [['deviceMemory', 4], ['hardwareConcurrency', 6]]) {
+      Object.defineProperty(navigator, key, { configurable: true, get: () => value });
+    }
+  });
+  await enterXr(page, '/xr-show.html?concert=detroit&act=5&probe&no-sw');
+
+  await selectSeat(page, 'balcony');
+  const balconyCallsBefore = await page.evaluate(async () => {
+    const p = window.stageforgeXrShowProbe;
+    p.jumpToSection(2);
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    p.resetXrBudgetPeak();
+    for (let i = 0; i < 12; i++) await new Promise(requestAnimationFrame);
+    return p.read().xr.budgetPeak.maxEyeCalls;
+  });
+
+  await selectSeat(page, 'crowd');
+  await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe.crowdNeighbourCount()), { timeout: 30_000 }).toBe(12);
+  await checkAllSections(page);
+
+  await selectSeat(page, 'balcony');
+  await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe.crowdNeighbourCount()), { timeout: 10_000 }).toBe(0);
+  const balconyCallsAfter = await page.evaluate(async () => {
+    const p = window.stageforgeXrShowProbe;
+    p.jumpToSection(2);
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    p.resetXrBudgetPeak();
+    for (let i = 0; i < 12; i++) await new Promise(requestAnimationFrame);
+    return p.read().xr.budgetPeak.maxEyeCalls;
+  });
+  expect(balconyCallsAfter).toBeLessThanOrEqual(balconyCallsBefore + 1);
+
+  await selectSeat(page, 'crowd');
+  await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe.crowdNeighbourCount()), { timeout: 10_000 }).toBe(12);
+  await page.evaluate(() => window.stageforgeXrShowProbe.jumpToAct(5));
+  await page.waitForFunction(() => {
+    const show = window.stageforgeXrShowProbe.read();
+    return show.actIndex === 5 && !show.actLoading && !show.intermissionActive && show.xr?.lastCalls > 0;
+  }, undefined, { timeout: 30_000 });
+  await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe.crowdNeighbourCount()), { timeout: 15_000 }).toBe(12);
+  expect(errors).toEqual([]);
+});
+
+test('crowd seat still works cleanly with no error when human models are blocked', async ({ page }) => {
+  test.setTimeout(120_000);
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.route('**/models/humans/**', (route) => route.abort());
+  await installFakeWebXr(page);
+  await page.addInitScript(() => {
+    for (const [key, value] of [['deviceMemory', 4], ['hardwareConcurrency', 6]]) {
+      Object.defineProperty(navigator, key, { configurable: true, get: () => value });
+    }
+  });
+  await enterXr(page, '/xr-show.html?concert=detroit&act=5&probe&no-sw');
+  await selectSeat(page, 'crowd');
+  await page.waitForTimeout(2000);
+  expect(await page.evaluate(() => window.stageforgeXrShowProbe.crowdNeighbourCount())).toBe(0);
   expect(errors).toEqual([]);
 });

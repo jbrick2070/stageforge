@@ -110,6 +110,7 @@ import {
 } from '../data/crowdDance';
 import { CrowdDanceUniforms, crowdDanceAttribute, expandCrowdDanceBounds, writeCrowdDancer } from './crowdDanceShader';
 import type { DetailedHumans, DetailedHumanDisplay } from './detailedHumans';
+import type { CrowdNeighbours } from './crowdNeighbours';
 import { headLook } from '../data/movingGroups';
 import { buildDmxPatch, fixtureInterchangeKey, fixtureScope, FLOOR_FIXTURE_SCOPE, writeDmxChannels, type DmxPatch, type FixturePatchUnit } from '../data/dmxPatch';
 import {
@@ -792,6 +793,10 @@ export class StageEngine {
   private readonly tungstenColorScratch = new THREE.Color();
   private crowdLighting!: CrowdLightingController;
   private detailedHumans: DetailedHumans | null = null;
+  private crowdNeighbours: CrowdNeighbours | null = null;
+  private crowdNeighboursLoading = false;
+  private crowdSeat: { x: number; z: number } | null = null;
+  private crowdNeighboursShown = false;
   private detailedCrowdLighting: CrowdLightingController;
   private detailedRenderer = '';
   private detailedRendererOverride = false;
@@ -6596,6 +6601,41 @@ export class StageEngine {
     });
   }
 
+  public crowdNeighbourCount() {
+    return this.crowdNeighbours?.batches.length ?? 0;
+  }
+
+  public setCrowdSeat(seat: { x: number; z: number } | null) {
+    if (!this.xrShowLighting || this.renderTier !== 'high' || this.disposed) return;
+    this.crowdSeat = seat ? { x: seat.x, z: seat.z } : null;
+    if (!seat || this.crowdSeated) return this.syncCrowdNeighbours(true, false);
+    if (this.crowdNeighbours) return this.syncCrowdNeighbours(true, true);
+    if (this.crowdNeighboursLoading) return;
+    this.crowdNeighboursLoading = true;
+    void import('./crowdNeighbours').then(async ({ createCrowdNeighbours }) => {
+      if (this.disposed || !this.crowdSeat || this.crowdSeated) { this.crowdNeighboursLoading = false; return; }
+      const n = createCrowdNeighbours({ parent: this.scene, dance: this.crowdDance, baseUrl: import.meta.env.BASE_URL, pageUrl: window.location.href });
+      const ok = await n.load();
+      this.crowdNeighboursLoading = false;
+      if (!ok || this.disposed || !this.crowdSeat || this.crowdSeated) { n.dispose(); return; }
+      this.crowdNeighbours = n;
+      this.syncCrowdNeighbours(false, true);
+    }).catch(() => { this.crowdNeighboursLoading = false; });
+  }
+
+  private syncCrowdNeighbours(restore: boolean, show: boolean) {
+    if (this.crowdNeighboursShown) { this.detailedCrowdLighting.unbindVenue(); this.crowdNeighboursShown = false; }
+    const n = this.crowdNeighbours;
+    if (!n) return;
+    if (!show || !this.crowdSeat || this.crowdSeated) { n.hide(restore); return; }
+    if (restore) n.hide(true);
+    n.show(this.crowdSeat, this.crowdBatches, (this.currentRig?.stageDepth ?? 0) / 2);
+    if ((this.crowdNeighboursShown = n.batches.length > 0)) {
+      this.detailedCrowdLighting.bindVenue({ crowdMesh: null, phonesMesh: null, batches: n.batches, transforms: n.people, seated: false, stageDepth: this.currentRig?.stageDepth ?? 0 });
+      this.syncCrowdLightingFromCommittedState();
+    }
+  }
+
   private restoreProceduralCrowd() {
     this.detailedCrowdLighting.unbindVenue();
     if (!this.detailedHumans?.hasPromotions()) return;
@@ -7041,6 +7081,9 @@ export class StageEngine {
     this.crowdPlacementBindings = venueBuild.placementBindings;
     this.crowdResourceAdmission = venueBuild.resourceAdmission;
     this.crowdSeated = venueBuild.seated;
+    if (this.crowdNeighbours) {
+      this.syncCrowdNeighbours(false, Boolean(this.crowdSeat && !this.crowdSeated && this.renderTier === 'high'));
+    }
     this.bindCrowdDance(rig.stageDepth / 2);
     this.bindCrowdLighting();
     const detailedLayout = crowd ?? (suppressTheatreCrowd ? undefined : this.defaultAudienceCache?.layout);
@@ -10689,7 +10732,7 @@ export class StageEngine {
         }
       }
     }
-    if (this.detailedHumans?.hasPromotions()) {
+    if (this.detailedHumans?.hasPromotions() || this.crowdNeighboursShown) {
       this.detailedCrowdLighting.updateFromScene(this.movingFixtures, cf);
     }
     if (this.crowdLighting.isActive()) {
@@ -10898,6 +10941,9 @@ export class StageEngine {
     this.glareSystem?.dispose();
     this.opticsDirector?.dispose();
     this.multiCellFaces?.dispose();
+    this.syncCrowdNeighbours(false, false);
+    this.crowdNeighbours?.dispose();
+    this.crowdNeighbours = null;
     this.detailedHumans?.clearVenue();
     this.crowdLighting?.dispose();
     this.detailedCrowdLighting?.dispose();

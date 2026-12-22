@@ -75,7 +75,7 @@ export function validateDecodedHuman(scene: THREE.Group, asset: HumanGeometry, t
   return mesh as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
 }
 
-async function readAsset(url: string, limit: number, signal: AbortSignal) {
+export async function readAsset(url: string, limit: number, signal: AbortSignal) {
   const response = await fetch(url, { signal, redirect: 'error' });
   if (response.status === 404 || response.status === 410) return null;
   if (!response.ok || !response.body) throw new Error('Could not read detailed human asset');

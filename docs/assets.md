@@ -152,7 +152,7 @@ StageForge bundles a recorded demo track in `public/demo/track.mp3` with its sec
 
 ## Detailed standing humans
 
-The **Detailed humans** device preference starts on. High-tier hardware WebGL loads the GLBs from the app's own origin. Low tier, software renderers and active WebXR use the procedural audience. The preference survives those restrictions. Seated people, phone holders and nonhuman models without a costume variant retain their procedural figures. Eligible mascots use their matching costume GLB. When the manifest is empty or absent, the audience stays procedural and the app shows a warning on eligible devices. A failed GLB affects only the placements that need it. A costume-only manifest also warns when the crowd contains eligible ordinary humans.
+The **Detailed humans** device preference starts on. High-tier hardware WebGL loads the GLBs from the app's own origin. Low tier, software renderers and active WebXR use the procedural audience. The headset show loads twelve of these models around the **In the Crowd** seat on high-tier hardware. The preference survives those restrictions. Seated people, phone holders and nonhuman models without a costume variant retain their procedural figures. Eligible mascots use their matching costume GLB. When the manifest is empty or absent, the audience stays procedural and the app shows a warning on eligible devices. A failed GLB affects only the placements that need it. A costume-only manifest also warns when the crowd contains eligible ordinary humans.
 
 The detailed figures are preview resources. The base placements and crowd layout still belong to the show. Stage framing, show files, MVR, DXF and stage GLB export use the existing scene contract.
 

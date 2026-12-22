@@ -190,6 +190,8 @@ export function XrShowApp() {
     let resizeIgnored = false;
     let viewpoints: XrShowViewpoint[] = [];
     let currentViewpoint: XrShowViewpoint | undefined;
+    let lastCrowdSeatKey = '';
+    let lastCrowdSeatEngine: StageEngine | null = null;
     let activeRig: RigConfig = SIGNAL_TOWER;
     let activeStage: NativeStage | undefined = SIGNAL_TOWER_STAGE;
     let isCustom = false;
@@ -1344,6 +1346,15 @@ export function XrShowApp() {
         }
         return;
       }
+      if (engine) {
+        const seat = mode === 'xr' ? (scene?.currentSeat ?? currentViewpoint) : currentViewpoint;
+        const key = seat ? `${seat.id}:${seat.x.toFixed(3)}:${seat.z.toFixed(3)}` : '';
+        if (engine !== lastCrowdSeatEngine || key !== lastCrowdSeatKey) {
+          lastCrowdSeatEngine = engine;
+          lastCrowdSeatKey = key;
+          engine.setCrowdSeat(seat?.id === 'crowd' ? { x: seat.x, z: seat.z } : null);
+        }
+      }
       if (!audio) return;
       if (!isCustom && showId === DETROIT_CONCERT_ID && !intermission && audio.orientationFadeComplete) {
         const pos = audio.position;
@@ -1892,6 +1903,7 @@ export function XrShowApp() {
       setBlackoutForTest: (on: boolean) => engine?.setOperatorBlackout(on),
       selectViewpoint: (id: string) => selectViewpoint(id),
       opticsDiagnostics: () => engine?.getRenderDiagnostics() ?? null,
+      crowdNeighbourCount: () => engine?.crowdNeighbourCount() ?? 0,
       xrBudgetPeak: () => engine?.webXrDiagnostics().budgetPeak ?? null,
       resetXrBudgetPeak: () => engine?.resetWebXrBudgetPeak(),
       setSpatialAudio: (enabled: boolean) => setSpatialAudioEnabled(enabled),

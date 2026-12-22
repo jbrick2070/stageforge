@@ -215,4 +215,10 @@ export const XR_LAZY_PRECACHE_MODULES = Object.freeze([
     chunkPattern: /(?:^|\/)xrShowAudio-[^/]+\.js$/,
     requireDeferredSchema: false,
   }),
+  Object.freeze({
+    id: 'crowdNeighbours',
+    facadeSuffix: '/src/engine/crowdNeighbours.ts',
+    chunkPattern: /(?:^|\/)crowdNeighbours-[^/]+\.js$/,
+    requireDeferredSchema: false,
+  }),
 ]);

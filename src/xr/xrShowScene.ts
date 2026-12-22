@@ -1066,6 +1066,10 @@ export class WebXrShowScene {
     }
   }
 
+  public get currentSeat(): XrShowViewpoint {
+    return this.currentViewpoint;
+  }
+
   public diagnostics() {
     return {
       currentViewpoint: this.currentViewpoint.id,
