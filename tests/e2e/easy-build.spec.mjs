@@ -218,3 +218,32 @@ test('destructive truss change asks for confirmation before removing parts', asy
   await page.getByTestId('easy-confirm-yes').click();
   await expect(page.getByTestId('easy-truss-ring')).toHaveAttribute('aria-checked', 'true');
 });
+
+test('Play lights an Easy Build stage at once in the chosen mood colour', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/?probe&no-sw&ui=focused');
+
+  await page.getByTestId('mode-rail-build').click();
+  await expect(page.getByTestId('easy-build-panel')).toBeVisible();
+  await page.getByTestId('easy-kit-club').click();
+  await page.getByTestId('easy-mood-4').click();
+
+  const easyChip = page.getByTestId('easy-lights-driver');
+  await expect(easyChip).toBeVisible();
+  if ((await easyChip.getAttribute('data-auto')) === 'false') {
+    await easyChip.click();
+  }
+  await expect(easyChip).toHaveAttribute('data-auto', 'true');
+
+  await page.getByTestId('easy-build-close').click();
+  await page.getByRole('button', { name: 'Play demo', exact: true }).click();
+  await expect.poll(
+    () => page.evaluate(() => window.stageforgeProbe.renderedPlaybackTime()),
+    { timeout: 30_000 },
+  ).toBeGreaterThan(3);
+
+  const summary = await page.evaluate(() => window.stageforgeProbe.showStateSummary());
+  expect(summary.primaryColor).toBe('#9974ff');
+  expect(summary.washIntensity).toBeGreaterThanOrEqual(0.5);
+  await page.screenshot({ path: test.info().outputPath('sprint136-easy-play.png') });
+});

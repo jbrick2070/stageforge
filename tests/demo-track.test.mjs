@@ -27,7 +27,7 @@ const {
   compileDemoTimeline,
   getDemoPosition,
 } = demoShowMod;
-const { applyDemoLighting, DEMO_BLACKOUT_STEPS, demoFade, setDemoCalm } = demoLightingMod;
+const { applyDemoLighting, DEMO_BLACKOUT_STEPS, demoFade, isDemoOpeningBlack, setDemoCalm } = demoLightingMod;
 const { headLook } = movingGroupsMod;
 const { DEMO_PALETTES } = demoLooksMod;
 const {
@@ -701,6 +701,56 @@ test('custom LED text never latches the wall on tour_text when the director feed
   }
   assert.ok(sawTourText, 'demo has a tour_text phrase');
   assert.ok(sawOtherAfterTourText, 'wall leaves tour_text after a tour_text phrase');
+});
+
+test('an Easy Build stage is lit from the first bar in its own colours', () => {
+  const state = {
+    ...INITIAL_SHOW_STATE,
+    autoDirector: true,
+    primaryColor: '#9974ff',
+    accentColor: '#ff66cc',
+    atmo: { ...INITIAL_SHOW_STATE.atmo, hazeLevel: 0.42 },
+  };
+  const easyRig = { name: 'Easy Build stage', trussPods: [], platforms: [] };
+  const plainRig = { name: 'My rig', trussPods: [], platforms: [] };
+
+  for (let step = 0; step < DEMO_TOTAL_STEPS; step += 16) {
+    const pos = getDemoPosition(step);
+    if (pos.sectionId === 'outro') continue;
+    const res = applyDemoLighting(state, pos, easyRig);
+    assert.ok(res.washIntensity >= 0.5, `step ${step} (${pos.sectionId}) washIntensity ${res.washIntensity} < 0.5`);
+    assert.equal(res.led.enabled, true, `step ${step} (${pos.sectionId}) led.enabled`);
+    assert.ok(res.led.brightness >= 0.5, `step ${step} (${pos.sectionId}) led.brightness ${res.led.brightness} < 0.5`);
+    assert.equal(res.primaryColor, state.primaryColor, `step ${step} primaryColor`);
+    assert.equal(res.accentColor, state.accentColor, `step ${step} accentColor`);
+    assert.equal(res.atmo.hazeLevel, state.atmo.hazeLevel, `step ${step} hazeLevel`);
+    assert.ok(res.blinderLevel <= 0.55, `step ${step} blinderLevel`);
+    assert.equal(res.strobeRate, 0, `step ${step} strobeRate`);
+    assert.equal(res.atmo.co2Active, false, `step ${step} co2Active`);
+  }
+
+  const preDownbeat = { ...getDemoPosition(0), beforeDownbeat: true };
+  const preRes = applyDemoLighting(state, preDownbeat, easyRig);
+  assert.ok(preRes.washIntensity >= 0.5, 'beforeDownbeat washIntensity >= 0.5');
+  assert.equal(preRes.led.enabled, true, 'beforeDownbeat led.enabled');
+  assert.ok(preRes.led.brightness >= 0.5, 'beforeDownbeat led.brightness >= 0.5');
+  assert.equal(preRes.primaryColor, state.primaryColor, 'beforeDownbeat primaryColor');
+  assert.equal(preRes.accentColor, state.accentColor, 'beforeDownbeat accentColor');
+  assert.equal(preRes.atmo.hazeLevel, state.atmo.hazeLevel, 'beforeDownbeat hazeLevel');
+  assert.ok(preRes.blinderLevel <= 0.55, 'beforeDownbeat blinderLevel');
+  assert.equal(preRes.strobeRate, 0, 'beforeDownbeat strobeRate');
+  assert.equal(preRes.atmo.co2Active, false, 'beforeDownbeat co2Active');
+
+  for (const step of [0, 64, 1024]) {
+    const pos = getDemoPosition(step);
+    assert.deepEqual(
+      applyDemoLighting(state, pos, plainRig),
+      applyDemoLighting(state, pos, false),
+      `plain rig matches false at step ${step}`,
+    );
+  }
+  assert.equal(isDemoOpeningBlack(getDemoPosition(0), easyRig), false);
+  assert.equal(isDemoOpeningBlack(getDemoPosition(0)), true);
 });
 
 // X1: body idle watchdog.

@@ -249,8 +249,8 @@ import type { PixelCellLayoutId } from './pixelFxEngine';
 import { ConcertOpticsDirector } from './concertOpticsDirector';
 import { buildLocalCellLayout, MultiCellFaceBatch, type LocalCellDescriptor } from './multiCellFaces';
 import { createMissingMediaSlate, WallPlayer, type SecondaryScreenState, type StageScreen } from './StageScreens';
-import { applyDemoLighting, DEMO_BLACKOUT_STEPS, demoFade, isDemoOpeningBlack } from '../data/demoLighting';
-import { resolveActiveDemoPhrase } from '../data/concertLighting';
+import { applyDemoLighting, DEMO_BLACKOUT_STEPS, demoFade, easyShowPosition, isDemoOpeningBlack } from '../data/demoLighting';
+import { isEasyStageRig, resolveActiveDemoPhrase } from '../data/concertLighting';
 import {
   computeDemoPairRanks,
   computeDemoRigCapabilities,
@@ -8914,9 +8914,11 @@ export class StageEngine {
       resetTungstenFilamentState(this.blinderTungsten);
       return false;
     }
-    const demo = this.currentState.autoDirector || this.xrShowLighting ? audio.demo : undefined;
+    const rawDemo = this.currentState.autoDirector || this.xrShowLighting ? audio.demo : undefined;
+    const easy = Boolean(rawDemo && isEasyStageRig(this.currentRig) && !rawDemo.lightingProfileId);
+    const demo = rawDemo && easy ? easyShowPosition(rawDemo) : rawDemo;
     const demoOpeningStep = demo ? (demo.beforeDownbeat ? 0 : demo.openingStep) : undefined;
-    const demoResolved = demo ? resolveActiveDemoPhrase(demo) : null;
+    const demoResolved = demo ? resolveActiveDemoPhrase(demo, easy) : null;
     const demoFallback = demoResolved
       ? demoFallbackBusIntensity(demoResolved, this.demoRigCaps, this.demoFallbackScratch)
       : null;
@@ -8925,7 +8927,7 @@ export class StageEngine {
     const rawState = demo && this.xrShowLighting
       ? this.xrShowLighting(this.currentState, demo, this.signalTower)
       : demo
-        ? applyDemoLighting(this.currentState, demo, this.signalTower)
+        ? applyDemoLighting(this.currentState, demo, easy ? this.currentRig : this.signalTower)
         : this.currentState;
     const s = xrRenderClampActive
       ? clampXrRenderStateInto(rawState, this.xrRenderStateScratch)

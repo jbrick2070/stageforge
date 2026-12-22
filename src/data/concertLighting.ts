@@ -8,7 +8,7 @@ import {
   type SecondaryWallPolicy,
 } from './demoLooks';
 import type { DemoPosition } from './demoShow';
-import type { ColorSplitMode, LaserPattern, LedVisualMode } from '../types/show';
+import type { ColorSplitMode, LaserPattern, LedVisualMode, RigConfig } from '../types/show';
 
 export interface ConcertSectionCueOverride {
   readonly paletteTier: 'mono' | 'mid' | 'split' | 'peak' | 'bookend';
@@ -352,6 +352,40 @@ export const DETROIT_CONCERT_LIGHTING_PROFILES: Readonly<Record<string, ConcertA
   }),
 });
 
+export function isEasyStageRig(rig: Pick<RigConfig, 'name'> | null | undefined): boolean {
+  return rig?.name === 'Easy Build stage';
+}
+
+const EASY_PLACEHOLDER_PAIR = ['#FFFFFF', '#FFFFFF'] as const;
+const EASY_LBW: NegativeSpaceProfile = 'layered_beam_wash';
+const EASY_EH: NegativeSpaceProfile = 'ensemble_held';
+export const EASY_STAGE_PROFILE: ConcertActLightingProfile = Object.freeze({
+  actId: 'easy-stage',
+  label: 'easy-stage',
+  macroIntensityScale: 1,
+  palettes: Object.freeze({ mono: EASY_PLACEHOLDER_PAIR, mid: EASY_PLACEHOLDER_PAIR, split: EASY_PLACEHOLDER_PAIR, peak: EASY_PLACEHOLDER_PAIR }),
+  defaultLedMode: 'spectrum',
+  defaultZoom: 0.3,
+  defaultColorSplitMode: 'alternate',
+  lasersAllowed: true,
+  maxBlinder: 0.55,
+  tourText: '',
+  sections: makeSections((
+    [
+      ['intro', 'mid', EASY_LBW, 0.55, 0.50, 0.35, 0.55, 0.30, 0.55, 'sweep', 0.14],
+      ['groove', 'mid', EASY_LBW, 0.65, 0.55, 0.45, 0.60, 0.26, 0.60, 'sweep', 0.18],
+      ['build', 'mid', EASY_LBW, 0.75, 0.55, 0.50, 0.62, 0.22, 0.65, 'fan', 0.20, 'fan', 0.45, 'primary'],
+      ['drop', 'peak', EASY_EH, 0.95, 0.70, 0.80, 0.80, 0.16, 0.85, 'circle', 0.24, 'fan', 0.78, 'dual', 0.30, true],
+      ['breakdown', 'split', EASY_LBW, 0.45, 0.55, 0.30, 0.55, 0.34, 0.50, 'fan', 0.125],
+      ['rebuild', 'mid', EASY_LBW, 0.75, 0.55, 0.50, 0.62, 0.22, 0.65, 'fan', 0.20, 'fan', 0.60, 'primary', 0.12],
+      ['finale', 'peak', EASY_EH, 1, 0.78, 0.90, 0.85, 0.16, 0.90, 'circle', 0.24, 'wave', 0.85, 'dual', 0.40, true],
+      ['outro', 'mono', EASY_LBW, 0.50, 0.50, 0.30, 0.50, 0.30, 0.50, 'sweep', 0.12],
+    ] as const
+  ).map(([role, tier, neg, beam, wash, floor, led, zoom, scenic, move, speed, laser, laserLvl, laserColor, blind, prism]) =>
+    [role, c(tier, neg, beam, wash, floor, led, zoom, scenic, { move, speed, laser, laserLvl, laserColor, blind, prism })] as const,
+  )),
+});
+
 export function getConcertLightingProfile(profileId?: string): ConcertActLightingProfile | undefined {
   if (!profileId) return undefined;
   return DETROIT_CONCERT_LIGHTING_PROFILES[profileId];
@@ -383,12 +417,12 @@ function defaultTierForSection(sectionId: DemoPosition['sectionId']): ConcertSec
  * Resolve the demo lighting phrase for either the standalone Signal Tower show (100% unchanged)
  * or a Detroit 7-Act Concert Act (distinct per-Act palette, fixture isolation, and macro intensity arc).
  */
-export function resolveActiveDemoPhrase(pos: DemoPosition): ResolvedDemoPhrase {
+export function resolveActiveDemoPhrase(pos: DemoPosition, easy = false): ResolvedDemoPhrase {
   const base = resolveDemoPhrase(pos);
-  const profile = getConcertLightingProfile(pos.lightingProfileId);
+  const profile = getConcertLightingProfile(pos.lightingProfileId) ?? (easy && !pos.lightingProfileId ? EASY_STAGE_PROFILE : undefined);
   if (!profile) return base;
 
-  const cue = profile.sections[pos.label];
+  const cue = profile === EASY_STAGE_PROFILE ? profile.sections[pos.sectionId] : profile.sections[pos.label];
   const tier = cue?.paletteTier ?? defaultTierForSection(pos.sectionId);
   const pair = (tier === 'bookend' ? profile.palettes.bookend : undefined)
     ?? profile.palettes[tier === 'bookend' ? 'mono' : tier];

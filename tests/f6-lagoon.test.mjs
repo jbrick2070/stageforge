@@ -12,7 +12,7 @@ const GOLDEN_BLANK_LAGOON_SHA256 = '173457f65e2fa26e330a77a938ba532cfa78fa971a5a
 const FROZEN_WAVE_F_FILE_SHA256 = {
   'src/data/presets.ts': 'f9864de08427fb2715a75f0f03f5912107adb7a7d6ca0735a14143f208a9fbb2',
   'src/data/demoLooks.ts': 'bdfbf509b7f2be13926153e87d2f41d3e827f0a33222e22d3f26d489ea0b91b5',
-  'src/engine/StageEngine.ts': 'b6f19266f24917844ecc1177a4aa79fa184917e6e1e71c7f8fd2de163c75897c',
+  'src/engine/StageEngine.ts': '5a0f6964160cf82e3f2ff691c429fca4f29ed9e024d47942f53328ef549d168c',
   'src/schemas/show-v24.schema.json': '1afc3979e8abf8232c3c3226f6b6ec2c5251a11cc6f890342d0c41a33cbbb1e8',
 };
 

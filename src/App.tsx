@@ -3729,7 +3729,7 @@ export const App: React.FC = () => {
           }
           idleMetrics = metrics.playing ? undefined : metrics;
           const openingBeforeDownbeat = !!metrics.demo?.beforeDownbeat;
-          const openingBlack = isDemoOpeningBlack(metrics.demo);
+          const openingBlack = isDemoOpeningBlack(metrics.demo, rigRef.current);
           const openingBar = openingBlack && !openingBeforeDownbeat ? Math.min(metrics.demo!.bar + 1, metrics.demo!.openingBlackoutBars) : undefined;
           const openingTotalBars = openingBlack && !openingBeforeDownbeat ? metrics.demo!.openingBlackoutBars : undefined;
           setAudioDiscrete(prev =>
@@ -4660,7 +4660,7 @@ export const App: React.FC = () => {
     setAudioDiscrete({
       source: 'synth',
       playing: true,
-      openingBlack: isDemoOpeningBlack(demo),
+      openingBlack: isDemoOpeningBlack(demo, rigRef.current),
       openingBar: demo.bar + 1,
       openingTotalBars: demo.openingBlackoutBars,
       openingBeforeDownbeat: false,
@@ -4749,7 +4749,7 @@ export const App: React.FC = () => {
       setShowState(opening);
       live.audio.set({ ...EMPTY_AUDIO, playing: loadResult.playing, source: 'file', trackName: loadResult.trackName, demoTrackTitle: map.title, demo });
       const openingBeforeDownbeat = !!demo.beforeDownbeat;
-      const openingBlack = isDemoOpeningBlack(demo);
+      const openingBlack = isDemoOpeningBlack(demo, rigRef.current);
       setAudioDiscrete({
         source: 'file',
         playing: loadResult.playing,
@@ -4992,7 +4992,7 @@ export const App: React.FC = () => {
         demo,
       });
       const openingBeforeDownbeat = !!demo.beforeDownbeat;
-      const openingBlack = isDemoOpeningBlack(demo);
+      const openingBlack = isDemoOpeningBlack(demo, rigRef.current);
       setAudioDiscrete({
         source: 'file',
         playing: loadResult.playing,
@@ -5065,7 +5065,7 @@ export const App: React.FC = () => {
         concertAutoAdvanceRetryAtRef.current = 0;
       }
       const openingBeforeDownbeat = !!position.beforeDownbeat;
-      const openingBlack = isDemoOpeningBlack(position);
+      const openingBlack = isDemoOpeningBlack(position, rigRef.current);
       const openingBar = openingBlack && !openingBeforeDownbeat ? Math.min(position.bar + 1, position.openingBlackoutBars) : undefined;
       const openingTotalBars = openingBlack && !openingBeforeDownbeat ? position.openingBlackoutBars : undefined;
       setAudioDiscrete(prev => ({

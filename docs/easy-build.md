@@ -15,7 +15,7 @@ On first visit, the **Start a Show** panel highlights three plain choices: **Wat
 
 ## Who's Driving the Lights
 
-Easy Build always shows a status pill reading **Lights follow the music** when Auto-LD is running, or **Manual lights · Resume** after you adjust a look (haze or mood). Tapping **Manual lights · Resume** hands lighting back to the music (unless a take is playing or live output is active). Typing a stage name for the big screen in Easy Build keeps automatic lights running.
+Easy Build always shows a status pill reading **Lights follow the music** when Auto-LD is running, or **Manual lights · Resume** after you adjust a look (haze or mood). Tapping **Manual lights · Resume** hands lighting back to the music (unless a take is playing or live output is active). Typing a stage name for the big screen in Easy Build keeps automatic lights running. Pressing Play lights an Easy Build stage at once in your mood's colours.
 
 ## Guided First Show
 

@@ -1,10 +1,10 @@
 import { isSignalTower, SIGNAL_TOWER, signalTowerLaser } from './signalTower';
-import type { DemoPosition, DemoSectionId } from './demoShow';
+import { OPENING_DONE_STEP, type DemoPosition, type DemoSectionId } from './demoShow';
 import {
   DEMO_BLACKOUT_STEPS,
   resolveHeadSpec,
 } from './demoLooks';
-import { resolveActiveDemoPhrase } from './concertLighting';
+import { isEasyStageRig, resolveActiveDemoPhrase } from './concertLighting';
 import type { CameraPreset, RigConfig, ShowState } from '../types/show';
 
 export { DEMO_BLACKOUT_STEPS };
@@ -30,7 +30,19 @@ export function detroitActCamera(position: DemoPosition): CameraPreset {
   return detroitCameras[position.lightingProfileId ?? '']?.[position.label] ?? 'foh';
 }
 
-export function isDemoOpeningBlack(position: DemoPosition | undefined | null): boolean {
+export function easyShowPosition(pos: DemoPosition): DemoPosition {
+  return {
+    ...pos,
+    beforeDownbeat: false,
+    openingStep: OPENING_DONE_STEP,
+    isOpening: false,
+    followsOpeningIntro: false,
+    isOpeningTransition: false,
+  };
+}
+
+export function isDemoOpeningBlack(position: DemoPosition | undefined | null, rig?: Pick<RigConfig, 'name'> | null): boolean {
+  if (position && isEasyStageRig(rig) && !position.lightingProfileId) return false;
   return !!position && (position.beforeDownbeat || position.openingStep <= DEMO_BLACKOUT_STEPS);
 }
 
@@ -66,8 +78,12 @@ export function applyDemoLighting(
 ): ShowState {
   const rig = signalTowerOrRig && typeof signalTowerOrRig === 'object' ? signalTowerOrRig : null;
   const signalTower = rig ? isSignalTower(rig) : signalTowerOrRig === true;
-  const resolved = resolveActiveDemoPhrase(pos);
-  const { phrase, primaryColor, accentColor } = resolved;
+  const easy = isEasyStageRig(rig) && !pos.lightingProfileId;
+  const p = easy ? easyShowPosition(pos) : pos;
+  const resolved = resolveActiveDemoPhrase(p, easy);
+  const { phrase } = resolved;
+  const primaryColor = easy ? state.primaryColor : resolved.primaryColor;
+  const accentColor = easy ? state.accentColor : resolved.accentColor;
   const calmScale = demoCalm ? 0.6 : 1;
   const calmGroup = <T extends { movementSpeed?: number }>(group: T): T => (
     demoCalm ? { ...group, movementSpeed: (group.movementSpeed ?? 0) * calmScale } : group
@@ -83,12 +99,12 @@ export function applyDemoLighting(
   const keepCustomTourText =
     !phrase.tourTextOverride
     && !signalTower
-    && (rig ? rig.name === 'Easy Build stage' : state.led.visualMode === 'tour_text')
+    && (rig ? isEasyStageRig(rig) : state.led.visualMode === 'tour_text')
     && Boolean(state.led.tourText.trim())
     && state.led.tourText !== 'STAGEFORGE // WORLD TOUR';
   const ledVisualMode = keepCustomTourText ? 'tour_text' : phrase.ledMode;
 
-  if (pos.beforeDownbeat) {
+  if (p.beforeDownbeat) {
     const openingTourText = phrase.tourTextOverride
       ? phrase.tourTextOverride
       : signalTower
@@ -148,7 +164,7 @@ export function applyDemoLighting(
     return opening;
   }
 
-  const active = !pos.finished;
+  const active = !p.finished;
   const laserEnabled = active && resolved.laserLevel > 0 && Boolean(phrase.laser);
   const baseLaser: ShowState['laser'] = {
     enabled: laserEnabled,
@@ -178,14 +194,14 @@ export function applyDemoLighting(
   const ledSpeed = Math.min(0.35, 0.10 + Math.max(resolved.beamBusLevel, resolved.ledLevel) * 0.22);
 
   const co2Active = Boolean(
-    !demoCalm && active && (signalTower || pos.lightingProfileId) && phrase.allowCo2Downbeat && resolved.stepInPhrase < 12,
+    !demoCalm && active && (signalTower || p.lightingProfileId) && phrase.allowCo2Downbeat && resolved.stepInPhrase < 12,
   );
   const rawBlinder = active ? resolved.blinderLevel : 0;
 
   const tourText = phrase.tourTextOverride
     ? phrase.tourTextOverride
     : signalTower
-      ? (pos.sectionId === 'outro' ? 'SIGNAL TOWER // END TRANSMISSION'
+      ? (p.sectionId === 'outro' ? 'SIGNAL TOWER // END TRANSMISSION'
         : phrase.fullSpectrum ? 'SIGNAL TOWER // FULL SPECTRUM' : 'SIGNAL TOWER // LIVE FEED')
       : state.led.tourText;
 
@@ -211,7 +227,7 @@ export function applyDemoLighting(
     motors: { ...state.motors, mode: motorMode, speed: phrase.motorSpeed, podTargets },
     atmo: {
       ...state.atmo,
-      hazeLevel: resolved.hazeLevel,
+      hazeLevel: easy ? state.atmo.hazeLevel : resolved.hazeLevel,
       smokeOutput: active ? resolved.smokeLevel : 0,
       co2Active,
       co2AutoOnDrop: false,

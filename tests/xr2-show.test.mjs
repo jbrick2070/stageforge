@@ -614,3 +614,13 @@ test('controller buzz is soft on aim, stronger on a press, and never throws', ()
     pulseXrShowHaptic(source, false);
   }
 });
+
+
+test('applyXrShowChoreography lights an Easy Build stage from step 0', () => {
+  const easyRig = { name: 'Easy Build stage', trussPods: [], platforms: [] };
+  const state = { ...INITIAL_SHOW_STATE, autoDirector: true };
+  const look = applyXrShowChoreography(state, positionAt(0), easyRig);
+  assert.ok(look.beamIntensity > 0, 'beamIntensity > 0 at step 0');
+  assert.equal(look.led.enabled, true, 'led.enabled at step 0');
+  assert.ok(look.led.brightness > 0, 'led.brightness > 0 at step 0');
+});

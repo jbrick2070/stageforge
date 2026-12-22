@@ -1,4 +1,5 @@
-import { applyDemoLighting } from '../data/demoLighting';
+import { isEasyStageRig } from '../data/concertLighting';
+import { applyDemoLighting, easyShowPosition } from '../data/demoLighting';
 import {
   clampXrShowState,
   XR_SHOW_MAX_BLINDER,
@@ -35,6 +36,9 @@ export function applyXrShowChoreography(
   pos: DemoPosition,
   signalTowerOrRig: boolean | RigConfig = true,
 ): ShowState {
+  if (typeof signalTowerOrRig === 'object' && isEasyStageRig(signalTowerOrRig) && !pos.lightingProfileId) {
+    pos = easyShowPosition(pos);
+  }
   const signalTower = typeof signalTowerOrRig === 'boolean'
     ? signalTowerOrRig
     : isSignalTower(signalTowerOrRig);
