@@ -11013,25 +11013,25 @@ export const App: React.FC = () => {
   };
   const patchDeskState = (patch: Partial<ShowState>, opts?: { keepDirector?: boolean }) => {
     if (!capabilitiesRef.current.edit) return;
-    if (opts?.keepDirector && autoDirRef.current && isEasyStageRig(rigRef.current)) {
-      editDeskLook((s) => applyDeskPatch(s, patch));
-      return;
-    }
     if (patch.beamIntensity !== undefined) apcLevelHolds.current.commit('beamIntensity');
     if (patch.washIntensity !== undefined) apcLevelHolds.current.commit('washIntensity');
     if (patch.movementSpeed !== undefined) apcLevelHolds.current.commit('movementSpeed');
     if (patch.beamZoom !== undefined) apcLevelHolds.current.commit('beamZoom');
+    if (opts?.keepDirector && autoDirRef.current && isEasyStageRig(rigRef.current)) {
+      editDeskLook((s) => applyDeskPatch(s, patch));
+      return;
+    }
     if (showcaseOpeningBlack() || Object.keys(patch).some(key => key !== 'masterDimmer' && key !== 'bloomStrength')) takeDesk();
     else { previewRig(); setCueModified(true); }
     editDeskLook((s) => applyDeskPatch(s, patch));
   };
   const patchDeskAtmo = (patch: Partial<ShowState['atmo']>, opts?: { keepDirector?: boolean }) => {
     if (!capabilitiesRef.current.edit) return;
+    if (patch.hazeLevel !== undefined) apcLevelHolds.current.commit('haze');
     if (opts?.keepDirector && autoDirRef.current && isEasyStageRig(rigRef.current)) {
       editDeskLook((s) => ({ ...s, atmo: { ...s.atmo, ...patch } }));
       return;
     }
-    if (patch.hazeLevel !== undefined) apcLevelHolds.current.commit('haze');
     takeDesk();
     editDeskLook((s) => ({ ...s, atmo: { ...s.atmo, ...patch } }));
   };

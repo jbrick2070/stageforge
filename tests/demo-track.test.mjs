@@ -15,6 +15,7 @@ const demoShowMod = await vite.ssrLoadModule('/src/data/demoShow.ts');
 const demoLightingMod = await vite.ssrLoadModule('/src/data/demoLighting.ts');
 const demoLooksMod = await vite.ssrLoadModule('/src/data/demoLooks.ts');
 const demoTrackMod = await vite.ssrLoadModule('/src/data/demoTrack.ts');
+const concertLightingMod = await vite.ssrLoadModule('/src/data/concertLighting.ts');
 const movingGroupsMod = await vite.ssrLoadModule('/src/data/movingGroups.ts');
 const presetsMod = { ...(await vite.ssrLoadModule('/src/data/presets.ts')), ...(await vite.ssrLoadModule('/src/data/showSeed.ts')) };
 
@@ -871,4 +872,33 @@ test('Sprint 135: setDemoCalm caps blinders at 0.15, suppresses CO2, and scales 
   assert.equal(sawHighBlinder, true, 'expected at least one step with off blinderLevel > 0.15');
   assert.equal(sawCo2, true, 'expected at least one step with off co2Active === true');
   assert.deepStrictEqual(applyDemoLighting(INITIAL_SHOW_STATE, firstPos, true), firstOff, 'off output unchanged after reset');
+});
+
+test('isEasyStageRig guards lightingProfileId, handles null/undefined, and preserves live haze and outro taper', () => {
+  const { isEasyStageRig } = concertLightingMod;
+  assert.equal(isEasyStageRig(null), false);
+  assert.equal(isEasyStageRig(undefined), false);
+  assert.equal(isEasyStageRig({ name: 'My rig' }), false);
+  assert.equal(isEasyStageRig({ name: 'Easy Build stage' }), true);
+
+  const easyRig = { name: 'Easy Build stage', trussPods: [], platforms: [] };
+  const baseState = {
+    ...INITIAL_SHOW_STATE,
+    autoDirector: true,
+    primaryColor: '#9974ff',
+    accentColor: '#58bcff',
+    atmo: { ...INITIAL_SHOW_STATE.atmo, hazeLevel: 0.7 },
+  };
+  const detroitPos = { ...getDemoPosition(0), lightingProfileId: 'detroit-act-1', label: 'Overture' };
+  assert.equal(isDemoOpeningBlack(detroitPos, easyRig), true);
+  assert.deepEqual(
+    applyDemoLighting(baseState, detroitPos, easyRig),
+    applyDemoLighting(baseState, detroitPos, { name: 'My rig', trussPods: [], platforms: [] }),
+  );
+
+  const outroPos = getDemoPosition(DEMO_TOTAL_STEPS - 64);
+  assert.equal(outroPos.sectionId, 'outro');
+  const outroRes = applyDemoLighting(baseState, outroPos, easyRig);
+  assert.ok(outroRes.washIntensity >= 0.1 && outroRes.washIntensity <= 0.55);
+  assert.equal(outroRes.atmo.hazeLevel, 0.7);
 });
