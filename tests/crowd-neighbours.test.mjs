@@ -20,6 +20,7 @@ test('pickNeighbours excludes seated and too-close people, prefers front, and is
   const people = [
     { placementId: 'seated-close', x: 0, y: 0, z: 8, rotY: 0, seated: true },
     { placementId: 'seated-pose', x: 0.5, y: 0, z: 8, rotY: 0, pose: 'seated' },
+    { placementId: 'phone-holder', x: 0.2, y: 0, z: 8.6, rotY: 0, phone: true },
     { placementId: 'too-close', x: 0, y: 0, z: 9.5, rotY: 0 },
     { placementId: 'too-far', x: 0, y: 0, z: 2, rotY: 0 },
     { placementId: 'behind-near', x: 0, y: 0, z: 11.2, rotY: 0 }, // dist 1.2, score 3.2

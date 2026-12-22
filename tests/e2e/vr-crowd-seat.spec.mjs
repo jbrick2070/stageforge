@@ -75,6 +75,7 @@ test('crowd seat stays inside the headset budget across every section of Acts 2,
       }, actIndex, { timeout: 30_000 });
     }
     await selectSeat(page, 'crowd');
+    await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe.crowdNeighbourCount()), { timeout: 30_000 }).toBe(12);
     await checkAllSections(page);
   }
   expect(errors).toEqual([]);
@@ -144,5 +145,6 @@ test('crowd seat still works cleanly with no error when human models are blocked
   await selectSeat(page, 'crowd');
   await page.waitForTimeout(2000);
   expect(await page.evaluate(() => window.stageforgeXrShowProbe.crowdNeighbourCount())).toBe(0);
+  expect(await page.evaluate(() => window.stageforgeXrShowProbe.opticsDiagnostics()?.crowd?.spectatorCount ?? 0)).toBeGreaterThan(0);
   expect(errors).toEqual([]);
 });

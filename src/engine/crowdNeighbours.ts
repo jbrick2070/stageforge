@@ -3,7 +3,6 @@ import { crowdDancer } from '../data/crowdDance';
 import { CROWD_PLACEMENT_ENVELOPE } from '../data/crowdModels';
 import {
   DETAILED_SWAY_M,
-  MAX_HUMAN_GLB_BYTES,
   MAX_HUMAN_MANIFEST_BYTES,
   humanAssetUrl,
   parseHumanAsset,
@@ -47,6 +46,7 @@ export interface NeighbourCandidate {
   placementId?: string;
   seated?: boolean;
   pose?: string;
+  phone?: boolean;
 }
 
 export function pickNeighbours<T extends NeighbourCandidate>(
@@ -56,7 +56,7 @@ export function pickNeighbours<T extends NeighbourCandidate>(
 ): T[] {
   const scored: Array<{ person: T; dist: number; score: number }> = [];
   for (const person of people) {
-    if (person.seated || person.pose === 'seated') continue;
+    if (person.seated || person.pose === 'seated' || person.phone) continue;
     const dist = Math.hypot(person.x - seat.x, person.z - seat.z);
     if (dist < 0.6 || dist > 7) continue;
     const score = dist + (person.z > seat.z ? 2 : 0);
@@ -94,7 +94,7 @@ export interface CrowdNeighbours {
   readonly batches: NeighbourBatchRef[];
   readonly people: CrowdBaseTransform[];
   load(): Promise<boolean>;
-  show(seat: { x: number; z: number }, crowdBatches: readonly CrowdRenderBatch[], stageFront: number): void;
+  show(seat: { x: number; z: number }, crowdBatches: readonly CrowdRenderBatch[], stageFront: number, restore?: boolean): void;
   hide(restore?: boolean): void;
   dispose(): void;
 }
@@ -170,7 +170,7 @@ export function createCrowdNeighbours(options: {
             let texture: THREE.Texture | undefined;
             try {
               const url = humanAssetUrl(baseUrl, pageUrl, asset.file);
-              const bytes = await readAsset(url, MAX_HUMAN_GLB_BYTES, controller.signal);
+              const bytes = await readAsset(url, asset.byteLength, controller.signal);
               if (!bytes || disposed) { failed = true; return; }
               const digest = await humanSha256(bytes);
               if (digest !== asset.sha256 || disposed) { failed = true; return; }
@@ -270,9 +270,9 @@ export function createCrowdNeighbours(options: {
     people.length = 0;
   };
 
-  const show = (seat: { x: number; z: number }, crowdBatches: readonly CrowdRenderBatch[], stageFront: number) => {
+  const show = (seat: { x: number; z: number }, crowdBatches: readonly CrowdRenderBatch[], stageFront: number, restore = true) => {
     if (!ready || disposed) return;
-    hide(true);
+    hide(restore);
     const candidates: Array<HiddenPerson & NeighbourCandidate> = [];
     for (const batch of crowdBatches) {
       for (let index = 0; index < batch.transforms.length; index++) {
@@ -287,6 +287,7 @@ export function createCrowdNeighbours(options: {
           rotY: transform.rotY,
           placementId: transform.placementId,
           pose: transform.pose,
+          phone: transform.phone,
         });
       }
     }

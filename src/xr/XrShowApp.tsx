@@ -1339,6 +1339,7 @@ export function XrShowApp() {
     function onFrame() {
       engine?.setHouseLights(hasHouseLights(isCustom, showId, actIndex) ? houseLightLevel(audio?.playbackSeconds ?? 0) : 0);
       if (mode === 'landing') {
+        if (lastCrowdSeatKey) { lastCrowdSeatKey = ''; engine?.setCrowdSeat(null); }
         // Measure after the new venue has rendered with the selected track's opening look.
         if (ready && !actLoading && !pendingScenery && !xrAdmissionDecision) {
           checkXrAdmission();

@@ -794,6 +794,7 @@ export class StageEngine {
   private crowdLighting!: CrowdLightingController;
   private detailedHumans: DetailedHumans | null = null;
   private crowdNeighbours: CrowdNeighbours | null = null;
+  private pendingCrowdNeighbours: CrowdNeighbours | null = null;
   private crowdNeighboursLoading = false;
   private crowdSeat: { x: number; z: number } | null = null;
   private crowdNeighboursShown = false;
@@ -6615,11 +6616,13 @@ export class StageEngine {
     void import('./crowdNeighbours').then(async ({ createCrowdNeighbours }) => {
       if (this.disposed || !this.crowdSeat || this.crowdSeated) { this.crowdNeighboursLoading = false; return; }
       const n = createCrowdNeighbours({ parent: this.scene, dance: this.crowdDance, baseUrl: import.meta.env.BASE_URL, pageUrl: window.location.href });
+      this.pendingCrowdNeighbours = n;
       const ok = await n.load();
+      this.pendingCrowdNeighbours = null;
       this.crowdNeighboursLoading = false;
-      if (!ok || this.disposed || !this.crowdSeat || this.crowdSeated) { n.dispose(); return; }
+      if (!ok || this.disposed) { n.dispose(); return; }
       this.crowdNeighbours = n;
-      this.syncCrowdNeighbours(false, true);
+      if (this.crowdSeat && !this.crowdSeated) this.syncCrowdNeighbours(false, true);
     }).catch(() => { this.crowdNeighboursLoading = false; });
   }
 
@@ -6628,8 +6631,7 @@ export class StageEngine {
     const n = this.crowdNeighbours;
     if (!n) return;
     if (!show || !this.crowdSeat || this.crowdSeated) { n.hide(restore); return; }
-    if (restore) n.hide(true);
-    n.show(this.crowdSeat, this.crowdBatches, (this.currentRig?.stageDepth ?? 0) / 2);
+    n.show(this.crowdSeat, this.crowdBatches, (this.currentRig?.stageDepth ?? 0) / 2, restore);
     if ((this.crowdNeighboursShown = n.batches.length > 0)) {
       this.detailedCrowdLighting.bindVenue({ crowdMesh: null, phonesMesh: null, batches: n.batches, transforms: n.people, seated: false, stageDepth: this.currentRig?.stageDepth ?? 0 });
       this.syncCrowdLightingFromCommittedState();
@@ -7083,6 +7085,8 @@ export class StageEngine {
     this.crowdSeated = venueBuild.seated;
     if (this.crowdNeighbours) {
       this.syncCrowdNeighbours(false, Boolean(this.crowdSeat && !this.crowdSeated && this.renderTier === 'high'));
+    } else if (this.crowdSeat && !this.crowdSeated && this.renderTier === 'high') {
+      this.setCrowdSeat(this.crowdSeat);
     }
     this.bindCrowdDance(rig.stageDepth / 2);
     this.bindCrowdLighting();
@@ -10941,6 +10945,8 @@ export class StageEngine {
     this.glareSystem?.dispose();
     this.opticsDirector?.dispose();
     this.multiCellFaces?.dispose();
+    this.pendingCrowdNeighbours?.dispose();
+    this.pendingCrowdNeighbours = null;
     this.syncCrowdNeighbours(false, false);
     this.crowdNeighbours?.dispose();
     this.crowdNeighbours = null;
