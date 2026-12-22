@@ -86,3 +86,22 @@ test('black primary or accent keeps the last tint colour', () => {
   assert.ok(Math.abs(tint.sky.g - savedSky.g) < 0.05);
   assert.ok(Math.abs(tint.ground.r - savedGround.r) < 0.05);
 });
+
+test('non-finite inputs do not poison the tint and reset clears state', () => {
+  const tint = new XrRoomTint();
+  const cyan = new THREE.Color(0, 1, 1);
+  const amber = new THREE.Color(1, 0.5, 0);
+  tint.step({ dt: 1 / 30, dark: false, power: 1, led: 1, blinder: 0, primary: cyan, accent: amber }, baseSky, baseGround);
+  const prevLevel = tint.level;
+  tint.step({ dt: NaN, dark: false, power: NaN, led: Infinity, blinder: -1, primary: new THREE.Color(NaN, 0, 1), accent: new THREE.Color(Infinity, 0, 0) }, baseSky, baseGround);
+  assert.ok(Number.isFinite(tint.level) && Number.isFinite(tint.lift));
+  assert.ok(Number.isFinite(tint.sky.r) && Number.isFinite(tint.sky.g) && Number.isFinite(tint.sky.b));
+  assert.ok(Number.isFinite(tint.ground.r) && Number.isFinite(tint.ground.g) && Number.isFinite(tint.ground.b));
+  assert.equal(tint.level, prevLevel);
+  tint.reset();
+  assert.equal(tint.level, 0);
+  assert.equal(tint.lift, 1);
+  tint.step({ dt: 1 / 60, dark: false, power: 0, led: 0, blinder: 0, primary: new THREE.Color(0, 0, 0), accent: new THREE.Color(0, 0, 0) }, baseSky, baseGround);
+  assert.equal(tint.sky.getHex(), baseSky.getHex());
+  assert.equal(tint.ground.getHex(), baseGround.getHex());
+});

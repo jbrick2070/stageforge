@@ -43,6 +43,7 @@ export function subwooferPositions(rig: RigConfig) {
       cr <= l || cl >= r ? [[l, r]] : [...(cl > l ? [[l, cl] as [number, number]] : []), ...(cr < r ? [[cr, r] as [number, number]] : [])],
     );
   }
+  if (pieces.length === 1 && pieces[0][0] === -half && pieces[0][1] === half) return fill(count, defaultCols(count), 0, z);
   const usable = pieces
     .map(([l, r]) => ({ l, r, cap: Math.floor((r - l + 0.05) / spacing) }))
     .filter((p) => p.cap >= 1)

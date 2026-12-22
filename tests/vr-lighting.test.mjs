@@ -119,10 +119,5 @@ test('the headset room tint is created only when xrShowLighting is set', async (
   assert.match(src, /this\.xrRoomTint\s*=\s*this\.xrShowLighting\s*\?\s*new XrRoomTint\(\)\s*:\s*null;/);
   assert.match(src, /ambient\.color\.lerpColors\(this\.xrRoomTint \? this\.xrRoomTint\.sky : this\.houseLightsDown\.color,/);
   assert.match(src, /ambient\.groundColor\.lerpColors\(this\.xrRoomTint \? this\.xrRoomTint\.ground : this\.houseLightsDown\.groundColor,/);
-  const { XrRoomTint } = await load('xrRoomTint');
-  const ctorTint = (opts) => (opts?.xrShowLighting ? new XrRoomTint() : null);
-  assert.equal(ctorTint(desktop), null);
-  assert.equal(ctorTint(studioVr), null);
-  assert.ok(ctorTint(headsetPage) instanceof XrRoomTint);
-  assert.ok(ctorTint(headsetShow) instanceof XrRoomTint);
+  assert.match(src, /if \(this\.xrRoomTint\) \{/);
 });

@@ -220,3 +220,26 @@ test('subs never stand on a runway or apron', async () => {
     assert.ok(Math.abs(meanX) < 1e-6, `RIG_TEMPLATES.${id}: bottom row centred on x=0 (meanX=${meanX})`);
   }
 });
+
+test('subwooferPositions handles no-usable-piece fallback, single usable piece, and outside-span platform', async () => {
+  const { SPEAKER_PROFILES } = await vite.ssrLoadModule('/src/data/speakerProfiles.ts');
+  const base = { ...presets.blank_stage, stageWidth: 12, stageDepth: 8, stageHeight: 1, audioRig: { ...presets.blank_stage.audioRig, subWall: true, subCount: 4 } };
+  const sub = SPEAKER_PROFILES[base.audioRig.speakerProfile ?? 'touring'].sub;
+  const rowZ = base.stageDepth / 2 + sub.depth / 2 + 0.12;
+
+  // No usable piece: platform spans whole width and reaches into row -> moves row forward
+  const fullBlock = { ...base, platforms: [{ id: 'full', name: 'Full', x: 0, z: 2, width: 12, depth: 8, height: 1 }] };
+  const pushed = equipment.subwooferPositions(fullBlock);
+  assert.equal(pushed.length, 4);
+  assert.ok(pushed.every(p => Math.abs(p.z - (6 + sub.depth / 2 + 0.12)) < 1e-6));
+
+  // Single usable piece: platform blocks right half only -> all subs centred on left piece
+  const rightBlock = { ...base, platforms: [{ id: 'r', name: 'Right', x: 3, z: 2, width: 6, depth: 8, height: 1 }] };
+  const leftOnly = equipment.subwooferPositions(rightBlock);
+  assert.equal(leftOnly.length, 4);
+  assert.ok(leftOnly.every(p => p.x < 0 && p.supportY === 0));
+
+  // Outside-span platform: clips row Z but outside +/-(W/2 - 0.25) -> exact default result
+  const outside = { ...base, platforms: [{ id: 'far', name: 'Far', x: 9, z: rowZ, width: 2, depth: 2, height: 1 }] };
+  assert.deepEqual(equipment.subwooferPositions(outside), equipment.subwooferPositions({ ...base, platforms: [] }));
+});

@@ -10,7 +10,7 @@ export interface XrRoomTintInput {
   readonly accent: THREE.Color;
 }
 
-const clamp01 = (v: number) => (v <= 0 ? 0 : v >= 1 ? 1 : v);
+const clamp01 = (v: number) => (!Number.isFinite(v) || v <= 0 ? 0 : v >= 1 ? 1 : v);
 
 /**
  * Headset-only room tint driven by the live show palette. Zero per-frame allocations.
@@ -36,7 +36,7 @@ export class XrRoomTint {
 
   private updateColor(src: THREE.Color, held: THREE.Color, has: boolean, alpha: number): boolean {
     const peak = Math.max(src.r, src.g, src.b);
-    if (peak < 0.001) return has;
+    if (!Number.isFinite(peak) || peak < 0.001) return has;
     this.norm.setRGB(src.r / peak, src.g / peak, src.b / peak);
     if (!has) held.copy(this.norm);
     else held.lerp(this.norm, alpha);
