@@ -177,3 +177,46 @@ test('proxy targets use the first finite ray hit across levels, with a floor and
   // The angled ray reaches the console island first even though its floor endpoint lies outside the island.
   assert.equal(hit({ worldX: -7.2, aimX: 0.8, aimY: -0.6 }), 2.25);
 });
+
+test('subs never stand on a runway or apron', async () => {
+  const { DETROIT_CONCERT_ACTS, resolveConcertActStage } = await vite.ssrLoadModule('/src/data/concertSetlist.ts');
+  const { SPEAKER_PROFILES } = await vite.ssrLoadModule('/src/data/speakerProfiles.ts');
+
+  for (const act of DETROIT_CONCERT_ACTS) {
+    const { rig } = resolveConcertActStage(act);
+    const subs = equipment.subwooferPositions(rig);
+    const expectedCount = rig.audioRig.subWall ? Math.max(2, rig.audioRig.subCount) : 0;
+    assert.equal(subs.length, expectedCount, `${act.id}: sub count unchanged`);
+    if (!subs.length) continue;
+
+    const sub = SPEAKER_PROFILES[rig.audioRig.speakerProfile ?? 'touring'].sub;
+    const decks = stageDesign.getPlatforms(rig).filter(p => p.height > 0.05);
+    let leftCount = 0;
+    let rightCount = 0;
+    for (const sPos of subs) {
+      assert.equal(sPos.supportY, 0, `${act.id}: sub at (${sPos.x}, ${sPos.z}) supportY should be 0`);
+      assert.ok(
+        Math.abs(sPos.x) + sub.width / 2 <= rig.stageWidth / 2 + 1e-6,
+        `${act.id}: sub at x=${sPos.x} exceeds stageWidth ${rig.stageWidth}`,
+      );
+      for (const p of decks) {
+        const overlapX = sPos.x + sub.width / 2 > p.x - p.width / 2 + 1e-4 && sPos.x - sub.width / 2 < p.x + p.width / 2 - 1e-4;
+        const overlapZ = sPos.z + sub.depth / 2 > p.z - p.depth / 2 + 1e-4 && sPos.z - sub.depth / 2 < p.z + p.depth / 2 - 1e-4;
+        assert.ok(!(overlapX && overlapZ), `${act.id}: sub at (${sPos.x}, ${sPos.z}) overlaps platform ${p.id}`);
+      }
+      if (sPos.x < 0) leftCount++;
+      else if (sPos.x > 0) rightCount++;
+    }
+    if (act.id === 'detroit-act-5' || act.id === 'detroit-act-6') {
+      assert.equal(leftCount, rightCount, `${act.id}: equal subs left (${leftCount}) and right (${rightCount}) of centre`);
+    }
+  }
+
+  for (const [id, rig] of Object.entries(presets)) {
+    const subs = equipment.subwooferPositions(rig);
+    const bottom = subs.filter(sPos => sPos.level === 0);
+    if (!bottom.length) continue;
+    const meanX = bottom.reduce((sum, sPos) => sum + sPos.x, 0) / bottom.length;
+    assert.ok(Math.abs(meanX) < 1e-6, `RIG_TEMPLATES.${id}: bottom row centred on x=0 (meanX=${meanX})`);
+  }
+});

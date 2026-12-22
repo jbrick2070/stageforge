@@ -19,16 +19,41 @@ export function subwooferPositions(rig: RigConfig) {
   const count = Math.max(2, rig.audioRig.subCount);
   const sub = SPEAKER_PROFILES[rig.audioRig.speakerProfile ?? 'touring'].sub;
   const spacing = sub.width + 0.05;
-  const cabinetsPerRow = Math.max(1, Math.floor((rig.stageWidth - 0.5) / spacing));
-  const columns = Math.ceil(count / Math.ceil(count / cabinetsPerRow));
+  const fill = (n: number, cols: number, cx: number, rowZ: number) =>
+    Array.from({ length: n }, (_, i) => {
+      const level = Math.floor(i / cols);
+      const x = cx + (i % cols - (Math.min(cols, n - level * cols) - 1) / 2) * spacing;
+      const supportY = stageSurfaceHeight(rig, x, rowZ);
+      return { x, y: supportY + (0.5 + level) * sub.height, z: rowZ, supportY, level };
+    });
   const z = rig.stageDepth / 2 + sub.depth / 2 + 0.12;
-  return Array.from({ length: count }, (_, index) => {
-    const level = Math.floor(index / columns);
-    const rowCount = Math.min(columns, count - level * columns);
-    const x = (index % columns - (rowCount - 1) / 2) * spacing;
-    const supportY = stageSurfaceHeight(rig, x, z);
-    return { x, y: supportY + (0.5 + level) * sub.height, z, supportY, level };
-  });
+  const defaultCols = (n: number) => {
+    const cap = Math.max(1, Math.floor((rig.stageWidth - 0.5) / spacing));
+    return Math.ceil(n / Math.ceil(n / cap));
+  };
+  const blocking = getPlatforms(rig).filter(
+    (p) => p.height > 0.05 && p.z + p.depth / 2 > z - sub.depth / 2 && p.z - p.depth / 2 < z + sub.depth / 2,
+  );
+  if (!blocking.length) return fill(count, defaultCols(count), 0, z);
+  const half = rig.stageWidth / 2 - 0.25;
+  let pieces: Array<[number, number]> = half > 0 ? [[-half, half]] : [];
+  for (const p of blocking) {
+    const cl = p.x - p.width / 2 - 0.15, cr = p.x + p.width / 2 + 0.15;
+    pieces = pieces.flatMap(([l, r]): Array<[number, number]> =>
+      cr <= l || cl >= r ? [[l, r]] : [...(cl > l ? [[l, cl] as [number, number]] : []), ...(cr < r ? [[cr, r] as [number, number]] : [])],
+    );
+  }
+  const usable = pieces
+    .map(([l, r]) => ({ l, r, cap: Math.floor((r - l + 0.05) / spacing) }))
+    .filter((p) => p.cap >= 1)
+    .sort((a, b) => a.l - b.l);
+  if (!usable.length) {
+    const front = Math.max(...blocking.map((p) => p.z + p.depth / 2));
+    return fill(count, defaultCols(count), 0, front + sub.depth / 2 + 0.12);
+  }
+  if (usable.length === 1) return fill(count, usable[0].cap, (usable[0].l + usable[0].r) / 2, z);
+  const L = usable[0], R = usable[usable.length - 1], nL = Math.ceil(count / 2);
+  return [...fill(nL, L.cap, (L.l + L.r) / 2, z), ...fill(count - nL, R.cap, (R.l + R.r) / 2, z)];
 }
 
 export function monitorPositions(rig: RigConfig) {

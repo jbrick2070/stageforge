@@ -44,3 +44,5 @@ The renderer constructs deck surfaces and truss spans from the document. Floor f
 ## Saved rigs
 
 New designs record `schemaVersion: 1`. A legacy rig with no `platforms` uses its original rectangular deck and factory truss shapes. An explicit empty `platforms` array represents bare venue floor. New designs store their deck modules and local truss vertices in JSON. Dimensions used for venue framing and the cumulative length of a custom path are derived when applying or importing a plan. On reload the application restores the latest applied design and its equipment from browser storage. JSON exports are portable named copies.
+
+When a runway or apron reaches into the subwoofer row, the cabinets split onto the floor to the left and right of it so the DJ stays visible from the front seats.
