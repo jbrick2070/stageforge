@@ -148,6 +148,11 @@ describe('Sprint 2: fixture optics, HG haze, tungsten thermal lag, glare coronas
     assert.equal(sys.mesh.userData.exportRole, 'preview');
     assert.equal(sys.mesh.frustumCulled, false);
     assert.equal(sys.getStats().bufferBytes, 256 * 13 * 4);
+    assert.equal(sys.material.uniforms.uHeadset.value, 0);
+    sys.setHeadset(true);
+    assert.equal(sys.material.uniforms.uHeadset.value, 1);
+    sys.setHeadset(false);
+    assert.equal(sys.material.uniforms.uHeadset.value, 0);
 
     sys.beginFrame();
     for (let i = 0; i < 300; i++) {

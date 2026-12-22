@@ -221,4 +221,10 @@ export const XR_LAZY_PRECACHE_MODULES = Object.freeze([
     chunkPattern: /(?:^|\/)crowdNeighbours-[^/]+\.js$/,
     requireDeferredSchema: false,
   }),
+  Object.freeze({
+    id: 'ledWallGlow',
+    facadeSuffix: '/src/engine/ledWallGlow.ts',
+    chunkPattern: /(?:^|\/)ledWallGlow-[^/]+\.js$/,
+    requireDeferredSchema: false,
+  }),
 ]);

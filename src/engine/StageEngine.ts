@@ -249,6 +249,7 @@ import type { CurtainBladeBarInput } from './curtainBladeBatch';
 import type { PixelCellLayoutId } from './pixelFxEngine';
 import { ConcertOpticsDirector } from './concertOpticsDirector';
 import { XrRoomTint } from './xrRoomTint';
+import type { LedWallGlow } from './ledWallGlow';
 import { buildLocalCellLayout, MultiCellFaceBatch, type LocalCellDescriptor } from './multiCellFaces';
 import { createMissingMediaSlate, WallPlayer, type SecondaryScreenState, type StageScreen } from './StageScreens';
 import { applyDemoLighting, DEMO_BLACKOUT_STEPS, demoFade, easyShowPosition, isDemoOpeningBlack } from '../data/demoLighting';
@@ -744,6 +745,8 @@ export class StageEngine {
   private deckSheen!: DeckSheenController;
   private neonFrame!: NeonFrameController;
   private glareSystem!: GlareAndHaloSystem;
+  private ledWallGlow: LedWallGlow | null = null;
+  private ledWallGlowParams: [number, number, number, number, number, number] | null = null;
   private glareUserEnabled = true;
   private multiCellFaces!: MultiCellFaceBatch;
   private opticsDirector!: ConcertOpticsDirector;
@@ -1483,6 +1486,15 @@ export class StageEngine {
     this.batcher.registerShaderProxy(volumetricBeamProxy);
     this.neonFrame = new NeonFrameController(this.scene, this.renderTier, this.renderer.domElement.height);
     this.glareSystem = new GlareAndHaloSystem(this.scene);
+    this.glareSystem.setHeadset(Boolean(this.xrShowLighting));
+    if (this.xrShowLighting) {
+      void import('./ledWallGlow').then(({ LedWallGlow }) => {
+        if (this.disposed) return;
+        const glow = new LedWallGlow(this.scene);
+        if (this.ledWallGlowParams) glow.place(...this.ledWallGlowParams);
+        this.ledWallGlow = glow;
+      }).catch(() => {});
+    }
     this.multiCellFaces = new MultiCellFaceBatch();
     this.scene.add(this.multiCellFaces.mesh);
     this.scene.background = this.backgroundColor.clone();
@@ -7021,6 +7033,8 @@ export class StageEngine {
       if (!isPhysicalDmxUniverse(universe)) this.extendedSimDmx.set(universe, new Uint8Array(512));
     }
     this.ledWallMats = [];
+    this.ledWallGlowParams = null;
+    this.ledWallGlow?.clear();
     this.overheadScreen = undefined;
     this.allLedMaterials = [];
     this.djStripMat = null;
@@ -7296,6 +7310,11 @@ export class StageEngine {
       if (primary) {
         this.ledWallMats.push(material);
         this.overheadScreen = panel;
+        if (this.xrShowLighting && !this.signalTower && !placement.pitch && !placement.roll) {
+          const yawRad = THREE.MathUtils.degToRad(placement.yaw);
+          this.ledWallGlowParams = [placement.x, placement.y, placement.z, yawRad, width, height];
+          this.ledWallGlow?.place(placement.x, placement.y, placement.z, yawRad, width, height);
+        }
       }
       else {
         material.uniforms.uMode.value = LED_MODE_INDEX.custom;
@@ -7371,6 +7390,10 @@ export class StageEngine {
         Object.assign(wallMesh.userData, cabinetMetadata(wall));
         this.rigGroup.add(wallMesh);
         this.overheadScreen = wallMesh;
+        if (this.xrShowLighting && !this.signalTower) {
+          this.ledWallGlowParams = [wall.x, wallY, wallZ, 0, wall.width, wall.height];
+          this.ledWallGlow?.place(wall.x, wallY, wallZ, 0, wall.width, wall.height);
+        }
 
         if (rig.ledWall.cabinets) {
           const backs = this.createLedCabinetBacks(wall, -0.01);
@@ -8958,6 +8981,7 @@ export class StageEngine {
     if (this.standby && this.artNetPreview?.source === 'external') this.previewRig();
     if (this.isViewportInStandby()) {
       this.glareSystem.finishFrame(true);
+      this.ledWallGlow?.update(this.whiteColor, this.whiteColor, 0, true);
       this.multiCellFaces.beginFrame();
       this.multiCellFaces.commit();
       this.opticsDirector.updateStandby(this.lastPoolTime, this.whiteColor);
@@ -10457,6 +10481,7 @@ export class StageEngine {
       m.uniforms.uBeatPulse.value = previewFlash.beatPulse;
       if (m.uniforms.uFlashLimited) m.uniforms.uFlashLimited.value = ledFlashLimitedUniform;
     }
+    this.ledWallGlow?.update(previewPrimaryColor, previewAccentColor, previewLedBright, blackoutActive || darkOpening || previewMaster <= 0.001 || !glareAllowed || !this.previewHasMainWall);
     this.updateSideCamera(demo, previewLedBright);
     if ((this.liveScreenTexture || this.mainBorrowedTex) && this.ledWallMats[0]) {
       this.ledWallMats[0].uniforms.uMode.value = LED_MODE_INDEX.custom;
@@ -10943,6 +10968,9 @@ export class StageEngine {
     this.sbsStereoView?.dispose(this.renderer);
     this.sbsStereoView = null;
     this.glareSystem?.dispose();
+    this.ledWallGlowParams = null;
+    this.ledWallGlow?.dispose();
+    this.ledWallGlow = null;
     this.opticsDirector?.dispose();
     this.multiCellFaces?.dispose();
     this.pendingCrowdNeighbours?.dispose();

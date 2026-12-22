@@ -38,6 +38,7 @@ export interface GlareStats {
 
 export const GLARE_CORONA_VERT = /* glsl */ `
   #include <clipping_planes_pars_vertex>
+  uniform float uHeadset;
   attribute vec3 aOrigin;
   attribute vec4 aAimCone;      // xyz = unit aim direction, w = lobe exponent (4.5..22)
   attribute vec4 aColorPower;   // rgb = linear color, w = effective power >= 0
@@ -93,8 +94,8 @@ export const GLARE_CORONA_VERT = /* glsl */ `
     // Derive world radius from style curve and cap strictly to ~8% of active eye viewport height
     // using the active eye's projectionMatrix[1][1] (stereo-safe, zero CPU camera state).
     float baseRadius = max(0.04, aRadiusStyle.x);
-    float desiredRadius = baseRadius * (0.45 + 1.35 * onAxis) * sqrt(clamp(power, 0.0, 4.0));
-    float maxViewportRadius = 0.08 * eyeDepth / max(0.25, abs(projectionMatrix[1][1]));
+    float desiredRadius = baseRadius * (0.45 + 1.35 * onAxis) * sqrt(clamp(power, 0.0, 4.0)) * mix(1.0, 1.5, uHeadset);
+    float maxViewportRadius = mix(0.08, 0.12, uHeadset) * eyeDepth / max(0.25, abs(projectionMatrix[1][1]));
     float worldRadius = min(desiredRadius, maxViewportRadius);
 
     // Extract active-eye camera right & up axes directly from viewMatrix.
@@ -113,6 +114,7 @@ export const GLARE_CORONA_VERT = /* glsl */ `
 
 export const GLARE_CORONA_FRAG = /* glsl */ `
   #include <clipping_planes_pars_fragment>
+  uniform float uHeadset;
   varying vec2 vQuad;
   varying vec3 vColor;
   varying float vGain;
@@ -129,7 +131,7 @@ export const GLARE_CORONA_FRAG = /* glsl */ `
     // Hot optical core + smooth halation veil (all smoothstep edges strictly increasing).
     float core = 1.45 * exp(-28.0 * r2);
     float haloFade = 1.0 - smoothstep(0.18, 1.0, r);
-    float halo = (0.24 / (1.0 + pow(4.2 * r, 2.4))) * haloFade;
+    float halo = (mix(0.24, 0.32, uHeadset) / (1.0 + pow(mix(4.2, 3.2, uHeadset) * r, 2.4))) * haloFade;
 
     // Optional six-point iris diffraction star on narrow beam / bright on-axis emitters.
     float star = 0.0;
@@ -208,6 +210,7 @@ export class GlareAndHaloSystem {
 
     const mat = new THREE.ShaderMaterial({
       clipping: true,
+      uniforms: { uHeadset: { value: 0 } },
       vertexShader: GLARE_CORONA_VERT,
       fragmentShader: GLARE_CORONA_FRAG,
       transparent: true,
@@ -230,6 +233,10 @@ export class GlareAndHaloSystem {
     this.material = mat;
     this.mesh = mesh;
     scene.add(mesh);
+  }
+
+  setHeadset(on: boolean): void {
+    this.material.uniforms.uHeadset.value = on ? 1 : 0;
   }
 
   setEnabled(enabled: boolean): void {
