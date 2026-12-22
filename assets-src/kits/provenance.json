@@ -1,0 +1,56 @@
+{
+  "description": "StageForge Easy Build starter kit preview pictures rendered directly from the application's own four starter stages.",
+  "sourceCommit": "387f75a9952e1884d98b44efdc70df8706192d04",
+  "date": "2026-12-22",
+  "licence": "MIT",
+  "captureSteps": [
+    "Build production web bundle (npm run build:web).",
+    "Open /?probe&no-sw&ui=focused at 1280x720 in headless Chromium with hardware WebGL.",
+    "Open Build, pick each starter kit, close the Build panel, and switch to Watch mode.",
+    "For club, festival, and laser-dome: click Play demo, seek to 45 s via window.stageforgeProbe.seekTrack(45), wait 2 s, and capture the stage canvas with window.stageforgeProbe.redrawAndCapture() (no UI overlays).",
+    "For empty: wait for 3 animation frames without playing music and capture the stage canvas with window.stageforgeProbe.redrawAndCapture().",
+    "Center-cover draw onto a 480x270 canvas and encode as WebP quality 0.8 (each under 45 KB)."
+  ],
+  "files": [
+    {
+      "path": "public/kits/club.webp",
+      "shows": "Club starter stage lit at 45 s with LED equalizer wall, DJ booth, dual beams, and crowd",
+      "bytes": 16468,
+      "width": 480,
+      "height": 270,
+      "timestampSeconds": 45,
+      "quality": 0.8,
+      "sha256": "621978b8837804419b4b2af9f99b999fe2b7acbfdc5650f596ded3d8f6907fc7"
+    },
+    {
+      "path": "public/kits/festival.webp",
+      "shows": "Festival starter stage lit at 45 s with three truss rows, runway, LED wall, and lasers",
+      "bytes": 13942,
+      "width": 480,
+      "height": 270,
+      "timestampSeconds": 45,
+      "quality": 0.8,
+      "sha256": "9eae24ae350bfa5b9296b09e8153585c910f1d8075451e1923b10062ab6bd3e3"
+    },
+    {
+      "path": "public/kits/laser-dome.webp",
+      "shows": "Laser dome starter stage lit at 45 s with overhead ring truss, LED wall, and laser fans",
+      "bytes": 18964,
+      "width": 480,
+      "height": 270,
+      "timestampSeconds": 45,
+      "quality": 0.8,
+      "sha256": "e7e0bdeae69b28f7ac137018f4b00ea91697952c8e604ce927e2ff5e072e66a4"
+    },
+    {
+      "path": "public/kits/empty.webp",
+      "shows": "Start empty arena deck with clean StageForge LED screen and DJ booth",
+      "bytes": 2598,
+      "width": 480,
+      "height": 270,
+      "timestampSeconds": null,
+      "quality": 0.8,
+      "sha256": "bd16ff437647b4baa4734d1b3ed7cba8bfea2373f5b207023a240a72315274b8"
+    }
+  ]
+}

@@ -180,6 +180,13 @@ test('starter kit cards show phone badges before pick, and picker fits 390x844',
   try {
     await page.goto('/?probe&no-sw&ui=focused');
     await page.getByTestId('cinema-build').click();
+    for (const id of ['club', 'festival', 'laser-dome', 'empty']) {
+      const card = page.getByTestId(`easy-kit-${id}`);
+      await card.scrollIntoViewIfNeeded();
+      await expect(card).toBeVisible();
+      const img = card.locator('.easy-kit-picture');
+      await expect.poll(() => img.evaluate((el) => el.complete ? el.naturalWidth : 0)).toBe(480);
+    }
     for (const id of ['club', 'festival', 'laser-dome']) {
       const badge = page.getByTestId(`easy-kit-badge-${id}`);
       await expect(badge).toHaveAttribute('data-friendly', 'false');
@@ -190,6 +197,7 @@ test('starter kit cards show phone badges before pick, and picker fits 390x844',
     await expect(emptyBadge).toContainText('Runs well on phones');
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     await page.screenshot({ path: test.info().outputPath('sprint123-kits-390.png') });
+    await page.getByTestId('easy-kit-empty').scrollIntoViewIfNeeded();
     await page.getByTestId('easy-kit-empty').click();
     await expect(page.getByTestId('easy-phone-badge')).toContainText('Runs well on phones');
   } finally {
@@ -282,4 +290,50 @@ test('changing mood while the demo plays keeps Auto-LD active', async ({ page })
   expect(summary.washIntensity).toBeGreaterThanOrEqual(0.4);
   await expect(page.getByTestId('easy-lights-driver')).toHaveAttribute('data-auto', 'true');
   await expect(page.getByText('Desk took over from Auto-LD')).toHaveCount(0);
+});
+
+test('desktop picker shows four kit pictures without phone badges; landscape phone hides pictures', async ({ browser }) => {
+  const desktopCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const desktopPage = await desktopCtx.newPage();
+  try {
+    await desktopPage.goto('/?probe&no-sw&ui=focused');
+    await desktopPage.getByTestId('mode-rail-build').click();
+    const picker = desktopPage.locator('.easy-build-kits');
+    await expect(picker).toBeVisible();
+    for (const id of ['club', 'festival', 'laser-dome', 'empty']) {
+      const img = desktopPage.getByTestId(`easy-kit-${id}`).locator('.easy-kit-picture');
+      await expect.poll(() => img.evaluate((el) => el.complete ? el.naturalWidth : 0)).toBe(480);
+      await expect(desktopPage.getByTestId(`easy-kit-badge-${id}`)).toHaveCount(0);
+    }
+    const box = await picker.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height).toBeLessThanOrEqual(800);
+    await desktopPage.getByTestId('easy-kit-empty').click();
+    await expect(desktopPage.getByTestId('easy-phone-badge')).toHaveCount(0);
+  } finally {
+    await desktopCtx.close();
+  }
+
+  const phoneCtx = await browser.newContext({
+    viewport: { width: 844, height: 390 },
+    isMobile: true,
+    hasTouch: true,
+  });
+  const phonePage = await phoneCtx.newPage();
+  try {
+    await phonePage.goto('/?probe&no-sw&ui=focused');
+    await phonePage.getByTestId('cinema-build').click();
+    await expect(phonePage.locator('.easy-build-kits')).toBeVisible();
+    const imgs = phonePage.locator('.easy-kit-picture');
+    expect(await imgs.count()).toBe(4);
+    for (let i = 0; i < 4; i++) {
+      await expect(imgs.nth(i)).not.toBeVisible();
+    }
+    await phonePage.getByTestId('easy-kit-empty').scrollIntoViewIfNeeded();
+    await phonePage.getByTestId('easy-kit-empty').click();
+    await expect(phonePage.getByTestId('easy-phone-badge')).toContainText('Runs well on phones');
+  } finally {
+    await phoneCtx.close();
+  }
 });

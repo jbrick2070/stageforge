@@ -65,6 +65,10 @@ test('production builds emit a relative manifest and scoped precache under /stag
     const paths = [...settings.xrPrecache, ...settings.editorPrecache];
     assert.ok(!settings.xrPrecache.some(path => /(?:^|\/)(?:models\/gear\/|gearModels-[^/]+\.js)/.test(path)));
     assert.ok(!settings.xrPrecache.some(path => /(?:^|\/)models\/humans\//.test(path)));
+    assert.ok(!settings.xrPrecache.some(path => path.startsWith('kits/')), 'starter kit pictures stay out of headset precache');
+    for (const kit of ['kits/club.webp', 'kits/festival.webp', 'kits/laser-dome.webp', 'kits/empty.webp']) {
+      assert.ok(settings.editorPrecache.includes(kit), `editorPrecache must include ${kit}`);
+    }
     assert.equal(new Set(paths).size, paths.length);
     assert.ok(paths.every((path) => !/^\/|^[\w-]+:/.test(path)));
     assert.ok(settings.editorPrecache.some((path) => /\/StageDesigner-/.test(path)), 'Studio-only authoring panel belongs in the editor precache');

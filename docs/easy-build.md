@@ -23,7 +23,7 @@ The first time you open **Easy Build** (outside `?probe`, automated runs, and Pi
 
 ## Starter Kits
 
-When the active rig was not made by Easy Build (such as Signal Tower or a custom Stage Designer layout), Easy Build opens with four starter kits, each showing its phone badge before you pick it:
+When the active rig was not made by Easy Build (such as Signal Tower or a custom Stage Designer layout), Easy Build opens with four starter kits, each showing a picture of its stage (and its phone badge on phones) before you pick it:
 
 - **Club** — compact 8 m club deck, straight 4 m truss, washes, beams, hazer, and smoke jets.
 - **Festival** — 20 m festival mainstage with a runway, three 11 m truss rows, beams, washes, lasers, floor lasers, floor beam, and smoke jets.

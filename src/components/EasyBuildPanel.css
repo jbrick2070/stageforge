@@ -72,11 +72,18 @@
   align-items: flex-end;
   justify-content: center;
   padding: 16px;
+  min-height: 0;
+  max-height: 100%;
+  box-sizing: border-box;
   pointer-events: none;
 }
 
 .easy-build-kits {
   width: min(680px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  min-height: 0;
+  box-sizing: border-box;
   background: rgba(20, 22, 26, 0.96);
   border: 1px solid #383d47;
   border-radius: 12px;
@@ -123,6 +130,21 @@
 .easy-kit-card:hover {
   border-color: #63c7b2;
   background: #262c34;
+}
+
+.easy-kit-picture {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 5px;
+  display: block;
+}
+
+@media (max-height: 519px) {
+  .easy-kit-picture {
+    display: none;
+  }
 }
 
 .easy-kit-card strong {

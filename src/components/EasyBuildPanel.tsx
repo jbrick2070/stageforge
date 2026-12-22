@@ -1020,15 +1020,26 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
                     className="easy-kit-card"
                     onClick={() => handlePickKit(kit.id)}
                   >
+                    <img
+                      className="easy-kit-picture"
+                      src={`${import.meta.env.BASE_URL}kits/${kit.id}.webp`}
+                      alt=""
+                      width={480}
+                      height={270}
+                      decoding="async"
+                      onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                    />
                     <strong>{kit.title}</strong>
                     <span>{kit.desc}</span>
-                    <span
-                      data-testid={`easy-kit-badge-${kit.id}`}
-                      data-friendly={String(friendly)}
-                      className="easy-phone-badge"
-                    >
-                      {friendly ? 'Runs well on phones' : 'Best on a computer'}
-                    </span>
+                    {phone && (
+                      <span
+                        data-testid={`easy-kit-badge-${kit.id}`}
+                        data-friendly={String(friendly)}
+                        className="easy-phone-badge"
+                      >
+                        {friendly ? 'Runs well on phones' : 'Best on a computer'}
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -1898,13 +1909,15 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
               {totalsText}
             </span>
             {renderSongStatus()}
-            <span
-              data-testid="easy-phone-badge"
-              data-friendly={String(totals.phoneFriendly)}
-              className="easy-phone-badge"
-            >
-              {phoneBadgeText}
-            </span>
+            {phone && (
+              <span
+                data-testid="easy-phone-badge"
+                data-friendly={String(totals.phoneFriendly)}
+                className="easy-phone-badge"
+              >
+                {phoneBadgeText}
+              </span>
+            )}
             {showHazeHint && (
               <button
                 type="button"

@@ -191,6 +191,8 @@ export function stageForgePwa(htmlAssetReferences) {
           if (/-albedo\.webp$/i.test(file)) xrPaths.add(file);
           else if (/\.webp$/i.test(file)) venueEditorTextures.push(file);
         }
+        const kitEditorPictures = publicPaths(config.publicDir, 'kits')
+          .filter((file) => /\.webp$/i.test(file));
 
         const xrPrecache = [...xrPaths].sort();
         // The complete editor chunk graph remains available when a running desk goes offline mid-update.
@@ -203,6 +205,7 @@ export function stageForgePwa(htmlAssetReferences) {
             { includeDynamic: true },
           ),
           ...venueEditorTextures,
+          ...kitEditorPictures,
         ]
           .filter((file) => !xrPaths.has(file)).sort();
         const code = await compileWorker();
