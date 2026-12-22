@@ -112,3 +112,17 @@ test('the batcher says which materials it merged, and tells the dots when that c
   assert.equal(heard.at(-1).replaced.size, 0);
   batcher.dispose();
 });
+
+test('the headset room tint is created only when xrShowLighting is set', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync('src/engine/StageEngine.ts', 'utf8');
+  assert.match(src, /this\.xrRoomTint\s*=\s*this\.xrShowLighting\s*\?\s*new XrRoomTint\(\)\s*:\s*null;/);
+  assert.match(src, /ambient\.color\.lerpColors\(this\.xrRoomTint \? this\.xrRoomTint\.sky : this\.houseLightsDown\.color,/);
+  assert.match(src, /ambient\.groundColor\.lerpColors\(this\.xrRoomTint \? this\.xrRoomTint\.ground : this\.houseLightsDown\.groundColor,/);
+  const { XrRoomTint } = await load('xrRoomTint');
+  const ctorTint = (opts) => (opts?.xrShowLighting ? new XrRoomTint() : null);
+  assert.equal(ctorTint(desktop), null);
+  assert.equal(ctorTint(studioVr), null);
+  assert.ok(ctorTint(headsetPage) instanceof XrRoomTint);
+  assert.ok(ctorTint(headsetShow) instanceof XrRoomTint);
+});

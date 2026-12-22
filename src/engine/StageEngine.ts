@@ -247,6 +247,7 @@ import type { OpticalSceneryPresetId } from './opticalScenerySystem';
 import type { CurtainBladeBarInput } from './curtainBladeBatch';
 import type { PixelCellLayoutId } from './pixelFxEngine';
 import { ConcertOpticsDirector } from './concertOpticsDirector';
+import { XrRoomTint } from './xrRoomTint';
 import { buildLocalCellLayout, MultiCellFaceBatch, type LocalCellDescriptor } from './multiCellFaces';
 import { createMissingMediaSlate, WallPlayer, type SecondaryScreenState, type StageScreen } from './StageScreens';
 import { applyDemoLighting, DEMO_BLACKOUT_STEPS, demoFade, easyShowPosition, isDemoOpeningBlack } from '../data/demoLighting';
@@ -1226,6 +1227,7 @@ export class StageEngine {
   private webXrLease: WebXrLease | null = null;
   /** Installing a festival lighting director permanently selects simulation-only XR show mode. */
   private readonly xrShowLighting?: typeof applyDemoLighting;
+  private readonly xrRoomTint: XrRoomTint | null;
   /** Optional in-memory ambience scalars for custom-stage XR walks (undefined for Studio & Signal Tower). */
   private xrCustomAmbience?: {
     readonly ambientGain: number;
@@ -1332,6 +1334,7 @@ export class StageEngine {
     this.onScreenPlayingChange = options?.onScreenPlayingChange;
     this.renderSettings = parseRenderSettings(options?.renderSettings);
     this.xrShowLighting = options?.xrShowLighting;
+    this.xrRoomTint = this.xrShowLighting ? new XrRoomTint() : null;
     this.crowdPresentation = this.xrShowLighting ? 'posed' : 'library';
     this.xrCustomAmbience = options?.xrShowLighting ? options?.xrCustomAmbience : undefined;
     this.webXrPhysicalOutputInterlock = Boolean(this.xrShowLighting);
@@ -4632,6 +4635,7 @@ export class StageEngine {
     this.lastDemoPrimary = '';
     this.lastDemoAccent = '';
     this.showFillEnvelope?.reset();
+    this.xrRoomTint?.reset();
     this.setShowState(opening);
     // The XR frame clears the layer once Three binds its target for that frame.
     if (!this.webXrLease) this.clearStage();
@@ -8911,6 +8915,7 @@ export class StageEngine {
       this.multiCellFaces.commit();
       this.opticsDirector.updateStandby(this.lastPoolTime, this.whiteColor);
       this.showFillEnvelope?.reset();
+      this.xrRoomTint?.reset();
       resetTungstenFilamentState(this.blinderTungsten);
       return false;
     }
@@ -10494,6 +10499,21 @@ export class StageEngine {
       this.houseAmbient.intensity = 0.36 * legacyScale;
       this.scene.environmentIntensity = 0.55 * legacyScale;
     }
+    if (this.xrRoomTint) {
+      const tintLed = this.previewHasMainWall && this.ledWallMats.length ? previewLedBright : 0;
+      this.xrRoomTint.step({
+        dt,
+        dark: isShowDark,
+        power: activeLightPower,
+        led: tintLed,
+        blinder: previewBlinder,
+        primary: previewPrimaryColor,
+        accent: previewAccentColor,
+      }, this.houseLightsDown.color, this.houseLightsDown.groundColor);
+      this.houseAmbient.color.copy(this.xrRoomTint.sky);
+      this.houseAmbient.groundColor.copy(this.xrRoomTint.ground);
+      this.houseAmbient.intensity *= this.xrRoomTint.lift;
+    }
 
     // House lights up: a brighter, warmer room, down to the normal room light. Blackout and master win at once.
     // Coming up takes at least a second, so Restart or a jump back in the music can't flash the room.
@@ -10504,8 +10524,8 @@ export class StageEngine {
       this.houseLightsApplied = houseLevel;
       const ambient = this.houseAmbient;
       ambient.intensity += (this.houseLightsUp.intensity - ambient.intensity) * houseLevel;
-      ambient.color.lerpColors(this.houseLightsDown.color, this.houseLightsUp.color, houseLevel);
-      ambient.groundColor.lerpColors(this.houseLightsDown.groundColor, this.houseLightsUp.groundColor, houseLevel);
+      ambient.color.lerpColors(this.xrRoomTint ? this.xrRoomTint.sky : this.houseLightsDown.color, this.houseLightsUp.color, houseLevel);
+      ambient.groundColor.lerpColors(this.xrRoomTint ? this.xrRoomTint.ground : this.houseLightsDown.groundColor, this.houseLightsUp.groundColor, houseLevel);
     }
 
     // Steer the two existing non-shadowing side fills with the brightest preview fixtures.
