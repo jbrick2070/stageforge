@@ -26,12 +26,17 @@ const {
   EASY_PIECE_KINDS,
   EASY_PIECE_MAX,
   EASY_SCENERY_MAX,
+  addPiece,
+  newPiece,
   parsePieceTuples,
   piecePlatforms,
   pieceProps,
+  placePiece,
   readPieces,
+  removePiece,
   sceneryFeet,
   settlePieces,
+  twinPiece,
 } = await vite.ssrLoadModule('/src/data/easyPieces.ts');
 const { INITIAL_SHOW_STATE } = await vite.ssrLoadModule('/src/data/showSeed.ts');
 const { DJ_BOOTH_Z } = await vite.ssrLoadModule('/src/data/stageEquipment.ts');
@@ -291,4 +296,60 @@ test('round-trips all 8 kinds across all 4 rooms, leaves rig.stageHeight alone, 
   assert.equal(pieceProps([[1, 'm', 0, 0, 100, 0, 0]]).length, 1);
   assert.equal(easyPlatforms(arenaBase).length, 1);
   assert.equal(easyPiecesLost({ ...arenaBase, pieces: [[1, 'b', 9900, 0, 200, 200, 0]] }), 1);
+});
+
+test('Sprint 146 helpers: placePiece, removePiece, addPiece, and twinPiece', () => {
+  const space = easyPieceSpace(arenaBase);
+
+  // placePiece refuses overlap and deck that would knock out scenery, accepts swapping two pieces
+  const wRight = newPiece([], 'w', 9, 0, space);
+  const placed1 = placePiece([], [wRight], space);
+  assert.ok(placed1);
+  assert.equal(placePiece(placed1, [[2, 'b', 900, 0, 200, 200, 0]], space), null);
+
+  const wLeft = [2, 'w', -900, 0, 400, 200, 0];
+  const pair = placePiece(placed1, [wLeft], space);
+  assert.equal(pair.length, 2);
+  const swapped = placePiece(pair, [
+    [wRight[0], 'w', -900, 0, 400, 200, 0],
+    [2, 'w', 900, 0, 400, 200, 0],
+  ], space);
+  assert.ok(swapped);
+  assert.equal(swapped.find((p) => p[0] === wRight[0])[2], -900);
+  assert.equal(swapped.find((p) => p[0] === 2)[2], 900);
+
+  // Star standing on a wing past D/2: removePiece refuses removing the wing, and placePiece refuses moving it out from under the star
+  const frontWing = newPiece([], 'w', 9, 4.5, space);
+  const placedFront = placePiece([], [frontWing], space);
+  const starOnWing = placePiece(placedFront, [[2, 's', 900, 450, 60, 0, 0]], space);
+  assert.ok(starOnWing);
+  assert.equal(removePiece(starOnWing, frontWing[0], space), null);
+  assert.equal(placePiece(starOnWing, [[frontWing[0], 'w', -900, 450, 400, 200, 0]], space), null);
+  assert.equal(removePiece(starOnWing, 2, space).length, 1);
+
+  // addPiece finds a legal place for each of the 8 kinds on each of the 4 starter stages
+  for (const [kitName, kit] of Object.entries(EASY_KITS)) {
+    const kitSpace = easyPieceSpace(kit);
+    for (const spec of EASY_PIECE_KINDS) {
+      const res = addPiece([], spec.kind, kitSpace);
+      assert.ok(res && res.pieces.length === 1, `Expected addPiece(${spec.kind}) to fit on kit ${kitName}`);
+    }
+  }
+
+  // Adding Wing twice puts the first on the right (+x) and the second on the left (-x)
+  const w1 = addPiece([], 'w', space);
+  assert.ok(w1);
+  assert.ok(w1.pieces[0][2] > 0);
+  const w2 = addPiece(w1.pieces, 'w', space);
+  assert.ok(w2);
+  const second = w2.pieces.find((p) => p[0] === w2.id);
+  assert.ok(second[2] < 0);
+
+  // twinPiece mirrors x and scenery turn (360 - turn) % 360
+  const s1 = [[1, 's', 350, -100, 80, 45, 0]];
+  const tw = twinPiece(s1, 1, space);
+  assert.ok(tw);
+  assert.deepEqual(tw.pieces.find((p) => p[0] === tw.id), [2, 's', -350, -100, 80, 315, 0]);
+  // Within 0.25 m of centre returns null
+  assert.equal(twinPiece([[1, 's', 20, -100, 80, 45, 0]], 1, space), null);
 });

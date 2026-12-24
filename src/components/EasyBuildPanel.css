@@ -973,3 +973,135 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* Sprint 146: Lights / Pieces switch & Pieces tray */
+.easy-mode-switch {
+  pointer-events: auto;
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  height: 40px;
+  border-right: 1px solid #30343c;
+  border-bottom: 1px solid #30343c;
+  background: rgba(18, 20, 24, 0.98);
+}
+
+.easy-mode-btn {
+  min-height: 40px;
+  border: none;
+  background: transparent;
+  color: #b4becc;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.easy-mode-btn:hover {
+  color: #f1f5f9;
+  background: #232830;
+}
+
+.easy-mode-btn[aria-pressed="true"] {
+  background: #203731;
+  color: #a9f9e4;
+  box-shadow: inset 0 -2px 0 #58c9b0;
+}
+
+.easy-pieces-tray {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.easy-piece-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 5px;
+  margin-top: 4px;
+}
+
+.easy-build-root--phone .easy-piece-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.easy-piece-add-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 44px;
+  padding: 5px 4px;
+  border-radius: 6px;
+  border: 1px solid #353a43;
+  background: #20232a;
+  color: #eef2f6;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.15;
+  text-align: center;
+  cursor: pointer;
+}
+
+.easy-piece-add-btn svg {
+  width: 30px;
+  height: 18px;
+}
+
+.easy-piece-add-btn:hover:not(:disabled) {
+  border-color: #5bc6af;
+  background: #262c34;
+}
+
+.easy-piece-add-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.easy-piece-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.easy-piece-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 26px;
+  gap: 3px;
+  align-items: stretch;
+}
+
+.easy-build-root--phone .easy-piece-row {
+  grid-template-columns: minmax(0, 1fr) 40px;
+}
+
+.easy-piece-row-btn {
+  min-height: 30px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  border: 1px solid #353a43;
+  background: #1e2128;
+  color: #e4e8ee;
+  font-size: 10.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.easy-piece-row-btn[aria-pressed="true"] {
+  border-color: #58c9b0;
+  background: #203731;
+  color: #b4fceb;
+}
+
+.easy-piece-count {
+  margin: 6px 0 0;
+  font-size: 10.5px;
+  color: #9ba5b4;
+}
+
+.easy-build-root--phone .easy-mode-switch {
+  border-right: none;
+}

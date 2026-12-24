@@ -11,6 +11,7 @@ import {
   EASY_ROOM_LIMITS,
   easyLookPatch,
   easyNamePatch,
+  easyPiecesLost,
   easySlotsFor,
   easyTotals,
   trussChangeLoss,
@@ -38,6 +39,7 @@ import {
 import { COLOR_PALETTES } from '../data/showSeed';
 import { AI_RECIPE_PARSE_ERROR, buildAiRecipePrompt, extractRecipeFromAiReply } from '../data/easyBuildAi';
 import { EasySlotLayer, slotKey, type ProjectedSlotCandidate } from './EasySlotLayer';
+import EasyPiecesTray from './EasyPiecesTray';
 import { EquipmentThumbnail } from './EquipmentThumbnail';
 import EasyCoach from './EasyCoach';
 import './EasyBuildPanel.css';
@@ -205,6 +207,8 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
 }) => {
   const recipe = recipeFromRig(rig, look);
   const [mirror, setMirror] = useState(true);
+  const [trayMode, setTrayMode] = useState<'lights' | 'pieces'>('lights');
+  const [selectedPiece, setSelectedPiece] = useState<number | null>(null);
   const [status, setStatus] = useState('');
   const [phoneTab, setPhoneTab] = useState<'parts' | 'stage' | 'mood'>('parts');
   const [dragGhost, setDragGhost] = useState<{ letter: string; x: number; y: number } | null>(null);
@@ -219,6 +223,11 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   useEffect(() => {
     setPendingTruss(null);
   }, [recipeKey]);
+  useEffect(() => {
+    if (selectedPiece !== null && !recipe?.pieces?.some((p) => p[0] === selectedPiece)) {
+      setSelectedPiece(null);
+    }
+  }, [recipeKey, selectedPiece]);
   const [aiOpen, setAiOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [aiWish, setAiWish] = useState('');
@@ -354,6 +363,15 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
       if (popped.length) triggerPop(popped);
     }
     return ok;
+  };
+
+  const applyStageGuard = (nextRaw: EasyRecipe, gesture?: symbol): boolean => {
+    const lost = easyPiecesLost(nextRaw);
+    if (lost > 0) {
+      setStatus(`That would remove ${lost} pieces. Remove them first.`);
+      return false;
+    }
+    return applyRecipe(nextRaw, gesture);
   };
 
   const handlePickKit = (kitId: keyof typeof EASY_KITS) => {
@@ -1145,6 +1163,32 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     );
   };
 
+  const renderModeSwitch = () => (
+    <div role="group" aria-label="What to add" className="easy-mode-switch">
+      <button
+        type="button"
+        data-testid="easy-mode-lights"
+        aria-pressed={trayMode === 'lights'}
+        className="easy-mode-btn"
+        onClick={() => setTrayMode('lights')}
+      >
+        Lights
+      </button>
+      <button
+        type="button"
+        data-testid="easy-mode-pieces"
+        aria-pressed={trayMode === 'pieces'}
+        className="easy-mode-btn"
+        onClick={() => {
+          setSlotMenu(null);
+          setTrayMode('pieces');
+        }}
+      >
+        Pieces
+      </button>
+    </div>
+  );
+
   const renderPartsContent = () => (
     <>
       <button
@@ -1158,77 +1202,91 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
         <span>{mirror ? 'On' : 'Off'}</span>
       </button>
 
-      <div>
-        <p className="easy-group-title">On the truss</p>
-        <div className="easy-part-list">
-          {EASY_HUNG_PARTS.map((part) => {
-            const count = countLetter(recipe, part.letter);
-            return (
-              <div key={part.letter} className="easy-part-row">
-                <button
-                  type="button"
-                  data-testid={`easy-part-${part.letter}`}
-                  className="easy-part-btn"
-                  onPointerDown={(e) => beginPointerDrag(e, 'tray', part.letter)}
-                  onClick={() => handleAddPart(part.letter)}
-                >
-                  <EquipmentThumbnail type={part.type} className="w-10 h-10" />
-                  <span className="easy-part-meta">
-                    <span>{part.label}</span>
-                    <span className="easy-part-count">{count}</span>
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  data-testid={`easy-part-remove-${part.letter}`}
-                  aria-label={`Remove ${part.label}`}
-                  className="easy-part-remove"
-                  disabled={count === 0}
-                  onClick={() => handleRemovePart(part.letter)}
-                >
-                  −
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      </div>
+      {trayMode === 'pieces' ? (
+        <EasyPiecesTray
+          recipe={recipe}
+          mirror={mirror}
+          selectedId={selectedPiece}
+          onSelect={setSelectedPiece}
+          onApply={(next) => applyRecipe(next)}
+          onStatus={setStatus}
+          phone={phone}
+        />
+      ) : (
+        <>
+          <div>
+            <p className="easy-group-title">On the truss</p>
+            <div className="easy-part-list">
+              {EASY_HUNG_PARTS.map((part) => {
+                const count = countLetter(recipe, part.letter);
+                return (
+                  <div key={part.letter} className="easy-part-row">
+                    <button
+                      type="button"
+                      data-testid={`easy-part-${part.letter}`}
+                      className="easy-part-btn"
+                      onPointerDown={(e) => beginPointerDrag(e, 'tray', part.letter)}
+                      onClick={() => handleAddPart(part.letter)}
+                    >
+                      <EquipmentThumbnail type={part.type} className="w-10 h-10" />
+                      <span className="easy-part-meta">
+                        <span>{part.label}</span>
+                        <span className="easy-part-count">{count}</span>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid={`easy-part-remove-${part.letter}`}
+                      aria-label={`Remove ${part.label}`}
+                      className="easy-part-remove"
+                      disabled={count === 0}
+                      onClick={() => handleRemovePart(part.letter)}
+                    >
+                      −
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
 
-      <div>
-        <p className="easy-group-title">On the floor</p>
-        <div className="easy-part-list">
-          {EASY_FLOOR_PARTS.map((part) => {
-            const count = countLetter(recipe, part.letter);
-            return (
-              <div key={part.letter} className="easy-part-row">
-                <button
-                  type="button"
-                  data-testid={`easy-part-${part.letter}`}
-                  className="easy-part-btn"
-                  onPointerDown={(e) => beginPointerDrag(e, 'tray', part.letter)}
-                  onClick={() => handleAddPart(part.letter)}
-                >
-                  <EquipmentThumbnail type={part.type} className="w-10 h-10" />
-                  <span className="easy-part-meta">
-                    <span>{part.label}</span>
-                    <span className="easy-part-count">{count}</span>
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  data-testid={`easy-part-remove-${part.letter}`}
-                  aria-label={`Remove ${part.label}`}
-                  className="easy-part-remove"
-                  disabled={count === 0}
-                  onClick={() => handleRemovePart(part.letter)}
-                >
-                  −
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      </div>
+          <div>
+            <p className="easy-group-title">On the floor</p>
+            <div className="easy-part-list">
+              {EASY_FLOOR_PARTS.map((part) => {
+                const count = countLetter(recipe, part.letter);
+                return (
+                  <div key={part.letter} className="easy-part-row">
+                    <button
+                      type="button"
+                      data-testid={`easy-part-${part.letter}`}
+                      className="easy-part-btn"
+                      onPointerDown={(e) => beginPointerDrag(e, 'tray', part.letter)}
+                      onClick={() => handleAddPart(part.letter)}
+                    >
+                      <EquipmentThumbnail type={part.type} className="w-10 h-10" />
+                      <span className="easy-part-meta">
+                        <span>{part.label}</span>
+                        <span className="easy-part-count">{count}</span>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid={`easy-part-remove-${part.letter}`}
+                      aria-label={`Remove ${part.label}`}
+                      className="easy-part-remove"
+                      disabled={count === 0}
+                      onClick={() => handleRemovePart(part.letter)}
+                    >
+                      −
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </>
+      )}
 
       <div
         role="status"
@@ -1254,7 +1312,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
               aria-checked={recipe.room === item.id}
               data-testid={`easy-room-${item.id}`}
               className="easy-pic-card"
-              onClick={() => applyRecipe(parseEasyRecipe({ ...recipe, room: item.id }))}
+              onClick={() => applyStageGuard({ ...recipe, room: item.id })}
             >
               <RoomIcon id={item.id} />
               <span>{item.label}</span>
@@ -1328,7 +1386,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
               aria-checked={recipe.stage === item.id}
               data-testid={`easy-stage-${item.id}`}
               className="easy-pic-card"
-              onClick={() => applyRecipe({ ...recipe, stage: item.id })}
+              onClick={() => applyStageGuard({ ...recipe, stage: item.id })}
             >
               <StageIcon id={item.id} />
               <span>{item.label}</span>
@@ -1355,7 +1413,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
           onPointerCancel={endSliderGesture}
           onBlur={endSliderGesture}
           onChange={(e) =>
-            applyRecipe({ ...recipe, heightM: Number(e.target.value) }, sliderGestureRef.current)
+            applyStageGuard({ ...recipe, heightM: Number(e.target.value) }, sliderGestureRef.current)
           }
         />
       </label>
@@ -1378,7 +1436,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
           onPointerCancel={endSliderGesture}
           onBlur={endSliderGesture}
           onChange={(e) =>
-            applyRecipe({ ...recipe, widthM: Number(e.target.value) }, sliderGestureRef.current)
+            applyStageGuard({ ...recipe, widthM: Number(e.target.value) }, sliderGestureRef.current)
           }
         />
       </label>
@@ -1565,20 +1623,22 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
 
   const renderOverlays = () => (
     <>
-      <EasySlotLayer
-        recipe={recipe}
-        projectPoint={projectPoint}
-        getStageCameraPose={getStageCameraPose}
-        projectedRef={projectedRef}
-        snapTarget={snapTarget}
-        snapTwin={snapTwin}
-        popKeys={popKeys}
-        onSlotPointerDown={(e, ref, letter) => {
-          if (letter) beginPointerDrag(e, 'slot', letter, ref);
-          else draggedRef.current = false;
-        }}
-        onSlotClick={handleSlotClick}
-      />
+      {trayMode === 'lights' && (
+        <EasySlotLayer
+          recipe={recipe}
+          projectPoint={projectPoint}
+          getStageCameraPose={getStageCameraPose}
+          projectedRef={projectedRef}
+          snapTarget={snapTarget}
+          snapTwin={snapTwin}
+          popKeys={popKeys}
+          onSlotPointerDown={(e, ref, letter) => {
+            if (letter) beginPointerDrag(e, 'slot', letter, ref);
+            else draggedRef.current = false;
+          }}
+          onSlotClick={handleSlotClick}
+        />
+      )}
 
       {dragGhost && (
         <div
@@ -1592,7 +1652,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
         </div>
       )}
 
-      {slotMenu && (
+      {trayMode === 'lights' && slotMenu && (
         <div
           ref={menuRef}
           data-testid="easy-slot-menu"
@@ -1812,6 +1872,8 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
               </button>
             </div>
 
+            {phoneTab === 'parts' && renderModeSwitch()}
+
             <div className="easy-sheet-body">
               {shareFallbackUrl && (
                 <input
@@ -1874,6 +1936,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
         className="easy-build-root"
       >
         <div className="easy-build-left">
+          {renderModeSwitch()}
           <div ref={trayRef} className="easy-build-tray">{renderPartsContent()}</div>
           {coach && onCoachDone && (
             <EasyCoach

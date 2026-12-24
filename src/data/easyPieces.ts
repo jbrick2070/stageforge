@@ -604,3 +604,166 @@ export function readPieces(
 
   return out;
 }
+
+function sameTuple(a: EasyPieceTuple, b: EasyPieceTuple): boolean {
+  for (let i = 0; i < 7; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function lowestFreeId(pieces: readonly EasyPieceTuple[]): number {
+  const used = new Set(pieces.map((p) => p[0]));
+  let id = 1;
+  while (used.has(id)) id++;
+  return id;
+}
+
+export function placePiece(
+  pieces: readonly EasyPieceTuple[],
+  changed: readonly EasyPieceTuple[],
+  space: PieceSpace,
+): EasyPieceTuple[] | null {
+  const candidate: EasyPieceTuple[] = pieces.map((p) => [...p] as EasyPieceTuple);
+  for (const raw of changed) {
+    const next: EasyPieceTuple = [...raw] as EasyPieceTuple;
+    const idx = candidate.findIndex((p) => p[0] === next[0]);
+    if (idx >= 0) candidate[idx] = next;
+    else candidate.push(next);
+  }
+  const settled = settlePieces(candidate, space);
+  if (settled.length !== candidate.length) return null;
+  const byId = new Map(settled.map((p) => [p[0], p]));
+  for (const expected of candidate) {
+    const actual = byId.get(expected[0]);
+    if (!actual || !sameTuple(expected, actual)) return null;
+  }
+  return settled;
+}
+
+export function newPiece(
+  pieces: readonly EasyPieceTuple[],
+  kind: EasyPieceKind,
+  x: number,
+  z: number,
+  space: PieceSpace,
+): EasyPieceTuple {
+  const spec = SPEC_BY_KIND.get(kind);
+  if (!spec) throw new Error('Easy Build pieces are not valid.');
+  const id = lowestFreeId(pieces);
+  const xCm = normZero(Math.round(x * 100));
+  const zCm = normZero(Math.round(z * 100));
+  if (spec.category === 'deck') {
+    const wCm = Math.round(spec.width * 100);
+    const dCm = Math.round(spec.depth * 100);
+    const upCm = spec.kind === 'r' ? Math.min(Math.round(spec.up * 100), maxUpCmForSpace(space)) : 0;
+    return [id, spec.kind, xCm, zCm, wCm, dCm, normZero(upCm)];
+  }
+  const allPlatforms = [...space.base, ...piecePlatforms(pieces, space)];
+  const surface = stageSurfaceHeight({ platforms: allPlatforms } as RigConfig, xCm / 100, zCm / 100);
+  const maxPct = Math.floor(((space.heightM - 0.2 - surface) / spec.height) * 100 + 1e-6);
+  const sizePct = Math.min(100, Math.max(35, maxPct));
+  return [id, spec.kind, xCm, zCm, sizePct, 0, 0];
+}
+
+function frontEdgeAt(base: readonly StagePlatform[], defaultFront: number, cx: number, pw: number): number {
+  let front = defaultFront;
+  for (const p of base) {
+    if (Math.abs(cx - p.x) < (pw + p.width) / 2 - TOUCH) {
+      front = Math.max(front, p.z + p.depth / 2);
+    }
+  }
+  return front;
+}
+
+export function addPiece(
+  pieces: readonly EasyPieceTuple[],
+  kind: EasyPieceKind,
+  space: PieceSpace,
+): { pieces: EasyPieceTuple[]; id: number } | null {
+  const spec = SPEC_BY_KIND.get(kind);
+  if (!spec) return null;
+  const candidates: Array<[number, number]> = [];
+  if (spec.category === 'deck') {
+    if (spec.kind === 'r') {
+      candidates.push([0, DJ_BOOTH_Z]);
+    } else {
+      const pw = spec.width;
+      const pd = spec.depth;
+      candidates.push(
+        [space.W / 2 + pw / 2, 0],
+        [-(space.W / 2 + pw / 2), 0],
+        [0, frontEdgeAt(space.base, space.D / 2, 0, pw) + pd / 2],
+        [space.W / 4, frontEdgeAt(space.base, space.D / 2, space.W / 4, pw) + pd / 2],
+        [-space.W / 4, frontEdgeAt(space.base, space.D / 2, -space.W / 4, pw) + pd / 2],
+      );
+    }
+  } else {
+    candidates.push(
+      [space.W / 2 - 1.5, 0],
+      [-(space.W / 2 - 1.5), 0],
+      [space.W / 2 - 1.5, -1],
+      [-(space.W / 2 - 1.5), -1],
+      [space.W / 4, 0],
+      [-space.W / 4, 0],
+    );
+  }
+
+  for (const [cx, cz] of candidates) {
+    const tuple = newPiece(pieces, kind, cx, cz, space);
+    const placed = placePiece(pieces, [tuple], space);
+    if (placed) return { pieces: placed, id: tuple[0] };
+  }
+
+  const maxSide = Math.min(space.W / 2 + 4, space.halfWidth - 0.5);
+  const minRear = -space.D / 2 + 0.5;
+  const maxFront = spec.category === 'deck' ? space.D / 2 + 6 : space.D / 2;
+  const grid: Array<[number, number, number]> = [];
+  for (let gx = -Math.floor(maxSide * 2) / 2; gx <= maxSide + 1e-6; gx += 0.5) {
+    for (let gz = Math.ceil(minRear * 2) / 2; gz <= maxFront + 1e-6; gz += 0.5) {
+      grid.push([gx, gz, Math.hypot(gx, gz - space.D / 2)]);
+    }
+  }
+  grid.sort((a, b) => a[2] - b[2] || Math.abs(a[0]) - Math.abs(b[0]) || (b[0] >= 0 ? 1 : 0) - (a[0] >= 0 ? 1 : 0));
+  for (const [gx, gz] of grid) {
+    const tuple = newPiece(pieces, kind, gx, gz, space);
+    const placed = placePiece(pieces, [tuple], space);
+    if (placed) return { pieces: placed, id: tuple[0] };
+  }
+  return null;
+}
+
+export function removePiece(
+  pieces: readonly EasyPieceTuple[],
+  id: number,
+  space: PieceSpace,
+): EasyPieceTuple[] | null {
+  const remaining = pieces.filter((p) => p[0] !== id);
+  if (remaining.length === pieces.length) return null;
+  const settled = settlePieces(remaining, space);
+  if (settled.length !== remaining.length) return null;
+  const byId = new Map(settled.map((p) => [p[0], p]));
+  for (const expected of remaining) {
+    const actual = byId.get(expected[0]);
+    if (!actual || !sameTuple(expected, actual)) return null;
+  }
+  return settled;
+}
+
+export function twinPiece(
+  pieces: readonly EasyPieceTuple[],
+  id: number,
+  space: PieceSpace,
+): { pieces: EasyPieceTuple[]; id: number } | null {
+  const src = pieces.find((p) => p[0] === id);
+  if (!src || Math.abs(src[2]) <= 25) return null;
+  const spec = SPEC_BY_KIND.get(src[1]);
+  if (!spec) return null;
+  const newId = lowestFreeId(pieces);
+  const twin: EasyPieceTuple =
+    spec.category === 'deck'
+      ? [newId, src[1], normZero(-src[2]), src[3], src[4], src[5], src[6]]
+      : [newId, src[1], normZero(-src[2]), src[3], src[4], normZero(((360 - src[5]) % 360 + 360) % 360), 0];
+  const placed = placePiece(pieces, [twin], space);
+  return placed ? { pieces: placed, id: newId } : null;
+}
