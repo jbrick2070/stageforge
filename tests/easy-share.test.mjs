@@ -11,11 +11,13 @@ const vite = await createServer({
 after(() => vite.close());
 
 const { EASY_KITS } = await vite.ssrLoadModule('/src/data/easyBuild.ts');
+const { INITIAL_SHOW_STATE } = await vite.ssrLoadModule('/src/data/showSeed.ts');
 const {
   decodeEasyRecipe,
   EASY_SHARE_MAX,
   easyShareUrl,
   encodeEasyRecipe,
+  prepareSharedBuild,
   PUBLIC_STUDIO_URL,
 } = await vite.ssrLoadModule('/src/data/easyShare.ts');
 
@@ -151,4 +153,14 @@ test('easyShareUrl uses page origin+pathname on public https hosts and PUBLIC_ST
     pathname: '/C:/x/index.html',
   });
   assert.equal(fileUrl, `${PUBLIC_STUDIO_URL}?build=${enc}`);
+});
+
+test('Sprint 151: prepareSharedBuild returns recipe and resets screen text for an unnamed stage', () => {
+  const unnamed = encodeEasyRecipe({ ...EASY_KITS.club, name: '' });
+  const prepared = prepareSharedBuild(unnamed);
+  assert.deepEqual(prepared.recipe, EASY_KITS.club);
+  assert.deepEqual(prepared.led, {
+    visualMode: INITIAL_SHOW_STATE.led.visualMode,
+    tourText: INITIAL_SHOW_STATE.led.tourText,
+  });
 });

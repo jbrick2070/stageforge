@@ -92,6 +92,10 @@ A setting lasts for that visit only, and nothing is saved. Use `&` instead of `?
 
 **Reading the report.** 95% of frames on time or more is Smooth, 85% or more is Mostly smooth, less is Choppy. If most late frames were caused by the page's own work, a smaller picture won't help and the code needs trimming. If not, the graphics chip is the limit. The [longer checklist](./quest-prep-checklist.md) needs developer tools, so use it only if a report shows a problem.
 
+## Your own stage
+
+A shared Easy Build link opens directly on the headset page when you replace the main page with `xr-show.html?build=...`. Your stage loads in its own colours and haze with its real decks, plays along to the demo track, and never needs the device it was built on. If a stage link is broken or too long, the page opens Signal Tower instead with a short notice.
+
 ## Comfort and quality controls
 
 - Movement is viewpoint teleport only, with a 0.12-second fade-to-black/fade-in blink. There is no default smooth locomotion.

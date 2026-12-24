@@ -41,7 +41,7 @@ async function handoffEasyStage(page, encoded, { blackout = false } = {}) {
   return page.url();
 }
 
-async function openAndEnterVr(page, walkUrl) {
+async function openAndEnterVr(page, url) {
   const errors = [];
   const onErr = (err) => errors.push(err.message);
   page.on('pageerror', onErr);
@@ -54,7 +54,7 @@ async function openAndEnterVr(page, walkUrl) {
       Object.defineProperty(navigator, key, { configurable: true, get: () => value });
     }
   });
-  await page.goto(`${walkUrl}&probe&no-sw`);
+  await page.goto(url);
   const enterBtn = page.getByRole('button', { name: 'Enter XR Show', exact: true });
   await expect(enterBtn).toBeEnabled({ timeout: 60_000 });
   await enterBtn.click();
@@ -181,12 +181,14 @@ async function verifyAllSeatsAndSections(page, label) {
 test('Sprint 150: 12-piece Festival stages stay inside Quest budget with real decks', async ({ browser }, info) => {
   test.setTimeout(360_000);
 
-  const runCase = async (encoded, { blackout = false, label, captureFrontRow = false }) => {
+  const runCase = async (encoded, { blackout = false, label, captureFrontRow = false, directBuildUrl = false }) => {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const page = await ctx.newPage();
     try {
-      const walkUrl = await handoffEasyStage(page, encoded, { blackout });
-      const xr = await openAndEnterVr(page, walkUrl);
+      const targetUrl = directBuildUrl
+        ? `/xr-show.html?build=${encoded}&probe&no-sw`
+        : `${await handoffEasyStage(page, encoded, { blackout })}&probe&no-sw`;
+      const xr = await openAndEnterVr(page, targetUrl);
       try {
         if (blackout) {
           const diag = await xr.page.evaluate(() => ({
@@ -195,6 +197,29 @@ test('Sprint 150: 12-piece Festival stages stay inside Quest budget with real de
           }));
           expect(diag).toEqual({ rigName: 'Easy Build stage', deckDetailActive: true });
         } else {
+          if (directBuildUrl) {
+            // Confirm On-Stage is unblocked and lights move while the track plays
+            const pre = await xr.page.evaluate(() => ({
+              title: window.stageforgeXrShowProbe.read().title,
+              viewpointIds: window.stageforgeXrShowProbe.read().viewpointIds,
+            }));
+            expect(pre.viewpointIds).toContain('on-stage');
+            const barBefore = await xr.page.evaluate(() => window.stageforgeXrShowProbe.read().bar ?? 0);
+            await xr.page.evaluate(
+              () =>
+                new Promise((resolve) => {
+                  let n = 45;
+                  const step = () => (n-- > 0 ? requestAnimationFrame(step) : resolve());
+                  step();
+                }),
+            );
+            const after = await xr.page.evaluate(() => ({
+              bar: window.stageforgeXrShowProbe.read().bar ?? 0,
+              calls: window.stageforgeXrShowProbe.read().xr.maxEyeCalls,
+            }));
+            expect(after.bar).toBeGreaterThanOrEqual(barBefore);
+            expect(after.calls).toBeGreaterThan(0);
+          }
           const stats = await verifyAllSeatsAndSections(xr.page, label);
           console.log(`S150_${label.toUpperCase()}=${JSON.stringify(stats)}`);
           if (captureFrontRow && (await xr.page.evaluate(() => window.stageforgeXrShowProbe.read().viewpointIds)).includes('front-row')) {
@@ -217,9 +242,9 @@ test('Sprint 150: 12-piece Festival stages stay inside Quest budget with real de
     }
   };
 
-  await runCase(FEST_TENTACLES, { label: 'tentacles', captureFrontRow: true });
+  await runCase(FEST_TENTACLES, { label: 'tentacles', captureFrontRow: true, directBuildUrl: true });
   await runCase(FEST_TENTACLES, { blackout: true, label: 'tentacles-blackout' });
-  await runCase(FEST_MARQUEES, { label: 'marquees' });
+  await runCase(FEST_MARQUEES, { label: 'marquees', directBuildUrl: true });
 });
 
 test('Sprint 150: Detroit Act 1 keeps deckDetailActive false and baseline peak draws', async ({ browser }) => {

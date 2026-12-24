@@ -67,6 +67,7 @@ test('production builds emit a relative manifest and scoped precache under /stag
     assert.ok(!settings.xrPrecache.some(path => /(?:^|\/)models\/humans\//.test(path)));
     assert.ok(!settings.xrPrecache.some(path => path.startsWith('kits/')), 'starter kit pictures stay out of headset precache');
     assert.ok(settings.xrPrecache.some(path => /(?:^|\/)stageDetail-[^/]+\.js$/.test(path)), 'stageDetail lazy chunk must be in xrPrecache');
+    assert.ok(settings.xrPrecache.some(path => /(?:^|\/)easyShare-[^/]+\.js$/.test(path)), 'easyShare lazy chunk must be in xrPrecache');
     for (const kit of ['kits/club.webp', 'kits/festival.webp', 'kits/laser-dome.webp', 'kits/empty.webp']) {
       assert.ok(settings.editorPrecache.includes(kit), `editorPrecache must include ${kit}`);
     }

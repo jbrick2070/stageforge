@@ -7,10 +7,13 @@ export const UNREACHABLE_SIGNAL_TOWER_NOTICE = "Couldn't reach Detroit's music, 
 /** Limit waiting for the first response headers on an uncached plain front-door load (dead Wi-Fi / captive portal). */
 export const FRONT_DOOR_RESPONSE_TIMEOUT_MS = 4000;
 
-/** True when the address names a show (`?show=`, `?concert=`) or a visitor's own stage (`?walk=`). */
+/** True when the address names a show (`?show=`, `?concert=`) or a visitor's own stage (`?walk=`, `?build=`). */
 export function addressNamesShow(search: string): boolean {
   const params = new URLSearchParams(search);
-  return (params.get('show') ?? '').trim() !== '' || (params.get('concert') ?? '').trim() !== '' || params.has('walk');
+  return (params.get('show') ?? '').trim() !== ''
+    || (params.get('concert') ?? '').trim() !== ''
+    || params.has('walk')
+    || params.has('build');
 }
 
 /**
@@ -18,9 +21,15 @@ export function addressNamesShow(search: string): boolean {
  * A plain address opens Detroit, at the act in `?act=` or Act 1.
  */
 export function resolveFrontDoor(search: string, isCustom: boolean): ParsedConcertParams & { readonly plain: boolean } {
+  const params = new URLSearchParams(search);
+  if (params.has('build')) {
+    params.delete('show');
+    params.delete('concert');
+    params.delete('act');
+    return { ...parseConcertUrlParams(params.toString()), plain: false };
+  }
   const plain = !isCustom && !addressNamesShow(search);
   if (!plain) return { ...parseConcertUrlParams(search), plain: false };
-  const params = new URLSearchParams(search);
   params.set('concert', 'detroit');
   return { ...parseConcertUrlParams(params.toString()), plain: true };
 }

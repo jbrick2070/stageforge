@@ -233,4 +233,10 @@ export const XR_LAZY_PRECACHE_MODULES = Object.freeze([
     chunkPattern: /(?:^|\/)stageDetail-[^/]+\.js$/,
     requireDeferredSchema: false,
   }),
+  Object.freeze({
+    id: 'easyShare',
+    facadeSuffix: '/src/data/easyShare.ts',
+    chunkPattern: /(?:^|\/)easyShare-[^/]+\.js$/,
+    requireDeferredSchema: false,
+  }),
 ]);

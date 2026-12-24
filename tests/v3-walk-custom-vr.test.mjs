@@ -16,7 +16,8 @@ const { RIG_TEMPLATES } = await compiler.ssrLoadModule('/src/data/presets.ts');
 const { INITIAL_SHOW_STATE, SHOW_CUES } = await compiler.ssrLoadModule('/src/data/showSeed.ts');
 const { makeShowFile } = await compiler.ssrLoadModule('/src/data/showFile.ts');
 const { createStageModel, upsertStageModel } = await compiler.ssrLoadModule('/src/data/stageModels.ts');
-const { MAX_XR_HANDOFF_SHOW_BYTES, XR_HANDOFF_TTL_MS, XR_HANDOFF_MAX_FUTURE_SKEW_MS, verifyXrHandoffEnvelope } = await compiler.ssrLoadModule('/src/xr/xrHandoff.ts');
+const { loadCustomStageForXrWalk, MAX_XR_HANDOFF_SHOW_BYTES, XR_HANDOFF_TTL_MS, XR_HANDOFF_MAX_FUTURE_SKEW_MS, verifyXrHandoffEnvelope } = await compiler.ssrLoadModule('/src/xr/xrHandoff.ts');
+const { encodeEasyRecipe } = await compiler.ssrLoadModule('/src/data/easyShare.ts');
 const { verifyXrHandoffRecord } = await compiler.ssrLoadModule('/src/xr/xrHandoffVerify.ts');
 const {
   deriveXrCustomAmbience,
@@ -404,4 +405,27 @@ test('XR3 nextClearXrViewpoint skips blocked and current viewpoints cleanly', ()
   assert.equal(nextClearXrViewpoint(views, 'foh')?.id, 'balcony');
   assert.equal(nextClearXrViewpoint(views, 'balcony')?.id, 'front-row');
   assert.equal(nextClearXrViewpoint([{ id: 'foh', label: 'FOH', blocked: false }], 'foh'), null);
+});
+
+test('Sprint 151: loadCustomStageForXrWalk opens ?build= links directly and falls back safely on bad links', async () => {
+  const club = { ...EASY_KITS.club, name: 'Neon // Club' };
+  const enc = encodeEasyRecipe(club);
+  const walk = await loadCustomStageForXrWalk(`?build=${enc}`);
+  assert.equal(walk.isCustom, true);
+  assert.equal(walk.title, 'Neon Club');
+  assert.equal(walk.rig.venue, 'club');
+  assert.equal(walk.rig.name, 'Easy Build stage');
+  assert.equal(walk.cues.length, 0);
+  assert.equal(walk.showState.atmo.hazeLevel, club.haze);
+  assert.equal(walk.showState.led.tourText, 'Neon // Club');
+
+  const unnamed = await loadCustomStageForXrWalk(`?build=${encodeEasyRecipe(EASY_KITS.club)}`);
+  assert.equal(unnamed.title, 'Your stage');
+
+  for (const bad of ['?build=', `?build=${enc.slice(0, 10)}`, `?build=${'A'.repeat(3000)}`]) {
+    const fb = await loadCustomStageForXrWalk(bad);
+    assert.equal(fb.isCustom, false, bad);
+    assert.equal(fb.title, 'Signal Tower', bad);
+    assert.equal(fb.fallbackNotice, 'That stage link did not work. Loaded Signal Tower instead.', bad);
+  }
 });

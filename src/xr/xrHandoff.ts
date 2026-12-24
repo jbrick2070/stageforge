@@ -469,7 +469,37 @@ export async function loadCustomStageForXrWalk(search: string): Promise<Resolved
       }
     }).catch(() => {});
   }).catch(() => {});
-  if (!walkId) return defaultSignalTowerWalk();
+  if (!walkId) {
+    if (!params.has('build')) return defaultSignalTowerWalk();
+    let prepareSharedBuild: (typeof import('../data/easyShare'))['prepareSharedBuild'];
+    try {
+      ({ prepareSharedBuild } = await import('../data/easyShare'));
+    } catch {
+      return defaultSignalTowerWalk('Your stage could not load. Loaded Signal Tower instead.');
+    }
+    try {
+      const prepared = prepareSharedBuild(params.get('build') ?? '');
+      const title = prepared.recipe.name
+        ? prepared.recipe.name.replace(/ \/\/ /g, ' ')
+        : 'Your stage';
+      return {
+        ...defaultSignalTowerWalk(),
+        isCustom: true,
+        title,
+        rig: prepared.rig,
+        stage: undefined,
+        cues: [],
+        showState: {
+          ...INITIAL_SHOW_STATE,
+          ...prepared.look,
+          atmo: { ...INITIAL_SHOW_STATE.atmo, hazeLevel: prepared.haze },
+          led: { ...INITIAL_SHOW_STATE.led, ...prepared.led },
+        },
+      };
+    } catch {
+      return defaultSignalTowerWalk('That stage link did not work. Loaded Signal Tower instead.');
+    }
+  }
   if (!WALK_ID_RE.test(walkId)) {
     return defaultSignalTowerWalk('The requested VR stage link was invalid. Loaded Signal Tower instead.');
   }

@@ -112,10 +112,11 @@ export const SHARED_CONFIRM_LABEL = 'Open it';
 export function prepareSharedBuild(raw: string) {
   const recipe = decodeEasyRecipe(raw);
   return {
+    recipe,
     rig: buildRigFromRecipe(recipe),
     look: easyLookPatch(recipe),
     haze: recipe.haze,
-    led: recipe.name ? easyNamePatch(recipe.name) : null,
+    led: easyNamePatch(recipe.name),
   };
 }
 

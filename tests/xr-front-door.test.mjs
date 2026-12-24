@@ -35,6 +35,10 @@ test("a visitor's own stage is never turned into Detroit", () => {
   assert.equal(resolveFrontDoor('', true).plain, false);
   assert.equal(resolveFrontDoor('?walk=abc', false).plain, false);
   assert.equal(resolveFrontDoor('?walk=abc', false).showId, 'signal-tower');
+  assert.equal(addressNamesShow('?build=x'), true);
+  assert.equal(resolveFrontDoor('?build=x', false).plain, false);
+  assert.equal(resolveFrontDoor('?build=x&concert=detroit', false).showId, 'signal-tower');
+  assert.equal(resolveFrontDoor('?build=x&concert=detroit&act=4', false).actIndex, 0);
 });
 
 test('offline, a plain address needs Act 1 music saved or it opens Signal Tower', () => {
