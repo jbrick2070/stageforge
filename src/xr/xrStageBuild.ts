@@ -537,6 +537,7 @@ export class XrStageBuild {
 
   public dispose() {
     this.root.removeFromParent();
+    this.boxes.dispose();
     this.boxGeo.dispose();
     this.boxMat.dispose();
     this.outlineGeo.dispose();

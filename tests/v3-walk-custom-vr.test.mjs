@@ -404,6 +404,7 @@ test('XR3 nextClearXrViewpoint skips blocked and current viewpoints cleanly', ()
   assert.equal(nextClearXrViewpoint(views, 'front-row')?.id, 'foh');
   assert.equal(nextClearXrViewpoint(views, 'foh')?.id, 'balcony');
   assert.equal(nextClearXrViewpoint(views, 'balcony')?.id, 'front-row');
+  assert.equal(nextClearXrViewpoint(views, 'spot')?.id, 'front-row');
   assert.equal(nextClearXrViewpoint([{ id: 'foh', label: 'FOH', blocked: false }], 'foh'), null);
 });
 

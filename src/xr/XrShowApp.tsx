@@ -546,7 +546,10 @@ export function XrShowApp() {
     function startBuild() {
       if (!scene || !engine || !easyBuildMod || !buildShowState || !canBuild || buildState !== null || mode !== 'xr') return;
       const before = easyBuildMod.recipeFromRig(activeRig, buildShowState);
-      if (!before) return;
+      if (!before) {
+        scene.setBuildUnavailable();
+        return;
+      }
       const sessionGen = xrSessionGen;
       const state: XrBuildState = {
         phase: 'loading',
@@ -593,6 +596,7 @@ export function XrShowApp() {
           });
         })
         .catch(() => {
+          if (stageBuildModPromise === modPromise) stageBuildModPromise = null;
           if (buildState === state) buildState = null;
           if (state.sessionGen === xrSessionGen && scene) {
             scene.setBuildUnavailable();
@@ -1047,7 +1051,11 @@ export function XrShowApp() {
             // Preload lazy optics/catalog/scenery/reflection chunks at show load (never cue time); 0 GPU textures while unused.
             xrSessionGen++;
             if (canBuild && !stageBuildModPromise) {
-              stageBuildModPromise = import('./xrStageBuild');
+              const p = import('./xrStageBuild');
+              p.catch(() => {
+                if (stageBuildModPromise === p) stageBuildModPromise = null;
+              });
+              stageBuildModPromise = p;
             }
             void engine?.preloadGoboAtlas();
             void engine?.preloadVerifiedFixtureCatalog();
@@ -2149,6 +2157,8 @@ export function XrShowApp() {
       document.removeEventListener('fullscreenchange', onFullscreenChange);
       document.removeEventListener('visibilitychange', onDocumentVisibilityChange);
       if (document.fullscreenElement === container) void document.exitFullscreen().catch(() => {});
+      buildState?.tool?.dispose();
+      buildState = null;
       takePlayer?.dispose();
       releaseSpectacle();
       takePlayer = null;

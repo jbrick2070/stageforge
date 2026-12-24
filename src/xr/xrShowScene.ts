@@ -1170,11 +1170,21 @@ export class WebXrShowScene {
     return aiming;
   }
 
+  private hasTrackedPointer(): boolean {
+    const sources = this.session.inputSources;
+    for (let i = 0; i < sources.length; i++) {
+      if (sources[i].targetRayMode === 'tracked-pointer') return true;
+    }
+    return false;
+  }
+
   private advanceDwell(hit: XrMenuHit | null, nowMs: number) {
-    const target = hit?.id ?? null;
-    const action = stepGazeDwell(this.dwell, target, nowMs, this.trackedPointerAiming);
+    // On the Build page, don't let a glance press CANCEL, DELETE or DONE while a controller is connected.
+    const buildControllerMode = this.page === 'build' && !this.spotPick && this.hasTrackedPointer();
+    const target = buildControllerMode ? null : (hit?.id ?? null);
+    const action = stepGazeDwell(this.dwell, target, nowMs, this.trackedPointerAiming || buildControllerMode);
     if (this.trackedPointerAiming) this.inputTier = 'tracked-pointer';
-    this.gazeRig.visible = Boolean(hit) && !this.trackedPointerAiming;
+    this.gazeRig.visible = Boolean(hit) && !this.trackedPointerAiming && !buildControllerMode;
     if (hit && this.gazeRig.visible) {
       this.gazeRig.position.copy(this.headOrigin).addScaledVector(this.headDirection, hit.distance - 0.009);
       this.gazeRig.quaternion.copy(this.menu.quaternion);

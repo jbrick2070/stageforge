@@ -237,3 +237,44 @@ test('Sprint 154: Club build supports controller disconnect cancel cleanly', asy
     await ctx.close();
   }
 });
+
+test('Sprint 154: controller connected blocks gaze dwell from pressing CANCEL on the build page', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await ctx.newPage();
+  try {
+    const xr = await enterBuildUrl(page, `/xr-show.html?build=${EMPTY_ARENA}&probe&no-sw`);
+    await startBuildMode(page);
+    await page.evaluate(() => window.stageforgeXrShowProbe.transientPointer('build:add-w', 'transient-pointer'));
+    await waitFrames(page, 2);
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([9, 5, 4], [9, 1.6, 0], 0);
+      window.__fakeWebXr.dispatchInput('selectstart', 0);
+    });
+    await waitFrames(page, 2);
+    await page.evaluate(() => window.__fakeWebXr.dispatchInput('selectend', 0));
+    await waitFrames(page, 2);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().build.count)).toBe(1);
+
+    // Rest gaze on CANCEL for more than 1.2 s while a tracked-pointer controller is connected.
+    const fired = await page.evaluate(() => {
+      const p = window.stageforgeXrShowProbe;
+      const start = performance.now();
+      p.gaze('build:cancel', start);
+      const mid = p.gaze('build:cancel', start + 700);
+      const end = p.gaze('build:cancel', start + 1500);
+      return { mid, end };
+    });
+    expect(fired.mid).toBe(0);
+    expect(fired.end).toBe(0);
+    await waitFrames(page, 3);
+    const after = await page.evaluate(() => window.stageforgeXrShowProbe.read());
+    expect(after.build?.phase).toBe('on');
+    expect(after.build?.count).toBe(1);
+    expect(after.xr.audience?.menuPage).toBe('build');
+    expect(xr.errors).toEqual([]);
+    xr.dispose();
+  } finally {
+    await ctx.close();
+  }
+});
