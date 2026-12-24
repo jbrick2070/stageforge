@@ -4,6 +4,7 @@ import {
   addPiece,
   EASY_PIECE_KINDS,
   EASY_PIECE_MAX,
+  EASY_SCENERY_MAX,
   removePiece,
   twinPiece,
   type EasyPieceKind,
@@ -59,9 +60,12 @@ const EasyPiecesTray: React.FC<EasyPiecesTrayProps> = ({
 }) => {
   const pieces = recipe.pieces ?? [];
   const full = pieces.length >= EASY_PIECE_MAX;
+  const sceneryCount = pieces.filter((p) => SCENERY_KINDS.some((s) => s.kind === p[1])).length;
+  const sceneryFull = sceneryCount >= EASY_SCENERY_MAX;
 
   const handleAdd = (kind: EasyPieceKind) => {
-    if (full) return;
+    const isScenery = SCENERY_KINDS.some((s) => s.kind === kind);
+    if (full || (isScenery && sceneryFull)) return;
     const space = easyPieceSpace(recipe);
     const added = addPiece(pieces, kind, space);
     if (!added) {
@@ -133,7 +137,7 @@ const EasyPiecesTray: React.FC<EasyPiecesTrayProps> = ({
               type="button"
               data-testid={`easy-piece-add-${spec.kind}`}
               className="easy-piece-add-btn"
-              disabled={full}
+              disabled={full || sceneryFull}
               onClick={() => handleAdd(spec.kind)}
             >
               <PieceIcon kind={spec.kind} />
@@ -172,7 +176,9 @@ const EasyPiecesTray: React.FC<EasyPiecesTrayProps> = ({
         <p data-testid="easy-piece-count" className="easy-piece-count">
           {full
             ? `${EASY_PIECE_MAX} of ${EASY_PIECE_MAX} pieces. Remove one to add another.`
-            : `${pieces.length} of ${EASY_PIECE_MAX} pieces`}
+            : sceneryFull
+              ? `${pieces.length} of ${EASY_PIECE_MAX} pieces (${EASY_SCENERY_MAX} of ${EASY_SCENERY_MAX} scenery).`
+              : `${pieces.length} of ${EASY_PIECE_MAX} pieces`}
         </p>
       </div>
     </div>

@@ -431,7 +431,7 @@ export function settlePieces(pieces: readonly EasyPieceTuple[], space: PieceSpac
     }
     if (overlapBase && upCm < 20) continue;
 
-    if (rectsOverlap(x, z, w, d, 0, DJ_BOOTH_Z, DJ_BOOTH_WIDTH, DJ_BOOTH_DEPTH, EPS)) {
+    if (rectsOverlap(x, z, w, d, 0, DJ_BOOTH_Z, DJ_BOOTH_WIDTH, DJ_BOOTH_DEPTH, -EPS)) {
       const containsDj =
         x - w / 2 <= -DJ_BOOTH_WIDTH / 2 + EPS &&
         x + w / 2 >= DJ_BOOTH_WIDTH / 2 - EPS &&
@@ -682,7 +682,14 @@ export function addPiece(
   space: PieceSpace,
 ): { pieces: EasyPieceTuple[]; id: number } | null {
   const spec = SPEC_BY_KIND.get(kind);
-  if (!spec) return null;
+  if (!spec || pieces.length >= EASY_PIECE_MAX) return null;
+  if (spec.category === 'scenery') {
+    let sceneryCount = 0;
+    for (const p of pieces) {
+      if (!isDeckKind(p[1])) sceneryCount++;
+    }
+    if (sceneryCount >= EASY_SCENERY_MAX) return null;
+  }
   const candidates: Array<[number, number]> = [];
   if (spec.category === 'deck') {
     if (spec.kind === 'r') {

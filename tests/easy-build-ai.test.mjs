@@ -74,4 +74,11 @@ test('extractRecipeFromAiReply keeps, removes, checks room for, and preserves id
     current,
   );
   assert.deepEqual(renamedId.pieces, [[7, 'w', 900, 0, 400, 200, 0]]);
+
+  // Emptying pieces while inheriting sides stays v: 2
+  const withSides = { ...EASY_KITS.empty, v: 2, sides: true, pieces: current.pieces };
+  const keptSides = extractRecipeFromAiReply(JSON.stringify({ ...EASY_KITS.empty, pieces: [] }), withSides);
+  assert.equal(keptSides.v, 2);
+  assert.equal(keptSides.pieces, undefined);
+  assert.equal(keptSides.sides, true);
 });

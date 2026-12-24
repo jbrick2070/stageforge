@@ -123,10 +123,12 @@ test('settlePieces enforces every placement rule with one passing and one failin
   assert.equal(settlePieces([[1, 'b', -400, -100, 200, 200, 20]], space).length, 1);
   assert.equal(settlePieces([[1, 'b', -400, -100, 200, 200, 0]], space).length, 0);
 
-  // 7. Deck overlapping DJ booth must contain all of it
+  // 7. Deck overlapping or touching DJ booth must contain all of it
   const djZCm = Math.round(DJ_BOOTH_Z * 100);
   assert.equal(settlePieces([[1, 'r', 0, djZCm, 600, 300, 40]], space).length, 1);
   assert.equal(settlePieces([[1, 'b', 100, djZCm, 200, 200, 20]], space).length, 0);
+  // Touching right edge of DJ booth (1.9 m) without containing it
+  assert.equal(settlePieces([[1, 'b', 290, djZCm, 200, 200, 20]], space).length, 0);
 
   // 8. Scenery stands level: arch across a riser with both feet on main deck is dropped
   const riser = [1, 'r', 0, djZCm, 600, 300, 40];
@@ -352,4 +354,18 @@ test('Sprint 146 helpers: placePiece, removePiece, addPiece, and twinPiece', () 
   assert.deepEqual(tw.pieces.find((p) => p[0] === tw.id), [2, 's', -350, -100, 80, 315, 0]);
   // Within 0.25 m of centre returns null
   assert.equal(twinPiece([[1, 's', 20, -100, 80, 45, 0]], 1, space), null);
+
+  // addPiece returns null immediately when already at EASY_SCENERY_MAX (6 scenery)
+  const sixScenery = Array.from({ length: EASY_SCENERY_MAX }, (_, i) => [
+    i + 1,
+    'm',
+    -500 + i * 200,
+    -200,
+    60,
+    0,
+    0,
+  ]);
+  assert.equal(addPiece(sixScenery, 'm', space), null);
+  assert.equal(addPiece(sixScenery, 'a', space), null);
+  assert.ok(addPiece(sixScenery, 'b', space));
 });

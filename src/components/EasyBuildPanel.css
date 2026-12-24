@@ -1077,6 +1077,10 @@
   grid-template-columns: minmax(0, 1fr) 40px;
 }
 
+.easy-build-root--phone .easy-piece-row-btn {
+  min-height: 40px;
+}
+
 .easy-piece-row-btn {
   min-height: 30px;
   padding: 4px 6px;
