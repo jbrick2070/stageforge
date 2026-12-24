@@ -201,7 +201,7 @@ export class XrStageBuild {
   private readonly outlineGeo: THREE.BufferGeometry;
   private readonly outlineMat: THREE.LineBasicMaterial;
   private readonly outline: THREE.LineSegments;
-  private readonly dummy = new THREE.Object3D();
+  private readonly boxObj = new THREE.Object3D();
   private readonly tmpColor = new THREE.Color();
   private readonly outlinePos = new Float32Array(EDGES_LOCAL.length * 6);
 
@@ -497,11 +497,11 @@ export class XrStageBuild {
       if (count >= MAX_BOXES) break;
       const b = tupleBounds(p, this.pieces, this.space);
       if (this.headInside(b, 0)) continue;
-      this.dummy.position.set(b.cx, b.cy, b.cz);
-      this.dummy.rotation.set(0, 0, 0);
-      this.dummy.scale.set(b.sx, b.sy, b.sz);
-      this.dummy.updateMatrix();
-      this.boxes.setMatrixAt(count, this.dummy.matrix);
+      this.boxObj.position.set(b.cx, b.cy, b.cz);
+      this.boxObj.rotation.set(0, 0, 0);
+      this.boxObj.scale.set(b.sx, b.sy, b.sz);
+      this.boxObj.updateMatrix();
+      this.boxes.setMatrixAt(count, this.boxObj.matrix);
       this.tmpColor.setHex(pieceColorHex(p[1]));
       this.boxes.setColorAt(count, this.tmpColor);
       if (p[0] === this.selectedId) selectedBounds = b;
@@ -511,11 +511,11 @@ export class XrStageBuild {
     let previewBounds: BoxBounds | null = null;
     if (this.previewTuple && count < MAX_BOXES) {
       const b = tupleBounds(this.previewTuple, [...this.pieces, this.previewTuple], this.space);
-      this.dummy.position.set(b.cx, b.cy, b.cz);
-      this.dummy.rotation.set(0, 0, 0);
-      this.dummy.scale.set(b.sx, b.sy, b.sz);
-      this.dummy.updateMatrix();
-      this.boxes.setMatrixAt(count, this.dummy.matrix);
+      this.boxObj.position.set(b.cx, b.cy, b.cz);
+      this.boxObj.rotation.set(0, 0, 0);
+      this.boxObj.scale.set(b.sx, b.sy, b.sz);
+      this.boxObj.updateMatrix();
+      this.boxes.setMatrixAt(count, this.boxObj.matrix);
       this.tmpColor.setHex(this.previewOk ? VALID_COLOR : INVALID_COLOR);
       this.boxes.setColorAt(count, this.tmpColor);
       previewBounds = b;
