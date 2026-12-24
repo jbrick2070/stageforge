@@ -166,6 +166,79 @@
   flex-wrap: wrap;
 }
 
+.easy-my-stages {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.easy-my-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.easy-my-note,
+.easy-my-meta {
+  font-size: 11px;
+  color: #9ba5b4;
+}
+
+.easy-my-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 520px) {
+  .easy-my-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.easy-my-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid #393e47;
+  background: #1b1f26;
+  color: #f1f4f8;
+}
+
+.easy-my-card strong {
+  font: 700 12.5px/1.2 'Space Grotesk', system-ui, sans-serif;
+  color: #ffffff;
+  overflow-wrap: anywhere;
+}
+
+.easy-my-actions,
+.easy-my-rename,
+.easy-my-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.easy-my-row {
+  margin-top: 8px;
+}
+
+.easy-my-row .easy-btn {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.easy-btn--danger {
+  border-color: #d46565;
+  background: #482121;
+  color: #ffdede;
+}
+
 .easy-group-title {
   font: 700 9.5px/1.2 'JetBrains Mono', monospace;
   text-transform: uppercase;

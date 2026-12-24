@@ -326,8 +326,8 @@ test('desktop picker shows four kit pictures without phone badges; landscape pho
     await phonePage.getByTestId('cinema-build').click();
     await expect(phonePage.locator('.easy-build-kits')).toBeVisible();
     const imgs = phonePage.locator('.easy-kit-picture');
-    expect(await imgs.count()).toBe(4);
-    for (let i = 0; i < 4; i++) {
+    expect(await imgs.count()).toBe(8);
+    for (let i = 0; i < 8; i++) {
       await expect(imgs.nth(i)).not.toBeVisible();
     }
     await phonePage.getByTestId('easy-kit-empty').scrollIntoViewIfNeeded();

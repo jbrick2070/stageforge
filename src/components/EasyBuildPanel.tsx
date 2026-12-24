@@ -1,4 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { EASY_MORE_KITS } from '../data/easyKits';
+import {
+  addMyStage,
+  readMyStages,
+  removeMyStage,
+  renameMyStage,
+  safeLocalStorage,
+  starMyStage,
+  type MyStageEntry,
+} from '../data/myStages';
 import { songStatusText, type SongSectionsStatus } from '../audio/songSections';
 import type { HardwareType } from '../data/equipmentCatalog';
 import type { CameraPreset, RigConfig, ShowState } from '../types/show';
@@ -336,6 +346,18 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     setPendingAiConfirm(null);
   }, [recipeKey, aiOpen]);
   const [shareOpen, setShareOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [myStages, setMyStages] = useState<MyStageEntry[]>(() => readMyStages(safeLocalStorage()).stages);
+  const [mySearch, setMySearch] = useState('');
+  const [renamingMyId, setRenamingMyId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [confirmRemoveMyId, setConfirmRemoveMyId] = useState<string | null>(null);
+  const refreshMyStages = () => {
+    setMyStages(readMyStages(safeLocalStorage()).stages);
+  };
+  useEffect(() => {
+    if (!recipe || pickerOpen) refreshMyStages();
+  }, [Boolean(recipe), pickerOpen]);
   const [aiWish, setAiWish] = useState('');
   const [aiPaste, setAiPaste] = useState('');
   const [aiTools, setAiTools] = useState<ReadonlyArray<{ id: 'claude'; label: string }> | null>(null);
@@ -550,24 +572,38 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     }
   };
 
-  const handlePickKit = (kitId: keyof typeof EASY_KITS) => {
-    const kit = EASY_KITS[kitId];
+  const handlePickKit = (nextRecipe: EasyRecipe) => {
     let replacedInsideHistory = false;
-    const ok = onApplyRig(buildRigFromRecipe(kit), true, undefined, () => {
+    const ok = onApplyRig(buildRigFromRecipe(nextRecipe), true, undefined, () => {
       replacedInsideHistory = true;
-      onPatchState(easyLookPatch(kit));
-      onPatchAtmo({ hazeLevel: kit.haze });
+      onPatchState(easyLookPatch(nextRecipe));
+      onPatchAtmo({ hazeLevel: nextRecipe.haze });
+      onPatchLed?.(easyNamePatch(nextRecipe.name));
     });
     if (!ok) {
       setStatus('Stage change was declined or unavailable');
       return;
     }
     if (!replacedInsideHistory) {
-      onPatchState(easyLookPatch(kit));
-      onPatchAtmo({ hazeLevel: kit.haze });
+      onPatchState(easyLookPatch(nextRecipe));
+      onPatchAtmo({ hazeLevel: nextRecipe.haze });
+      onPatchLed?.(easyNamePatch(nextRecipe.name));
     }
+    setPickerOpen(false);
     setShareFallbackUrl(null);
     setStatus('');
+  };
+
+  const handleKeepMyStage = () => {
+    const cur = recipeRef.current;
+    if (!cur) return;
+    const res = addMyStage(safeLocalStorage(), cur);
+    if (!res.ok) {
+      setStatus(res.error ?? "This browser won't let StageForge save here. Use Share to keep a link.");
+      return;
+    }
+    setMyStages(res.stages);
+    setStatus('Kept in My stages, in this browser only.');
   };
 
   const handleShare = async () => {
@@ -1402,7 +1438,232 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     </span>
   ) : null;
 
-  if (!recipe) {
+  const renderPicker = (overExisting: boolean) => {
+    const q = mySearch.trim().toLowerCase();
+    const visibleMyStages = q
+      ? myStages.filter((s) => s.name.toLowerCase().includes(q) || s.recipe.room.toLowerCase().includes(q))
+      : myStages;
+    const allKits: ReadonlyArray<{ id: string; title: string; desc: string; recipe: EasyRecipe }> = [
+      ...KIT_CARDS.map((k) => ({ ...k, recipe: EASY_KITS[k.id] })),
+      ...EASY_MORE_KITS,
+    ];
+    return (
+      <div className="easy-build-kits-wrap">
+        <div className="easy-build-kits">
+          <div className="easy-kits-head">
+            <h2>Pick a starting stage</h2>
+            {overExisting ? (
+              <button
+                type="button"
+                data-testid="easy-kits-back"
+                className="easy-btn"
+                onClick={() => setPickerOpen(false)}
+              >
+                Back
+              </button>
+            ) : (
+              <button
+                type="button"
+                data-testid="easy-build-close"
+                className="easy-btn"
+                onClick={onClose}
+              >
+                Done
+              </button>
+            )}
+          </div>
+          {myStages.length > 0 && (
+            <div data-testid="easy-my-stages" className="easy-my-stages">
+              <div className="easy-my-head">
+                <p className="easy-group-title">My stages</p>
+                <span className="easy-my-note">Saved in this browser only</span>
+              </div>
+              {myStages.length > 6 && (
+                <input
+                  type="search"
+                  data-testid="easy-my-search"
+                  className="easy-name-input"
+                  aria-label="Search My stages"
+                  placeholder="Search name or room"
+                  value={mySearch}
+                  onChange={(e) => setMySearch(e.target.value)}
+                />
+              )}
+              <div className="easy-my-grid">
+                {visibleMyStages.map((s) => {
+                  const totals = easyTotals(s.recipe);
+                  const pieceCount = s.recipe.pieces?.length ?? 0;
+                  return (
+                    <div key={s.id} className="easy-my-card">
+                      {renamingMyId === s.id ? (
+                        <form
+                          className="easy-my-rename"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            const res = renameMyStage(safeLocalStorage(), s.id, renameDraft);
+                            setMyStages(res.stages);
+                            setRenamingMyId(null);
+                          }}
+                        >
+                          <input
+                            type="text"
+                            data-testid={`easy-my-rename-input-${s.id}`}
+                            className="easy-name-input"
+                            value={renameDraft}
+                            maxLength={40}
+                            onChange={(e) => setRenameDraft(e.target.value)}
+                          />
+                          <button type="submit" className="easy-btn easy-btn--primary">Save</button>
+                        </form>
+                      ) : (
+                        <strong>{s.name}</strong>
+                      )}
+                      <span className="easy-my-meta">
+                        {s.recipe.room} · {totals.lights} lights · {pieceCount} {pieceCount === 1 ? 'piece' : 'pieces'}
+                      </span>
+                      {confirmRemoveMyId === s.id ? (
+                        <div className="easy-my-actions">
+                          <span>Remove?</span>
+                          <button
+                            type="button"
+                            data-testid={`easy-my-remove-yes-${s.id}`}
+                            className="easy-btn easy-btn--danger"
+                            onClick={() => {
+                              const res = removeMyStage(safeLocalStorage(), s.id);
+                              setMyStages(res.stages);
+                              setConfirmRemoveMyId(null);
+                            }}
+                          >
+                            Yes
+                          </button>
+                          <button type="button" className="easy-btn" onClick={() => setConfirmRemoveMyId(null)}>No</button>
+                        </div>
+                      ) : (
+                        <div className="easy-my-actions">
+                          <button
+                            type="button"
+                            data-testid={`easy-my-open-${s.id}`}
+                            className="easy-btn easy-btn--primary"
+                            onClick={() => handlePickKit(s.recipe)}
+                          >
+                            Open
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`easy-my-star-${s.id}`}
+                            aria-pressed={s.starred}
+                            className="easy-btn"
+                            onClick={() => setMyStages(starMyStage(safeLocalStorage(), s.id).stages)}
+                          >
+                            {s.starred ? '★' : '☆'}
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`easy-my-rename-${s.id}`}
+                            className="easy-btn"
+                            onClick={() => {
+                              setRenamingMyId(s.id);
+                              setRenameDraft(s.name);
+                            }}
+                          >
+                            Rename
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`easy-my-remove-${s.id}`}
+                            className="easy-btn"
+                            onClick={() => setConfirmRemoveMyId(s.id)}
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+          <div className="easy-kits-grid">
+            {allKits.map((kit) => {
+              const friendly = easyTotals(kit.recipe).phoneFriendly;
+              return (
+                <button
+                  key={kit.id}
+                  type="button"
+                  data-testid={`easy-kit-${kit.id}`}
+                  className="easy-kit-card"
+                  onClick={() => handlePickKit(kit.recipe)}
+                >
+                  <img
+                    className="easy-kit-picture"
+                    src={`${import.meta.env.BASE_URL}kits/${kit.id}.webp`}
+                    alt=""
+                    width={480}
+                    height={270}
+                    decoding="async"
+                    onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                  />
+                  <strong>{kit.title}</strong>
+                  <span>{kit.desc}</span>
+                  {phone && (
+                    <span
+                      data-testid={`easy-kit-badge-${kit.id}`}
+                      data-friendly={String(friendly)}
+                      className="easy-phone-badge"
+                    >
+                      {friendly ? 'Runs well on phones' : 'Best on a computer'}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+          {!overExisting && onUseMySong && (
+            <div className="easy-kits-song">
+              <button
+                type="button"
+                data-testid="easy-use-song"
+                className="easy-btn"
+                onClick={() => songInputRef.current?.click()}
+              >
+                Use my song
+              </button>
+              {renderSongStatus()}
+            </div>
+          )}
+          {!overExisting && (
+            <>
+              <div className="easy-kits-foot">
+                <button
+                  type="button"
+                  data-testid="easy-ai"
+                  className="easy-btn"
+                  aria-expanded={aiOpen}
+                  onClick={handleToggleAi}
+                >
+                  Ask your AI
+                </button>
+                {!phone && (
+                <button
+                  type="button"
+                  data-testid="easy-build-pro-designer"
+                  className="easy-btn"
+                  onClick={onOpenProDesigner}
+                >
+                  Stage designer
+                </button>
+                )}
+              </div>
+              {renderAiSection(true)}
+            </>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  if (!recipe || pickerOpen) {
     return (
       <section
         ref={sectionRef}
@@ -1412,7 +1673,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
         className={`easy-build-root${phone ? ' easy-build-root--phone' : ''}`}
       >
         {renderSongInput()}
-        {coach && onCoachDone && (
+        {!recipe && coach && onCoachDone && (
           <EasyCoach
             hasRecipe={false}
             songState={songStatus?.state ?? 'none'}
@@ -1422,91 +1683,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
             onDone={onCoachDone}
           />
         )}
-        <div className="easy-build-kits-wrap">
-          <div className="easy-build-kits">
-            <div className="easy-kits-head">
-              <h2>Pick a starting stage</h2>
-              <button
-                type="button"
-                data-testid="easy-build-close"
-                className="easy-btn"
-                onClick={onClose}
-              >
-                Done
-              </button>
-            </div>
-            <div className="easy-kits-grid">
-              {KIT_CARDS.map((kit) => {
-                const friendly = easyTotals(EASY_KITS[kit.id]).phoneFriendly;
-                return (
-                  <button
-                    key={kit.id}
-                    type="button"
-                    data-testid={`easy-kit-${kit.id}`}
-                    className="easy-kit-card"
-                    onClick={() => handlePickKit(kit.id)}
-                  >
-                    <img
-                      className="easy-kit-picture"
-                      src={`${import.meta.env.BASE_URL}kits/${kit.id}.webp`}
-                      alt=""
-                      width={480}
-                      height={270}
-                      decoding="async"
-                      onError={(e) => { e.currentTarget.style.display = 'none'; }}
-                    />
-                    <strong>{kit.title}</strong>
-                    <span>{kit.desc}</span>
-                    {phone && (
-                      <span
-                        data-testid={`easy-kit-badge-${kit.id}`}
-                        data-friendly={String(friendly)}
-                        className="easy-phone-badge"
-                      >
-                        {friendly ? 'Runs well on phones' : 'Best on a computer'}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-            {onUseMySong && (
-              <div className="easy-kits-song">
-                <button
-                  type="button"
-                  data-testid="easy-use-song"
-                  className="easy-btn"
-                  onClick={() => songInputRef.current?.click()}
-                >
-                  Use my song
-                </button>
-                {renderSongStatus()}
-              </div>
-            )}
-            <div className="easy-kits-foot">
-              <button
-                type="button"
-                data-testid="easy-ai"
-                className="easy-btn"
-                aria-expanded={aiOpen}
-                onClick={handleToggleAi}
-              >
-                Ask your AI
-              </button>
-              {!phone && (
-              <button
-                type="button"
-                data-testid="easy-build-pro-designer"
-                className="easy-btn"
-                onClick={onOpenProDesigner}
-              >
-                Stage designer
-              </button>
-              )}
-            </div>
-            {renderAiSection(true)}
-          </div>
-        </div>
+        {renderPicker(Boolean(recipe))}
       </section>
     );
   }
@@ -2413,6 +2590,24 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
           Beams need haze: add some
         </button>
       )}
+      <div className="easy-my-row">
+        <button
+          type="button"
+          data-testid="easy-keep"
+          className="easy-btn"
+          onClick={handleKeepMyStage}
+        >
+          Keep in My stages
+        </button>
+        <button
+          type="button"
+          data-testid="easy-start-over"
+          className="easy-btn"
+          onClick={() => setPickerOpen(true)}
+        >
+          Starting stages
+        </button>
+      </div>
     </>
   );
 

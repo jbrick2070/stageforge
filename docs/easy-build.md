@@ -23,12 +23,20 @@ The first time you open **Easy Build** (outside `?probe`, automated runs, and Pi
 
 ## Starter Kits
 
-When the active rig was not made by Easy Build (such as Signal Tower or a custom Stage Designer layout), Easy Build opens with four starter kits, each showing a picture of its stage (and its phone badge on phones) before you pick it:
+When the active rig was not made by Easy Build (or when you click **Starting stages** inside Easy Build), Easy Build opens with eight starter kits, each showing a picture of its stage (and its phone badge on phones) before you pick it:
 
 - **Club** — compact 8 m club deck, straight 4 m truss, washes, beams, hazer, and smoke jets.
 - **Festival** — 20 m festival mainstage with a runway, three 11 m truss rows, beams, washes, lasers, floor lasers, floor beam, and smoke jets.
 - **Laser dome** — 14 m warehouse stage with a thrust deck, an 8 m overhead laser ring, floor lasers, and twin hazers.
 - **Start empty** — clean 14 m arena deck with an empty 8 m truss row ready for parts.
+- **Catwalk** — 18 m arena stage with a central walkway into the crowd and flanking star sculptures.
+- **Twin towers** — 12 m warehouse stage with raised wings, DJ riser, and marquee towers.
+- **Deep sea** — 20 m festival thrust stage framed by giant tentacles around the DJ riser.
+- **Star gate** — 16 m arena thrust stage with an overhead ring truss, central arch, and stepped front blocks.
+
+## My stages
+
+Click **Keep in My stages** (under Mood and Haze on desktop, or at the end of the Mood tab on a phone) to save up to **24** Easy Build recipes inside this browser (`stageforge.easystages.v1`). **My stages** appears above the starter kits when you open **Starting stages** (starred stages first, then newest, with a search box once you have more than 6), and lets you open, star, rename (card label only — never changes the LED wall text), or remove any entry. My stages live **in this browser only** and never hold songs or cues; use **Share** to move a stage to another device.
 
 ## Parts, Letters, Slots, and Mirror
 

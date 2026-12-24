@@ -51,6 +51,46 @@
       "timestampSeconds": null,
       "quality": 0.8,
       "sha256": "bd16ff437647b4baa4734d1b3ed7cba8bfea2373f5b207023a240a72315274b8"
+    },
+    {
+      "path": "public/kits/catwalk.webp",
+      "shows": "Catwalk starter stage lit at 45 s with central walkway into the crowd and flanking star sculptures",
+      "bytes": 6722,
+      "width": 480,
+      "height": 270,
+      "timestampSeconds": 45,
+      "quality": 0.8,
+      "sha256": "f747504e9939fda0f7ecd2c7cb952d20cb9d5284267e7e8329db652557d5cd53"
+    },
+    {
+      "path": "public/kits/towers.webp",
+      "shows": "Twin towers starter stage lit at 45 s with raised side wings, DJ riser, and marquee towers",
+      "bytes": 11626,
+      "width": 480,
+      "height": 270,
+      "timestampSeconds": 45,
+      "quality": 0.8,
+      "sha256": "008ce1166eb5e05706aa77b77aa11fb056d418b96fb7a6b9f9883b567fee35d4"
+    },
+    {
+      "path": "public/kits/deep-sea.webp",
+      "shows": "Deep sea starter stage lit at 45 s with giant tentacles framing the DJ riser on a festival thrust stage",
+      "bytes": 9064,
+      "width": 480,
+      "height": 270,
+      "timestampSeconds": 45,
+      "quality": 0.8,
+      "sha256": "51562a79c5d030126d8b2114fed8f77b68f0ee172c5d81e5d2ee137e1642c7f5"
+    },
+    {
+      "path": "public/kits/gate.webp",
+      "shows": "Star gate starter stage lit at 45 s with ring truss, big central arch, and stepped front blocks",
+      "bytes": 5176,
+      "width": 480,
+      "height": 270,
+      "timestampSeconds": 45,
+      "quality": 0.8,
+      "sha256": "7e756ac35361d946a2ab7000721efb783124277a41d19dfee55c57a3532e6e5a"
     }
   ]
 }
