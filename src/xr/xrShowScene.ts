@@ -1397,7 +1397,10 @@ export class WebXrShowScene {
       }
       if (this.buildHoldSource) {
         const hs = this.buildHoldSource;
-        if (hs.targetRayMode === 'tracked-pointer' && !Array.prototype.includes.call(this.session.inputSources, hs)) {
+        if (
+          !this.buildTool.status().holding
+          || (hs.targetRayMode === 'tracked-pointer' && !Array.prototype.includes.call(this.session.inputSources, hs))
+        ) {
           this.cancelBuildHold();
         } else {
           const pose = frame.getPose(hs.targetRaySpace, this.referenceSpace)?.transform;
@@ -1431,12 +1434,15 @@ export class WebXrShowScene {
           }
           const localHit = this.menuRayHit(pose.position, dir);
           if (!localHit) {
-            hoverFound = this.buildTool.hover(pose.position, dir);
-            if (hoverFound !== null && hoverFound !== this.lastBuildHoverId) {
-              pulseXrShowHaptic(sources[i], false);
+            const hitId = this.buildTool.hover(pose.position, dir);
+            if (hitId !== null) {
+              hoverFound = hitId;
+              if (hitId !== this.lastBuildHoverId) {
+                pulseXrShowHaptic(sources[i], false);
+              }
+              break;
             }
           }
-          break;
         }
         this.lastBuildHoverId = hoverFound;
         // Look-away auto-follow after > 60 deg for >= 1 s (never during a hold)

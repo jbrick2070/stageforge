@@ -2744,7 +2744,7 @@ export function XrShowApp() {
                 view.builtEncoded
                   ? `${import.meta.env.BASE_URL}?build=${view.builtEncoded}`
                   : view.initialBuildEncoded
-                    ? `${import.meta.env.BASE_URL}?build=${view.initialBuildEncoded}`
+                    ? `${import.meta.env.BASE_URL}?build=${encodeURIComponent(view.initialBuildEncoded)}`
                     : concertActive
                       ? `${import.meta.env.BASE_URL}?concert=detroit&act=${view.actIndex + 1}`
                       : `${import.meta.env.BASE_URL}`

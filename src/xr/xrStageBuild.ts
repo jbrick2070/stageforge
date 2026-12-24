@@ -656,15 +656,15 @@ export class XrStageBuild {
       }
       if (lift !== 0) {
         if (!deck) {
-          this.showError();
-          return false;
+          if (turn === 0) return true;
+        } else {
+          const up = next[6] + lift * 20;
+          if (up < 0) {
+            this.showError();
+            return false;
+          }
+          next[6] = up;
         }
-        const up = next[6] + lift * 20;
-        if (up < 0) {
-          this.showError();
-          return false;
-        }
-        next[6] = up;
       }
       this.dragEdited = true;
       this.dragTuple = next;
@@ -688,18 +688,18 @@ export class XrStageBuild {
       }
       if (lift !== 0) {
         if (!deck) {
-          this.showError();
-          return false;
+          if (turn === 0) return true;
+        } else {
+          const up = next[6] + lift * 20;
+          if (up < 0) {
+            this.showError();
+            return false;
+          }
+          next[6] = up;
         }
-        const up = next[6] + lift * 20;
-        if (up < 0) {
-          this.showError();
-          return false;
-        }
-        next[6] = up;
       }
       if (turn !== 0) this.armedTurn += turn;
-      if (lift !== 0) this.armedUpCm = Math.max(0, this.armedUpCm + lift * 20);
+      if (deck && lift !== 0) this.armedUpCm = Math.max(0, this.armedUpCm + lift * 20);
       this.previewTuple = next;
       this.previewOk = this.validateCandidate(next, null);
       if (!this.previewOk) this.showError();
@@ -830,6 +830,7 @@ export class XrStageBuild {
     this.previewTuple = null;
     this.previewOk = false;
     this.holding = false;
+    this.clearDragState();
     this.errorUntilMs = 0;
     this.syncVisuals();
     this.onChanged(this.result());

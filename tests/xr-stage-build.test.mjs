@@ -162,6 +162,19 @@ test('Sprint 155: drag threshold, red revert, turn/raise/size/copy, 1 undo per d
 
     assert.equal(tool.copy(), true);
     assert.equal(tool.status().count, 2);
+
+    // Non-deck scenery lift on held stick is a silent no-op (no error), and undo() clears drag state
+    tool.arm('m');
+    const [om, dm] = aim([9, 6, 4], [9, 1.8, 0]);
+    tool.press(om, dm);
+    assert.equal(tool.nudgeHeld(0, 1), true);
+    assert.equal(tool.status().errorActive, false);
+    assert.equal(tool.release(), true);
+    const [osel, dsel] = aim([9, 6, 4], [9, 1.8, 0]);
+    tool.press(osel, dsel);
+    assert.equal(tool.status().holding, true);
+    assert.equal(tool.undo(), true);
+    assert.equal(tool.status().holding, false);
   } finally {
     tool.dispose();
   }
