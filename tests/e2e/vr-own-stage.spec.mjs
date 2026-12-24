@@ -1,3 +1,4 @@
+import { sampleFixedXrView, withPausedXr } from '../support/fixed-xr-view.mjs';
 import { expect, test } from '@playwright/test';
 import { installFakeWebXr } from '../support/fake-webxr.mjs';
 
@@ -142,38 +143,22 @@ async function verifyAllSeatsAndSections(page, label) {
   expect(sectionsMeasured, `${label} sectionsMeasured`).toBeGreaterThanOrEqual(1);
   expect(totalFramesMeasured, `${label} totalFramesMeasured`).toBeGreaterThanOrEqual(20);
 
-  // Confirm batching stays steady: after settling 20 frames on a fixed seat/section, draws 10 and 120 frames later match within ±3
+  // Confirm batching stays steady: after settling 20 frames on a fixed seat/section, draws 10 and 120 frames later match within Â±3
   if (pre.viewpointIds.includes('front-row')) {
     await selectSeat(page, 'front-row');
   }
-  const steady = await page.evaluate(async () => {
-    const p = window.stageforgeXrShowProbe;
-    p.jumpToSection(1);
-    const frames = (count) =>
-      new Promise((resolve) => {
-        let n = count;
-        const step = () => (n-- > 0 ? requestAnimationFrame(step) : resolve());
-        step();
-      });
-    await frames(25);
-    p.seekToSeconds(15);
-    await frames(4);
-    const s10 = p.read();
-    const d10 = p.opticsDiagnostics();
-    await frames(110);
-    p.seekToSeconds(15);
-    await frames(4);
-    const s120 = p.read();
-    const d120 = p.opticsDiagnostics();
-    return {
-      c10: s10.xr.maxEyeCalls,
-      c120: s120.xr.maxEyeCalls,
-      vm120: d120?.venueMerge?.batches ?? 0,
-      rel120: d120?.batcher?.released ?? -1,
-      tris120: s120.xr.maxEyeTriangles,
-      d10Rel: d10?.batcher?.released ?? -1,
-    };
+  const { first, last } = await withPausedXr(page, async () => {
+    await page.evaluate(() => window.stageforgeXrShowProbe.seekToSeconds(15));
+    return sampleFixedXrView(page, 110);
   });
+  expect(first.view.time).toBeCloseTo(15, 2);
+  const steady = {
+    c10: first.calls, c120: last.calls,
+    vm120: last.batches, rel120: last.released, tris120: last.tris, d10Rel: first.released,
+    time: first.view.time, seat: first.view.seat, elapsedFrames: last.frame - first.frame,
+  };
+  expect(first.released, `${label} initial released batches`).toBe(0);
+  expect(last.batches, `${label} stable venue batches`).toBe(first.batches);
   console.log(`S150_STEADY_${label.toUpperCase()}=${JSON.stringify(steady)}`);
   expect(steady.vm120, `${label} venueMerge active`).toBeGreaterThanOrEqual(1);
   expect(steady.rel120, `${label} no released batches`).toBe(0);

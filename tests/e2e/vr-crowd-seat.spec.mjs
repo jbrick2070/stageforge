@@ -1,3 +1,4 @@
+import { sampleFixedXrView, withPausedXr } from '../support/fixed-xr-view.mjs';
 import { expect, test } from '@playwright/test';
 import { installFakeWebXr } from '../support/fake-webxr.mjs';
 
@@ -93,34 +94,37 @@ test('Act 5 crowd seat shows 12 dressed neighbours, balcony hides them, and next
   });
   await enterXr(page, '/xr-show.html?concert=detroit&act=5&probe&no-sw');
 
+  // Compare the same cue across the seat change. Run the full live sweep
+  // afterwards so CO2 and prism effects from later sections cannot carry over.
   await selectSeat(page, 'balcony');
-  const balconyCallsBefore = await page.evaluate(async () => {
-    const p = window.stageforgeXrShowProbe;
-    p.jumpToSection(2);
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-    p.resetXrBudgetPeak();
-    for (let i = 0; i < 12; i++) await new Promise(requestAnimationFrame);
-    return p.read().xr.budgetPeak.maxEyeCalls;
+  await page.evaluate(() => window.stageforgeXrShowProbe.jumpToSection(2));
+  await page.waitForFunction(() => window.stageforgeXrShowProbe.read().sectionIndex === 2);
+  const neighbours = () => page.evaluate(() => window.stageforgeXrShowProbe.crowdNeighbourCount());
+  await withPausedXr(page, async () => {
+    // The audio clock stops immediately, but the optical effects fade on
+    // frame time. Let the transition finish before measuring the first seat.
+    const before = await sampleFixedXrView(page, 12, 2500);
+    expect(before.first.view).toMatchObject({ act: 5, seat: 'balcony', section: 2 });
+    expect(await neighbours()).toBe(0);
+    await selectSeat(page, 'crowd');
+    await expect.poll(neighbours, { timeout: 30_000 }).toBe(12);
+    await selectSeat(page, 'balcony');
+    await expect.poll(neighbours, { timeout: 10_000 }).toBe(0);
+    const after = await sampleFixedXrView(page, 12);
+    expect(after.first.view).toEqual(before.first.view);
+    expect(after.last.batches).toBe(before.last.batches);
+    expect(after.last.released).toBe(before.last.released);
+    console.log('Balcony calls before and after crowd', before.peak.maxEyeCalls, after.peak.maxEyeCalls);
+    expect(after.peak.maxEyeCalls).toBeLessThanOrEqual(before.peak.maxEyeCalls + 1);
   });
 
   await selectSeat(page, 'crowd');
-  await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe.crowdNeighbourCount()), { timeout: 30_000 }).toBe(12);
+  await expect.poll(neighbours, { timeout: 10_000 }).toBe(12);
   await checkAllSections(page);
-
   await selectSeat(page, 'balcony');
-  await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe.crowdNeighbourCount()), { timeout: 10_000 }).toBe(0);
-  const balconyCallsAfter = await page.evaluate(async () => {
-    const p = window.stageforgeXrShowProbe;
-    p.jumpToSection(2);
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-    p.resetXrBudgetPeak();
-    for (let i = 0; i < 12; i++) await new Promise(requestAnimationFrame);
-    return p.read().xr.budgetPeak.maxEyeCalls;
-  });
-  expect(balconyCallsAfter).toBeLessThanOrEqual(balconyCallsBefore + 1);
-
+  await expect.poll(neighbours, { timeout: 10_000 }).toBe(0);
   await selectSeat(page, 'crowd');
-  await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe.crowdNeighbourCount()), { timeout: 10_000 }).toBe(12);
+  await expect.poll(neighbours, { timeout: 10_000 }).toBe(12);
   await page.evaluate(() => window.stageforgeXrShowProbe.jumpToAct(5));
   await page.waitForFunction(() => {
     const show = window.stageforgeXrShowProbe.read();
