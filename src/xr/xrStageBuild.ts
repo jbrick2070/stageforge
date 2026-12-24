@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { easyPieceSpace, type EasyRecipe } from '../data/easyBuild';
 import {
+  applyPieceEdit,
+  copyPiece,
   EASY_PIECE_KINDS,
   EASY_PIECE_MAX,
   newPiece,
@@ -22,6 +24,21 @@ const MAX_BOXES = EASY_PIECE_MAX + 1;
 const MAX_RAY_DIST_M = 40;
 const EPS = 1e-6;
 const UNDO_CAP = 50;
+const DRAG_START_M = 0.15;
+const ERROR_MS = 2000;
+const INVALID_MSG = "It doesn't fit there";
+
+export type XrStageBuildOutcome = 'placed' | 'invalid' | 'select' | 'hold' | 'none';
+
+function fmtMeters(cm: number): string {
+  const m = Math.round(cm) / 100;
+  return Number.isInteger(m) ? String(m) : m.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
+}
+
+function isDeckKind(kind: EasyPieceKind): boolean {
+  const spec = EASY_PIECE_KINDS.find((k) => k.kind === kind);
+  return !spec || spec.category === 'deck';
+}
 
 const DECK_COLORS: Record<string, number> = {
   b: 0x6f8fb0,
@@ -56,6 +73,15 @@ export interface XrStageBuildStatus {
   readonly ok: boolean;
   readonly holding: boolean;
   readonly hint: string;
+  readonly errorActive: boolean;
+  readonly canUndo: boolean;
+  readonly canTurn: boolean;
+  readonly canLower: boolean;
+  readonly canHigher: boolean;
+  readonly canSmaller: boolean;
+  readonly canBigger: boolean;
+  readonly canCopy: boolean;
+  readonly canDelete: boolean;
 }
 
 function makeShadedBoxGeometry(): THREE.BoxGeometry {
@@ -184,12 +210,25 @@ export class XrStageBuild {
   private readonly baseRecipe: EasyRecipe;
   private readonly space: PieceSpace;
   private readonly onChanged: (next: EasyRecipe) => void;
+  public lastOutcome: XrStageBuildOutcome = 'none';
   private pieces: EasyPieceTuple[];
   private selectedId: number | null = null;
   private armedKind: EasyPieceKind | null = null;
+  private armedTurn = 0;
+  private armedUpCm = 0;
   private holding = false;
+  private dragId: number | null = null;
+  private dragStartX = 0;
+  private dragStartZ = 0;
+  private dragPlaneY = 0;
+  private dragOffsetX = 0;
+  private dragOffsetZ = 0;
+  private dragMoved = false;
+  private dragEdited = false;
+  private dragTuple: EasyPieceTuple | null = null;
   private previewTuple: EasyPieceTuple | null = null;
   private previewOk = false;
+  private errorUntilMs = 0;
   private history: EasyPieceTuple[][] = [];
   private headX = 0;
   private headZ = 0;
@@ -239,7 +278,10 @@ export class XrStageBuild {
   }
 
   public arm(kind: EasyPieceKind | null) {
+    this.clearDragState();
     this.holding = false;
+    this.armedTurn = 0;
+    this.armedUpCm = 0;
     this.previewTuple = null;
     this.previewOk = false;
     this.armedKind = this.armedKind === kind ? null : kind;
@@ -247,11 +289,99 @@ export class XrStageBuild {
   }
 
   public disarm() {
+    this.clearDragState();
     this.holding = false;
+    this.armedTurn = 0;
+    this.armedUpCm = 0;
     this.previewTuple = null;
     this.previewOk = false;
     this.armedKind = null;
     this.syncVisuals();
+  }
+
+  private clearDragState() {
+    this.dragId = null;
+    this.dragMoved = false;
+    this.dragEdited = false;
+    this.dragTuple = null;
+  }
+
+  private showError(nowMs = performance.now()) {
+    this.errorUntilMs = nowMs + ERROR_MS;
+  }
+
+  private normalizeDir(direction: XrPoint3): XrPoint3 | null {
+    const len = Math.hypot(direction.x, direction.y, direction.z);
+    if (!Number.isFinite(len) || len < EPS) return null;
+    return { x: direction.x / len, y: direction.y / len, z: direction.z / len };
+  }
+
+  private rayHitPiece(origin: XrPoint3, dir: XrPoint3): { id: number; t: number; point: XrPoint3 } | null {
+    let bestT = MAX_RAY_DIST_M + EPS;
+    let bestId: number | null = null;
+    for (const p of this.pieces) {
+      const t = rayHitsBox(origin, dir, tupleBounds(p, this.pieces, this.space));
+      if (t !== null && t < bestT) {
+        bestT = t;
+        bestId = p[0];
+      }
+    }
+    if (bestId === null) return null;
+    return {
+      id: bestId,
+      t: bestT,
+      point: { x: origin.x + dir.x * bestT, y: origin.y + dir.y * bestT, z: origin.z + dir.z * bestT },
+    };
+  }
+
+  public hover(origin: XrPoint3, direction: XrPoint3): number | null {
+    if (this.holding || this.armedKind) return null;
+    const dir = this.normalizeDir(direction);
+    if (!dir) return null;
+    return this.rayHitPiece(origin, dir)?.id ?? null;
+  }
+
+  private applyArmedOverrides(raw: EasyPieceTuple): EasyPieceTuple {
+    const out = [...raw] as EasyPieceTuple;
+    if (isDeckKind(out[1])) {
+      if (Math.abs(this.armedTurn) % 2 === 1) {
+        const w = out[4];
+        out[4] = out[5];
+        out[5] = w;
+      }
+      if (this.armedUpCm !== 0) out[6] = Math.max(0, out[6] + this.armedUpCm);
+    } else if (this.armedTurn !== 0) {
+      out[5] = ((out[5] + this.armedTurn * 45) % 360 + 360) % 360;
+    }
+    return out;
+  }
+
+  private validateCandidate(
+    tuple: EasyPieceTuple,
+    excludeId: number | null,
+  ): boolean {
+    let ok = false;
+    if (excludeId === null) {
+      const placed = placePiece(this.pieces, [tuple], this.space);
+      ok = placed !== null && this.pieces.length < EASY_PIECE_MAX;
+    } else {
+      const edited = applyPieceEdit(this.pieces, excludeId, tuple, this.space, false);
+      ok = edited !== null;
+    }
+    if (ok) {
+      const others = excludeId === null ? this.pieces : this.pieces.filter((p) => p[0] !== excludeId);
+      const b = tupleBounds(tuple, [...others, tuple], this.space);
+      if (this.headInside(b, 0.3)) ok = false;
+    }
+    return ok;
+  }
+
+  private rayToPlaneY(origin: XrPoint3, direction: XrPoint3, planeY: number): { x: number; z: number } | null {
+    const dir = this.normalizeDir(direction);
+    if (!dir || Math.abs(dir.y) < EPS) return null;
+    const t = (planeY - origin.y) / dir.y;
+    if (t < 0.05 || t > MAX_RAY_DIST_M) return null;
+    return { x: origin.x + dir.x * t, z: origin.z + dir.z * t };
   }
 
   private rayToSurface(origin: XrPoint3, direction: XrPoint3): { x: number; z: number } | null {
@@ -303,6 +433,32 @@ export class XrStageBuild {
   }
 
   public aim(origin: XrPoint3, direction: XrPoint3): boolean {
+    if (this.holding && this.dragId !== null && this.dragTuple) {
+      const planeHit = this.rayToPlaneY(origin, direction, this.dragPlaneY);
+      if (!planeHit) return false;
+      const dist = Math.hypot(planeHit.x - this.dragStartX, planeHit.z - this.dragStartZ);
+      if (!this.dragMoved && dist < DRAG_START_M) return this.previewOk;
+      this.dragMoved = true;
+      const targetX = planeHit.x + this.dragOffsetX;
+      const targetZ = planeHit.z + this.dragOffsetZ;
+      const movedRaw: EasyPieceTuple = [
+        this.dragTuple[0],
+        this.dragTuple[1],
+        Math.round(targetX * 100),
+        Math.round(targetZ * 100),
+        this.dragTuple[4],
+        this.dragTuple[5],
+        this.dragTuple[6],
+      ];
+      const others = this.pieces.filter((p) => p[0] !== this.dragId);
+      const snapped = snapPiece(movedRaw, others, this.space, true);
+      const ok = this.validateCandidate(snapped, this.dragId);
+      this.dragTuple = snapped;
+      this.previewTuple = snapped;
+      this.previewOk = ok;
+      this.syncVisuals();
+      return ok;
+    }
     if (!this.armedKind) {
       if (this.previewTuple) {
         this.previewTuple = null;
@@ -318,14 +474,9 @@ export class XrStageBuild {
       this.syncVisuals();
       return false;
     }
-    const raw = newPiece(this.pieces, this.armedKind, hit.x, hit.z, this.space);
+    const raw = this.applyArmedOverrides(newPiece(this.pieces, this.armedKind, hit.x, hit.z, this.space));
     const snapped = snapPiece(raw, this.pieces, this.space, true);
-    const placed = placePiece(this.pieces, [snapped], this.space);
-    let ok = placed !== null && this.pieces.length < EASY_PIECE_MAX;
-    if (ok) {
-      const b = tupleBounds(snapped, [...this.pieces, snapped], this.space);
-      if (this.headInside(b, 0.3)) ok = false;
-    }
+    const ok = this.validateCandidate(snapped, null);
     this.previewTuple = snapped;
     this.previewOk = ok;
     this.syncVisuals();
@@ -334,46 +485,132 @@ export class XrStageBuild {
 
   public press(origin?: XrPoint3, direction?: XrPoint3): boolean {
     if (this.armedKind) {
+      this.clearDragState();
       this.holding = true;
+      this.lastOutcome = 'hold';
       if (origin && direction) this.aim(origin, direction);
       this.syncVisuals();
       return true;
     }
-    if (!origin || !direction) return false;
-    const len = Math.hypot(direction.x, direction.y, direction.z);
-    if (!Number.isFinite(len) || len < EPS) return false;
-    const dir = { x: direction.x / len, y: direction.y / len, z: direction.z / len };
-    let bestT = MAX_RAY_DIST_M + EPS;
-    let bestId: number | null = null;
-    for (const p of this.pieces) {
-      const t = rayHitsBox(origin, dir, tupleBounds(p, this.pieces, this.space));
-      if (t !== null && t < bestT) {
-        bestT = t;
-        bestId = p[0];
-      }
+    if (!origin || !direction) {
+      this.lastOutcome = 'none';
+      return false;
     }
-    if (bestId !== null) {
-      this.selectedId = bestId;
+    const dir = this.normalizeDir(direction);
+    if (!dir) {
+      this.lastOutcome = 'none';
+      return false;
+    }
+    const hit = this.rayHitPiece(origin, dir);
+    if (hit) {
+      const piece = this.pieces.find((p) => p[0] === hit.id);
+      this.selectedId = hit.id;
+      if (piece) {
+        this.holding = true;
+        this.dragId = hit.id;
+        this.dragStartX = hit.point.x;
+        this.dragStartZ = hit.point.z;
+        this.dragPlaneY = hit.point.y;
+        this.dragOffsetX = piece[2] / 100 - hit.point.x;
+        this.dragOffsetZ = piece[3] / 100 - hit.point.z;
+        this.dragMoved = false;
+        this.dragEdited = false;
+        this.dragTuple = [...piece] as EasyPieceTuple;
+        this.previewTuple = null;
+        this.previewOk = true;
+        this.lastOutcome = 'select';
+      }
       this.syncVisuals();
       return true;
     }
+    // Second press on a free spot moves the selected piece there (gaze / tap-friendly).
+    if (this.selectedId !== null) {
+      const sel = this.pieces.find((p) => p[0] === this.selectedId);
+      const surface = this.rayToSurface(origin, direction);
+      if (sel && surface) {
+        const candidateRaw: EasyPieceTuple = [
+          sel[0], sel[1],
+          Math.round(surface.x * 100), Math.round(surface.z * 100),
+          sel[4], sel[5], sel[6],
+        ];
+        const others = this.pieces.filter((p) => p[0] !== sel[0]);
+        const snapped = snapPiece(candidateRaw, others, this.space, true);
+        if (this.validateCandidate(snapped, sel[0])) {
+          const edited = applyPieceEdit(this.pieces, sel[0], snapped, this.space, false);
+          if (edited) {
+            this.pushUndo();
+            this.pieces = edited.pieces;
+            this.lastOutcome = 'placed';
+            this.syncVisuals();
+            this.onChanged(this.result());
+            return true;
+          }
+        }
+        this.showError();
+        this.lastOutcome = 'invalid';
+        this.syncVisuals();
+        return false;
+      }
+    }
+    this.lastOutcome = 'none';
     return false;
   }
 
   public release(): boolean {
-    if (!this.holding) return false;
+    if (!this.holding) {
+      this.lastOutcome = 'none';
+      return false;
+    }
     this.holding = false;
+    if (this.dragId !== null) {
+      const id = this.dragId;
+      const moved = this.dragMoved || this.dragEdited;
+      const tuple = this.previewTuple;
+      const ok = this.previewOk;
+      this.clearDragState();
+      this.previewTuple = null;
+      this.previewOk = false;
+      if (!moved) {
+        this.lastOutcome = 'select';
+        this.syncVisuals();
+        return false;
+      }
+      if (!tuple || !ok) {
+        this.showError();
+        this.lastOutcome = 'invalid';
+        this.syncVisuals();
+        return false;
+      }
+      const edited = applyPieceEdit(this.pieces, id, tuple, this.space, false);
+      if (!edited) {
+        this.showError();
+        this.lastOutcome = 'invalid';
+        this.syncVisuals();
+        return false;
+      }
+      this.pushUndo();
+      this.pieces = edited.pieces;
+      this.selectedId = id;
+      this.lastOutcome = 'placed';
+      this.syncVisuals();
+      this.onChanged(this.result());
+      return true;
+    }
     const tuple = this.previewTuple;
     const ok = this.previewOk;
     if (!this.armedKind || !tuple || !ok) {
+      if (this.armedKind) this.showError();
       this.previewTuple = null;
       this.previewOk = false;
+      this.lastOutcome = this.armedKind ? 'invalid' : 'none';
       this.syncVisuals();
       return false;
     }
     const next = placePiece(this.pieces, [tuple], this.space);
     if (!next) {
+      this.showError();
       this.previewOk = false;
+      this.lastOutcome = 'invalid';
       this.syncVisuals();
       return false;
     }
@@ -381,19 +618,194 @@ export class XrStageBuild {
     this.pieces = next;
     this.selectedId = tuple[0];
     this.armedKind = null;
+    this.armedTurn = 0;
+    this.armedUpCm = 0;
     this.previewTuple = null;
     this.previewOk = false;
+    this.errorUntilMs = 0;
+    this.lastOutcome = 'placed';
     this.syncVisuals();
     this.onChanged(this.result());
     return true;
   }
 
   public cancelHold() {
-    if (!this.holding && !this.previewTuple) return;
+    if (!this.holding && !this.previewTuple && this.dragId === null) return;
     this.holding = false;
+    this.clearDragState();
     this.previewTuple = null;
     this.previewOk = false;
+    this.lastOutcome = 'none';
     this.syncVisuals();
+  }
+
+  /** Stick left/right turns and up/down lifts while holding an armed or dragged piece. */
+  public nudgeHeld(turn: -1 | 0 | 1, lift: -1 | 0 | 1): boolean {
+    if (!this.holding || (turn === 0 && lift === 0)) return true;
+    if (this.dragId !== null && this.dragTuple) {
+      const next = [...this.dragTuple] as EasyPieceTuple;
+      const deck = isDeckKind(next[1]);
+      if (turn !== 0) {
+        if (deck) {
+          const w = next[4];
+          next[4] = next[5];
+          next[5] = w;
+        } else {
+          next[5] = ((next[5] + turn * 45) % 360 + 360) % 360;
+        }
+      }
+      if (lift !== 0) {
+        if (!deck) {
+          this.showError();
+          return false;
+        }
+        const up = next[6] + lift * 20;
+        if (up < 0) {
+          this.showError();
+          return false;
+        }
+        next[6] = up;
+      }
+      this.dragEdited = true;
+      this.dragTuple = next;
+      this.previewTuple = next;
+      this.previewOk = this.validateCandidate(next, this.dragId);
+      if (!this.previewOk) this.showError();
+      this.syncVisuals();
+      return this.previewOk;
+    }
+    if (this.armedKind && this.previewTuple) {
+      const deck = isDeckKind(this.armedKind);
+      const next = [...this.previewTuple] as EasyPieceTuple;
+      if (turn !== 0) {
+        if (deck) {
+          const w = next[4];
+          next[4] = next[5];
+          next[5] = w;
+        } else {
+          next[5] = ((next[5] + turn * 45) % 360 + 360) % 360;
+        }
+      }
+      if (lift !== 0) {
+        if (!deck) {
+          this.showError();
+          return false;
+        }
+        const up = next[6] + lift * 20;
+        if (up < 0) {
+          this.showError();
+          return false;
+        }
+        next[6] = up;
+      }
+      if (turn !== 0) this.armedTurn += turn;
+      if (lift !== 0) this.armedUpCm = Math.max(0, this.armedUpCm + lift * 20);
+      this.previewTuple = next;
+      this.previewOk = this.validateCandidate(next, null);
+      if (!this.previewOk) this.showError();
+      this.syncVisuals();
+      return this.previewOk;
+    }
+    return true;
+  }
+
+  private applySelectedEdit(nextTuple: EasyPieceTuple): boolean {
+    if (this.selectedId === null) return false;
+    this.armedKind = null;
+    if (!this.validateCandidate(nextTuple, this.selectedId)) {
+      this.showError();
+      this.lastOutcome = 'invalid';
+      this.syncVisuals();
+      return false;
+    }
+    const edited = applyPieceEdit(this.pieces, this.selectedId, nextTuple, this.space, false);
+    if (!edited) {
+      this.showError();
+      this.lastOutcome = 'invalid';
+      this.syncVisuals();
+      return false;
+    }
+    this.pushUndo();
+    this.pieces = edited.pieces;
+    this.errorUntilMs = 0;
+    this.lastOutcome = 'placed';
+    this.syncVisuals();
+    this.onChanged(this.result());
+    return true;
+  }
+
+  public turn(): boolean {
+    const sel = this.pieces.find((p) => p[0] === this.selectedId);
+    if (!sel) return false;
+    const deck = isDeckKind(sel[1]);
+    const next: EasyPieceTuple = deck
+      ? [sel[0], sel[1], sel[2], sel[3], sel[5], sel[4], sel[6]]
+      : [sel[0], sel[1], sel[2], sel[3], sel[4], (sel[5] + 45) % 360, 0];
+    return this.applySelectedEdit(next);
+  }
+
+  public lower(): boolean {
+    const sel = this.pieces.find((p) => p[0] === this.selectedId);
+    if (!sel || !isDeckKind(sel[1])) return false;
+    const up = sel[6] - 20;
+    if (up < 0) {
+      this.showError();
+      return false;
+    }
+    return this.applySelectedEdit([sel[0], sel[1], sel[2], sel[3], sel[4], sel[5], up]);
+  }
+
+  public higher(): boolean {
+    const sel = this.pieces.find((p) => p[0] === this.selectedId);
+    if (!sel || !isDeckKind(sel[1])) return false;
+    return this.applySelectedEdit([sel[0], sel[1], sel[2], sel[3], sel[4], sel[5], sel[6] + 20]);
+  }
+
+  private resizeSelected(dir: -1 | 1): boolean {
+    const sel = this.pieces.find((p) => p[0] === this.selectedId);
+    if (!sel) return false;
+    if (isDeckKind(sel[1])) {
+      const nw = sel[4] + dir * 50;
+      const nd = sel[5] + dir * 50;
+      if (nw < 100 || nw > 800 || nd < 100 || nd > 800) {
+        this.showError();
+        return false;
+      }
+      return this.applySelectedEdit([sel[0], sel[1], sel[2], sel[3], nw, nd, sel[6]]);
+    }
+    const ns = sel[4] + dir * 10;
+    if (ns < 35 || ns > 200) {
+      this.showError();
+      return false;
+    }
+    return this.applySelectedEdit([sel[0], sel[1], sel[2], sel[3], ns, sel[5], 0]);
+  }
+
+  public smaller(): boolean {
+    return this.resizeSelected(-1);
+  }
+
+  public bigger(): boolean {
+    return this.resizeSelected(1);
+  }
+
+  public copy(): boolean {
+    if (this.selectedId === null) return false;
+    this.armedKind = null;
+    const copied = copyPiece(this.pieces, this.selectedId, this.space);
+    if (!copied) {
+      this.showError();
+      this.lastOutcome = 'invalid';
+      return false;
+    }
+    this.pushUndo();
+    this.pieces = copied.pieces;
+    this.selectedId = copied.id;
+    this.errorUntilMs = 0;
+    this.lastOutcome = 'placed';
+    this.syncVisuals();
+    this.onChanged(this.result());
+    return true;
   }
 
   public remove(): boolean {
@@ -418,6 +830,7 @@ export class XrStageBuild {
     this.previewTuple = null;
     this.previewOk = false;
     this.holding = false;
+    this.errorUntilMs = 0;
     this.syncVisuals();
     this.onChanged(this.result());
     return true;
@@ -446,17 +859,26 @@ export class XrStageBuild {
     return next;
   }
 
-  public status(): XrStageBuildStatus {
+  public status(nowMs = performance.now()): XrStageBuildStatus {
+    const sel = this.selectedId !== null ? this.pieces.find((p) => p[0] === this.selectedId) ?? null : null;
+    const selDeck = sel ? isDeckKind(sel[1]) : false;
+    const errorActive = nowMs < this.errorUntilMs;
     let hint = 'Choose a piece, or point at one to select';
-    if (this.armedKind) {
+    if (errorActive) {
+      hint = INVALID_MSG;
+    } else if (this.armedKind) {
       const label = EASY_PIECE_KINDS.find((k) => k.kind === this.armedKind)?.label ?? 'Piece';
       hint = this.previewTuple && !this.previewOk
-        ? `${label}: doesn't fit there`
+        ? `${label}: ${INVALID_MSG.toLowerCase()}`
         : `${label}: point and pull the trigger`;
-    } else if (this.selectedId !== null) {
-      const sel = this.pieces.find((p) => p[0] === this.selectedId);
-      const label = sel ? EASY_PIECE_KINDS.find((k) => k.kind === sel[1])?.label ?? 'Piece' : 'Piece';
-      hint = `${label} selected · ${this.pieces.length}/${EASY_PIECE_MAX}`;
+    } else if (sel) {
+      const label = EASY_PIECE_KINDS.find((k) => k.kind === sel[1])?.label ?? 'Piece';
+      if (selDeck) {
+        const up = sel[6] > 0 ? ` · ${fmtMeters(sel[6])} m up` : '';
+        hint = `${label} · ${fmtMeters(sel[4])} × ${fmtMeters(sel[5])} m${up}`;
+      } else {
+        hint = `${label} · ${sel[4]}%`;
+      }
     } else if (this.pieces.length > 0) {
       hint = `${this.pieces.length}/${EASY_PIECE_MAX} pieces · Choose one or tap a block`;
     }
@@ -467,6 +889,15 @@ export class XrStageBuild {
       ok: this.previewOk,
       holding: this.holding,
       hint,
+      errorActive,
+      canUndo: this.history.length > 0,
+      canTurn: sel !== null,
+      canLower: selDeck && sel !== null && sel[6] >= 20,
+      canHigher: selDeck,
+      canSmaller: sel !== null && (selDeck ? sel[4] >= 150 && sel[5] >= 150 : sel[4] >= 45),
+      canBigger: sel !== null && (selDeck ? sel[4] <= 750 && sel[5] <= 750 : sel[4] <= 190),
+      canCopy: sel !== null && this.pieces.length < EASY_PIECE_MAX,
+      canDelete: sel !== null,
     };
   }
 
@@ -493,7 +924,9 @@ export class XrStageBuild {
   private syncVisuals() {
     let count = 0;
     let selectedBounds: BoxBounds | null = null;
+    const hideDragId = this.dragId !== null && (this.dragMoved || this.dragEdited) && this.previewTuple !== null ? this.dragId : null;
     for (const p of this.pieces) {
+      if (p[0] === hideDragId) continue;
       if (count >= MAX_BOXES) break;
       const b = tupleBounds(p, this.pieces, this.space);
       if (this.headInside(b, 0)) continue;
@@ -510,7 +943,8 @@ export class XrStageBuild {
 
     let previewBounds: BoxBounds | null = null;
     if (this.previewTuple && count < MAX_BOXES) {
-      const b = tupleBounds(this.previewTuple, [...this.pieces, this.previewTuple], this.space);
+      const others = hideDragId === null ? this.pieces : this.pieces.filter((p) => p[0] !== hideDragId);
+      const b = tupleBounds(this.previewTuple, [...others, this.previewTuple], this.space);
       this.boxObj.position.set(b.cx, b.cy, b.cz);
       this.boxObj.rotation.set(0, 0, 0);
       this.boxObj.scale.set(b.sx, b.sy, b.sz);

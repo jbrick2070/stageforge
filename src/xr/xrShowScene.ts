@@ -16,11 +16,13 @@ import { nextClearXrViewpoint, type XrShowViewpoint } from './xrShowChoreography
 import { createXrLivePicture } from './xrLivePicture';
 import {
   createGazeDwellState,
+  createXrHeldStickState,
   finishGazeDwell,
   createXrShowPadState,
   hitTestXrShowPointer,
   pulseXrShowHaptic,
   stepGazeDwell,
+  stepXrHeldStick,
   stepXrShowPad,
   xrRayForward,
   xrRayUp,
@@ -231,6 +233,11 @@ export class WebXrShowScene {
   private buildHeadX = NaN;
   private buildHeadZ = NaN;
   private buildDisabled = false;
+  private readonly heldStick = createXrHeldStickState();
+  private lastBuildHoverId: number | null = null;
+  private lastActivateSource: XRInputSource | null = null;
+  private buildHapticTimer = 0;
+  private buildErrorWasActive = false;
   private readonly inverseMenu = new THREE.Matrix4();
   private readonly menuRayOrigin = new THREE.Vector3();
   private readonly menuRayEnd = new THREE.Vector3();
@@ -450,9 +457,20 @@ export class WebXrShowScene {
     this.spotRing.visible = false;
   }
 
+  private pulseBuildInvalid(source: XRInputSource | null | undefined) {
+    pulseXrShowHaptic(source, false);
+    if (this.buildHapticTimer) window.clearTimeout(this.buildHapticTimer);
+    this.buildHapticTimer = window.setTimeout(() => {
+      this.buildHapticTimer = 0;
+      pulseXrShowHaptic(source, false);
+    }, 80);
+  }
+
   private cancelBuildHold() {
     if (!this.buildHoldSource) return;
     this.buildHoldSource = null;
+    this.heldStick.latchedX = false;
+    this.heldStick.latchedY = false;
     this.buildTool?.cancelHold();
     this.dirty = true;
   }
@@ -574,8 +592,16 @@ export class WebXrShowScene {
           if (!pose) return;
           this.claimedFrame = this.frameSerial;
           this.inputTier = source.targetRayMode === 'tracked-pointer' ? 'tracked-pointer' : 'transient-pointer';
-          this.buildHoldSource = source;
           this.buildTool.press(pose.position, xrRayForward(pose.orientation, this.spotRayDirection));
+          if (this.buildTool.status().holding) {
+            this.buildHoldSource = source;
+            this.heldStick.latchedX = false;
+            this.heldStick.latchedY = false;
+          } else if (this.buildTool.lastOutcome === 'placed') {
+            pulseXrShowHaptic(source, true);
+          } else if (this.buildTool.lastOutcome === 'invalid') {
+            this.pulseBuildInvalid(source);
+          }
           this.dirty = true;
         }
         return;
@@ -602,7 +628,12 @@ export class WebXrShowScene {
       // WebXR grants transient user activation on the completed primary action.
       this.selectDown.set(source, id);
     } else {
-      this.activate(id);
+      this.lastActivateSource = source;
+      try {
+        this.activate(id);
+      } finally {
+        this.lastActivateSource = null;
+      }
     }
   };
 
@@ -616,12 +647,20 @@ export class WebXrShowScene {
   private readonly handleSelectEnd = (event: XRInputSourceEvent) => {
     this.selectDown.delete(event.inputSource);
     if (event.inputSource === this.buildHoldSource) {
+      const source = event.inputSource;
       this.buildHoldSource = null;
-      const pose = event.frame?.getPose(event.inputSource.targetRaySpace, this.referenceSpace)?.transform;
+      this.heldStick.latchedX = false;
+      this.heldStick.latchedY = false;
+      const pose = event.frame?.getPose(source.targetRaySpace, this.referenceSpace)?.transform;
       if (!pose || !this.inputEnabled || !this.buildTool) {
         this.buildTool?.cancelHold();
       } else {
         this.buildTool.release();
+        if (this.buildTool.lastOutcome === 'placed') {
+          pulseXrShowHaptic(source, true);
+        } else if (this.buildTool.lastOutcome === 'invalid') {
+          this.pulseBuildInvalid(source);
+        }
       }
       this.dirty = true;
     }
@@ -819,19 +858,28 @@ export class WebXrShowScene {
       return;
     }
     if (id.startsWith('build:')) {
+      const tool = this.buildTool;
+      const st = tool?.status();
       if (id === 'build:start') {
         if (!this.buildDisabled) this.config.actions.onBuildStart?.();
       } else if (id === 'build:done') {
         this.config.actions.onBuildDone?.();
       } else if (id === 'build:cancel') {
         this.config.actions.onBuildCancel?.();
-      } else if (id === 'build:undo') {
-        this.buildTool?.undo();
-      } else if (id === 'build:delete') {
-        this.buildTool?.remove();
       } else if (id.startsWith('build:add-')) {
         const letter = id.slice(10) as EasyPieceKind;
         this.buildTool?.arm(letter);
+      } else if (tool && st) {
+        let ok: boolean | null = null;
+        if (id === 'build:undo' && st.canUndo) ok = tool.undo();
+        else if (id === 'build:turn' && st.canTurn) ok = tool.turn();
+        else if (id === 'build:lower' && st.canLower) ok = tool.lower();
+        else if (id === 'build:higher' && st.canHigher) ok = tool.higher();
+        else if (id === 'build:smaller' && st.canSmaller) ok = tool.smaller();
+        else if (id === 'build:bigger' && st.canBigger) ok = tool.bigger();
+        else if (id === 'build:copy' && st.canCopy) ok = tool.copy();
+        else if (id === 'build:delete' && st.canDelete) ok = tool.remove();
+        if (ok === false) this.pulseBuildInvalid(this.lastActivateSource);
       }
       this.dirty = true;
       return;
@@ -893,14 +941,25 @@ export class WebXrShowScene {
 
   private drawButton(button: XrShowButton, status: Readonly<XrShowHudStatus>) {
     const ctx = this.context;
-    const armedKind = this.page === 'build' ? this.buildTool?.status().armed : null;
+    const buildStatus = this.page === 'build' ? this.buildTool?.status() : null;
+    const armedKind = buildStatus?.armed ?? null;
+    const buildDisabled = Boolean(buildStatus && (
+      (button.id === 'build:undo' && !buildStatus.canUndo)
+      || (button.id === 'build:turn' && !buildStatus.canTurn)
+      || (button.id === 'build:lower' && !buildStatus.canLower)
+      || (button.id === 'build:higher' && !buildStatus.canHigher)
+      || (button.id === 'build:smaller' && !buildStatus.canSmaller)
+      || (button.id === 'build:bigger' && !buildStatus.canBigger)
+      || (button.id === 'build:copy' && !buildStatus.canCopy)
+      || (button.id === 'build:delete' && !buildStatus.canDelete)
+    ));
     const selected = button.id === `seat:${this.currentViewpoint.id}` || button.id === `eye:${this.eyeMode}`
       || button.id === 'vignette' && this.vignette.visible
       || button.id === 'spatial-audio' && Boolean(status.spatialAudioEnabled)
       || button.id === 'crowd-bed' && Boolean(status.crowdBedEnabled)
       || (Boolean(armedKind) && button.id === `build:add-${armedKind}`)
       || (button.id.startsWith('act:') && status.actNumber !== undefined && button.id === `act:${status.actNumber}`);
-    const blocked = this.blockedButtons.has(button.id);
+    const blocked = this.blockedButtons.has(button.id) || buildDisabled;
     const retry = button.id === 'retry-audio';
     const label = button.quick ? quickButtonLabel(button, status, this.seatLabel())
       : button.id === 'play-pause' ? (status.playing ? 'PAUSE' : 'PLAY')
@@ -1346,19 +1405,40 @@ export class WebXrShowScene {
             this.buildTool.aim(pose.position, xrRayForward(pose.orientation, this.spotRayDirection));
             this.dirty = true;
           }
-        }
-      } else {
-        if (this.buildTool.status().armed) {
-          const sources = this.session.inputSources;
-          for (let i = 0; i < sources.length; i++) {
-            if (sources[i].targetRayMode !== 'tracked-pointer') continue;
-            const pose = frame.getPose(sources[i].targetRaySpace, this.referenceSpace)?.transform;
-            if (pose) {
-              this.buildTool.aim(pose.position, xrRayForward(pose.orientation, this.spotRayDirection));
-              break;
-            }
+          const { turn, lift } = stepXrHeldStick(this.heldStick, hs);
+          if (turn !== 0 || lift !== 0) {
+            const ok = this.buildTool.nudgeHeld(turn, lift);
+            if (!ok) this.pulseBuildInvalid(hs);
+            this.dirty = true;
           }
         }
+      } else {
+        const bStatus = this.buildTool.status();
+        if (this.buildErrorWasActive && !bStatus.errorActive) {
+          this.dirty = true;
+        }
+        this.buildErrorWasActive = bStatus.errorActive;
+        const sources = this.session.inputSources;
+        let hoverFound: number | null = null;
+        for (let i = 0; i < sources.length; i++) {
+          if (sources[i].targetRayMode !== 'tracked-pointer') continue;
+          const pose = frame.getPose(sources[i].targetRaySpace, this.referenceSpace)?.transform;
+          if (!pose) continue;
+          const dir = xrRayForward(pose.orientation, this.spotRayDirection);
+          if (bStatus.armed) {
+            this.buildTool.aim(pose.position, dir);
+            break;
+          }
+          const localHit = this.menuRayHit(pose.position, dir);
+          if (!localHit) {
+            hoverFound = this.buildTool.hover(pose.position, dir);
+            if (hoverFound !== null && hoverFound !== this.lastBuildHoverId) {
+              pulseXrShowHaptic(sources[i], false);
+            }
+          }
+          break;
+        }
+        this.lastBuildHoverId = hoverFound;
         // Look-away auto-follow after > 60 deg for >= 1 s (never during a hold)
         const fwdLen = Math.hypot(this.headDirection.x, this.headDirection.z);
         if (fwdLen > 0.001) {
@@ -1487,6 +1567,10 @@ export class WebXrShowScene {
   }
 
   public dispose() {
+    if (this.buildHapticTimer) {
+      window.clearTimeout(this.buildHapticTimer);
+      this.buildHapticTimer = 0;
+    }
     this.cancelSpot();
     this.cancelBuildHold();
     this.buildTool?.root.removeFromParent();

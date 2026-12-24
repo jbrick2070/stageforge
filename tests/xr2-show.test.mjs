@@ -21,7 +21,7 @@ const { monitorPositions } = await loader.ssrLoadModule('/src/data/stageEquipmen
 const { prepareXrShowAudio, XR_ORIENTATION_FADE_S } = await loader.ssrLoadModule('/src/xr/xrShowAudio.ts');
 const { createGazeDwellState, stepGazeDwell, finishGazeDwell, hitTestXrShowPointer,
   createXrShowGamepadState, pollXrShowGamepads, xrShowKeyboardAction,
-  createXrShowPadState, stepXrShowPad, pulseXrShowHaptic,
+  createXrShowPadState, stepXrShowPad, createXrHeldStickState, stepXrHeldStick, pulseXrShowHaptic,
   XR_SHOW_PAD_LEFT, XR_SHOW_PAD_RIGHT, XR_SHOW_PAD_MENU, XR_SHOW_PAD_PLAY } = await loader.ssrLoadModule('/src/xr/xrShowInput.ts');
 const { menuHitTest } = await loader.ssrLoadModule('/src/xr/audienceExperience.ts');
 
@@ -623,4 +623,20 @@ test('applyXrShowChoreography lights an Easy Build stage from step 0', () => {
   assert.ok(look.beamIntensity > 0, 'beamIntensity > 0 at step 0');
   assert.equal(look.led.enabled, true, 'led.enabled at step 0');
   assert.ok(look.led.brightness > 0, 'led.brightness > 0 at step 0');
+});
+
+test('Sprint 155: stepXrHeldStick reads only axes 2 and 3 with hysteresis and handles missing axes', () => {
+  const s = createXrHeldStickState();
+  const pad = (x, y) => ({ gamepad: { mapping: 'xr-standard', axes: [0, 0, x, y], buttons: [] } });
+  assert.deepEqual(stepXrHeldStick(s, pad(0.2, -0.2)), { turn: 0, lift: 0 });
+  assert.deepEqual(stepXrHeldStick(s, pad(0.8, 0)), { turn: 1, lift: 0 });
+  assert.deepEqual(stepXrHeldStick(s, pad(0.8, 0)), { turn: 0, lift: 0 }, 'latched until inside 0.35');
+  assert.deepEqual(stepXrHeldStick(s, pad(0.5, 0)), { turn: 0, lift: 0 }, 'still latched at 0.5');
+  assert.deepEqual(stepXrHeldStick(s, pad(0.3, -0.8)), { turn: 0, lift: 1 }, 'up is negative');
+  assert.deepEqual(stepXrHeldStick(s, pad(-0.9, -0.8)), { turn: -1, lift: 0 }, 'lift stays latched');
+  assert.deepEqual(stepXrHeldStick(s, pad(0, 0)), { turn: 0, lift: 0 }, 'centre releases latches');
+  assert.deepEqual(stepXrHeldStick(s, pad(0, 0.9)), { turn: 0, lift: -1 }, 'down lowers');
+  assert.deepEqual(stepXrHeldStick(s, null), { turn: 0, lift: 0 });
+  assert.deepEqual(stepXrHeldStick(s, { gamepad: { mapping: 'standard', axes: [1, 1, 1, 1], buttons: [] } }), { turn: 0, lift: 0 });
+  assert.deepEqual(stepXrHeldStick(s, { gamepad: { mapping: 'xr-standard', axes: [0, 0, NaN, undefined], buttons: [] } }), { turn: 0, lift: 0 });
 });

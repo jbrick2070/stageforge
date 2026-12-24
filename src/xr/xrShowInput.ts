@@ -284,6 +284,50 @@ export function stepXrShowPad(state: XrShowPadState, sources: ArrayLike<XrShowPa
   return (out & 3) === 3 ? out & ~3 : out;
 }
 
+export interface XrHeldStickState {
+  latchedX: boolean;
+  latchedY: boolean;
+}
+
+export function createXrHeldStickState(): XrHeldStickState {
+  return { latchedX: false, latchedY: false };
+}
+
+/**
+ * Reads only the controller currently holding a piece in Build mode.
+ * Left/right turns (`axes[2]`), up/down raises/lowers (`axes[3]`, up is negative).
+ */
+export function stepXrHeldStick(
+  state: XrHeldStickState,
+  source: XrShowPadSource | null | undefined,
+): { turn: -1 | 0 | 1; lift: -1 | 0 | 1 } {
+  const pad = source?.gamepad;
+  if (!pad || pad.mapping !== 'xr-standard') {
+    state.latchedX = false;
+    state.latchedY = false;
+    return { turn: 0, lift: 0 };
+  }
+  const rawX = pad.axes?.[2];
+  const rawY = pad.axes?.[3];
+  const x = typeof rawX === 'number' && rawX === rawX ? rawX : 0;
+  const y = typeof rawY === 'number' && rawY === rawY ? rawY : 0;
+  let turn: -1 | 0 | 1 = 0;
+  let lift: -1 | 0 | 1 = 0;
+  if (Math.abs(x) >= PAD_STICK_ON || (state.latchedX && Math.abs(x) > PAD_STICK_OFF)) {
+    if (!state.latchedX) turn = x < 0 ? -1 : 1;
+    state.latchedX = true;
+  } else {
+    state.latchedX = false;
+  }
+  if (Math.abs(y) >= PAD_STICK_ON || (state.latchedY && Math.abs(y) > PAD_STICK_OFF)) {
+    if (!state.latchedY) lift = y < 0 ? 1 : -1;
+    state.latchedY = true;
+  } else {
+    state.latchedY = false;
+  }
+  return { turn, lift };
+}
+
 const ignoreHapticError = () => {};
 
 /** A short buzz, only when the controller has one. Never throws. */

@@ -628,10 +628,10 @@ export function XrShowApp() {
             applyOwnStage(mod.buildRigFromRecipe(state.before), true);
           } catch { /* keep watchdog reveal */ }
         } finally {
+          activeScene.setBuildTool(null);
           state.tool?.dispose();
           state.tool = null;
           buildState = null;
-          activeScene.setBuildTool(null);
           currentViewpoint = activeScene.finishIntermission(viewpoints, 'Ready');
         }
       });

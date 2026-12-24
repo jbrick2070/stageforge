@@ -77,8 +77,14 @@ export function buildStageBuildControls(): readonly XrShowPageButton[] {
       ['build:add-s', 'STAR'],
       ['build:add-t', 'TENTACLE'],
     ]),
-    ...row(454, 84, 26, [
+    ...row(454, 84, 24, [
       ['build:undo', 'UNDO'],
+      ['build:turn', 'TURN'],
+      ['build:lower', 'LOWER'],
+      ['build:higher', 'HIGHER'],
+      ['build:smaller', 'SMALLER'],
+      ['build:bigger', 'BIGGER'],
+      ['build:copy', 'COPY'],
       ['build:delete', 'DELETE'],
     ]),
     ...row(550, 84, 26, [

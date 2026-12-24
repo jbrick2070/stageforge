@@ -94,3 +94,75 @@ test('Sprint 154: XrStageBuild arms, places, rejects red, selects, deletes, undo
     tool.dispose();
   }
 });
+
+test('Sprint 155: drag threshold, red revert, turn/raise/size/copy, 1 undo per drag, and info/error line', () => {
+  const arena = { ...EASY_KITS.empty, room: 'arena' };
+  const tool = new XrStageBuild(arena, () => {});
+  try {
+    // Place a wing at x=9, z=0
+    tool.arm('w');
+    const [o1, d1] = aim([9, 6, 4], [9, 1.6, 0]);
+    tool.press(o1, d1);
+    assert.equal(tool.release(), true);
+    assert.equal(tool.status().count, 1);
+    assert.match(tool.status().hint, /^Wing · /);
+
+    // Drag of 0.1 m (< 0.15 m) only selects, pushes no undo
+    const [os, ds] = aim([9, 6, 4], [9, 1.2, 0]);
+    assert.equal(tool.press(os, ds), true);
+    const [os2, ds2] = aim([9, 6, 4], [9.1, 1.2, 0]);
+    tool.aim(os2, ds2);
+    assert.equal(tool.release(), false);
+    assert.equal(tool.lastOutcome, 'select');
+    assert.equal(tool.result().pieces[0][2], 900);
+
+    // Valid drag from right (x=9) to left (x=-9) commits as ONE undo step
+    const [od1, dd1] = aim([9, 6, 4], [9, 1.2, 0]);
+    tool.press(od1, dd1);
+    const [odMid, ddMid] = aim([4, 6, 4], [4, 1.2, 0]);
+    tool.aim(odMid, ddMid);
+    const [od2, dd2] = aim([-9, 6, 4], [-9, 1.2, 0]);
+    tool.aim(od2, dd2);
+    assert.equal(tool.release(), true);
+    assert.equal(tool.result().pieces[0][2], -900);
+
+    // Drag over red (overlapping main deck DJ booth at x=0, z=0.6) reverts & sets error line
+    const [or1, dr1] = aim([-9, 6, 4], [-9, 1.2, 0]);
+    tool.press(or1, dr1);
+    const [or2, dr2] = aim([0, 6, 4], [0, 1.2, 0.6]);
+    tool.aim(or2, dr2);
+    assert.equal(tool.status().ok, false);
+    assert.equal(tool.release(), false);
+    assert.equal(tool.lastOutcome, 'invalid');
+    assert.equal(tool.result().pieces[0][2], -900);
+    assert.equal(tool.status().hint, "It doesn't fit there");
+
+    // Undo restores right side in ONE step
+    assert.equal(tool.undo(), true);
+    assert.equal(tool.result().pieces[0][2], 900);
+
+    // Turn, higher, lower, bigger, smaller, copy
+    const before = tool.result().pieces[0];
+    assert.equal(tool.turn(), true);
+    const turned = tool.result().pieces[0];
+    assert.equal(turned[4], before[5]);
+    assert.equal(turned[5], before[4]);
+
+    assert.equal(tool.higher(), true);
+    assert.equal(tool.result().pieces[0][6], 20);
+    assert.match(tool.status().hint, /0\.2 m up/);
+    assert.equal(tool.lower(), true);
+    assert.equal(tool.result().pieces[0][6], 0);
+    assert.equal(tool.status().canLower, false);
+
+    assert.equal(tool.bigger(), true);
+    assert.equal(tool.result().pieces[0][4], turned[4] + 50);
+    assert.equal(tool.smaller(), true);
+    assert.equal(tool.result().pieces[0][4], turned[4]);
+
+    assert.equal(tool.copy(), true);
+    assert.equal(tool.status().count, 2);
+  } finally {
+    tool.dispose();
+  }
+});

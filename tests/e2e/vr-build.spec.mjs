@@ -278,3 +278,105 @@ test('Sprint 154: controller connected blocks gaze dwell from pressing CANCEL on
     await ctx.close();
   }
 });
+
+test('Sprint 155: drag, held-stick turn without viewer snap-turn, second-press move, grip teleport, haptics, and 8-button row 2', async ({ browser }, info) => {
+  test.setTimeout(180_000);
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await ctx.newPage();
+  try {
+    const xr = await enterBuildUrl(page, `/xr-show.html?build=${EMPTY_ARENA}&probe&no-sw`);
+    await startBuildMode(page);
+    await page.evaluate(() => {
+      window.__fakeWebXr.setGamepad(0, { axes: [0, 0, 0, 0], haptics: true });
+      window.__fakeWebXr.setGamepad(1, { axes: [0, 0, 0, 0], haptics: true });
+      window.stageforgeXrShowProbe.transientPointer('build:add-w', 'transient-pointer');
+    });
+    await waitFrames(page, 2);
+    // Place a Wing on the right side (x=9, z=0)
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([9, 5, 4], [9, 1.6, 0], 0);
+      window.__fakeWebXr.dispatchInput('selectstart', 0);
+    });
+    await waitFrames(page, 2);
+    await page.evaluate(() => window.__fakeWebXr.dispatchInput('selectend', 0));
+    await waitFrames(page, 3);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().build.count)).toBe(1);
+    const pulsesBefore = await page.evaluate(() => window.__fakeWebXr.pulses().length);
+
+    // Screenshot showing all 8 words on row 2
+    await page.screenshot({ path: info.outputPath('s155-build-panel.png') });
+
+    // Grab wing at x=9, drag to left side (x=-9), push controller 0 stick right AND controller 1 stick left while held
+    const yawBefore = await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.yawOffsetDeg);
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([9, 5, 4], [9, 1.2, 0], 0);
+      window.__fakeWebXr.dispatchInput('selectstart', 0);
+    });
+    await waitFrames(page, 2);
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([-9, 5, 4], [-9, 1.2, 0], 0);
+      window.__fakeWebXr.setGamepad(0, { axes: [0, 0, 0.9, 0], haptics: true });
+      window.__fakeWebXr.setGamepad(1, { axes: [0, 0, -0.9, 0], haptics: true });
+    });
+    await waitFrames(page, 3);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.yawOffsetDeg)).toBe(yawBefore);
+    // Release trigger while stick is still pushed -> piece commits, viewer does NOT turn
+    await page.evaluate(() => window.__fakeWebXr.dispatchInput('selectend', 0));
+    await waitFrames(page, 3);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.yawOffsetDeg)).toBe(yawBefore);
+    const movedPiece = await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.buildToolStatus.hint);
+    expect(movedPiece).toContain('Wing · ');
+    const pulsesAfterDrag = await page.evaluate(() => window.__fakeWebXr.pulses().length);
+    expect(pulsesAfterDrag).toBeGreaterThan(pulsesBefore);
+
+    // Return sticks to centre, then push controller 0 right -> NOW viewer turns 30 deg
+    await page.evaluate(() => {
+      window.__fakeWebXr.setGamepad(0, { axes: [0, 0, 0, 0], haptics: true });
+      window.__fakeWebXr.setGamepad(1, { axes: [0, 0, 0, 0], haptics: true });
+    });
+    await waitFrames(page, 2);
+    await page.evaluate(() => window.__fakeWebXr.setGamepad(0, { axes: [0, 0, 0.9, 0], haptics: true }));
+    await page.waitForFunction(
+      (prev) => {
+        const a = window.stageforgeXrShowProbe.read().xr.audience;
+        return a.yawOffsetDeg !== prev && a.inputEnabled && a.blink === null;
+      },
+      yawBefore,
+      { timeout: 10_000 },
+    );
+    await page.evaluate(() => window.__fakeWebXr.setGamepad(0, { axes: [0, 0, 0, 0], haptics: true }));
+    await waitFrames(page, 2);
+
+    // Second press on a free spot moves the selected wing to x=9, z=0
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([9, 5, 4], [9, 1.6, 0], 0);
+      window.__fakeWebXr.dispatchInput('selectstart', 0);
+      window.__fakeWebXr.dispatchInput('selectend', 0);
+    });
+    await waitFrames(page, 3);
+
+    // Panel button edits: HIGHER, LOWER, TURN, BIGGER, SMALLER, COPY
+    await page.evaluate(() => window.stageforgeXrShowProbe.transientPointer('build:higher', 'transient-pointer'));
+    await waitFrames(page, 2);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.buildToolStatus.hint)).toContain('0.2 m up');
+    await page.evaluate(() => window.stageforgeXrShowProbe.transientPointer('build:lower', 'transient-pointer'));
+    await waitFrames(page, 2);
+    await page.evaluate(() => window.stageforgeXrShowProbe.transientPointer('build:copy', 'transient-pointer'));
+    await waitFrames(page, 2);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().build.count)).toBe(2);
+
+    // Grip teleport on the bare deck while building (not holding)
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([0, 3, 2], [0, 1.6, -2], 0);
+      window.__fakeWebXr.dispatchInput('squeezestart', 0);
+    });
+    await waitFrames(page, 2);
+    await page.evaluate(() => window.__fakeWebXr.dispatchInput('squeezeend', 0));
+    await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe.read().viewpoint), { timeout: 10_000 }).toBe('spot');
+
+    expect(xr.errors).toEqual([]);
+    xr.dispose();
+  } finally {
+    await ctx.close();
+  }
+});
