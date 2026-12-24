@@ -1160,6 +1160,7 @@
   top: 0;
   width: 44px;
   height: 44px;
+  z-index: 2;
   padding: 0;
   border-radius: 999px;
   border: 2px solid rgba(110, 231, 203, 0.85);
@@ -1205,4 +1206,90 @@
 .easy-piece-readout[data-valid="false"] {
   border-color: #f87171;
   color: #fee2e2;
+}
+
+/* Sprint 148: Selected piece bar, edge resize handles & loss note */
+.easy-piece-edge-handle {
+  display: none;
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 44px;
+  height: 44px;
+  z-index: 1;
+  padding: 0;
+  border: none;
+  background: transparent;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: ew-resize;
+}
+
+.easy-piece-edge-handle.is-front,
+.easy-piece-edge-handle.is-back {
+  cursor: ns-resize;
+}
+
+.easy-piece-edge-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: #6ee7cb;
+  border: 2px solid #0d1d1a;
+  box-shadow: 0 0 8px rgba(110, 231, 203, 0.85);
+}
+
+.easy-piece-bar {
+  position: fixed;
+  left: 0;
+  top: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px;
+  max-width: calc(100vw - 16px);
+  border-radius: 10px;
+  background: rgba(18, 22, 28, 0.96);
+  border: 1px solid #454e5d;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.65);
+  pointer-events: auto;
+  z-index: 26;
+}
+
+.easy-piece-layer--phone .easy-piece-bar {
+  max-width: calc(100vw - 12px);
+  justify-content: center;
+}
+
+.easy-piece-bar-btn {
+  min-height: 44px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid #39414f;
+  background: #232833;
+  color: #edf2f7;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.easy-piece-bar-btn:hover {
+  border-color: #6ee7cb;
+  background: #28313d;
+}
+
+.easy-piece-bar-btn.is-danger:hover {
+  border-color: #f87171;
+  background: rgba(127, 29, 29, 0.45);
+  color: #fecaca;
+}
+
+.easy-slider-warn {
+  font-size: 10.5px;
+  color: #fbbf24;
+  font-weight: 600;
 }

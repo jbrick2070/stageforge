@@ -1,8 +1,11 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { slotDepth, type EasyRecipe } from '../data/easyBuild';
 import {
+  applyPieceEdit,
+  copyPiece,
   EASY_PIECE_KINDS,
   piecePlatforms,
+  removePieceMirrored,
   sceneryFeet,
   type EasyPieceKind,
   type EasyPieceTuple,
@@ -12,6 +15,8 @@ import {
 import { clipSegmentNearCamera, type CameraPose, type ProjectFn } from '../data/easyPieceView';
 import { stageSurfaceHeight } from '../data/stageDesign';
 import type { RigConfig } from '../types/show';
+
+export type PieceEdgeSide = 'left' | 'right' | 'front' | 'back';
 
 export interface PieceDragPreview {
   tuples: EasyPieceTuple[];
@@ -24,16 +29,22 @@ export interface EasyPieceLayerProps {
   recipe: EasyRecipe;
   space: PieceSpace;
   selectedId: number | null;
+  snap: boolean;
+  mirror: boolean;
   projectPoint: ProjectFn;
   getStageCameraPose?: () => CameraPose | null | undefined;
   dragPreview: PieceDragPreview | null;
   phone?: boolean;
   onSelect: (id: number | null) => void;
+  onApply: (next: EasyRecipe) => boolean;
+  onStatus: (text: string) => void;
   onHandlePointerDown: (e: React.PointerEvent<HTMLButtonElement>, tuple: EasyPieceTuple) => void;
+  onEdgePointerDown: (e: React.PointerEvent<HTMLButtonElement>, tuple: EasyPieceTuple, edge: PieceEdgeSide) => void;
   onHandleClick: (id: number) => void;
 }
 
 const SPEC_BY_KIND = new Map(EASY_PIECE_KINDS.map((k) => [k.kind, k]));
+const EDGE_SIDES: readonly PieceEdgeSide[] = ['left', 'right', 'front', 'back'];
 
 function pieceEdgeSegments(
   tuple: EasyPieceTuple,
@@ -83,8 +94,12 @@ function buildClippedPath(
   segs: Array<[[number, number, number], [number, number, number]]>,
   pose: CameraPose,
   project: ProjectFn,
-): string {
+): { d: string; minX: number; maxX: number; minY: number; maxY: number } {
   const parts: string[] = [];
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
   for (const [a, b] of segs) {
     const clipped = clipSegmentNearCamera(pose, a, b, 0.5);
     if (!clipped) continue;
@@ -94,9 +109,13 @@ function buildClippedPath(
     if (!Number.isFinite(pa.x) || !Number.isFinite(pa.y) || !Number.isFinite(pb.x) || !Number.isFinite(pb.y)) {
       continue;
     }
+    minX = Math.min(minX, pa.x, pb.x);
+    maxX = Math.max(maxX, pa.x, pb.x);
+    minY = Math.min(minY, pa.y, pb.y);
+    maxY = Math.max(maxY, pa.y, pb.y);
     parts.push(`M${pa.x.toFixed(1)},${pa.y.toFixed(1)}L${pb.x.toFixed(1)},${pb.y.toFixed(1)}`);
   }
-  return parts.join('');
+  return { d: parts.join(''), minX, maxX, minY, maxY };
 }
 
 export function pieceCenterPoint(
@@ -114,15 +133,34 @@ export function pieceCenterPoint(
   return { x, y: stageSurfaceHeight({ platforms: allPlatforms } as RigConfig, x, z), z };
 }
 
+function edgeMidpoint(tuple: EasyPieceTuple, space: PieceSpace, side: PieceEdgeSide): { x: number; y: number; z: number } {
+  const [, , xCm, zCm, a, b, upCm] = tuple;
+  const x = xCm / 100;
+  const z = zCm / 100;
+  const y = space.stageHeight + upCm / 100 + 0.02;
+  const hw = a / 200;
+  const hd = b / 200;
+  if (side === 'left') return { x: x - hw, y, z };
+  if (side === 'right') return { x: x + hw, y, z };
+  if (side === 'front') return { x, y, z: z + hd };
+  return { x, y, z: z - hd };
+}
+
 export const EasyPieceLayer: React.FC<EasyPieceLayerProps> = ({
   recipe,
   space,
   selectedId,
+  snap,
+  mirror,
   projectPoint,
   getStageCameraPose,
   dragPreview,
   phone = false,
+  onSelect,
+  onApply,
+  onStatus,
   onHandlePointerDown,
+  onEdgePointerDown,
   onHandleClick,
 }) => {
   const pieces = recipe.pieces ?? [];
@@ -130,6 +168,12 @@ export const EasyPieceLayer: React.FC<EasyPieceLayerProps> = ({
     () => [...space.base, ...piecePlatforms(pieces, space)],
     [space, pieces],
   );
+  const selectedTuple = useMemo(
+    () => (selectedId !== null ? pieces.find((p) => p[0] === selectedId) ?? null : null),
+    [pieces, selectedId],
+  );
+  const selectedSpec = selectedTuple ? SPEC_BY_KIND.get(selectedTuple[1]) ?? null : null;
+  const selectedIsDeck = selectedSpec?.category === 'deck';
 
   const labelsById = useMemo(() => {
     const seen = new Map<EasyPieceKind, number>();
@@ -144,12 +188,149 @@ export const EasyPieceLayer: React.FC<EasyPieceLayerProps> = ({
 
   const btnRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const pathRefs = useRef<Array<SVGPathElement | null>>([]);
+  const edgeRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const barRef = useRef<HTMLDivElement | null>(null);
   const previewPathRef = useRef<SVGPathElement | null>(null);
   const readoutRef = useRef<HTMLDivElement | null>(null);
   const lastPoseKeyRef = useRef('');
 
-  const dataRef = useRef({ pieces, space, allPlatforms, selectedId, projectPoint, getStageCameraPose, dragPreview, phone });
-  dataRef.current = { pieces, space, allPlatforms, selectedId, projectPoint, getStageCameraPose, dragPreview, phone };
+  const dataRef = useRef({
+    pieces,
+    space,
+    allPlatforms,
+    selectedId,
+    selectedTuple,
+    selectedIsDeck,
+    projectPoint,
+    getStageCameraPose,
+    dragPreview,
+    phone,
+  });
+  dataRef.current = {
+    pieces,
+    space,
+    allPlatforms,
+    selectedId,
+    selectedTuple,
+    selectedIsDeck,
+    projectPoint,
+    getStageCameraPose,
+    dragPreview,
+    phone,
+  };
+
+  const applySelectedNext = (nextTuple: EasyPieceTuple) => {
+    if (!selectedTuple) return;
+    const edited = applyPieceEdit(pieces, selectedTuple[0], nextTuple, space, mirror);
+    if (!edited) {
+      onStatus("There's no room for that.");
+      return;
+    }
+    onApply({ ...recipe, v: 2, pieces: edited.pieces });
+  };
+
+  const handleTurn = () => {
+    if (!selectedTuple || !selectedSpec) return;
+    const [id, kind, xCm, zCm, a, b, upCm] = selectedTuple;
+    const next: EasyPieceTuple =
+      selectedSpec.category === 'deck'
+        ? [id, kind, xCm, zCm, b, a, upCm]
+        : [id, kind, xCm, zCm, a, (b + 45) % 360, 0];
+    applySelectedNext(next);
+  };
+
+  const handleResize = (dir: -1 | 1) => {
+    if (!selectedTuple || !selectedSpec) return;
+    const [id, kind, xCm, zCm, a, b, upCm] = selectedTuple;
+    if (selectedSpec.category === 'deck') {
+      const na = a + dir * 50;
+      const nb = b + dir * 50;
+      if (na < 100 || na > 800 || nb < 100 || nb > 800) {
+        onStatus("There's no room for that.");
+        return;
+      }
+      applySelectedNext([id, kind, xCm, zCm, na, nb, upCm]);
+    } else {
+      const na = a + dir * 10;
+      if (na < 35 || na > 200) {
+        onStatus("There's no room for that.");
+        return;
+      }
+      applySelectedNext([id, kind, xCm, zCm, na, b, 0]);
+    }
+  };
+
+  const handleElevation = (dir: -1 | 1) => {
+    if (!selectedTuple || !selectedIsDeck) return;
+    const [id, kind, xCm, zCm, a, b, upCm] = selectedTuple;
+    const nextUp = upCm + dir * 20;
+    if (nextUp < 0) {
+      onStatus("There's no room for that.");
+      return;
+    }
+    applySelectedNext([id, kind, xCm, zCm, a, b, nextUp]);
+  };
+
+  const handleCopy = () => {
+    if (!selectedTuple) return;
+    const copied = copyPiece(pieces, selectedTuple[0], space);
+    if (!copied) {
+      onStatus("There's no room for that.");
+      return;
+    }
+    if (onApply({ ...recipe, v: 2, pieces: copied.pieces })) {
+      onSelect(copied.id);
+    }
+  };
+
+  const handleDelete = () => {
+    if (!selectedTuple) return;
+    const nextPieces = removePieceMirrored(pieces, selectedTuple[0], space, mirror);
+    if (!nextPieces) {
+      onStatus('Something stands on it. Move that first.');
+      return;
+    }
+    const nextRecipe: EasyRecipe = nextPieces.length
+      ? { ...recipe, v: 2, pieces: nextPieces }
+      : { ...recipe, pieces: undefined };
+    if (onApply(nextRecipe)) {
+      onSelect(null);
+      onStatus('Removed.');
+    }
+  };
+
+  const handleGroupKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!selectedTuple) return;
+    const stepCm = snap ? 50 : 10;
+    const [id, kind, xCm, zCm, a, b, upCm] = selectedTuple;
+    const stop = () => {
+      e.preventDefault();
+      e.stopPropagation();
+      e.nativeEvent.stopPropagation();
+    };
+    if (e.key === 'ArrowLeft') {
+      stop();
+      applySelectedNext([id, kind, xCm - stepCm, zCm, a, b, upCm]);
+    } else if (e.key === 'ArrowRight') {
+      stop();
+      applySelectedNext([id, kind, xCm + stepCm, zCm, a, b, upCm]);
+    } else if (e.key === 'ArrowUp') {
+      stop();
+      applySelectedNext([id, kind, xCm, zCm - stepCm, a, b, upCm]);
+    } else if (e.key === 'ArrowDown') {
+      stop();
+      applySelectedNext([id, kind, xCm, zCm + stepCm, a, b, upCm]);
+    } else if (e.key === 'r' || e.key === 'R') {
+      stop();
+      handleTurn();
+    } else if (e.key === 'Delete' || e.key === 'Backspace') {
+      stop();
+      handleDelete();
+    } else if (e.key === 'Escape') {
+      stop();
+      onSelect(null);
+    }
+  };
 
   const updatePositions = (force = false) => {
     const {
@@ -157,6 +338,8 @@ export const EasyPieceLayer: React.FC<EasyPieceLayerProps> = ({
       space: curSpace,
       allPlatforms: curPlatforms,
       selectedId: curSel,
+      selectedTuple: curSelTuple,
+      selectedIsDeck: curSelIsDeck,
       projectPoint: proj,
       getStageCameraPose: getPose,
       dragPreview: preview,
@@ -169,8 +352,9 @@ export const EasyPieceLayer: React.FC<EasyPieceLayerProps> = ({
     const previewKey = preview
       ? `${preview.valid ? 1 : 0}:${preview.readout}:${JSON.stringify(preview.tuples)}`
       : 'none';
+    const selKey = curSelTuple ? JSON.stringify(curSelTuple) : 'none';
     const poseKey = pose
-      ? `${pose.position[0].toFixed(4)},${pose.position[1].toFixed(4)},${pose.position[2].toFixed(4)}|${pose.target[0].toFixed(4)},${pose.target[1].toFixed(4)},${pose.target[2].toFixed(4)}|${vw}x${vh}|${curPieces.length}|${curSel ?? 'n'}|${previewKey}`
+      ? `${pose.position[0].toFixed(4)},${pose.position[1].toFixed(4)},${pose.position[2].toFixed(4)}|${pose.target[0].toFixed(4)},${pose.target[1].toFixed(4)},${pose.target[2].toFixed(4)}|${vw}x${vh}|${curPieces.length}|${selKey}|${previewKey}|${isPhone ? 1 : 0}`
       : `none|${vw}x${vh}`;
     if (!force && poseKey === lastPoseKeyRef.current) return;
     lastPoseKeyRef.current = poseKey;
@@ -178,6 +362,7 @@ export const EasyPieceLayer: React.FC<EasyPieceLayerProps> = ({
     // Phase 1: reads & projections only
     const handleTransforms: Array<string | null> = new Array(curPieces.length);
     const piecePaths: string[] = new Array(curPieces.length);
+    let selBbox: { minX: number; maxX: number; minY: number; maxY: number } | null = null;
 
     for (let i = 0; i < curPieces.length; i++) {
       const tuple = curPieces[i];
@@ -198,7 +383,24 @@ export const EasyPieceLayer: React.FC<EasyPieceLayerProps> = ({
           handleTransforms[i] = `translate(${(p.x - 22).toFixed(1)}px, ${(p.y - 22).toFixed(1)}px)`;
         }
       }
-      piecePaths[i] = buildClippedPath(pieceEdgeSegments(tuple, curSpace, curPlatforms), pose, proj);
+      const built = buildClippedPath(pieceEdgeSegments(tuple, curSpace, curPlatforms), pose, proj);
+      piecePaths[i] = built.d;
+      if (tuple[0] === curSel && Number.isFinite(built.minX)) {
+        selBbox = { minX: built.minX, maxX: built.maxX, minY: built.minY, maxY: built.maxY };
+      }
+    }
+
+    const edgeTransforms: Array<string | null> = [null, null, null, null];
+    if (pose && curSelTuple && curSelIsDeck && !preview) {
+      for (let i = 0; i < EDGE_SIDES.length; i++) {
+        const mp = edgeMidpoint(curSelTuple, curSpace, EDGE_SIDES[i]);
+        if (slotDepth(pose, mp) >= 0.5) {
+          const ep = proj(mp.x, mp.y, mp.z);
+          if (ep && Number.isFinite(ep.x) && Number.isFinite(ep.y) && ep.x >= -24 && ep.x <= vw + 24 && ep.y >= -24 && ep.y <= vh + 24) {
+            edgeTransforms[i] = `translate(${(ep.x - 22).toFixed(1)}px, ${(ep.y - 22).toFixed(1)}px)`;
+          }
+        }
+      }
     }
 
     let previewPath = '';
@@ -209,7 +411,7 @@ export const EasyPieceLayer: React.FC<EasyPieceLayerProps> = ({
       for (const t of preview.tuples) {
         segs.push(...pieceEdgeSegments(t, curSpace, previewPlatforms));
       }
-      previewPath = buildClippedPath(segs, pose, proj);
+      previewPath = buildClippedPath(segs, pose, proj).d;
       const depth = slotDepth(pose, { x: preview.anchor[0], y: preview.anchor[1], z: preview.anchor[2] });
       if (depth >= 0.5) {
         const ap = proj(preview.anchor[0], preview.anchor[1], preview.anchor[2]);
@@ -221,6 +423,33 @@ export const EasyPieceLayer: React.FC<EasyPieceLayerProps> = ({
           readoutTransform = `translate(${rx.toFixed(1)}px, ${ry.toFixed(1)}px)`;
         }
       }
+    }
+
+    // Measure free stage area for action bar placement
+    let barTransform: string | null = null;
+    const barEl = barRef.current;
+    if (barEl && curSelTuple && selBbox && !preview) {
+      const sheetEl = isPhone ? document.querySelector('[data-testid="easy-build-sheet"]') : null;
+      const bottomEl = !isPhone ? document.querySelector('.easy-build-bottom') : null;
+      const headerEl = document.querySelector('header.stage-transport');
+      const freeLeft = isPhone ? 6 : 138;
+      const freeRight = isPhone ? vw - 6 : vw - 266;
+      const freeTop = (headerEl?.getBoundingClientRect().bottom ?? 64) + 6;
+      const freeBottom = isPhone
+        ? (sheetEl?.getBoundingClientRect().top ?? vh * 0.58) - 6
+        : (bottomEl?.getBoundingClientRect().top ?? vh - 56) - 6;
+
+      const bw = Math.min(freeRight - freeLeft, barEl.offsetWidth || 320);
+      const bh = barEl.offsetHeight || 48;
+      const cx = (selBbox.minX + selBbox.maxX) / 2;
+      const bx = Math.max(freeLeft, Math.min(freeRight - bw, cx - bw / 2));
+      let by = selBbox.maxY + 16;
+      if (by + bh > freeBottom) {
+        const above = selBbox.minY - 16 - bh;
+        by = above >= freeTop ? above : Math.max(freeTop, freeBottom - bh);
+      }
+      by = Math.max(freeTop, Math.min(freeBottom - bh, by));
+      barTransform = `translate(${bx.toFixed(1)}px, ${by.toFixed(1)}px)`;
     }
 
     // Phase 2: DOM writes only
@@ -237,6 +466,25 @@ export const EasyPieceLayer: React.FC<EasyPieceLayerProps> = ({
       }
       const path = pathRefs.current[i];
       if (path) path.setAttribute('d', piecePaths[i]);
+    }
+    for (let i = 0; i < EDGE_SIDES.length; i++) {
+      const eb = edgeRefs.current[i];
+      if (!eb) continue;
+      const t = edgeTransforms[i];
+      if (t === null) {
+        if (eb.style.display !== 'none') eb.style.display = 'none';
+      } else {
+        if (eb.style.display !== 'inline-flex') eb.style.display = 'inline-flex';
+        eb.style.transform = t;
+      }
+    }
+    if (barEl) {
+      if (barTransform === null) {
+        if (barEl.style.display !== 'none') barEl.style.display = 'none';
+      } else {
+        if (barEl.style.display !== 'flex') barEl.style.display = 'flex';
+        barEl.style.transform = barTransform;
+      }
     }
     if (previewPathRef.current) {
       previewPathRef.current.setAttribute('d', previewPath);
@@ -269,7 +517,13 @@ export const EasyPieceLayer: React.FC<EasyPieceLayerProps> = ({
   }, []);
 
   return (
-    <div className="easy-piece-layer" role="group" aria-label="Pieces on the stage" data-no-fly="">
+    <div
+      className={phone ? 'easy-piece-layer easy-piece-layer--phone' : 'easy-piece-layer'}
+      role="group"
+      aria-label="Pieces on the stage"
+      data-no-fly=""
+      onKeyDown={handleGroupKeyDown}
+    >
       <svg className="easy-piece-svg" aria-hidden="true">
         {pieces.map((tuple, idx) => (
           <path
@@ -309,6 +563,95 @@ export const EasyPieceLayer: React.FC<EasyPieceLayerProps> = ({
           </button>
         );
       })}
+
+      {selectedTuple && selectedIsDeck &&
+        EDGE_SIDES.map((side, idx) => (
+          <button
+            key={side}
+            ref={(el) => {
+              edgeRefs.current[idx] = el;
+            }}
+            type="button"
+            data-testid={`easy-piece-edge-${side}`}
+            aria-label={`Resize ${side} edge`}
+            className={`easy-piece-edge-handle is-${side}`}
+            onPointerDown={(e) => onEdgePointerDown(e, selectedTuple, side)}
+          >
+            <span className="easy-piece-edge-dot" aria-hidden="true" />
+          </button>
+        ))}
+
+      {selectedTuple && (
+        <div
+          ref={barRef}
+          data-testid="easy-piece-bar"
+          role="toolbar"
+          aria-label="Selected piece controls"
+          className="easy-piece-bar"
+          style={{ display: 'none' }}
+        >
+          {selectedIsDeck && (
+            <>
+              <button
+                type="button"
+                data-testid="easy-piece-lower"
+                className="easy-piece-bar-btn"
+                onClick={() => handleElevation(-1)}
+              >
+                Lower
+              </button>
+              <button
+                type="button"
+                data-testid="easy-piece-higher"
+                className="easy-piece-bar-btn"
+                onClick={() => handleElevation(1)}
+              >
+                Higher
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            data-testid="easy-piece-turn"
+            className="easy-piece-bar-btn"
+            onClick={handleTurn}
+          >
+            Turn
+          </button>
+          <button
+            type="button"
+            data-testid="easy-piece-smaller"
+            className="easy-piece-bar-btn"
+            onClick={() => handleResize(-1)}
+          >
+            Smaller
+          </button>
+          <button
+            type="button"
+            data-testid="easy-piece-bigger"
+            className="easy-piece-bar-btn"
+            onClick={() => handleResize(1)}
+          >
+            Bigger
+          </button>
+          <button
+            type="button"
+            data-testid="easy-piece-copy"
+            className="easy-piece-bar-btn"
+            onClick={handleCopy}
+          >
+            Copy
+          </button>
+          <button
+            type="button"
+            data-testid="easy-piece-delete"
+            className="easy-piece-bar-btn is-danger"
+            onClick={handleDelete}
+          >
+            Delete
+          </button>
+        </div>
+      )}
 
       <div
         ref={readoutRef}

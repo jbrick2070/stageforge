@@ -900,3 +900,152 @@ export function carryPiece(
   }
   return carried;
 }
+
+export function findMirrorTwin(
+  pieces: readonly EasyPieceTuple[],
+  id: number,
+): EasyPieceTuple | null {
+  const src = pieces.find((p) => p[0] === id);
+  if (!src) return null;
+  const deck = isDeckKind(src[1]);
+  for (const q of pieces) {
+    if (q[0] === src[0] || q[1] !== src[1]) continue;
+    if (Math.abs(q[2] + src[2]) > 5 || Math.abs(q[3] - src[3]) > 5) continue;
+    if (deck) {
+      if (q[4] === src[4] && q[5] === src[5] && q[6] === src[6]) return q;
+    } else if (q[4] === src[4]) {
+      return q;
+    }
+  }
+  return null;
+}
+
+export function copyPiece(
+  pieces: readonly EasyPieceTuple[],
+  id: number,
+  space: PieceSpace,
+): { pieces: EasyPieceTuple[]; id: number } | null {
+  const tw = twinPiece(pieces, id, space);
+  if (tw) return tw;
+  const src = pieces.find((p) => p[0] === id);
+  if (!src) return null;
+  const spec = SPEC_BY_KIND.get(src[1]);
+  if (!spec) return null;
+
+  let dxCm = 250;
+  let dzCm = 250;
+  if (spec.category === 'deck') {
+    dxCm = src[4];
+    dzCm = src[5];
+  } else {
+    const feet = sceneryFeet(src[1] as EasySceneryPieceKind, src[2] / 100, src[3] / 100, src[4] / 100, src[5]);
+    if (feet.length) {
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minZ = Infinity;
+      let maxZ = -Infinity;
+      for (const f of feet) {
+        for (const c of f.corners) {
+          if (c.x < minX) minX = c.x;
+          if (c.x > maxX) maxX = c.x;
+          if (c.z < minZ) minZ = c.z;
+          if (c.z > maxZ) maxZ = c.z;
+        }
+      }
+      dxCm = Math.round((maxX - minX + 0.5) * 100);
+      dzCm = Math.round((maxZ - minZ + 0.5) * 100);
+    }
+  }
+
+  const newId = lowestFreeId(pieces);
+  const offsets: Array<[number, number]> = [
+    [dxCm, 0],
+    [-dxCm, 0],
+    [0, dzCm],
+    [0, -dzCm],
+  ];
+  for (const [ox, oz] of offsets) {
+    const candidate: EasyPieceTuple = [
+      newId,
+      src[1],
+      normZero(src[2] + ox),
+      normZero(src[3] + oz),
+      src[4],
+      src[5],
+      src[6],
+    ];
+    const placed = placePiece(pieces, [candidate], space);
+    if (placed) return { pieces: placed, id: newId };
+  }
+  return null;
+}
+
+export function applyPieceEdit(
+  pieces: readonly EasyPieceTuple[],
+  id: number,
+  nextTuple: EasyPieceTuple,
+  space: PieceSpace,
+  mirror: boolean,
+): { pieces: EasyPieceTuple[]; changed: EasyPieceTuple[] } | null {
+  const src = pieces.find((p) => p[0] === id);
+  if (!src) return null;
+  const deck = isDeckKind(src[1]);
+  const moved = nextTuple[2] !== src[2] || nextTuple[3] !== src[3];
+
+  const primaryChanged: EasyPieceTuple[] = moved && deck
+    ? carryPiece(pieces, id, nextTuple[2] / 100, nextTuple[3] / 100).map((t) =>
+        t[0] === id ? ([...nextTuple] as EasyPieceTuple) : t,
+      )
+    : [[...nextTuple] as EasyPieceTuple];
+
+  const changed: EasyPieceTuple[] = [...primaryChanged];
+
+  if (mirror) {
+    const twin = findMirrorTwin(pieces, id);
+    if (twin) {
+      const twinNext: EasyPieceTuple = deck
+        ? [twin[0], twin[1], normZero(-nextTuple[2]), nextTuple[3], nextTuple[4], nextTuple[5], nextTuple[6]]
+        : [
+            twin[0],
+            twin[1],
+            normZero(-nextTuple[2]),
+            nextTuple[3],
+            nextTuple[4],
+            normZero(((360 - nextTuple[5]) % 360 + 360) % 360),
+            0,
+          ];
+      const twinChanged: EasyPieceTuple[] = moved && deck
+        ? carryPiece(pieces, twin[0], twinNext[2] / 100, twinNext[3] / 100).map((t) =>
+            t[0] === twin[0] ? twinNext : t,
+          )
+        : [twinNext];
+      for (const tc of twinChanged) {
+        if (!changed.some((c) => c[0] === tc[0])) changed.push(tc);
+      }
+    }
+  }
+
+  const placed = placePiece(pieces, changed, space);
+  return placed ? { pieces: placed, changed } : null;
+}
+
+export function removePieceMirrored(
+  pieces: readonly EasyPieceTuple[],
+  id: number,
+  space: PieceSpace,
+  mirror: boolean,
+): EasyPieceTuple[] | null {
+  if (!mirror) return removePiece(pieces, id, space);
+  const twin = findMirrorTwin(pieces, id);
+  if (!twin) return removePiece(pieces, id, space);
+  const remaining = pieces.filter((p) => p[0] !== id && p[0] !== twin[0]);
+  if (remaining.length === pieces.length) return null;
+  const settled = settlePieces(remaining, space);
+  if (settled.length !== remaining.length) return null;
+  const byId = new Map(settled.map((p) => [p[0], p]));
+  for (const expected of remaining) {
+    const actual = byId.get(expected[0]);
+    if (!actual || !sameTuple(expected, actual)) return null;
+  }
+  return settled;
+}

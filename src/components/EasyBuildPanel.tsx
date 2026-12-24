@@ -38,12 +38,12 @@ import {
   type EasyTruss,
 } from '../data/easyBuild';
 import {
-  carryPiece,
+  applyPieceEdit,
   EASY_PIECE_KINDS,
   newPiece,
   piecePlatforms,
   placePiece,
-  removePiece,
+  removePieceMirrored,
   snapPiece,
   type EasyPieceKind,
   type EasyPieceTuple,
@@ -53,7 +53,7 @@ import { stageSurfaceHeight } from '../data/stageDesign';
 import { COLOR_PALETTES } from '../data/showSeed';
 import { AI_RECIPE_PARSE_ERROR, buildAiRecipePrompt, extractRecipeFromAiReply } from '../data/easyBuildAi';
 import { EasySlotLayer, slotKey, type ProjectedSlotCandidate } from './EasySlotLayer';
-import { EasyPieceLayer, type PieceDragPreview } from './EasyPieceLayer';
+import { EasyPieceLayer, type PieceDragPreview, type PieceEdgeSide } from './EasyPieceLayer';
 import EasyPiecesTray from './EasyPiecesTray';
 import { EquipmentThumbnail } from './EquipmentThumbnail';
 import EasyCoach from './EasyCoach';
@@ -237,9 +237,41 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   const [nameDraft, setNameDraft] = useState(recipe?.name ?? '');
   const recipeKey = recipe ? JSON.stringify(recipe) : '';
   const [pendingTruss, setPendingTruss] = useState<{ id: EasyTruss; lost: number } | null>(null);
+  const [pendingPiecesConfirm, setPendingPiecesConfirm] = useState<{
+    next: EasyRecipe;
+    lost: number;
+    gesture?: symbol;
+    field?: 'heightM' | 'widthM';
+  } | null>(null);
+  const [sliderDraft, setSliderDraft] = useState<{
+    field: 'heightM' | 'widthM';
+    value: number;
+    lost: number;
+  } | null>(null);
+  const sliderPullRef = useRef<{
+    field: 'heightM' | 'widthM';
+    baseRecipe: EasyRecipe;
+    gesture: symbol;
+    value: number;
+    lost: number;
+    candidate: EasyRecipe;
+  } | null>(null);
   useEffect(() => {
     setPendingTruss(null);
   }, [recipeKey]);
+  useEffect(() => {
+    if (!pendingPiecesConfirm) return;
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        setPendingPiecesConfirm(null);
+        setSliderDraft(null);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [pendingPiecesConfirm]);
   useEffect(() => {
     if (selectedPiece !== null && !recipe?.pieces?.some((p) => p[0] === selectedPiece)) {
       setSelectedPiece(null);
@@ -433,10 +465,72 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   const applyStageGuard = (nextRaw: EasyRecipe, gesture?: symbol): boolean => {
     const lost = easyPiecesLost(nextRaw);
     if (lost > 0) {
-      setStatus(`That would remove ${lost} pieces. Remove them first.`);
+      setSliderDraft(null);
+      setPendingPiecesConfirm({ next: nextRaw, lost, gesture });
       return false;
     }
+    setPendingPiecesConfirm(null);
     return applyRecipe(nextRaw, gesture);
+  };
+
+  const endGuardedSliderPull = () => {
+    const pull = sliderPullRef.current;
+    sliderPullRef.current = null;
+    if (!pull) return;
+    if (pull.lost > 0) {
+      setPendingPiecesConfirm({
+        next: pull.candidate,
+        lost: pull.lost,
+        gesture: pull.gesture,
+        field: pull.field,
+      });
+    } else {
+      setSliderDraft(null);
+    }
+  };
+
+  const startGuardedSliderPull = (field: 'heightM' | 'widthM') => {
+    const cur = recipeRef.current;
+    if (!cur) return;
+    setPendingPiecesConfirm(null);
+    setSliderDraft(null);
+    const gesture = Symbol('easy-slider');
+    sliderPullRef.current = {
+      field,
+      baseRecipe: cur,
+      gesture,
+      value: cur[field],
+      lost: 0,
+      candidate: cur,
+    };
+    const onUp = () => {
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      endGuardedSliderPull();
+    };
+    window.addEventListener('pointerup', onUp, { once: true });
+    window.addEventListener('pointercancel', onUp, { once: true });
+  };
+
+  const changeGuardedSlider = (field: 'heightM' | 'widthM', value: number) => {
+    const pull = sliderPullRef.current?.field === field ? sliderPullRef.current : null;
+    const base = pull ? pull.baseRecipe : recipeRef.current;
+    if (!base) return;
+    const gesture = pull ? pull.gesture : Symbol('easy-slider-key');
+    const candidate: EasyRecipe = { ...base, [field]: value };
+    const lost = easyPiecesLost(candidate);
+    if (pull) {
+      pull.value = value;
+      pull.lost = lost;
+      pull.candidate = candidate;
+    }
+    setSliderDraft({ field, value, lost });
+    if (lost === 0) {
+      setPendingPiecesConfirm(null);
+      applyRecipe(candidate, gesture);
+    } else if (!pull) {
+      setPendingPiecesConfirm({ next: candidate, lost, gesture, field });
+    }
   };
 
   const handlePickKit = (kitId: keyof typeof EASY_KITS) => {
@@ -1324,13 +1418,15 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
           tuple[6],
         ];
         const snapped = snapPiece(candidate, curPieces, space, snapRef.current);
-        const carried = carryPiece(curPieces, tuple[0], snapped[2] / 100, snapped[3] / 100);
-        const placed = placePiece(curPieces, carried, space);
-        lastValid = placed !== null;
-        lastNextPieces = placed;
+        const edited = applyPieceEdit(curPieces, tuple[0], snapped, space, mirrorRef.current);
+        lastValid = edited !== null;
+        lastNextPieces = edited ? edited.pieces : null;
         lastPrimaryId = tuple[0];
+        const previewTuples = edited
+          ? edited.changed
+          : [snapped];
         setPieceDragPreview({
-          tuples: carried,
+          tuples: previewTuples,
           valid: lastValid,
           readout: formatPieceOffset(snapped[2] / 100, snapped[3] / 100),
           anchor: [snapped[2] / 100, planeY, snapped[3] / 100],
@@ -1377,7 +1473,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
       if (!r) return;
       if (source === 'handle' && isPointOverTray(ev.clientX, ev.clientY)) {
         const tuple = kindOrTuple as EasyPieceTuple;
-        const removed = removePiece(r.pieces ?? [], tuple[0], easyPieceSpace(r));
+        const removed = removePieceMirrored(r.pieces ?? [], tuple[0], easyPieceSpace(r), mirrorRef.current);
         if (!removed) {
           setStatus('Something stands on it. Move that first.');
         } else {
@@ -1422,6 +1518,134 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
             pieceDraggedRef.current = false;
           }, 0);
         }
+        finish();
+      }
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('keydown', onKeyDown, true);
+    pieceDragCleanupRef.current = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  };
+
+  const beginEdgeDrag = (
+    e: React.PointerEvent<HTMLButtonElement>,
+    tuple: EasyPieceTuple,
+    edge: PieceEdgeSide,
+  ) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    const curProj = projectPointRef.current;
+    const curPose = getStageCameraPoseRef.current?.() ?? null;
+    const curRecipe = recipeRef.current;
+    if (!curProj || !curPose || !curRecipe) return;
+    e.stopPropagation();
+    pieceDragCleanupRef.current?.();
+    pieceDragCleanupRef.current = null;
+    const pointerId = e.pointerId;
+    const capturedEl = e.currentTarget;
+    try {
+      capturedEl.setPointerCapture(pointerId);
+    } catch {
+      // Ignore synthetic events.
+    }
+
+    const space0 = easyPieceSpace(curRecipe);
+    const planeY = space0.stageHeight + tuple[6] / 100;
+    const origLeft = tuple[2] - tuple[4] / 2;
+    const origRight = tuple[2] + tuple[4] / 2;
+    const origBack = tuple[3] - tuple[5] / 2;
+    const origFront = tuple[3] + tuple[5] / 2;
+
+    let lastValid = false;
+    let lastNextPieces: EasyPieceTuple[] | null = null;
+    let moved = false;
+
+    const fmtSize = (cm: number) => {
+      const m = cm / 100;
+      return m % 1 === 0 ? String(m) : m.toFixed(1);
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      const r = recipeRef.current;
+      const proj = projectPointRef.current;
+      const pose = getStageCameraPoseRef.current?.() ?? null;
+      if (!r || !proj || !pose) return;
+      const hit = screenToPlane(proj, pose, ev.clientX, ev.clientY, planeY);
+      if (!hit) return;
+      moved = true;
+      const space = easyPieceSpace(r);
+      const curPieces = r.pieces ?? [];
+      let nextW = tuple[4];
+      let nextD = tuple[5];
+      let nextX = tuple[2];
+      let nextZ = tuple[3];
+      if (edge === 'right') {
+        nextW = Math.max(100, Math.min(800, Math.round((hit.x * 100 - origLeft) / 50) * 50));
+        nextX = Math.round(origLeft + nextW / 2);
+      } else if (edge === 'left') {
+        nextW = Math.max(100, Math.min(800, Math.round((origRight - hit.x * 100) / 50) * 50));
+        nextX = Math.round(origRight - nextW / 2);
+      } else if (edge === 'front') {
+        nextD = Math.max(100, Math.min(800, Math.round((hit.z * 100 - origBack) / 50) * 50));
+        nextZ = Math.round(origBack + nextD / 2);
+      } else {
+        nextD = Math.max(100, Math.min(800, Math.round((origFront - hit.z * 100) / 50) * 50));
+        nextZ = Math.round(origFront - nextD / 2);
+      }
+      const nextTuple: EasyPieceTuple = [tuple[0], tuple[1], nextX, nextZ, nextW, nextD, tuple[6]];
+      const edited = applyPieceEdit(curPieces, tuple[0], nextTuple, space, mirrorRef.current);
+      lastValid = edited !== null;
+      lastNextPieces = edited ? edited.pieces : null;
+      setPieceDragPreview({
+        tuples: edited ? edited.changed : [nextTuple],
+        valid: lastValid,
+        readout: `${fmtSize(nextW)} × ${fmtSize(nextD)} m`,
+        anchor: [nextX / 100, planeY, nextZ / 100],
+      });
+    };
+
+    const finish = () => {
+      pieceDragCleanupRef.current?.();
+      pieceDragCleanupRef.current = null;
+      try {
+        if (capturedEl.hasPointerCapture(pointerId)) capturedEl.releasePointerCapture(pointerId);
+      } catch {
+        // Ignore synthetic release.
+      }
+      setPieceDragPreview(null);
+    };
+
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      const r = recipeRef.current;
+      const valid = lastValid;
+      const nextPieces = lastNextPieces;
+      const didMove = moved;
+      finish();
+      if (!didMove || !r) return;
+      if (valid && nextPieces) {
+        applyRecipe({ ...r, v: 2, pieces: nextPieces });
+      } else {
+        setStatus("There's no room for that.");
+      }
+    };
+
+    const onCancel = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      finish();
+    };
+
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        ev.stopPropagation();
         finish();
       }
     };
@@ -1700,7 +1924,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
       <label className="easy-slider-row">
         <span className="easy-slider-label">
           <span>Truss height</span>
-          <span>{recipe.heightM} m</span>
+          <span>{sliderDraft?.field === 'heightM' ? sliderDraft.value : recipe.heightM} m</span>
         </span>
         <input
           type="range"
@@ -1709,21 +1933,24 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
           min={limits.minHeight}
           max={maxHeight}
           step={0.5}
-          value={recipe.heightM}
-          onPointerDown={startSliderGesture}
-          onPointerUp={endSliderGesture}
-          onPointerCancel={endSliderGesture}
-          onBlur={endSliderGesture}
-          onChange={(e) =>
-            applyStageGuard({ ...recipe, heightM: Number(e.target.value) }, sliderGestureRef.current)
-          }
+          value={sliderDraft?.field === 'heightM' ? sliderDraft.value : recipe.heightM}
+          onPointerDown={() => startGuardedSliderPull('heightM')}
+          onPointerUp={endGuardedSliderPull}
+          onPointerCancel={endGuardedSliderPull}
+          onBlur={endGuardedSliderPull}
+          onChange={(e) => changeGuardedSlider('heightM', Number(e.target.value))}
         />
+        {sliderDraft?.field === 'heightM' && sliderDraft.lost > 0 && (
+          <span data-testid="easy-heightM-warn" className="easy-slider-warn">
+            {sliderDraft.lost} pieces won&apos;t fit
+          </span>
+        )}
       </label>
 
       <label className="easy-slider-row">
         <span className="easy-slider-label">
           <span>Stage width</span>
-          <span>{recipe.widthM} m</span>
+          <span>{sliderDraft?.field === 'widthM' ? sliderDraft.value : recipe.widthM} m</span>
         </span>
         <input
           type="range"
@@ -1732,16 +1959,56 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
           min={limits.minWidth}
           max={limits.maxWidth}
           step={1}
-          value={recipe.widthM}
-          onPointerDown={startSliderGesture}
-          onPointerUp={endSliderGesture}
-          onPointerCancel={endSliderGesture}
-          onBlur={endSliderGesture}
-          onChange={(e) =>
-            applyStageGuard({ ...recipe, widthM: Number(e.target.value) }, sliderGestureRef.current)
-          }
+          value={sliderDraft?.field === 'widthM' ? sliderDraft.value : recipe.widthM}
+          onPointerDown={() => startGuardedSliderPull('widthM')}
+          onPointerUp={endGuardedSliderPull}
+          onPointerCancel={endGuardedSliderPull}
+          onBlur={endGuardedSliderPull}
+          onChange={(e) => changeGuardedSlider('widthM', Number(e.target.value))}
         />
+        {sliderDraft?.field === 'widthM' && sliderDraft.lost > 0 && (
+          <span data-testid="easy-widthM-warn" className="easy-slider-warn">
+            {sliderDraft.lost} pieces won&apos;t fit
+          </span>
+        )}
       </label>
+
+      {pendingPiecesConfirm && (
+        <div
+          data-testid="easy-pieces-confirm"
+          role="alertdialog"
+          aria-label="Confirm piece removal"
+          className="easy-confirm-box"
+        >
+          <p>This removes {pendingPiecesConfirm.lost} pieces. Change it?</p>
+          <div className="easy-confirm-actions">
+            <button
+              type="button"
+              data-testid="easy-pieces-yes"
+              className="easy-btn easy-btn--primary"
+              onClick={() => {
+                const pending = pendingPiecesConfirm;
+                setPendingPiecesConfirm(null);
+                setSliderDraft(null);
+                applyRecipe(pending.next, pending.gesture);
+              }}
+            >
+              Change it
+            </button>
+            <button
+              type="button"
+              data-testid="easy-pieces-no"
+              className="easy-btn"
+              onClick={() => {
+                setPendingPiecesConfirm(null);
+                setSliderDraft(null);
+              }}
+            >
+              Keep my pieces
+            </button>
+          </div>
+        </div>
+      )}
 
       <label className="easy-slider-row">
         <span className="easy-slider-label">
@@ -1930,12 +2197,17 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
           recipe={recipe}
           space={easyPieceSpace(recipe)}
           selectedId={selectedPiece}
+          snap={snap}
+          mirror={mirror}
           projectPoint={projectPoint}
           getStageCameraPose={getStageCameraPose}
           dragPreview={pieceDragPreview}
           phone={phone}
           onSelect={setSelectedPiece}
+          onApply={(next) => applyRecipe(next)}
+          onStatus={setStatus}
           onHandlePointerDown={(e, tuple) => beginPieceDrag(e, 'handle', tuple)}
+          onEdgePointerDown={(e, tuple, edge) => beginEdgeDrag(e, tuple, edge)}
           onHandleClick={(id) => {
             if (pieceDraggedRef.current) return;
             setSelectedPiece(id);

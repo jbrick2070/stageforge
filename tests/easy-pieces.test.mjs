@@ -27,7 +27,10 @@ const {
   EASY_PIECE_MAX,
   EASY_SCENERY_MAX,
   addPiece,
+  applyPieceEdit,
   carryPiece,
+  copyPiece,
+  findMirrorTwin,
   newPiece,
   parsePieceTuples,
   piecePlatforms,
@@ -35,6 +38,7 @@ const {
   placePiece,
   readPieces,
   removePiece,
+  removePieceMirrored,
   sceneryFeet,
   settlePieces,
   snapPiece,
@@ -400,4 +404,37 @@ test('Sprint 147 helpers: snapPiece closes edge gaps <= 0.35 m and carryPiece mo
     [1, 'w', -900, 100, 400, 200, 0],
     [2, 's', -900, 100, 60, 0, 0],
   ]);
+});
+
+test('Sprint 148 helpers: copyPiece fallback beside original and mirrored applyPieceEdit changes both or neither', () => {
+  const space = easyPieceSpace(arenaBase);
+
+  // Centred piece can't be twinned -> copyPiece places it beside the original
+  const centred = [[1, 'm', 0, -150, 80, 0, 0]];
+  const copied = copyPiece(centred, 1, space);
+  assert.ok(copied && copied.pieces.length === 2);
+  const copyTuple = copied.pieces.find((p) => p[0] === copied.id);
+  assert.ok(copyTuple[2] > 0 && copyTuple[3] === -150);
+
+  // Mirrored edit: findMirrorTwin + applyPieceEdit changes both when both fit
+  const pair = [
+    [1, 'w', 900, 0, 400, 200, 0],
+    [2, 'w', -900, 0, 400, 200, 0],
+  ];
+  assert.equal(findMirrorTwin(pair, 1)?.[0], 2);
+  const raisedBoth = applyPieceEdit(pair, 1, [1, 'w', 900, 0, 400, 200, 40], space, true);
+  assert.ok(raisedBoth);
+  assert.equal(raisedBoth.pieces.find((p) => p[0] === 1)[6], 40);
+  assert.equal(raisedBoth.pieces.find((p) => p[0] === 2)[6], 40);
+
+  // When twin's mirrored move hits a blocker, neither piece changes
+  const blocked = [
+    ...pair,
+    [3, 'b', -900, 200, 200, 200, 0],
+  ];
+  assert.equal(applyPieceEdit(blocked, 1, [1, 'w', 900, 100, 400, 200, 0], space, true), null);
+
+  // Mirrored remove deletes both wings together
+  const removedBoth = removePieceMirrored(pair, 1, space, true);
+  assert.deepEqual(removedBoth, []);
 });

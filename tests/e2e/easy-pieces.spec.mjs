@@ -213,7 +213,7 @@ test('Sprint 147: drag piece from tray, move across stage, red DJ booth drop, no
   await expect(page.getByTestId('easy-snap')).toHaveAttribute('aria-pressed', 'true');
 
   // Use deterministic front camera pose so test projections match StageEngine exactly
-  await page.evaluate(() => window.stageforgeProbe.setCameraPose([0, 7.5, 24], [0, 1.8, 0]));
+  await page.evaluate(() => window.stageforgeProbe.setCameraPose([0, 12, 24], [0, 1.4, 0]));
   await page.waitForTimeout(150);
   const projFront = await projectWorldPts(page, {
     right: [9, 1.6, 0],
@@ -338,4 +338,175 @@ test('Sprint 147: drag piece from tray, move across stage, red DJ booth drop, no
 
   await page.keyboard.press('k');
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe.showStateSummary()?.blackout)).toBe(true);
+});
+
+async function setRangeValue(locator, value) {
+  await locator.evaluate((el, v) => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    setter.call(el, String(v));
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  }, value);
+}
+
+test('Sprint 148: bar actions, edge resize, keyboard delete + 5 undos, K blackout, and loss-safe sliders/confirm', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/?probe&no-sw&ui=focused');
+  await page.getByTestId('mode-rail-build').click();
+  await page.getByTestId('easy-kit-empty').click();
+  await page.evaluate(() => window.stageforgeProbe.setCameraPose([0, 12, 24], [0, 1.4, 0]));
+  await page.waitForTimeout(150);
+
+  await page.getByTestId('easy-mode-pieces').click();
+  await page.getByTestId('easy-mirror').click(); // Mirror off
+
+  // 1. Add Wing -> raise twice -> turn -> pull right edge -> Delete key -> 5 Undos restore original
+  await page.getByTestId('easy-piece-add-w').click();
+  await expect(page.getByTestId('easy-piece-bar')).toBeVisible();
+  const wing0 = await page.evaluate(() => window.stageforgeProbe.rig().platforms.find((p) => p.id === 'easy-piece-1'));
+  expect(wing0).toBeTruthy();
+
+  await page.getByTestId('easy-piece-higher').click();
+  await page.getByTestId('easy-piece-higher').click();
+  await expect
+    .poll(() => page.evaluate(() => window.stageforgeProbe.rig().platforms.find((p) => p.id === 'easy-piece-1')?.height))
+    .toBeCloseTo(wing0.height + 0.4, 2);
+
+  await page.getByTestId('easy-piece-turn').click();
+  await expect
+    .poll(() => page.evaluate(() => {
+      const w = window.stageforgeProbe.rig().platforms.find((p) => p.id === 'easy-piece-1');
+      return w ? `${w.width}x${w.depth}` : '';
+    }))
+    .toBe('2x4');
+
+  // Pull right edge outward (+0.5m)
+  const rightEdge = page.getByTestId('easy-piece-edge-right');
+  await expect(rightEdge).toBeVisible();
+  const reBox = await rightEdge.boundingBox();
+  expect(reBox).not.toBeNull();
+  await page.mouse.move(reBox.x + reBox.width / 2, reBox.y + reBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(reBox.x + reBox.width / 2 + 40, reBox.y + reBox.height / 2, { steps: 6 });
+  await expect(page.getByTestId('easy-piece-readout')).toBeVisible();
+  await page.mouse.up();
+  await expect
+    .poll(() => page.evaluate(() => window.stageforgeProbe.rig().platforms.find((p) => p.id === 'easy-piece-1')?.width))
+    .toBeGreaterThan(2);
+
+  // K with handle focused still blacks out
+  const handle = page.getByTestId('easy-piece-handle-1');
+  await handle.focus();
+  await page.keyboard.press('k');
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.showStateSummary()?.blackout)).toBe(true);
+  await page.keyboard.press('k');
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.showStateSummary()?.blackout)).toBe(false);
+
+  // Keyboard Delete removes Wing
+  await handle.focus();
+  await page.keyboard.press('Delete');
+  await expect
+    .poll(() => page.evaluate(() => window.stageforgeProbe.rig().platforms.some((p) => p.id === 'easy-piece-1')))
+    .toBe(false);
+
+  // 5 Undos bring back the Wing as it was originally added
+  for (let i = 0; i < 5; i++) {
+    await page.getByTestId('easy-undo').click();
+  }
+  await expect
+    .poll(() => page.evaluate(() => window.stageforgeProbe.rig().platforms.find((p) => p.id === 'easy-piece-1')))
+    .toMatchObject({ width: wing0.width, depth: wing0.depth, height: wing0.height });
+
+  // 2. Width slider pull 14 -> 10 -> 14: nothing lost; release at 10 + No restores 14; release at 10 + Yes removes Wing & 1 Undo restores
+  const widthSlider = page.getByTestId('easy-width');
+  await widthSlider.dispatchEvent('pointerdown');
+  await setRangeValue(widthSlider, 10);
+  await setRangeValue(widthSlider, 14);
+  await page.evaluate(() => window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })));
+  await expect(page.getByTestId('easy-pieces-confirm')).toBeHidden();
+  expect(await page.evaluate(() => window.stageforgeProbe.rig().platforms.some((p) => p.id === 'easy-piece-1'))).toBe(true);
+
+  await widthSlider.dispatchEvent('pointerdown');
+  await setRangeValue(widthSlider, 10);
+  await page.evaluate(() => window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })));
+  await expect(page.getByTestId('easy-pieces-confirm')).toBeVisible();
+  await page.getByTestId('easy-pieces-no').click();
+  await expect(widthSlider).toHaveValue('14');
+  expect(await page.evaluate(() => window.stageforgeProbe.rig().platforms.some((p) => p.id === 'easy-piece-1'))).toBe(true);
+
+  await widthSlider.dispatchEvent('pointerdown');
+  await setRangeValue(widthSlider, 10);
+  await page.evaluate(() => window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })));
+  await expect(page.getByTestId('easy-pieces-confirm')).toBeVisible();
+  await page.getByTestId('easy-pieces-yes').click();
+  await expect(widthSlider).toHaveValue('10');
+  await expect
+    .poll(() => page.evaluate(() => window.stageforgeProbe.rig().platforms.some((p) => p.id === 'easy-piece-1')))
+    .toBe(false);
+  await page.getByTestId('easy-undo').click();
+  await expect(widthSlider).toHaveValue('14');
+  await expect
+    .poll(() => page.evaluate(() => window.stageforgeProbe.rig().platforms.some((p) => p.id === 'easy-piece-1')))
+    .toBe(true);
+
+  // 3. Room Arena -> Club with two outer wings asks with count 2 and Yes switches room
+  await page.getByTestId('easy-piece-add-w').click(); // second wing on left
+  await expect(page.getByTestId('easy-piece-count')).toHaveText('2 of 12 pieces');
+  await page.getByTestId('easy-room-club').click();
+  await expect(page.getByTestId('easy-pieces-confirm')).toContainText('This removes 2 pieces.');
+  await page.getByTestId('easy-pieces-yes').click();
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.rig().venue)).toBe('club');
+});
+
+test('Sprint 148: height slider pull down and back keeps Star at 100% with zero undo steps', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/?probe&no-sw&ui=focused');
+  await page.getByTestId('mode-rail-build').click();
+  await page.getByTestId('easy-kit-empty').click();
+  await page.getByTestId('easy-mode-pieces').click();
+  await page.getByTestId('easy-mirror').click();
+  await page.getByTestId('easy-piece-add-s').click();
+  await expect
+    .poll(() => page.evaluate(() => window.stageforgeProbe.rig().props?.[0]?.scale))
+    .toBe(1);
+
+  const heightSlider = page.getByTestId('easy-height');
+  await heightSlider.dispatchEvent('pointerdown');
+  await setRangeValue(heightSlider, 5);
+  await setRangeValue(heightSlider, 8);
+  await page.evaluate(() => window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })));
+  expect(await page.evaluate(() => window.stageforgeProbe.rig().props?.[0]?.scale)).toBe(1);
+  // Undo steps: only the 1 step that added the Star (undoing removes the Star cleanly)
+  await page.getByTestId('easy-undo').click();
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.rig().props?.length ?? 0)).toBe(0);
+});
+
+test.describe('390x844 phone piece bar', () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  test('Sprint 148: phone bar fits inside free stage area above sheet and works by touch', async ({ page }, info) => {
+    await page.goto('/?probe&no-sw&ui=focused');
+    await expect(page.getByTestId('cinema-build')).toBeVisible({ timeout: 30_000 });
+    await page.getByTestId('cinema-build').tap();
+    await page.getByTestId('easy-kit-empty').tap();
+    await page.getByTestId('easy-mode-pieces').tap();
+    await page.getByTestId('easy-mirror').tap();
+    await page.getByTestId('easy-piece-add-w').tap();
+
+    const bar = page.getByTestId('easy-piece-bar');
+    await expect(bar).toBeVisible();
+    await page.waitForTimeout(250);
+    const barBox = await bar.boundingBox();
+    const sheetBox = await page.getByTestId('easy-build-sheet').boundingBox();
+    expect(barBox).not.toBeNull();
+    expect(sheetBox).not.toBeNull();
+    expect(barBox.x).toBeGreaterThanOrEqual(0);
+    expect(barBox.x + barBox.width).toBeLessThanOrEqual(390.5);
+    expect(barBox.y + barBox.height).toBeLessThanOrEqual(sheetBox.y + 0.5);
+
+    await page.screenshot({ path: info.outputPath('s148-phone-bar-390.png') });
+    for (const id of ['easy-piece-higher', 'easy-piece-lower', 'easy-piece-turn', 'easy-piece-bigger', 'easy-piece-smaller', 'easy-piece-copy', 'easy-piece-delete']) {
+      await page.getByTestId(id).tap();
+    }
+  });
 });
