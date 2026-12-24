@@ -300,7 +300,7 @@ export const EasyPieceLayer: React.FC<EasyPieceLayerProps> = ({
   };
 
   const handleGroupKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (!selectedTuple) return;
+    if (!selectedTuple || e.ctrlKey || e.metaKey || e.altKey) return;
     const stepCm = snap ? 50 : 10;
     const [id, kind, xCm, zCm, a, b, upCm] = selectedTuple;
     const stop = () => {

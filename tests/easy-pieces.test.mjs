@@ -437,4 +437,14 @@ test('Sprint 148 helpers: copyPiece fallback beside original and mirrored applyP
   // Mirrored remove deletes both wings together
   const removedBoth = removePieceMirrored(pair, 1, space, true);
   assert.deepEqual(removedBoth, []);
+
+  // Round 2 QA M1: resizing a deck edge leaves scenery in place (does NOT slide it with the deck centre)
+  const wingWithStar = [
+    [1, 'w', 900, 0, 400, 200, 0],
+    [2, 's', 900, 0, 60, 0, 0],
+  ];
+  const resized = applyPieceEdit(wingWithStar, 1, [1, 'w', 875, 0, 350, 200, 0], space, false);
+  assert.ok(resized);
+  assert.equal(resized.pieces.find((p) => p[0] === 1)[2], 875);
+  assert.equal(resized.pieces.find((p) => p[0] === 2)[2], 900);
 });

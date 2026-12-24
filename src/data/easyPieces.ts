@@ -991,8 +991,10 @@ export function applyPieceEdit(
   if (!src) return null;
   const deck = isDeckKind(src[1]);
   const moved = nextTuple[2] !== src[2] || nextTuple[3] !== src[3];
+  const isPureMove =
+    deck && moved && nextTuple[4] === src[4] && nextTuple[5] === src[5] && nextTuple[6] === src[6];
 
-  const primaryChanged: EasyPieceTuple[] = moved && deck
+  const primaryChanged: EasyPieceTuple[] = isPureMove
     ? carryPiece(pieces, id, nextTuple[2] / 100, nextTuple[3] / 100).map((t) =>
         t[0] === id ? ([...nextTuple] as EasyPieceTuple) : t,
       )
@@ -1014,7 +1016,7 @@ export function applyPieceEdit(
             normZero(((360 - nextTuple[5]) % 360 + 360) % 360),
             0,
           ];
-      const twinChanged: EasyPieceTuple[] = moved && deck
+      const twinChanged: EasyPieceTuple[] = isPureMove
         ? carryPiece(pieces, twin[0], twinNext[2] / 100, twinNext[3] / 100).map((t) =>
             t[0] === twin[0] ? twinNext : t,
           )

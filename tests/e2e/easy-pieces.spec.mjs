@@ -231,6 +231,14 @@ test('Sprint 147: drag piece from tray, move across stage, red DJ booth drop, no
   expect(trayBox).not.toBeNull();
   const rigBeforeTray = await page.evaluate(() => JSON.stringify(window.stageforgeProbe.rig()));
 
+  // Drag Wing > 10 px inside the tray and release over the tray -> cancels without adding (Round 2 QA M2)
+  await page.mouse.move(trayBox.x + trayBox.width / 2, trayBox.y + trayBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(trayBox.x + trayBox.width / 2 + 24, trayBox.y + trayBox.height / 2, { steps: 4 });
+  await page.mouse.up();
+  await expect(page.getByTestId('easy-piece-count')).toHaveText('0 of 12 pieces');
+  expect(await page.evaluate(() => JSON.stringify(window.stageforgeProbe.rig()))).toBe(rigBeforeTray);
+
   await page.mouse.move(trayBox.x + trayBox.width / 2, trayBox.y + trayBox.height / 2);
   await page.mouse.down();
   await page.mouse.move(pts.right.x, pts.right.y, { steps: 12 });
@@ -456,6 +464,14 @@ test('Sprint 148: bar actions, edge resize, keyboard delete + 5 undos, K blackou
   await expect(page.getByTestId('easy-pieces-confirm')).toContainText('This removes 2 pieces.');
   await page.getByTestId('easy-pieces-yes').click();
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe.rig().venue)).toBe('club');
+  // Confirm box clears on Undo so a stale recipe can never overwrite newer edits (Round 2 QA M3)
+  await page.getByTestId('easy-undo').click();
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.rig().venue)).toBe('arena');
+  await expect(page.getByTestId('easy-piece-count')).toHaveText('2 of 12 pieces');
+  await page.getByTestId('easy-room-club').click();
+  await expect(page.getByTestId('easy-pieces-confirm')).toBeVisible();
+  await page.getByTestId('easy-undo').click();
+  await expect(page.getByTestId('easy-pieces-confirm')).toBeHidden();
 });
 
 test('Sprint 148: height slider pull down and back keeps Star at 100% with zero undo steps', async ({ page }) => {

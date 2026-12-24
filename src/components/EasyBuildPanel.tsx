@@ -258,6 +258,8 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   } | null>(null);
   useEffect(() => {
     setPendingTruss(null);
+    setPendingPiecesConfirm(null);
+    if (!sliderPullRef.current) setSliderDraft(null);
   }, [recipeKey]);
   useEffect(() => {
     if (!pendingPiecesConfirm) return;
@@ -1471,6 +1473,9 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
       const primaryId = lastPrimaryId;
       finish();
       if (!r) return;
+      if (source === 'tray' && isPointOverTray(ev.clientX, ev.clientY)) {
+        return;
+      }
       if (source === 'handle' && isPointOverTray(ev.clientX, ev.clientY)) {
         const tuple = kindOrTuple as EasyPieceTuple;
         const removed = removePieceMirrored(r.pieces ?? [], tuple[0], easyPieceSpace(r), mirrorRef.current);

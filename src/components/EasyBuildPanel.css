@@ -1041,6 +1041,7 @@
   font-weight: 600;
   line-height: 1.15;
   text-align: center;
+  touch-action: none;
   cursor: pointer;
 }
 
