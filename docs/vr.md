@@ -68,6 +68,7 @@ The show page opens on the show with the menu closed. This section is about that
   | Controller | Trigger to place, drag a piece (> 0.15 m), or press a free spot while selected | Held stick turns & raises/lowers; row-2 panel buttons work anytime | Grip + aim ring (when not holding), or **MOVE** |
   | Hands | Pinch to place, drag, or press a free spot while selected | Row-2 panel buttons | **MOVE** in panel |
   | Gaze | Dwell on panel buttons (disabled while a controller is connected) | Row-2 panel buttons | **MOVE** in panel |
+- **Keep what you built:** after each accepted change in Build mode, the page updates its address with `?build=…` (dropping `?walk=`), so a reload or leaving VR keeps the stage. Press **CANCEL** to restore the previous stage and address. Back on the landing screen, **Your stage is ready to keep** offers **Keep this stage** (opens it in the main app) and **Copy the link** (copies a shareable public link). The back link also carries your `?build=` link so going back never loses it. If a browser refuses to update the address, the page keeps your draft and warns you to keep it before closing.
 - **Flat view:** on a desktop or phone, the `Headphones? Turn on Spatial Audio` offer sits inside the controls panel and is hidden with it.
 - **Picture size:** on a Quest the show starts at three quarters of full size. It grows while frames arrive in time and shrinks when they come late. If the browser ignores that, the edges of the picture get softer instead.
 

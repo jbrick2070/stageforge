@@ -11125,7 +11125,7 @@ export const App: React.FC = () => {
         showToast(
           m.SHARED_CONFIRM_MSG,
           { label: m.SHARED_CONFIRM_LABEL, onClick: () => applySharedBuild(shared, m.SHARED_OPENED_MSG) },
-          15000,
+          60000,
         );
       }
     } catch (error) {

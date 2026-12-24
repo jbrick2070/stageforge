@@ -492,3 +492,19 @@ button:focus-visible { outline: 2px solid #a7f6ff; outline-offset: 3px; }
   overflow-wrap: anywhere;
   user-select: text;
 }
+.xr-keep-stage {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid #4ca3b8;
+  border-radius: 6px;
+  background: #0e1e2e;
+  color: #f2f7ff;
+  text-align: left;
+}
+.xr-keep-stage h2 { margin: 0 0 6px; font-size: 1rem; }
+.xr-keep-stage p { margin: 0 0 8px; font-size: 0.875rem; line-height: 1.45; color: #d6e9f2; }
+.xr-keep-warn { color: #ffd6a6 !important; font-size: 0.8125rem !important; }
+.xr-keep-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.xr-keep-actions .xr-enter { width: auto; min-height: 40px; padding: 8px 14px; text-decoration: none; display: inline-flex; align-items: center; }
+.xr-keep-actions .xr-secondary { min-height: 40px; }
+.xr-keep-manual { width: 100%; margin-top: 8px; padding: 6px 8px; font-size: 0.75rem; background: #08131f; color: #dffbff; border: 1px solid #445c75; border-radius: 4px; }

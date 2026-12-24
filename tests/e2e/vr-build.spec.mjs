@@ -380,3 +380,162 @@ test('Sprint 155: drag, held-stick turn without viewer snap-turn, second-press m
     await ctx.close();
   }
 });
+
+test('Sprint 156: keep VR-built stage across DONE, reload, mid-build reload, CANCEL, systemExit, ?walk=, and main app Undo', async ({ browser }) => {
+  test.setTimeout(240_000);
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await ctx.newPage();
+  try {
+    // 1. Place a Wing -> verify URL updates mid-build -> reload mid-build keeps the Wing
+    const startUrl = `/xr-show.html?build=${EMPTY_ARENA}&probe&no-sw`;
+    const xr1 = await enterBuildUrl(page, startUrl);
+    await startBuildMode(page);
+    await page.evaluate(() => window.stageforgeXrShowProbe.transientPointer('build:add-w', 'transient-pointer'));
+    await waitFrames(page, 2);
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([9, 5, 4], [9, 1.6, 0], 0);
+      window.__fakeWebXr.dispatchInput('selectstart', 0);
+    });
+    await waitFrames(page, 2);
+    await page.evaluate(() => window.__fakeWebXr.dispatchInput('selectend', 0));
+    await waitFrames(page, 2);
+    const midBuildUrl = page.url();
+    expect(midBuildUrl).toContain('build=');
+    expect(midBuildUrl).not.toBe(new URL(startUrl, midBuildUrl).href);
+    xr1.dispose();
+
+    // Reload mid-build: Wing is preserved
+    await page.reload();
+    await page.waitForFunction(() => window.stageforgeXrShowProbe?.read()?.phase === 'ready', undefined, { timeout: 30_000 });
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().pieces.length)).toBe(1);
+
+    // 2. Enter VR again, add a second piece, CANCEL restores exact pre-build URL
+    const preCancelUrl = page.url();
+    await installFakeWebXr(page);
+    await page.getByRole('button', { name: 'Enter XR Show', exact: true }).click({ timeout: 30_000 });
+    await page.waitForFunction(
+      () => {
+        const s = window.stageforgeXrShowProbe?.read();
+        return s?.mode === 'xr' && s.xr?.lastViews === 2 && s.orientationFadeComplete && s.xr.audience?.inputEnabled;
+      },
+      undefined,
+      { timeout: 30_000 },
+    );
+    await startBuildMode(page);
+    await page.evaluate(() => window.stageforgeXrShowProbe.transientPointer('build:add-b', 'transient-pointer'));
+    await waitFrames(page, 2);
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([-9, 5, 4], [-9, 1.6, 0], 0);
+      window.__fakeWebXr.dispatchInput('selectstart', 0);
+    });
+    await waitFrames(page, 2);
+    await page.evaluate(() => window.__fakeWebXr.dispatchInput('selectend', 0));
+    await waitFrames(page, 2);
+    expect(page.url()).not.toBe(preCancelUrl);
+    await finishBuildMode(page, 'build:cancel');
+    expect(page.url()).toBe(preCancelUrl);
+
+    // 3. Place a block and trigger systemExit mid-build -> landing shows xr-keep-stage with 2 pieces and updated URL
+    await startBuildMode(page);
+    await page.evaluate(() => window.stageforgeXrShowProbe.transientPointer('build:add-b', 'transient-pointer'));
+    await waitFrames(page, 2);
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([-9, 5, 4], [-9, 1.6, 0], 0);
+      window.__fakeWebXr.dispatchInput('selectstart', 0);
+    });
+    await waitFrames(page, 2);
+    await page.evaluate(() => window.__fakeWebXr.dispatchInput('selectend', 0));
+    await waitFrames(page, 2);
+    await page.evaluate(() => window.__fakeWebXr.systemExit());
+    await page.waitForFunction(() => window.stageforgeXrShowProbe.read().mode === 'landing', undefined, { timeout: 15_000 });
+    await expect(page.getByTestId('xr-keep-stage')).toBeVisible();
+    await expect(page.getByTestId('xr-keep-stage')).toContainText('2 pieces');
+    expect(page.url()).toContain('build=');
+    const keepHref = await page.getByTestId('xr-keep-open').getAttribute('href');
+    expect(keepHref).toMatch(/\?build=/);
+    expect(await page.locator('.xr-back-link').getAttribute('href')).toBe(keepHref);
+
+    // 4. Reload after DONE/EXIT -> still 2 pieces
+    await page.reload();
+    await page.waitForFunction(() => window.stageforgeXrShowProbe?.read()?.phase === 'ready', undefined, { timeout: 30_000 });
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().pieces.length)).toBe(2);
+
+    // 5. Build 1 Wing -> DONE -> EXIT -> xr-keep-stage says "1 piece" -> click Keep this stage with a saved named stage in main app
+    await page.goto('/?probe&no-sw&ui=focused');
+    await page.getByTestId('mode-rail-build').click();
+    await page.getByTestId('easy-kit-club').click();
+    await page.getByTestId('easy-name').fill('MY SAVED');
+    await page.getByTestId('easy-name').press('Enter');
+    await page.waitForTimeout(500);
+    await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.showStateSummary()?.tourText)).toBe('MY SAVED');
+
+    // Hand off via ?walk= -> building replaces walk= with build= keeping probe & no-sw
+    await page.getByTestId('mode-rail-vr').click();
+    await expect(page).toHaveURL(/\/xr-show\.html\?walk=[a-zA-Z0-9_-]+$/, { timeout: 20_000 });
+    const walkUrl = `${page.url()}&probe&no-sw`;
+    const xrWalk = await enterBuildUrl(page, walkUrl);
+    await startBuildMode(page);
+    await page.evaluate(() => window.stageforgeXrShowProbe.transientPointer('build:add-b', 'transient-pointer'));
+    await waitFrames(page, 2);
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([5.2, 4, 3], [5.2, 0.6, 0], 0);
+      window.__fakeWebXr.dispatchInput('selectstart', 0);
+    });
+    await waitFrames(page, 2);
+    await page.evaluate(() => window.__fakeWebXr.dispatchInput('selectend', 0));
+    await waitFrames(page, 2);
+    expect(page.url()).toContain('build=');
+    expect(page.url()).not.toContain('walk=');
+    expect(page.url()).toContain('probe');
+    expect(page.url()).toContain('no-sw');
+    await finishBuildMode(page, 'build:done');
+    await page.evaluate(() => window.__fakeWebXr.systemExit());
+    await page.waitForFunction(() => window.stageforgeXrShowProbe.read().mode === 'landing', undefined, { timeout: 15_000 });
+    await expect(page.getByTestId('xr-keep-stage')).toContainText('1 piece');
+    xrWalk.dispose();
+
+    // Open an unnamed 1-piece stage over MY SAVED -> confirmation toast appears -> Open it -> Undo brings MY SAVED back
+    await page.goto(`/xr-show.html?build=${EMPTY_ARENA}&probe&no-sw`);
+    await installFakeWebXr(page);
+    await page.getByRole('button', { name: 'Enter XR Show', exact: true }).click({ timeout: 30_000 });
+    await page.waitForFunction(
+      () => {
+        const s = window.stageforgeXrShowProbe?.read();
+        return s?.mode === 'xr' && s.xr?.lastViews === 2 && s.orientationFadeComplete && s.xr.audience?.inputEnabled;
+      },
+      undefined,
+      { timeout: 30_000 },
+    );
+    await startBuildMode(page);
+    await page.evaluate(() => window.stageforgeXrShowProbe.transientPointer('build:add-w', 'transient-pointer'));
+    await waitFrames(page, 2);
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([9, 5, 4], [9, 1.6, 0], 0);
+      window.__fakeWebXr.dispatchInput('selectstart', 0);
+    });
+    await waitFrames(page, 2);
+    await page.evaluate(() => window.__fakeWebXr.dispatchInput('selectend', 0));
+    await waitFrames(page, 2);
+    await finishBuildMode(page, 'build:done');
+    await page.evaluate(() => window.__fakeWebXr.systemExit());
+    await page.waitForFunction(() => window.stageforgeXrShowProbe.read().mode === 'landing', undefined, { timeout: 15_000 });
+    await expect(page.getByTestId('xr-keep-stage')).toContainText('1 piece');
+    const finalKeepHref = await page.getByTestId('xr-keep-open').getAttribute('href');
+    expect(finalKeepHref).toMatch(/^\/\?build=/);
+    await page.getByTestId('xr-keep-open').click();
+    await expect(page.getByText('Open the shared stage? It replaces yours, and Undo brings yours back.')).toBeVisible({ timeout: 20_000 });
+    await page.goto(`${finalKeepHref}&probe&no-sw`);
+
+    await expect(page.getByText('Open the shared stage? It replaces yours, and Undo brings yours back.')).toBeVisible({ timeout: 20_000 });
+    expect(await page.evaluate(() => window.stageforgeProbe?.rig()?.venue)).toBe('club');
+    await page.getByRole('button', { name: 'Open it', exact: true }).click();
+    await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.rig()?.platforms?.length ?? 0)).toBe(2);
+    expect(await page.evaluate(() => window.stageforgeProbe?.showStateSummary()?.tourText)).toBe('STAGEFORGE // WORLD TOUR');
+    await page.getByTestId('cinema-build').click();
+    await page.getByTestId('easy-undo').click();
+    await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.rig()?.venue)).toBe('club');
+    await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.rig()?.platforms?.length ?? 0)).toBe(1);
+  } finally {
+    await ctx.close();
+  }
+});

@@ -152,9 +152,18 @@ export function XrShowApp() {
   const openBundleFile = useRef<(file: File | null) => void>(() => {});
   const bundleInputRef = useRef<HTMLInputElement>(null);
   const [visit, setVisit] = useState<VisitData | null>(null);
+  const [keepCopied, setKeepCopied] = useState(false);
+  const [keepManual, setKeepManual] = useState(false);
+  const keepCopyTimer = useRef(0);
+  useEffect(() => () => window.clearTimeout(keepCopyTimer.current), []);
   const [view, setView] = useState({
     mode: 'landing' as ShowMode, phase: 'loading' as ShowPhase, immersive: false, xrCapable: false, notice: '',
     isCustom: false, hasTake: false, title: 'Signal Tower',
+    builtRecipe: null as EasyRecipe | null,
+    builtEncoded: '',
+    builtPublicUrl: '',
+    urlWriteFailed: false,
+    initialBuildEncoded: '',
     lookLabel: 'Auto Show', lookMode: 'auto' as 'take' | 'auto' | 'static', lookIndex: 0, lookCount: 1,
     takeDurationSeconds: 0, bundleLoading: false,
     showId: 'signal-tower' as ConcertShowId, actIndex: 0, actLoading: false,
@@ -200,18 +209,61 @@ export function XrShowApp() {
     let isCustom = false;
     let canBuild = false;
     let easyBuildMod: typeof import('../data/easyBuild') | null = null;
+    let easyShareMod: typeof import('../data/easyShare') | null = null;
     let buildShowState: ShowState | null = null;
     let stageBuildModPromise: Promise<typeof import('./xrStageBuild')> | null = null;
     let xrSessionGen = 0;
     let pendingBuildRig: RigConfig | null = null;
+    const initialSearch = new URLSearchParams(location.search);
+    const initialBuildEncoded = initialSearch.get('build') ?? '';
+    type BuiltStageRef = { recipe: EasyRecipe; encoded: string; publicUrl: string };
+    let builtStage: BuiltStageRef | null = null;
+    let urlWriteFailed = false;
     type XrBuildState = {
       phase: 'loading' | 'on' | 'leaving';
       before: EasyRecipe;
       draft: EasyRecipe;
       tool: XrStageBuild | null;
       sessionGen: number;
+      urlBeforeBuild: string;
+      builtBefore: BuiltStageRef | null;
+      urlWriteFailedBefore: boolean;
+      changed: boolean;
     };
     let buildState: XrBuildState | null = null;
+
+    function buildKeepSearch(encoded: string): string {
+      const nextUrl = new URL(location.href);
+      const preserveProbe = nextUrl.searchParams.has('probe');
+      const preserveNoSw = nextUrl.searchParams.has('no-sw');
+      nextUrl.search = '';
+      nextUrl.searchParams.set('build', encoded);
+      if (preserveProbe) nextUrl.searchParams.set('probe', '');
+      if (preserveNoSw) nextUrl.searchParams.set('no-sw', '');
+      return `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`;
+    }
+
+    function commitDraftToUrl(recipe: EasyRecipe) {
+      if (!easyShareMod) {
+        builtStage = { recipe, encoded: '', publicUrl: '' };
+        urlWriteFailed = true;
+        return;
+      }
+      try {
+        const encoded = easyShareMod.encodeEasyRecipe(recipe);
+        const publicUrl = easyShareMod.easyShareUrl(recipe, location);
+        builtStage = { recipe, encoded, publicUrl };
+        try {
+          history.replaceState(null, '', buildKeepSearch(encoded));
+          urlWriteFailed = false;
+        } catch {
+          urlWriteFailed = true;
+        }
+      } catch {
+        builtStage = { recipe, encoded: '', publicUrl: '' };
+        urlWriteFailed = true;
+      }
+    }
     let showId: ConcertShowId = 'signal-tower';
     let actIndex = 0;
     let actLoading = false;
@@ -557,11 +609,21 @@ export function XrShowApp() {
         draft: structuredClone(before),
         tool: null,
         sessionGen,
+        urlBeforeBuild: location.href,
+        builtBefore: builtStage,
+        urlWriteFailedBefore: urlWriteFailed,
+        changed: false,
       };
       buildState = state;
+      const shareReady = easyShareMod
+        ? Promise.resolve(easyShareMod)
+        : import('../data/easyShare').then((m) => {
+          easyShareMod = m;
+          return m;
+        }).catch(() => null);
       const modPromise = stageBuildModPromise ?? (stageBuildModPromise = import('./xrStageBuild'));
-      void modPromise
-        .then(({ XrStageBuild: BuildTool }) => {
+      void Promise.all([modPromise, shareReady])
+        .then(([{ XrStageBuild: BuildTool }]) => {
           if (buildState !== state || state.sessionGen !== xrSessionGen || !scene || !engine || !easyBuildMod) return;
           const activeScene = scene;
           const mod = easyBuildMod;
@@ -578,6 +640,8 @@ export function XrShowApp() {
               const tool = new BuildTool(state.before, (nextRecipe) => {
                 if (buildState === state && state.phase === 'on') {
                   state.draft = nextRecipe;
+                  state.changed = true;
+                  commitDraftToUrl(nextRecipe);
                 }
               });
               state.tool = tool;
@@ -611,8 +675,15 @@ export function XrShowApp() {
       state.phase = 'leaving';
       if (!save) {
         state.draft = state.before;
+        state.changed = false;
+        builtStage = state.builtBefore;
+        urlWriteFailed = state.urlWriteFailedBefore;
+        try {
+          history.replaceState(null, '', state.urlBeforeBuild);
+        } catch { /* ignore history restrictions */ }
       } else if (state.tool) {
         state.draft = state.tool.result();
+        if (state.changed) commitDraftToUrl(state.draft);
       }
       const targetRecipe = save ? state.draft : state.before;
       const activeScene = scene;
@@ -838,6 +909,11 @@ export function XrShowApp() {
         mode, phase, immersive: canEnterXr(), xrCapable: xrSupported,
         notice: [notice, xrAdmissionDecision?.notice].filter(Boolean).join(' '),
         isCustom, hasTake, title,
+        builtRecipe: builtStage?.recipe ?? null,
+        builtEncoded: builtStage?.encoded ?? '',
+        builtPublicUrl: builtStage?.publicUrl ?? '',
+        urlWriteFailed,
+        initialBuildEncoded: isCustom ? initialBuildEncoded : '',
         lookMode: activeLookEntry?.mode ?? 'auto',
         takeDurationSeconds,
         bundleLoading,
@@ -910,9 +986,11 @@ export function XrShowApp() {
       scene?.cancelIntermission();
       if (buildState) {
         const draft = buildState.draft;
+        const changed = buildState.changed;
         buildState.tool?.dispose();
         buildState.tool = null;
         buildState = null;
+        if (changed) commitDraftToUrl(draft);
         if (easyBuildMod && engine) {
           try {
             const rebuilt = easyBuildMod.buildRigFromRecipe(draft);
@@ -2604,9 +2682,73 @@ export function XrShowApp() {
                 </button>
               </div>
             )}
+            {view.builtRecipe && (() => {
+              const count = view.builtRecipe.pieces?.length ?? 0;
+              const pieceLine = count === 0
+                ? 'Open it in StageForge to go on, share it or add lights.'
+                : `It has ${count} ${count === 1 ? 'piece' : 'pieces'}. Open it in StageForge to go on, share it or add lights.`;
+              return (
+                <section className="xr-keep-stage" data-testid="xr-keep-stage" aria-labelledby="xr-keep-title">
+                  <h2 id="xr-keep-title">Your stage is ready to keep</h2>
+                  <p>{pieceLine}</p>
+                  {view.urlWriteFailed && (
+                    <p className="xr-keep-warn" role="status">
+                      This browser couldn&apos;t put your stage in the address. Keep it before you close this page.
+                    </p>
+                  )}
+                  <div className="xr-keep-actions">
+                    {view.builtEncoded && (
+                      <a
+                        className="xr-enter"
+                        data-testid="xr-keep-open"
+                        href={`${import.meta.env.BASE_URL}?build=${view.builtEncoded}`}
+                      >
+                        Keep this stage
+                      </a>
+                    )}
+                    {view.builtPublicUrl && (
+                      <button
+                        type="button"
+                        className="xr-secondary"
+                        data-testid="xr-keep-copy"
+                        aria-live="polite"
+                        onClick={() => {
+                          void navigator.clipboard.writeText(view.builtPublicUrl).then(() => {
+                            setKeepManual(false);
+                            setKeepCopied(true);
+                            window.clearTimeout(keepCopyTimer.current);
+                            keepCopyTimer.current = window.setTimeout(() => setKeepCopied(false), 2000);
+                          }).catch(() => setKeepManual(true));
+                        }}
+                      >
+                        {keepCopied ? 'Copied' : 'Copy the link'}
+                      </button>
+                    )}
+                  </div>
+                  {keepManual && view.builtPublicUrl && (
+                    <input
+                      type="text"
+                      readOnly
+                      className="xr-keep-manual"
+                      aria-label="Shareable stage link"
+                      value={view.builtPublicUrl}
+                      onFocus={(e) => e.currentTarget.select()}
+                    />
+                  )}
+                </section>
+              );
+            })()}
             <a
               className="xr-back-link"
-              href={concertActive ? `${import.meta.env.BASE_URL}?concert=detroit&act=${view.actIndex + 1}` : `${import.meta.env.BASE_URL}`}
+              href={
+                view.builtEncoded
+                  ? `${import.meta.env.BASE_URL}?build=${view.builtEncoded}`
+                  : view.initialBuildEncoded
+                    ? `${import.meta.env.BASE_URL}?build=${view.initialBuildEncoded}`
+                    : concertActive
+                      ? `${import.meta.env.BASE_URL}?concert=detroit&act=${view.actIndex + 1}`
+                      : `${import.meta.env.BASE_URL}`
+              }
             >
               {concertActive ? `← Back to StageForge Studio · Detroit Act ${activeAct.actNumber}` : '← Back to StageForge Studio'}
             </a>
