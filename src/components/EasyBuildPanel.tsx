@@ -327,6 +327,14 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     };
   }, [trayMode, selectedPiece]);
   const [aiOpen, setAiOpen] = useState(false);
+  const [pendingAiConfirm, setPendingAiConfirm] = useState<{ next: EasyRecipe; base: EasyRecipe; removed: number } | null>(null);
+  const aiConfirmRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (pendingAiConfirm) aiConfirmRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [pendingAiConfirm]);
+  useEffect(() => {
+    setPendingAiConfirm(null);
+  }, [recipeKey, aiOpen]);
   const [shareOpen, setShareOpen] = useState(false);
   const [aiWish, setAiWish] = useState('');
   const [aiPaste, setAiPaste] = useState('');
@@ -661,18 +669,25 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     });
   };
 
-  const applyAiRecipe = (nextRecipe: EasyRecipe): boolean => {
+  const applyAiRecipe = (nextRecipe: EasyRecipe, confirmed = false): boolean => {
     const current = recipeFromRig(rigRef.current, lookRef.current);
-    if (current?.pieces?.length) {
+    if (!confirmed && current?.pieces?.length) {
       const nextPieces = nextRecipe.pieces ?? [];
-      const sameTuple = (a: readonly (string | number)[], b: readonly (string | number)[]) =>
-        a.length === 7 && b.length === 7 && a.every((v, idx) => v === b[idx]);
-      const changesExisting = current.pieces.some((oldPiece) => !nextPieces.some((np) => sameTuple(oldPiece, np)));
-      if (changesExisting) {
-        setStatus('That design changes your pieces. Remove them first, or ask again.');
+      const sameBody = (a: readonly (string | number)[], b: readonly (string | number)[]) =>
+        a.length === 7 && b.length === 7 && a[1] === b[1] && a[2] === b[2] && a[3] === b[3] && a[4] === b[4] && a[5] === b[5] && a[6] === b[6];
+      const usedNext = new Set<number>();
+      let removed = 0;
+      for (const oldPiece of current.pieces) {
+        const matchIdx = nextPieces.findIndex((np, idx) => !usedNext.has(idx) && sameBody(oldPiece, np));
+        if (matchIdx >= 0) usedNext.add(matchIdx);
+        else removed++;
+      }
+      if (removed > 0) {
+        setPendingAiConfirm({ next: nextRecipe, base: current, removed });
         return false;
       }
     }
+    setPendingAiConfirm(null);
     const nameChanged = nextRecipe.name !== (current?.name ?? '');
     let lookedInsideHistory = false;
     const ok = onApplyRig(buildRigFromRecipe(nextRecipe), current === null, undefined, () => {
@@ -1139,6 +1154,44 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
             >
               Apply
             </button>
+            {pendingAiConfirm && (
+              <div
+                ref={aiConfirmRef}
+                data-testid="easy-ai-confirm"
+                role="alertdialog"
+                aria-label="Confirm AI piece changes"
+                className="easy-confirm-box"
+              >
+                <p>This removes {pendingAiConfirm.removed} pieces. Change it?</p>
+                <div className="easy-confirm-actions">
+                  <button
+                    type="button"
+                    data-testid="easy-ai-confirm-yes"
+                    className="easy-btn easy-btn--primary"
+                    onClick={() => {
+                      const pending = pendingAiConfirm;
+                      const live = recipeFromRig(rigRef.current, lookRef.current);
+                      if (!live || !sameEasyRecipe(live, pending.base)) {
+                        setPendingAiConfirm(null);
+                        setStatus('Your stage changed. Ask again.');
+                        return;
+                      }
+                      applyAiRecipe(pending.next, true);
+                    }}
+                  >
+                    Yes
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="easy-ai-confirm-no"
+                    className="easy-btn"
+                    onClick={() => setPendingAiConfirm(null)}
+                  >
+                    No
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -2105,6 +2158,22 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
             </button>
           ))}
         </div>
+        {(recipe.room === 'arena' || recipe.room === 'festival') && (
+          <button
+            type="button"
+            data-testid="easy-sides"
+            aria-pressed={Boolean(recipe.sides)}
+            className="easy-btn"
+            style={{ marginTop: 8, width: '100%' }}
+            onClick={() => applyRecipe(
+              recipe.sides
+                ? { ...recipe, sides: undefined, v: recipe.pieces?.length ? 2 : 1 }
+                : { ...recipe, v: 2, sides: true },
+            )}
+          >
+            Side screens
+          </button>
+        )}
       </div>
 
       <label className="easy-slider-row">

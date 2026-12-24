@@ -441,3 +441,22 @@ test('Sprint 153: grip-and-point and MOVE teleport on Club and Festival stages',
     await ctx2.close();
   }
 });
+
+test('Sprint 157: 12-piece Festival with side screens stays inside Quest budget', async ({ browser }) => {
+  test.setTimeout(180_000);
+  const festSidesObj = { ...JSON.parse(Buffer.from(FEST_TENTACLES, 'base64url').toString('utf8')), sides: true };
+  const festSides = Buffer.from(JSON.stringify(festSidesObj)).toString('base64url');
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await ctx.newPage();
+  try {
+    const xr = await openAndEnterVr(page, `/xr-show.html?build=${festSides}&probe&no-sw`);
+    const stats = await verifyAllSeatsAndSections(page, 'fest-sides');
+    console.log(`S157_FEST_SIDES=${JSON.stringify(stats)}`);
+    expect(stats.maxCallsSeen).toBeLessThanOrEqual(165);
+    expect(stats.maxTrisSeen).toBeLessThanOrEqual(420_000);
+    expect(xr.errors).toEqual([]);
+    xr.dispose();
+  } finally {
+    await ctx.close();
+  }
+});

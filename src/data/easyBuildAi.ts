@@ -16,9 +16,11 @@ export function buildAiRecipePrompt(wish: string, current: EasyRecipe | null): s
   const seed = current ? parseEasyRecipe(current) : EASY_KITS.club;
   const currentLabel = current ? 'Current stage recipe JSON:' : 'Starting stage recipe JSON:';
 
-  const lines = [
+  const wishLine = `Wish: ${cleanedWish || 'balanced concert stage'}`;
+  const exampleLine = 'Example pieces: [[1,"w",-1200,0,400,200,0],[2,"r",0,60,600,300,40],[3,"s",-1200,0,100,0,0]]';
+  const baseLines = [
     'Design a StageForge Easy Build concert stage recipe JSON matching the wish below.',
-    'Answer with the JSON only (one JSON object, no commentary, no extra keys).',
+    'Answer with the JSON only (one JSON object, no commentary, only the keys listed below).',
     'Required JSON fields:',
     '- "v": 1 or 2',
     '- "room": "club" (widthM 6..10, heightM 3.5..5.5) | "warehouse" (widthM 8..16, heightM 3.5..8.5) | "arena" (widthM 10..22, heightM 3.5..12) | "festival" (widthM 14..26, heightM 3.5..12)',
@@ -32,14 +34,25 @@ export function buildAiRecipePrompt(wish: string, current: EasyRecipe | null): s
     '- "mood": integer -1 (keep look) or 0..7 (0 Steel & amber, 1 Jade, 2 Ember, 3 Tungsten, 4 Ultraviolet, 5 Crimson, 6 Tidal, 7 Afterglow)',
     '- "haze": 0 to 1 in 0.05 steps (use >= 0.45 when beams or lasers are present)',
     '- "name": LED screen headline up to 40 characters (use " // " for a second line, or "" for none)',
+    '- "pieces": optional array (max 12) of [id, kind, x, z, a, b, up] in whole cm; kinds: "b" Floor block, "w" Wing, "c" Catwalk, "r" DJ riser (decks: a=width, b=depth, up=height above deck), "m" Marquee, "a" Arch, "s" Star, "t" Tentacle (scenery: a=size%, b=turn deg, up=0); x right, z audience, 0,0 deck centre',
+    '- "sides": true (optional extra side screens; arena and festival only)',
     '- leave out "pieces" and "sides" to keep the ones on the stage',
+    exampleLine,
     currentLabel,
     JSON.stringify(seed),
-    `Wish: ${cleanedWish || 'balanced concert stage'}`,
   ];
 
-  const prompt = lines.join('\n').replace(CONTROL_AND_BIDI_RE, (ch) => (ch === '\n' ? '\n' : ' '));
-  return prompt.slice(0, MAX_PROMPT_CHARS);
+  const sanitize = (s: string) => s.replace(CONTROL_AND_BIDI_RE, (ch) => (ch === '\n' ? '\n' : ' '));
+  const safeWish = sanitize(wishLine);
+  let body = sanitize(baseLines.join('\n'));
+  if (body.length + 1 + safeWish.length > MAX_PROMPT_CHARS) {
+    body = sanitize(baseLines.filter((l) => l !== exampleLine).join('\n'));
+  }
+  if (body.length + 1 + safeWish.length > MAX_PROMPT_CHARS) {
+    const budget = Math.max(0, MAX_PROMPT_CHARS - safeWish.length - 1);
+    body = body.slice(0, budget);
+  }
+  return `${body}\n${safeWish}`;
 }
 
 function restorePieceIds(replyPieces: EasyPieceTuple[], currentPieces: readonly EasyPieceTuple[]): EasyPieceTuple[] {

@@ -82,3 +82,52 @@ test('extractRecipeFromAiReply keeps, removes, checks room for, and preserves id
   assert.equal(keptSides.pieces, undefined);
   assert.equal(keptSides.sides, true);
 });
+
+test('Sprint 157: prompt names all 8 piece kinds and sides, survives 12-piece + 500-char wish <= 4000, example parses cleanly, and bad AI piece replies never crash', () => {
+  const fest12 = {
+    ...EASY_KITS.festival,
+    v: 2,
+    sides: true,
+    pieces: [
+      [1, 'w', -1200, 0, 400, 500, 0],
+      [2, 'w', 1200, 0, 400, 500, 0],
+      [3, 'b', -750, 700, 200, 200, 0],
+      [4, 'b', 750, 700, 200, 200, 0],
+      [5, 'c', 0, 700, 250, 400, 0],
+      [6, 'r', 0, 0, 600, 300, 40],
+      [7, 't', -1200, -130, 100, 0, 0],
+      [8, 't', -1200, 130, 100, 0, 0],
+      [9, 't', 1200, -130, 100, 0, 0],
+      [10, 't', 1200, 130, 100, 0, 0],
+      [11, 't', -750, 700, 100, 0, 0],
+      [12, 't', 750, 700, 100, 0, 0],
+    ],
+  };
+  const longWish = 'epic laser festival stage '.repeat(25);
+  const cleaned = cleanAiWish(longWish);
+  const prompt = buildAiRecipePrompt(longWish, fest12);
+  assert.ok(prompt.length <= 4000, `length ${prompt.length}`);
+  assert.ok(prompt.endsWith(`Wish: ${cleaned}`), 'prompt must end with full 500-char wish');
+  for (const label of ['"b" Floor block', '"w" Wing', '"c" Catwalk', '"r" DJ riser', '"m" Marquee', '"a" Arch', '"s" Star', '"t" Tentacle', '"sides": true']) {
+    assert.ok(prompt.includes(label), `prompt missing ${label}`);
+  }
+
+  // Example itself parses cleanly onto Festival
+  const shortPrompt = buildAiRecipePrompt('wing and star', EASY_KITS.festival);
+  const exMatch = /Example pieces: (\[\[.*\]\])/.exec(shortPrompt);
+  assert.ok(exMatch, 'expected example pieces in prompt');
+  const exPieces = JSON.parse(exMatch[1]);
+  const applied = extractRecipeFromAiReply(JSON.stringify({ ...EASY_KITS.festival, v: 2, pieces: exPieces }));
+  assert.equal(applied.pieces?.length, 3);
+
+  // 40 pieces, text in tuple, unknown letter -> legal stage or AI_RECIPE_PARSE_ERROR, never crash
+  const forty = Array.from({ length: 40 }, (_, i) => [i + 1, 'b', 0, 700 + i * 200, 100, 100, 0]);
+  for (const badPieces of [forty, [[1, 'w', 'bad', 0, 200, 200, 0]], [[1, 'z', 0, 0, 200, 200, 0]]]) {
+    try {
+      const out = extractRecipeFromAiReply(JSON.stringify({ ...EASY_KITS.festival, v: 2, pieces: badPieces }));
+      assert.ok((out.pieces?.length ?? 0) <= 12);
+    } catch (err) {
+      assert.equal(err?.message, AI_RECIPE_PARSE_ERROR);
+    }
+  }
+});

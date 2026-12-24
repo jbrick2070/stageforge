@@ -526,3 +526,67 @@ test.describe('390x844 phone piece bar', () => {
     }
   });
 });
+
+test('Sprint 157: Side screens switch on Arena/Festival, hidden on Club, survives share link, 1 Undo step, and screenshot check', async ({ browser, page }, info) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/?probe&no-sw&ui=focused');
+  await page.getByTestId('mode-rail-build').click();
+  await page.getByTestId('easy-kit-club').click();
+  await expect(page.getByTestId('easy-sides')).toHaveCount(0);
+
+  await page.getByTestId('easy-room-arena').click();
+  const sidesBtn = page.getByTestId('easy-sides');
+  await expect(sidesBtn).toBeVisible();
+  await expect(sidesBtn).toHaveAttribute('aria-pressed', 'false');
+
+  await sidesBtn.click();
+  await expect(sidesBtn).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => page.evaluate(() => Boolean(window.stageforgeProbe?.rig()?.ledWall?.sideWings))).toBe(true);
+
+  // Add a Wing at each side and capture front view
+  await page.getByTestId('easy-mode-pieces').click();
+  await page.getByTestId('easy-mirror').click();
+  await page.getByTestId('easy-piece-add-w').click();
+  await page.evaluate(() => window.stageforgeProbe.setCameraPose([0, 6, 26], [0, 3.2, 0]));
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: info.outputPath('s157-arena-sides.png') });
+
+  // Turn off -> 1 Undo turns back on
+  await page.getByTestId('easy-mode-lights').click();
+  await sidesBtn.click();
+  await expect.poll(() => page.evaluate(() => Boolean(window.stageforgeProbe.rig().ledWall?.sideWings))).toBe(false);
+  await page.getByTestId('easy-undo').click();
+  await expect.poll(() => page.evaluate(() => Boolean(window.stageforgeProbe?.rig()?.ledWall?.sideWings))).toBe(true);
+
+  // Survives ?build= share link (v2)
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async () => { throw new Error('denied'); } },
+    });
+  });
+  await page.getByTestId('easy-share').click();
+  await page.getByTestId('easy-share-stage').click();
+  const shareUrl = await page.getByTestId('easy-share-url').inputValue();
+  const buildParam = new URL(shareUrl).searchParams.get('build');
+  expect(buildParam).toBeTruthy();
+
+  // Verify the share link carries sideWings into a completely fresh browser context
+  const freshCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  try {
+    const freshPage = await freshCtx.newPage();
+    await freshPage.goto(`/?build=${buildParam}&probe&no-sw&ui=focused`);
+    await expect.poll(() => freshPage.evaluate(() => Boolean(window.stageforgeProbe?.rig()?.ledWall?.sideWings))).toBe(true);
+  } finally {
+    await freshCtx.close();
+  }
+
+  // Switching Arena -> Club turns off sides without error (confirm piece removal if prompted)
+  await page.getByTestId('easy-room-club').click();
+  const confirmYes = page.getByTestId('easy-pieces-confirm-yes');
+  if (await confirmYes.isVisible().catch(() => false)) {
+    await confirmYes.click();
+  }
+  await expect(page.getByTestId('easy-sides')).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => Boolean(window.stageforgeProbe.rig().ledWall?.sideWings))).toBe(false);
+});

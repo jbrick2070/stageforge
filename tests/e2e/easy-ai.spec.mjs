@@ -139,3 +139,59 @@ test('desktop AI run from a Pro stage (kit picker) always holds reply in easy-ai
   // Still on Signal Tower Pro stage until Apply is clicked
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe.rig().name)).toBe('Signal Tower Broadcast Rig');
 });
+
+test('Sprint 157: AI piece confirmation asks before removing or replacing pieces, keeps on omit/No, replaces on Yes, and Undo restores', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/?probe&no-sw&ui=focused');
+  await page.getByTestId('mode-rail-build').click();
+  await page.getByTestId('easy-kit-empty').click();
+  await page.getByTestId('easy-mode-pieces').click();
+  await page.getByTestId('easy-mirror').click();
+  await page.getByTestId('easy-piece-add-w').click();
+  await page.getByTestId('easy-piece-add-w').click();
+  await expect(page.getByTestId('easy-piece-count')).toHaveText('2 of 12 pieces');
+
+  const arenaBase = {
+    v: 2,
+    room: 'arena',
+    truss: 'straight',
+    stage: 'plain',
+    heightM: 8,
+    widthM: 14,
+    rows: ['.........'],
+    floor: '.........',
+    crowd: 0.6,
+    mood: 0,
+    haze: 0.4,
+    name: '',
+  };
+
+  await page.getByTestId('easy-ai').click();
+
+  // 1. Omitting pieces key keeps both pieces without asking
+  await page.getByTestId('easy-ai-paste').fill(JSON.stringify({ ...arenaBase, mood: 2 }));
+  await page.getByTestId('easy-ai-apply').click();
+  await expect(page.getByTestId('easy-ai-confirm')).toHaveCount(0);
+  await expect(page.getByTestId('easy-piece-count')).toHaveText('2 of 12 pieces');
+
+  // 2. Empty pieces array asks before removing 2 pieces; No keeps them
+  await page.getByTestId('easy-ai-paste').fill(JSON.stringify({ ...arenaBase, pieces: [] }));
+  await page.getByTestId('easy-ai-apply').click();
+  await expect(page.getByTestId('easy-ai-confirm')).toContainText('This removes 2 pieces. Change it?');
+  await page.getByTestId('easy-ai-confirm-no').click();
+  await expect(page.getByTestId('easy-ai-confirm')).toHaveCount(0);
+  await expect(page.getByTestId('easy-piece-count')).toHaveText('2 of 12 pieces');
+
+  // 3. Two different pieces also ask; Yes replaces and 1 Undo brings old 2 back
+  await page.getByTestId('easy-ai-paste').fill(JSON.stringify({
+    ...arenaBase,
+    pieces: [[1, 'b', -900, 300, 200, 200, 0], [2, 'b', 900, 300, 200, 200, 0]],
+  }));
+  await page.getByTestId('easy-ai-apply').click();
+  await expect(page.getByTestId('easy-ai-confirm')).toContainText('This removes 2 pieces. Change it?');
+  await page.getByTestId('easy-ai-confirm-yes').click();
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.rig().platforms?.filter((p) => p.id.startsWith('easy-piece-'))[0]?.z)).toBe(3);
+
+  await page.getByTestId('easy-undo').click();
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.rig().platforms?.filter((p) => p.id.startsWith('easy-piece-'))[0]?.z)).toBe(0);
+});
