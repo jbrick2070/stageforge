@@ -590,3 +590,124 @@ test('Sprint 157: Side screens switch on Arena/Festival, hidden on Club, survive
   await expect(page.getByTestId('easy-sides')).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => Boolean(window.stageforgeProbe.rig().ledWall?.sideWings))).toBe(false);
 });
+
+test('Sprint 159: Look closer frames a far-left Wing while playing, allows dragging from close view, and Front restores whole stage', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/?probe&no-sw&ui=focused');
+  await page.getByTestId('mode-rail-build').click();
+  await page.getByTestId('easy-kit-empty').click();
+  await page.getByTestId('easy-room-arena').click();
+  await page.getByTestId('easy-mode-pieces').click();
+  await expect(page.getByTestId('easy-mirror')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('easy-piece-add-w').click();
+
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (window.stageforgeProbe.rig().platforms ?? []).filter((p) => p.id.startsWith('easy-piece-')).length,
+      ),
+    )
+    .toBe(2);
+
+  const startPose = await page.evaluate(() => window.stageforgeProbe.cameraPose(false));
+  const leftWing = await page.evaluate(() => {
+    const plat = (window.stageforgeProbe.rig().platforms ?? []).find(
+      (p) => p.id.startsWith('easy-piece-') && p.x < 0,
+    );
+    return plat ? { id: plat.id.replace('easy-piece-', ''), x: plat.x, z: plat.z, y: plat.height } : null;
+  });
+  expect(leftWing).not.toBeNull();
+  expect(leftWing.x).toBeLessThanOrEqual(-8.5);
+
+  const handle = page.getByTestId(`easy-piece-handle-${leftWing.id}`);
+  await handle.click();
+
+  // Start playback via top-bar Play demo button so auto-camera is active
+  await page.getByRole('button', { name: 'Play demo', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Pause', exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect
+    .poll(() => page.evaluate(() => window.stageforgeProbe.renderedPlaybackTime()), { timeout: 30_000 })
+    .toBeGreaterThan(0.05);
+
+  const zoomBtn = page.getByTestId('easy-piece-zoom');
+  await expect(zoomBtn).toBeVisible();
+  await zoomBtn.click();
+
+  await expect
+    .poll(async () => {
+      return page.evaluate((target) => {
+        const pose = window.stageforgeProbe.cameraPose(false);
+        return Math.hypot(pose.target[0] - target.x, pose.target[1] - target.y, pose.target[2] - target.z);
+      }, leftWing);
+    })
+    .toBeLessThanOrEqual(0.1);
+
+  // Hold framing across 15 frames even while playing
+  await page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        let n = 15;
+        const step = () => (n-- > 0 ? requestAnimationFrame(step) : resolve());
+        step();
+      }),
+  );
+  const heldDist = await page.evaluate((target) => {
+    const pose = window.stageforgeProbe.cameraPose(false);
+    return Math.hypot(pose.target[0] - target.x, pose.target[1] - target.y, pose.target[2] - target.z);
+  }, leftWing);
+  expect(heldDist).toBeLessThanOrEqual(0.1);
+
+  // Handle stays visible inside viewport
+  const hBox = await handle.boundingBox();
+  expect(hBox).not.toBeNull();
+  expect(hBox.x).toBeGreaterThanOrEqual(0);
+  expect(hBox.x + hBox.width).toBeLessThanOrEqual(1280);
+  expect(hBox.y).toBeGreaterThanOrEqual(0);
+  expect(hBox.y + hBox.height).toBeLessThanOrEqual(800);
+
+  // Dragging from the close view along the valid Z corridor moves the piece cleanly
+  const dest = await page.evaluate((pt) => {
+    const pose = window.stageforgeProbe.cameraPose(false);
+    const rect = document.querySelector('canvas').getBoundingClientRect();
+    const F = rect.height / (2 * Math.tan(((42 * Math.PI) / 180) / 2));
+    const fx = pose.target[0] - pose.position[0];
+    const fy = pose.target[1] - pose.position[1];
+    const fz = pose.target[2] - pose.position[2];
+    const fLen = Math.hypot(fx, fy, fz);
+    const f = [fx / fLen, fy / fLen, fz / fLen];
+    const rLen = Math.hypot(-f[2], f[0]);
+    const r = [-f[2] / rLen, 0, f[0] / rLen];
+    const u = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]];
+    const vx = pt.x - pose.position[0];
+    const vy = pt.y - pose.position[1];
+    const vz = pt.z - 1.5 - pose.position[2];
+    const d = vx * f[0] + vy * f[1] + vz * f[2];
+    return {
+      x: rect.left + rect.width / 2 + ((vx * r[0] + vy * r[1] + vz * r[2]) / d) * F,
+      y: rect.top + rect.height / 2 - ((vx * u[0] + vy * u[1] + vz * u[2]) / d) * F,
+    };
+  }, leftWing);
+  await page.mouse.move(hBox.x + hBox.width / 2, hBox.y + hBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(dest.x, dest.y, { steps: 10 });
+  await expect(page.getByTestId('easy-piece-preview')).toHaveAttribute('data-valid', 'true');
+  await page.mouse.up();
+  await expect
+    .poll(() =>
+      page.evaluate((prev) => {
+        const p = (window.stageforgeProbe.rig().platforms ?? []).find((x) => x.id === `easy-piece-${prev.id}`);
+        return p ? Math.hypot(p.x - prev.x, p.z - prev.z) : 0;
+      }, leftWing),
+    )
+    .toBeGreaterThan(0.2);
+
+  // Front restores whole-stage framing
+  await page.getByTestId('easy-view-front').click();
+  await page.waitForTimeout(450);
+  await waitForCameraSettled(page);
+  const frontPose = await page.evaluate(() => window.stageforgeProbe.cameraPose(false));
+  expect(Math.abs(frontPose.target[0])).toBeLessThan(Math.abs(leftWing.x) / 2);
+  expect(Math.hypot(frontPose.position[0] - frontPose.target[0], frontPose.position[2] - frontPose.target[2])).toBeGreaterThan(
+    Math.min(10, Math.hypot(startPose.position[0] - startPose.target[0], startPose.position[2] - startPose.target[2]) * 0.6),
+  );
+});

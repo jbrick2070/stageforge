@@ -95,6 +95,7 @@ export interface EasyBuildPanelProps {
   onClose: () => void;
   projectPoint?: (x: number, y: number, z: number) => { x: number; y: number } | null | undefined;
   getStageCameraPose?: () => { position: [number, number, number]; target: [number, number, number] } | null | undefined;
+  onFrameStage?: (pos: [number, number, number], target: [number, number, number]) => void;
 }
 
 const ROOM_CARDS: ReadonlyArray<{ id: EasyRoom; label: string }> = [
@@ -229,6 +230,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   onClose,
   projectPoint,
   getStageCameraPose,
+  onFrameStage,
 }) => {
   const recipe = recipeFromRig(rig, look);
   const [mirror, setMirror] = useState(true);
@@ -2651,6 +2653,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
           mirror={mirror}
           projectPoint={projectPoint}
           getStageCameraPose={getStageCameraPose}
+          onFrameStage={onFrameStage}
           dragPreview={pieceDragPreview}
           phone={phone}
           onSelect={setSelectedPiece}

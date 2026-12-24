@@ -33,6 +33,7 @@ export interface EasyPieceLayerProps {
   mirror: boolean;
   projectPoint: ProjectFn;
   getStageCameraPose?: () => CameraPose | null | undefined;
+  onFrameStage?: (pos: [number, number, number], target: [number, number, number]) => void;
   dragPreview: PieceDragPreview | null;
   phone?: boolean;
   onSelect: (id: number | null) => void;
@@ -154,6 +155,7 @@ export const EasyPieceLayer: React.FC<EasyPieceLayerProps> = ({
   mirror,
   projectPoint,
   getStageCameraPose,
+  onFrameStage,
   dragPreview,
   phone = false,
   onSelect,
@@ -281,6 +283,69 @@ export const EasyPieceLayer: React.FC<EasyPieceLayerProps> = ({
     if (onApply({ ...recipe, v: 2, pieces: copied.pieces })) {
       onSelect(copied.id);
     }
+  };
+
+  const handleLookCloser = () => {
+    if (!selectedTuple || !selectedSpec || !onFrameStage) return;
+    const [, kind, xCm, zCm, a, b, upCm] = selectedTuple;
+    const x = xCm / 100;
+    const z = zCm / 100;
+    let t: [number, number, number];
+    let longestSide: number;
+    if (selectedSpec.category === 'deck') {
+      const w = a / 100;
+      const d = b / 100;
+      const h = Math.max(0.4, upCm / 100);
+      t = [x, space.stageHeight + upCm / 100, z];
+      longestSide = Math.max(w, d, h);
+    } else {
+      const scale = a / 100;
+      const height = selectedSpec.height * scale;
+      const surface = stageSurfaceHeight({ platforms: allPlatforms } as RigConfig, x, z);
+      const feet = sceneryFeet(kind as EasySceneryPieceKind, x, z, scale, b);
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minZ = Infinity;
+      let maxZ = -Infinity;
+      for (const foot of feet) {
+        for (const c of foot.corners) {
+          if (c.x < minX) minX = c.x;
+          if (c.x > maxX) maxX = c.x;
+          if (c.z < minZ) minZ = c.z;
+          if (c.z > maxZ) maxZ = c.z;
+        }
+      }
+      if (!Number.isFinite(minX)) {
+        minX = x - scale;
+        maxX = x + scale;
+        minZ = z - scale;
+        maxZ = z + scale;
+      }
+      const cx = (minX + maxX) / 2;
+      const cz = (minZ + maxZ) / 2;
+      t = [cx, surface + height / 2, cz];
+      longestSide = Math.max(maxX - minX, maxZ - minZ, height);
+    }
+    const dist = Math.max(4, 2.2 * longestSide);
+    const currentPose = getStageCameraPose?.() ?? null;
+    const dx = (currentPose?.position[0] ?? t[0]) - t[0];
+    const dz = (currentPose?.position[2] ?? (t[2] + 10)) - t[2];
+    const horiz = Math.hypot(dx, dz);
+    const dirX = horiz < 0.05 ? 0 : dx / horiz;
+    const dirZ = horiz < 0.05 ? 1 : dz / horiz;
+    const minEl = (15 * Math.PI) / 180;
+    const maxEl = (75 * Math.PI) / 180;
+    const rawEl =
+      currentPose && horiz >= 0.05
+        ? Math.atan2(currentPose.position[1] - t[1], horiz)
+        : (25 * Math.PI) / 180;
+    const elev = Math.min(maxEl, Math.max(minEl, rawEl));
+    const p: [number, number, number] = [
+      t[0] + dirX * Math.cos(elev) * dist,
+      Math.max(0.5, t[1] + Math.sin(elev) * dist),
+      t[2] + dirZ * Math.cos(elev) * dist,
+    ];
+    onFrameStage(p, t);
   };
 
   const handleDelete = () => {
@@ -590,6 +655,16 @@ export const EasyPieceLayer: React.FC<EasyPieceLayerProps> = ({
           className="easy-piece-bar"
           style={{ display: 'none' }}
         >
+          {onFrameStage && (
+            <button
+              type="button"
+              data-testid="easy-piece-zoom"
+              className="easy-piece-bar-btn"
+              onClick={handleLookCloser}
+            >
+              Look closer
+            </button>
+          )}
           {selectedIsDeck && (
             <>
               <button

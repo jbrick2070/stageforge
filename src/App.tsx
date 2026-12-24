@@ -12311,6 +12311,11 @@ export const App: React.FC = () => {
             onClose={closeEasyBuild}
             projectPoint={viewMode === 'perspective' ? (x, y, z) => engineRef.current?.projectPreviewSpotlightPoint(x, y, z) ?? null : undefined}
             getStageCameraPose={() => engineRef.current?.getCameraPose() ?? null}
+            onFrameStage={(p, t) => {
+              demoCameraManual.current = true;
+              cameraDirectorRef.current?.onManualOrbit();
+              engineRef.current?.setProbeCameraPose(p, t);
+            }}
           />
         </ErrorBoundary>
       )}

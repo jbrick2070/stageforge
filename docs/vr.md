@@ -88,6 +88,15 @@ No real headset has tried this show yet, so one short visit tells us more than a
 8. Watch Act 5 and Act 7 past their peaks. Do they stay smooth?
 9. Leave VR. Under the Enter button, press Copy report and send it to yourself.
 
+**Your own stage & building in VR (about 5 minutes).**
+
+1. Open your own stage from a link (`xr-show.html?build=...`). Does it load with the right colours, haze, and real decks?
+2. Hold the grip (or choose **MOVE**) to point at a wing and release to stand on it.
+3. Open the quick menu and choose **BUILD**. Place a piece, turn it, and raise a deck with the stick or row-2 buttons.
+4. Press **DONE** and confirm the real decks, scenery, and crowd return cleanly.
+5. Leave VR and press **Keep this stage** on the landing screen — does it open in the main app?
+6. Try taking the headset off in the middle of building and putting it back on. Does your draft stay?
+
 **Comparing.** Pick one act, such as Act 5. Visit it once for each line below and copy the report each time.
 
 | Add to the address | What it does | What to look for |
@@ -132,7 +141,7 @@ The automated acceptance uses a scoped WebXR emulator that drives Three.js r187'
 
 The canonical Arena Rock emulator sample in the final B5 receipt ([xr-budget-B5.json](./receipts/xr-budget-B5.json), `96b16c0`) measured **250 stereo draw calls / 750,572 triangles (`pc-link-high`) and 256 stereo draw calls / 750,592 triangles (`standalone-low`), 24 renderer textures, and one VR-owned menu texture** (`-10` stereo draw calls vs Receipt Zero `887d5dd`, even with Editor-VR glare, mirror ball, and ballad-phone parity restored), within the conservative emulator caps of 270 / 760,000 / 26 / 1. (The opt-in 8-model catalog `Arena Touring Rig` measured `300` stereo calls / `150` per view, `727,488` triangles, and `24` textures in Editor-VR, engaging the XR fallback ladder automatically.) Those are software-emulator counts, not headset frame-time, comfort, thermal, battery, legibility, or safety measurements.
 
-No real headset has been tested, and no iOS Safari spatial-audio run or physical OLED 3D glasses device has been certified yet. Automated `npm run gate:wave` verifies desktop/browser/emulator hardware behavior and does not certify physical Quest, Safari, or glasses hardware. All experimental VR/XR presence modes (Editor-VR opt-in, Spatial PA Audio, Direct SBS 3D) remain default-off; Promotion requires both the completed real-headset checklist and an explicit promotion decision.
+No real headset has been tested, and no iOS Safari spatial-audio run or physical OLED 3D glasses device has been certified yet. Building in VR (Build mode, point-and-stand, and Easy Build stages in VR) has been tested with a pretend headset (the scoped WebXR emulator) only — no real Quest headset has tried it yet. Automated `npm run gate:wave` verifies desktop/browser/emulator hardware behavior and does not certify physical Quest, Safari, or glasses hardware. All experimental VR/XR presence modes (Editor-VR opt-in, Spatial PA Audio, Direct SBS 3D) remain default-off; Promotion requires both the completed real-headset checklist and an explicit promotion decision.
 
 ## Owner on-headset checklist
 
