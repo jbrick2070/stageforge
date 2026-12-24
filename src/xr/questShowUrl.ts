@@ -35,6 +35,15 @@ export function questShowUrl(location: PageAddress, showId: string, actIndex: nu
   return `${base}?concert=detroit&act=${act}`;
 }
 
+/** Address of a shared Easy Build stage on the headset page. Keeps only `?build=`. */
+export function questBuildUrl(location: PageAddress, encoded: string): string {
+  const base =
+    location.protocol === 'https:' && !isLocalHost(location.hostname)
+      ? new URL('xr-show.html', location.origin + location.pathname).href
+      : PUBLIC_XR_SHOW_URL;
+  return `${base}?build=${encoded}`;
+}
+
 export function questOpenLink(showUrl: string): string {
   return QUEST_OPEN_URL + encodeURIComponent(showUrl);
 }

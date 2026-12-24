@@ -234,6 +234,13 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   const [slotMenu, setSlotMenu] = useState<SlotMenuState | null>(null);
   const [popKeys, setPopKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [shareFallbackUrl, setShareFallbackUrl] = useState<string | null>(null);
+  const [vrShareState, setVrShareState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [vrShare, setVrShare] = useState<{
+    url: string;
+    questHref: string;
+    qr: { size: number; d: string } | null;
+  } | null>(null);
+  const qrDialogRef = useRef<HTMLDialogElement | null>(null);
   const [nameDraft, setNameDraft] = useState(recipe?.name ?? '');
   const recipeKey = recipe ? JSON.stringify(recipe) : '';
   const [pendingTruss, setPendingTruss] = useState<{ id: EasyTruss; lost: number } | null>(null);
@@ -766,10 +773,184 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     }
   };
 
+  useEffect(() => {
+    if (!shareOpen) {
+      if (qrDialogRef.current?.open) qrDialogRef.current.close();
+      return;
+    }
+    const curRecipe = recipeRef.current;
+    if (!curRecipe) {
+      setVrShare(null);
+      setVrShareState('error');
+      return;
+    }
+    let cancelled = false;
+    setVrShareState('loading');
+    void Promise.all([
+      import('../data/easyShare'),
+      import('../xr/questShowUrl'),
+      import('../xr/OpenOnQuest'),
+    ])
+      .then(([{ encodeEasyRecipe }, { questBuildUrl, questOpenLink }, { qrPath }]) => {
+        if (cancelled) return;
+        const latest = recipeRef.current;
+        if (!latest) {
+          setVrShare(null);
+          setVrShareState('error');
+          return;
+        }
+        const encoded = encodeEasyRecipe(latest);
+        const url = questBuildUrl(window.location, encoded);
+        const questHref = questOpenLink(url);
+        const qr = !phone && url.length <= 900 ? qrPath(url) : null;
+        setVrShare({ url, questHref, qr });
+        setVrShareState('ready');
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setVrShare(null);
+        setVrShareState('error');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [shareOpen, recipeKey, phone]);
+
+  const handleCopyVrLink = async () => {
+    if (!vrShare?.url) return;
+    const url = vrShare.url;
+    try {
+      if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+        throw new Error('Clipboard unavailable');
+      }
+      await navigator.clipboard.writeText(url);
+      setShareFallbackUrl(null);
+      setStatus('Link copied');
+    } catch {
+      setShareFallbackUrl(url);
+      setStatus('Copy this link');
+    }
+  };
+
   const renderSharePanel = () => {
     if (!shareOpen) return null;
+    const inDesktopApp = typeof window !== 'undefined' && window.location.protocol === 'stageforge:';
+    const vrReady = vrShareState === 'ready' && vrShare !== null;
+    const qrTooBig = vrReady && vrShare.url.length > 900;
     return (
       <div data-testid="easy-share-panel" role="group" aria-label="Share" className="easy-share-panel">
+        <div className="easy-share-row easy-share-vr" data-testid="easy-share-vr">
+          <p className="easy-share-vr-title">Stand on it in VR</p>
+          {vrShareState === 'error' ? (
+            <p className="easy-share-desc">Couldn't make the link. Close this and try again.</p>
+          ) : (
+            <>
+              {!inDesktopApp && (
+                <>
+                  {vrReady ? (
+                    <a
+                      href={vrShare.questHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-testid="easy-share-quest"
+                      className="easy-btn easy-share-link"
+                    >
+                      Send to my Quest
+                    </a>
+                  ) : (
+                    <button type="button" disabled data-testid="easy-share-quest" className="easy-btn">
+                      Send to my Quest
+                    </button>
+                  )}
+                  <p className="easy-share-desc">You need to be signed in to Meta in this browser.</p>
+                  {vrReady ? (
+                    <a
+                      href={vrShare.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-testid="easy-share-look"
+                      className="easy-btn easy-share-link"
+                    >
+                      Look around it here
+                    </a>
+                  ) : (
+                    <button type="button" disabled data-testid="easy-share-look" className="easy-btn">
+                      Look around it here
+                    </button>
+                  )}
+                </>
+              )}
+              <button
+                type="button"
+                data-testid="easy-share-vr-copy"
+                className="easy-btn"
+                disabled={!vrReady}
+                onClick={() => void handleCopyVrLink()}
+              >
+                Copy the VR link
+              </button>
+              {!phone && vrReady && vrShare.qr && (
+                <div className="easy-share-qr-wrap">
+                  <div className="easy-share-qr-box">
+                    <svg
+                      role="img"
+                      aria-label="QR code that opens this stage in VR"
+                      viewBox={`0 0 ${vrShare.qr.size} ${vrShare.qr.size}`}
+                      data-testid="easy-share-qr"
+                      data-url={vrShare.url}
+                    >
+                      <rect width={vrShare.qr.size} height={vrShare.qr.size} fill="#fff" />
+                      <path d={vrShare.qr.d} fill="#000" />
+                    </svg>
+                  </div>
+                  <p className="easy-share-desc">Or scan this with your phone.</p>
+                  <button
+                    type="button"
+                    data-testid="easy-share-qr-big"
+                    className="easy-btn"
+                    onClick={() => qrDialogRef.current?.showModal()}
+                  >
+                    Make it bigger
+                  </button>
+                  <dialog
+                    ref={qrDialogRef}
+                    className="easy-share-qr-dialog"
+                    aria-label="QR code that opens this stage in VR"
+                    onClick={(e) => {
+                      if (e.target === e.currentTarget) e.currentTarget.close();
+                    }}
+                  >
+                    <div className="easy-share-qr-dialog-inner">
+                      <div className="easy-share-qr-dialog-box">
+                        <svg
+                          role="img"
+                          aria-label="QR code that opens this stage in VR"
+                          width={440}
+                          height={440}
+                          viewBox={`0 0 ${vrShare.qr.size} ${vrShare.qr.size}`}
+                        >
+                          <rect width={vrShare.qr.size} height={vrShare.qr.size} fill="#fff" />
+                          <path d={vrShare.qr.d} fill="#000" />
+                        </svg>
+                      </div>
+                      <button
+                        type="button"
+                        className="easy-btn"
+                        onClick={() => qrDialogRef.current?.close()}
+                      >
+                        Close
+                      </button>
+                    </div>
+                  </dialog>
+                </div>
+              )}
+              {!phone && qrTooBig && (
+                <p className="easy-share-desc">This stage is too big for a code. Copy the link instead.</p>
+              )}
+            </>
+          )}
+          <p className="easy-share-desc">Your stage name is in the link. Your song isn't.</p>
+        </div>
         <div className="easy-share-row">
           <button
             type="button"

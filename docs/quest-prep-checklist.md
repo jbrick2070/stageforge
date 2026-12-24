@@ -21,6 +21,7 @@ Record the exact environment before testing:
 - [ ] Navigate directly to `https://jbrick2070.github.io/stageforge/xr-show.html` on a clean browser profile.
 - [ ] Verify the XR landing shell loads without blank screens, WebGL warnings, or Studio editor bundle stalls (`xr-show.html` static startup closure `<= 1,870,000 B`, zero Cinematic/Capture/Offline-Export chunks loaded).
 - [ ] Confirm Service Worker installs and caches `xr-show.html`, `xrHandoff`, and core XR assets.
+- [ ] Optional: send a custom Easy Build stage straight to the headset from **Easy Build → Share → Stand on it in VR**.
 - [ ] Enable Airplane Mode / disconnect Wi-Fi, reload `xr-show.html`, and confirm the standalone show launches cleanly offline.
 
 ## 2. XR Draw Budget, Visual Parity & Stereo Comfort

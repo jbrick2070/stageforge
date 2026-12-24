@@ -98,7 +98,8 @@ Clicking **Make a phone clip** in Easy Build opens a quick 9:16 highlight clip b
 
 ## Share menu
 
-Clicking **Share** in Easy Build opens three choices:
+Clicking **Share** in Easy Build opens four choices:
+- **Stand on it in VR:** sends the stage straight to a Meta Quest (**Send to my Quest**), opens it on the headset page here (**Look around it here**), copies the VR link (**Copy the VR link**), and on a computer shows a QR code (when the link is at most 900 characters) with a **Make it bigger** view. Your stage name is in the link; your song isn't.
 - **Share my stage:** copies a Remix link (`?build=`) anyone can open and edit a copy of. Your stage name is in the link; your song isn't.
 - **Share a video:** opens the 9:16 phone clip box, including your song.
 - **Send the whole show:** saves a `.sfshow` file containing everything, including your song, to open in StageForge.

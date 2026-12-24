@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { PUBLIC_XR_SHOW_URL, questOpenLink, questQrMatchesPage, questShowUrl } from '../src/xr/questShowUrl.ts';
+import { PUBLIC_XR_SHOW_URL, questBuildUrl, questOpenLink, questQrMatchesPage, questShowUrl } from '../src/xr/questShowUrl.ts';
 import { XR_LAZY_PRECACHE_MODULES } from '../scripts/xr-lazy-modules.mjs';
 
 const at = (href) => new URL(href);
@@ -53,6 +53,20 @@ test('local, app, plain http and private addresses fall back to the public addre
 test('addresses just outside the private ranges are treated as public', () => {
   for (const host of ['172.15.0.1', '172.32.0.1', '100.63.0.1', '100.128.0.1', '11.0.0.1', '192.169.0.1']) {
     assert.equal(questShowUrl(at(`https://${host}/x/xr-show.html`), 'signal-tower', 0), `https://${host}/x/xr-show.html?show=signal-tower`, host);
+  }
+});
+
+test('questBuildUrl keeps only ?build= and resolves xr-show.html beside public https pages', () => {
+  assert.equal(questBuildUrl(at('https://jbrick2070.github.io/stageforge/'), 'abc'), `${PUBLIC}?build=abc`);
+  assert.equal(questBuildUrl(at('https://jbrick2070.github.io/stageforge/index.html?token=hush'), 'abc'), `${PUBLIC}?build=abc`);
+  assert.equal(
+    questBuildUrl(at('https://user:secret@shows.example.org/venue/index.html?walk=1&probe#frag'), 'xyz'),
+    'https://shows.example.org/venue/xr-show.html?build=xyz',
+  );
+  assert.equal(questBuildUrl(at('http://localhost:4173/index.html?secret=1'), 'xyz'), `${PUBLIC}?build=xyz`);
+  assert.equal(questBuildUrl(at('stageforge://app/index.html?secret=1'), 'xyz'), `${PUBLIC}?build=xyz`);
+  for (const bad of ['secret', 'user', 'walk', 'probe', 'hush', 'frag', '#']) {
+    assert.ok(!questBuildUrl(at('https://user:secret@shows.example.org/venue/index.html?walk=1&probe#frag'), 'xyz').includes(bad), bad);
   }
 });
 
