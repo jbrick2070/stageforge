@@ -41,7 +41,7 @@ Every Easy Build stage round-trips cleanly between a compact recipe (`EasyRecipe
 
 ## Pieces
 
-Easy Build starts with a **Lights | Pieces** switch above the tray (opening on **Lights**). Switching to **Pieces** hides the light rings and shows eight stage pieces in two groups — **Decks** (**Floor block**, **Wing**, **Catwalk**, **DJ riser**) and **Scenery** (**Marquee**, **Arch**, **Star**, **Tentacle**) — up to **12 pieces** total (at most **6 scenery pieces**). With **Mirror** on, tapping a piece adds its symmetric twin in the same Undo step when there is room. **On your stage** lists every added piece with a **Remove** button (a deck cannot be removed while scenery still stands on it).
+Easy Build starts with a **Lights | Pieces** switch above the tray (opening on **Lights**). Switching to **Pieces** hides the light rings and shows eight stage pieces in two groups — **Decks** (**Floor block**, **Wing**, **Catwalk**, **DJ riser**) and **Scenery** (**Marquee**, **Arch**, **Star**, **Tentacle**) — up to **12 pieces** total (at most **6 scenery pieces**). With **Mirror** on, tapping a piece adds its symmetric twin in the same Undo step when there is room. **On your stage** lists every added piece with a **Remove** button (a deck cannot be removed while scenery still stands on it). Drag any piece from the tray or its round handle on the 3D stage to move it (green outline fits, red outline doesn't, **Snap** aligns to nearby deck edges or the 0.5 m grid), or drop an existing piece back on the tray to remove it.
 
 ## Undo, Desk Controls, and Pro Edits
 

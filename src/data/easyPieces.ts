@@ -774,3 +774,129 @@ export function twinPiece(
   const placed = placePiece(pieces, [twin], space);
   return placed ? { pieces: placed, id: newId } : null;
 }
+
+export function snapPiece(
+  tuple: EasyPieceTuple,
+  pieces: readonly EasyPieceTuple[],
+  space: PieceSpace,
+  snap = true,
+): EasyPieceTuple {
+  const [id, kind, rawXCm, rawZCm, a, b, upCm] = tuple;
+  if (!snap) {
+    return [
+      id,
+      kind,
+      normZero(Math.round(rawXCm / 10) * 10),
+      normZero(Math.round(rawZCm / 10) * 10),
+      a,
+      b,
+      upCm,
+    ];
+  }
+  if (!isDeckKind(kind)) {
+    return [
+      id,
+      kind,
+      normZero(Math.round(rawXCm / 50) * 50),
+      normZero(Math.round(rawZCm / 50) * 50),
+      a,
+      b,
+      upCm,
+    ];
+  }
+
+  const x = rawXCm / 100;
+  const z = rawZCm / 100;
+  const w = a / 100;
+  const d = b / 100;
+  const others: Array<{ p: StagePlatform; isMain: boolean }> = [
+    ...space.base.map((p) => ({ p, isMain: p.id === 'easy-deck' })),
+    ...piecePlatforms(pieces.filter((o) => o[0] !== id), space).map((p) => ({ p, isMain: false })),
+  ];
+
+  const SNAP_RADIUS = 0.35 + 1e-6;
+  let bestDx: number | null = null;
+  let bestDxAbs = Infinity;
+  let bestDxMain = false;
+
+  let bestDz: number | null = null;
+  let bestDzAbs = Infinity;
+  let bestDzMain = false;
+
+  for (const { p: o, isMain } of others) {
+    const zOverlap = Math.min(z + d / 2, o.z + o.depth / 2) - Math.max(z - d / 2, o.z - o.depth / 2);
+    if (zOverlap > TOUCH) {
+      for (const delta of [
+        o.x - o.width / 2 - (x + w / 2),
+        o.x + o.width / 2 - (x - w / 2),
+      ]) {
+        const abs = Math.abs(delta);
+        if (abs <= SNAP_RADIUS) {
+          const better =
+            abs < bestDxAbs - 1e-6 || (Math.abs(abs - bestDxAbs) <= 1e-6 && isMain && !bestDxMain);
+          if (better) {
+            bestDx = delta;
+            bestDxAbs = abs;
+            bestDxMain = isMain;
+          }
+        }
+      }
+    }
+
+    const xOverlap = Math.min(x + w / 2, o.x + o.width / 2) - Math.max(x - w / 2, o.x - o.width / 2);
+    if (xOverlap > TOUCH) {
+      for (const delta of [
+        o.z - o.depth / 2 - (z + d / 2),
+        o.z + o.depth / 2 - (z - d / 2),
+      ]) {
+        const abs = Math.abs(delta);
+        if (abs <= SNAP_RADIUS) {
+          const better =
+            abs < bestDzAbs - 1e-6 || (Math.abs(abs - bestDzAbs) <= 1e-6 && isMain && !bestDzMain);
+          if (better) {
+            bestDz = delta;
+            bestDzAbs = abs;
+            bestDzMain = isMain;
+          }
+        }
+      }
+    }
+  }
+
+  const snappedXCm =
+    bestDx !== null ? Math.round((x + bestDx) * 100) : Math.round(rawXCm / 50) * 50;
+  const snappedZCm =
+    bestDz !== null ? Math.round((z + bestDz) * 100) : Math.round(rawZCm / 50) * 50;
+  return [id, kind, normZero(snappedXCm), normZero(snappedZCm), a, b, upCm];
+}
+
+export function carryPiece(
+  pieces: readonly EasyPieceTuple[],
+  id: number,
+  x: number,
+  z: number,
+): EasyPieceTuple[] {
+  const src = pieces.find((p) => p[0] === id);
+  if (!src) return [];
+  const txCm = normZero(Math.round(x * 100));
+  const tzCm = normZero(Math.round(z * 100));
+  const dxCm = txCm - src[2];
+  const dzCm = tzCm - src[3];
+  const movedPrimary: EasyPieceTuple = [src[0], src[1], txCm, tzCm, src[4], src[5], src[6]];
+  if (!isDeckKind(src[1])) return [movedPrimary];
+
+  const srcX = src[2] / 100;
+  const srcZ = src[3] / 100;
+  const hw = src[4] / 200;
+  const hd = src[5] / 200;
+  const carried: EasyPieceTuple[] = [movedPrimary];
+  for (const s of pieces) {
+    if (s[0] === id || isDeckKind(s[1])) continue;
+    const sx = s[2] / 100;
+    const sz = s[3] / 100;
+    if (Math.abs(sx - srcX) <= hw + EPS && Math.abs(sz - srcZ) <= hd + EPS) {
+      carried.push([s[0], s[1], normZero(s[2] + dxCm), normZero(s[3] + dzCm), s[4], s[5], s[6]]);
+    }
+  }
+  return carried;
+}

@@ -94,7 +94,7 @@ export function computeFlyVelocity(heldCodes: ReadonlySet<string>, shiftHeld: bo
 const DIALOG_SELECTOR = 'dialog[open],[role=dialog],[aria-modal=true]';
 const MOUSE_BLOCKED_SELECTOR = `textarea,input:not([type=button]),select,[role=textbox],${DIALOG_SELECTOR}`;
 const DIRECT_BLOCKED_SELECTOR =
-  `textarea,input:not([type=range]):not([type=color]):not([type=checkbox]):not([type=button]),select,[role=textbox],[role=listbox],[role=combobox],[role=menu],[role=menuitem],[role=tree],${DIALOG_SELECTOR},#pro-tools-menu,#sound-settings,#shows-picker-menu`;
+  `textarea,input:not([type=range]):not([type=color]):not([type=checkbox]):not([type=button]),select,[role=textbox],[role=listbox],[role=combobox],[role=menu],[role=menuitem],[role=tree],[data-no-fly],${DIALOG_SELECTOR},#pro-tools-menu,#sound-settings,#shows-picker-menu`;
 const ARROW_BLOCKED_SELECTOR = 'input[type=range],[role=slider],[role=tab],[role=tablist]';
 
 function hasBlockingDialog(): boolean {

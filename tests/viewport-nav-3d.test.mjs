@@ -99,6 +99,7 @@ test('createViewportNav3d supports direct Planet Zoo WASD/Q/E flight without mou
       }
       if (this.kind === 'select' && selector.includes('select')) return this;
       if (this.kind === 'dialog-btn' && selector.includes('[role=dialog]')) return this;
+      if (this.kind === 'no-fly' && selector.includes('[data-no-fly]')) return this;
       return null;
     }
   }
@@ -333,6 +334,17 @@ test('createViewportNav3d supports direct Planet Zoo WASD/Q/E flight without mou
     orthoOrXr = true;
     container.dispatch('pointerdown', { pointerType: 'mouse', button: 1, shiftKey: false }, true);
     assert.equal(controller.isNavigationButtonHeld(), false);
+
+    // Keys from inside [data-no-fly] do not fly the camera
+    flyCalls.length = 0;
+    const noFlyTarget = new FakeHTMLElement('no-fly');
+    for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown']) {
+      let prevented = false;
+      fakeWindow.dispatch('keydown', { code, key: code, shiftKey: false, target: noFlyTarget, preventDefault() { prevented = true; } });
+      assert.equal(prevented, false);
+    }
+    pumpRaf(100);
+    assert.equal(flyCalls.length, 0);
 
     controller.dispose();
     assert.equal(container.listenerCount(), 0);

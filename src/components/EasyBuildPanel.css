@@ -1109,3 +1109,100 @@
 .easy-build-root--phone .easy-mode-switch {
   border-right: none;
 }
+
+/* Sprint 147: Piece drag layer, snap row, outlines & readout */
+.easy-mirror-snap-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.easy-mirror-snap-row .easy-mirror-btn {
+  padding: 6px 5px;
+  font-size: 10px;
+}
+
+.easy-piece-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 21;
+  pointer-events: none;
+}
+
+.easy-piece-svg {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+}
+
+.easy-piece-outline {
+  fill: rgba(110, 231, 203, 0.08);
+  stroke: rgba(110, 231, 203, 0.55);
+  stroke-width: 1.5;
+}
+
+.easy-piece-outline.is-selected {
+  fill: rgba(110, 231, 203, 0.16);
+  stroke: #6ee7cb;
+  stroke-width: 2.5;
+}
+
+.easy-piece-preview-outline {
+  stroke-width: 2.5;
+}
+
+.easy-piece-handle {
+  display: none;
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 999px;
+  border: 2px solid rgba(110, 231, 203, 0.85);
+  background: rgba(12, 34, 30, 0.52);
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: grab;
+}
+
+.easy-piece-handle.is-selected {
+  border-color: #a7f3d0;
+  background: rgba(16, 185, 129, 0.32);
+  box-shadow: 0 0 12px rgba(110, 231, 203, 0.75);
+}
+
+.easy-piece-handle:active {
+  cursor: grabbing;
+}
+
+.easy-piece-handle-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #a7f3d0;
+}
+
+.easy-piece-readout {
+  position: fixed;
+  left: 0;
+  top: 0;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(16, 20, 26, 0.92);
+  border: 1px solid #4ade80;
+  color: #ecfdf5;
+  font: 600 11px/1.2 'JetBrains Mono', monospace;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.easy-piece-readout[data-valid="false"] {
+  border-color: #f87171;
+  color: #fee2e2;
+}

@@ -27,6 +27,7 @@ const {
   EASY_PIECE_MAX,
   EASY_SCENERY_MAX,
   addPiece,
+  carryPiece,
   newPiece,
   parsePieceTuples,
   piecePlatforms,
@@ -36,6 +37,7 @@ const {
   removePiece,
   sceneryFeet,
   settlePieces,
+  snapPiece,
   twinPiece,
 } = await vite.ssrLoadModule('/src/data/easyPieces.ts');
 const { INITIAL_SHOW_STATE } = await vite.ssrLoadModule('/src/data/showSeed.ts');
@@ -368,4 +370,34 @@ test('Sprint 146 helpers: placePiece, removePiece, addPiece, and twinPiece', () 
   assert.equal(addPiece(sixScenery, 'm', space), null);
   assert.equal(addPiece(sixScenery, 'a', space), null);
   assert.ok(addPiece(sixScenery, 'b', space));
+});
+
+test('Sprint 147 helpers: snapPiece closes edge gaps <= 0.35 m and carryPiece moves scenery with its deck', () => {
+  const space = easyPieceSpace(arenaBase); // W=14 (edges ±7), D=7 (edges ±3.5)
+
+  // Wing (4x2) right of main deck with 0.3 m gap: centre at x = 7 + 0.3 + 2 = 9.3
+  const closeGap = snapPiece([1, 'w', 930, 0, 400, 200, 0], [], space, true);
+  assert.equal(closeGap[2], 900); // snaps flush to main deck right edge (x = 7 + 2 = 9)
+
+  // 0.4 m gap -> centre at x = 9.4 -> falls through to 0.5 m grid (9.5)
+  const wideGap = snapPiece([1, 'w', 940, 0, 400, 200, 0], [], space, true);
+  assert.equal(wideGap[2], 950);
+
+  // Corner-to-corner near main deck (no Z overlap): doesn't snap X to main deck edge
+  const cornerOnly = snapPiece([1, 'w', 930, 470, 400, 200, 0], [], space, true);
+  assert.equal(cornerOnly[2], 950); // grid, not 900
+
+  // Snap off rounds to 0.1 m
+  const unsnapped = snapPiece([1, 'w', 934, 126, 400, 200, 0], [], space, false);
+  assert.equal(unsnapped[2], 930);
+  assert.equal(unsnapped[3], 130);
+
+  // carryPiece moves a star standing on a wing by the same delta
+  const wing = [1, 'w', 900, 0, 400, 200, 0];
+  const star = [2, 's', 900, 0, 60, 0, 0];
+  const moved = carryPiece([wing, star], 1, -9, 1);
+  assert.deepEqual(moved, [
+    [1, 'w', -900, 100, 400, 200, 0],
+    [2, 's', -900, 100, 60, 0, 0],
+  ]);
 });

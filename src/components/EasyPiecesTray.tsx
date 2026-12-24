@@ -17,6 +17,8 @@ export interface EasyPiecesTrayProps {
   onSelect: (id: number | null) => void;
   onApply: (next: EasyRecipe) => boolean;
   onStatus: (text: string) => void;
+  onPieceAddPointerDown?: (e: React.PointerEvent<HTMLButtonElement>, kind: EasyPieceKind) => void;
+  wasPieceDragged?: () => boolean;
   phone: boolean;
 }
 
@@ -56,6 +58,8 @@ const EasyPiecesTray: React.FC<EasyPiecesTrayProps> = ({
   onSelect,
   onApply,
   onStatus,
+  onPieceAddPointerDown,
+  wasPieceDragged,
   phone,
 }) => {
   const pieces = recipe.pieces ?? [];
@@ -64,6 +68,7 @@ const EasyPiecesTray: React.FC<EasyPiecesTrayProps> = ({
   const sceneryFull = sceneryCount >= EASY_SCENERY_MAX;
 
   const handleAdd = (kind: EasyPieceKind) => {
+    if (wasPieceDragged?.()) return;
     const isScenery = SCENERY_KINDS.some((s) => s.kind === kind);
     if (full || (isScenery && sceneryFull)) return;
     const space = easyPieceSpace(recipe);
@@ -79,7 +84,7 @@ const EasyPiecesTray: React.FC<EasyPiecesTrayProps> = ({
     }
     if (onApply({ ...recipe, v: 2, pieces: nextPieces })) {
       onSelect(added.id);
-      onStatus('Added.');
+      onStatus('Added. Drag it on the stage to move it.');
     }
   };
 
@@ -119,6 +124,7 @@ const EasyPiecesTray: React.FC<EasyPiecesTrayProps> = ({
               data-testid={`easy-piece-add-${spec.kind}`}
               className="easy-piece-add-btn"
               disabled={full}
+              onPointerDown={(e) => onPieceAddPointerDown?.(e, spec.kind)}
               onClick={() => handleAdd(spec.kind)}
             >
               <PieceIcon kind={spec.kind} />
@@ -138,6 +144,7 @@ const EasyPiecesTray: React.FC<EasyPiecesTrayProps> = ({
               data-testid={`easy-piece-add-${spec.kind}`}
               className="easy-piece-add-btn"
               disabled={full || sceneryFull}
+              onPointerDown={(e) => onPieceAddPointerDown?.(e, spec.kind)}
               onClick={() => handleAdd(spec.kind)}
             >
               <PieceIcon kind={spec.kind} />
