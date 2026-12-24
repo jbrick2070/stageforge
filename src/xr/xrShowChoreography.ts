@@ -103,7 +103,7 @@ export interface XrShowViewpoint extends Omit<XrViewpoint, 'id'> {
 
 type Landing = Pick<XrShowViewpoint, 'x' | 'z' | 'floorY'>;
 
-function stageObstacles(rig: RigConfig): XrAudienceObstacle[] {
+function stageBaseObstacles(rig: RigConfig): XrAudienceObstacle[] {
   const monitor = SPEAKER_PROFILES[rig.audioRig.speakerProfile ?? 'touring'].monitor;
   const obstacles: XrAudienceObstacle[] = monitorPositions(rig).map(position => ({
     ...position, radius: Math.hypot(monitor.width, monitor.depth) / 2, height: monitor.height,
@@ -113,14 +113,51 @@ function stageObstacles(rig: RigConfig): XrAudienceObstacle[] {
       obstacles.push({ ...floorFixturePose(rig, group, i), radius: 0.55, height: 0.85 });
     }
   }
+  if (rig.audioRig.djBooth) {
+    obstacles.push({ x: 0, z: 0.6, y: stageSurfaceHeight(rig, 0, 0.6), radius: 2.1, height: 1.3 });
+  }
+  return obstacles;
+}
+
+function stageObstacles(rig: RigConfig): XrAudienceObstacle[] {
+  const obstacles = stageBaseObstacles(rig);
   for (const prop of rig.props ?? []) {
     obstacles.push({
       x: prop.x, z: prop.z, y: stageSurfaceHeight(rig, prop.x, prop.z),
       radius: prop.scale * 1.8, height: prop.scale * 4,
     });
   }
-  if (rig.audioRig.djBooth) {
-    obstacles.push({ x: 0, z: 0.6, y: stageSurfaceHeight(rig, 0, 0.6), radius: 2.1, height: 1.3 });
+  return obstacles;
+}
+
+/** Obstacle circles for an Easy Build stage, matching each scenery piece's real feet. */
+export function easyStageObstacles(rig: RigConfig): XrAudienceObstacle[] {
+  const obstacles = stageBaseObstacles(rig);
+  for (const prop of rig.props ?? []) {
+    const s = prop.scale;
+    const h = 6 * s;
+    const rad = (prop.rotation * Math.PI) / 180;
+    const c = Math.cos(rad);
+    const sn = Math.sin(rad);
+    const push = (x: number, z: number, radius: number, height = h) => {
+      obstacles.push({ x, z, y: stageSurfaceHeight(rig, x, z), radius, height });
+    };
+    const foot = (o: number, radius: number) => push(prop.x + o * c, prop.z - o * sn, radius);
+    if (prop.kind === 'tentacle') {
+      push(prop.x, prop.z, 1.31 * s);
+    } else if (prop.kind === 'marquee') {
+      push(prop.x, prop.z, 0.9 * s);
+    } else if (prop.kind === 'arch') {
+      foot(-3.5 * s, 0.92 * s);
+      foot(3.5 * s, 0.92 * s);
+      if (s < 0.6) push(prop.x, prop.z, 3.5 * s);
+    } else if (prop.kind === 'star') {
+      foot(-1.12 * s, 0.3 * s);
+      foot(1.12 * s, 0.3 * s);
+      push(prop.x, prop.z, 1.8 * s);
+    } else {
+      push(prop.x, prop.z, 1.8 * s, 4 * s);
+    }
   }
   return obstacles;
 }
@@ -132,6 +169,97 @@ function hasDeckClearance(rig: RigConfig, { x, z, floorY }: Landing): boolean {
     && stageSurfaceHeight(rig, x + margin, z - margin) === floorY
     && stageSurfaceHeight(rig, x - margin, z + margin) === floorY
     && stageSurfaceHeight(rig, x + margin, z + margin) === floorY;
+}
+
+/** True when a 0.9 m standing square is level across every platform seam and clears overhead trusses by 2.9 m. */
+export function easyStandingClear(rig: RigConfig, landing: Landing): boolean {
+  if (!hasDeckClearance(rig, landing)) return false;
+  for (const pod of rig.trussPods ?? []) {
+    if (pod.baseY < landing.floorY + 2.9 - 1e-6) return false;
+  }
+  const { x, z, floorY } = landing;
+  const half = AUDIENCE_LANDING_RADIUS_M + 0.20;
+  const minX = x - half;
+  const maxX = x + half;
+  const minZ = z - half;
+  const maxZ = z + half;
+  const xs = [minX, maxX];
+  const zs = [minZ, maxZ];
+  for (const p of rig.platforms ?? []) {
+    for (const px of [p.x - p.width / 2, p.x + p.width / 2]) {
+      if (px > minX + 1e-6 && px < maxX - 1e-6) xs.push(px);
+    }
+    for (const pz of [p.z - p.depth / 2, p.z + p.depth / 2]) {
+      if (pz > minZ + 1e-6 && pz < maxZ - 1e-6) zs.push(pz);
+    }
+  }
+  const dedupe = (vals: number[]) => {
+    vals.sort((a, b) => a - b);
+    const out = [vals[0]];
+    for (let i = 1; i < vals.length; i++) {
+      if (vals[i] - out[out.length - 1] > 1e-6) out.push(vals[i]);
+    }
+    return out;
+  };
+  const ux = dedupe(xs);
+  const uz = dedupe(zs);
+  for (let i = 0; i + 1 < ux.length; i++) {
+    const mx = (ux[i] + ux[i + 1]) / 2;
+    for (let j = 0; j + 1 < uz.length; j++) {
+      const mz = (uz[j] + uz[j + 1]) / 2;
+      if (Math.abs(stageSurfaceHeight(rig, mx, mz) - floorY) > 1e-6) return false;
+    }
+  }
+  return true;
+}
+
+/** Find the nearest clear, level standing spot on an Easy Build stage. */
+export function easyOnStageLanding(rig: RigConfig, obstacles: readonly XrAudienceObstacle[]) {
+  const platforms = rig.platforms ?? [];
+  const main = platforms[0];
+  const wishZ = main ? main.z + main.depth / 2 - 1.2 : rig.stageDepth / 2 - 2.4;
+  const wish: Landing = { x: 0, z: wishZ, floorY: stageSurfaceHeight(rig, 0, wishZ) };
+  const occupants = [...obstacles, ...easyStageObstacles(rig)];
+  const seen = new Set<number>();
+  const candidates: Landing[] = [];
+  const push = (x: number, z: number) => {
+    if (candidates.length >= 4000 || x * x + z * z > 400 + 1e-6) return;
+    const key = Math.round(x * 2) * 1000 + Math.round(z * 2) + 500000;
+    if (seen.has(key)) return;
+    seen.add(key);
+    candidates.push({ x, z, floorY: stageSurfaceHeight(rig, x, z) });
+  };
+  if (
+    wishZ * wishZ <= 400 + 1e-6 &&
+    platforms.some(p => Math.abs(-p.x) <= p.width / 2 + 1e-6 && Math.abs(wishZ - p.z) <= p.depth / 2 + 1e-6)
+  ) {
+    if (Math.abs(wishZ * 2 - Math.round(wishZ * 2)) <= 1e-6) seen.add(Math.round(wishZ * 2) + 500000);
+    candidates.push(wish);
+  }
+  const wishIz = Math.max(-40, Math.min(40, Math.round(wishZ * 2)));
+  for (const p of platforms) {
+    if (candidates.length >= 4000) break;
+    const minIx = Math.max(-40, Math.ceil((p.x - p.width / 2) * 2 - 1e-6));
+    const maxIx = Math.min(40, Math.floor((p.x + p.width / 2) * 2 + 1e-6));
+    const minIz = Math.max(-40, Math.ceil((p.z - p.depth / 2) * 2 - 1e-6));
+    const maxIz = Math.min(40, Math.floor((p.z + p.depth / 2) * 2 + 1e-6));
+    if (minIx > maxIx || minIz > maxIz) continue;
+    const izs: number[] = [];
+    for (let iz = minIz; iz <= maxIz; iz++) izs.push(iz);
+    izs.sort((a, b) => Math.abs(a - wishIz) - Math.abs(b - wishIz));
+    for (const iz of izs) {
+      for (let ix = minIx; ix <= maxIx; ix++) {
+        push(ix * 0.5, iz * 0.5);
+        if (candidates.length >= 4000) break;
+      }
+      if (candidates.length >= 4000) break;
+    }
+  }
+  candidates.sort((a, b) => (a.x * a.x + (a.z - wishZ) ** 2) - (b.x * b.x + (b.z - wishZ) ** 2));
+  for (const candidate of candidates) {
+    if (easyStandingClear(rig, candidate) && landingClear(candidate, occupants)) return candidate;
+  }
+  return { ...wish, blocked: true };
 }
 
 function onStageLanding(rig: RigConfig, obstacles: readonly XrAudienceObstacle[]) {
@@ -189,8 +317,8 @@ export function synthesizeFallbackFohViewpoint(
 ): XrShowViewpoint {
   const bounds = computeVenueBounds(rig);
   const stageFrontZ = rig.stageDepth / 2;
-  const preferredZ = foh?.position.z ?? Math.max(stageFrontZ + 4.5, bounds.backZ * 0.65);
-  const clampedZ = Math.min(bounds.backZ - 0.8, Math.max(stageFrontZ + 2.2, preferredZ));
+  const preferredZ = foh?.position.z ?? Math.max(stageFrontZ + 4.5, bounds.rearZ * 0.65);
+  const clampedZ = Math.min(bounds.rearZ - 0.8, Math.max(stageFrontZ + 2.2, preferredZ));
   const target = foh?.target ?? { x: 0, y: Math.max(2.6, rig.stageHeight + 2.2), z: 0 };
   return aim(
     'foh',
@@ -227,7 +355,9 @@ export function deriveXrShowViewpoints(
 ): XrShowViewpoint[] {
   const signalTower = isSignalTower(rig);
   const [front, floor, , defaultBalcony, frontOfHouse] = deriveAudienceViewpoints(rig, foh, obstacles);
-  const onStage = onStageLanding(rig, obstacles);
+  const onStage = isEasyStageRig(rig) && (rig.platforms?.length ?? 0) > 0
+    ? easyOnStageLanding(rig, obstacles)
+    : onStageLanding(rig, obstacles);
   const balcony = signalTower && rig.venue === 'arena'
     ? signalTowerArenaBalcony(rig, obstacles)
     : defaultBalcony;

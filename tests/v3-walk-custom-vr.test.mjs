@@ -21,11 +21,16 @@ const { verifyXrHandoffRecord } = await compiler.ssrLoadModule('/src/xr/xrHandof
 const {
   deriveXrCustomAmbience,
   deriveXrShowViewpoints,
+  easyOnStageLanding,
   ensureClearXrViewpoints,
   IDENTITY_XR_AMBIENCE,
   nextClearXrViewpoint,
   synthesizeFallbackFohViewpoint,
 } = await compiler.ssrLoadModule('/src/xr/xrShowChoreography.ts');
+const { computeVenueBounds } = await compiler.ssrLoadModule('/src/data/venueBounds.ts');
+const { stageSurfaceHeight } = await compiler.ssrLoadModule('/src/data/stageDesign.ts');
+const { EASY_KITS, buildRigFromRecipe } = await compiler.ssrLoadModule('/src/data/easyBuild.ts');
+const { DETROIT_CONCERT_ACTS, resolveConcertActStage } = await compiler.ssrLoadModule('/src/data/concertSetlist.ts');
 const { SIGNAL_TOWER } = await compiler.ssrLoadModule('/src/data/signalTower.ts');
 const { createXrLookDeckState, evaluateXrLookDeck, stepXrLookDeck } = await compiler.ssrLoadModule('/src/xr/xrShowLooks.ts');
 const { XR_SHOW_CONTROL_ROWS, xrShowKeyboardAction } = await compiler.ssrLoadModule('/src/xr/xrShowInput.ts');
@@ -147,8 +152,98 @@ test('ensureClearXrViewpoints synthesizes a clear FOH fallback from venue bounds
     assert.ok(Number.isFinite(clear[0].x) && Number.isFinite(clear[0].z) && Number.isFinite(clear[0].yawRad));
 
     const directFallback = synthesizeFallbackFohViewpoint(rig);
+    const bounds = computeVenueBounds(rig);
     assert.equal(directFallback.blocked, false);
     assert.equal(directFallback.id, 'foh');
+    assert.ok(
+      clear[0].z > rig.stageDepth / 2 && clear[0].z < bounds.rearZ,
+      `${rig.name} fallback z=${clear[0].z} must be between ${rig.stageDepth / 2} and ${bounds.rearZ}`,
+    );
+  }
+});
+
+test('Sprint 149: Easy Build On-Stage lands on clear level deck, avoids scenery/gaps/low truss, and caps huge platforms', () => {
+  for (const [id, recipe] of Object.entries(EASY_KITS)) {
+    const rig = buildRigFromRecipe(recipe);
+    const onStage = deriveXrShowViewpoints(rig).find(v => v.id === 'on-stage');
+    assert.ok(!onStage.blocked, `${id} On-Stage should be clear`);
+    assert.equal(onStage.floorY, stageSurfaceHeight(rig, onStage.x, onStage.z));
+    assert.ok(Math.hypot(onStage.x, onStage.z - 0.6) > 2.1, `${id} On-Stage must clear DJ booth`);
+  }
+
+  // Club with a Catwalk far in front
+  const clubCatwalk = buildRigFromRecipe({
+    ...EASY_KITS.club,
+    v: 2,
+    pieces: [[1, 'c', 0, 500, 200, 400, 0]],
+  });
+  const clubSeat = deriveXrShowViewpoints(clubCatwalk).find(v => v.id === 'on-stage');
+  assert.ok(!clubSeat.blocked);
+  assert.equal(clubSeat.floorY, stageSurfaceHeight(clubCatwalk, clubSeat.x, clubSeat.z));
+  assert.ok(Math.hypot(clubSeat.x, clubSeat.z - 0.6) > 2.1);
+
+  // Arena with an arch foot at (0, 3) (arch centred at (3.5, 3))
+  const arenaRecipe = { ...EASY_KITS.empty, room: 'arena' };
+  const baseArena = buildRigFromRecipe(arenaRecipe);
+  const arenaArch = {
+    ...baseArena,
+    platforms: [{ ...baseArena.platforms[0], depth: 8.4 }],
+    props: [{ id: 'a1', kind: 'arch', x: 3.5, z: 3, scale: 1, rotation: 0, color: '#ffffff' }],
+  };
+  const arenaSeat = deriveXrShowViewpoints(arenaArch).find(v => v.id === 'on-stage');
+  assert.ok(!arenaSeat.blocked);
+  assert.ok(Math.hypot(arenaSeat.x, arenaSeat.z - 3) > 1, `arch leg clearance violated at (${arenaSeat.x}, ${arenaSeat.z})`);
+
+  // 50% star right on wished place
+  const main = baseArena.platforms[0];
+  const wishZ = main.z + main.depth / 2 - 1.2;
+  const starArena = {
+    ...baseArena,
+    props: [...(baseArena.props ?? []), { id: 's1', kind: 'star', x: 0, z: wishZ, scale: 0.5, rotation: 0, color: '#ffffff' }],
+  };
+  const starSeat = deriveXrShowViewpoints(starArena).find(v => v.id === 'on-stage');
+  assert.ok(!starSeat.blocked);
+  assert.ok(Math.hypot(starSeat.x, starSeat.z - wishZ) > 0.9, 'On-Stage must clear 50% star body');
+
+  // Two raised 2 x 1 m blocks with a gap (and 5 cm gap)
+  for (const secondZ of [3.8, 3.6]) {
+    const gapRig = {
+      ...baseArena,
+      platforms: [
+        { id: 'b1', name: 'Block 1', x: 0, z: 2.55, width: 2, depth: 1, height: 1.6 },
+        { id: 'b2', name: 'Block 2', x: 0, z: secondZ, width: 2, depth: 1, height: 1.6 },
+      ],
+    };
+    const gapSeat = deriveXrShowViewpoints(gapRig).find(v => v.id === 'on-stage');
+    if (!gapSeat.blocked) {
+      const gapCenterZ = (3.05 + (secondZ - 0.5)) / 2;
+      assert.ok(Math.abs(gapSeat.z - gapCenterZ) > 0.45, `seat (${gapSeat.x}, ${gapSeat.z}) must not straddle gap at z=${gapCenterZ}`);
+    }
+  }
+
+  // Festival with truss at 3.5 m has no clear On-Stage seat
+  const lowFestival = buildRigFromRecipe(EASY_KITS.festival);
+  lowFestival.trussPods = lowFestival.trussPods.map(p => ({ ...p, baseY: 3.5 }));
+  const lowSeat = deriveXrShowViewpoints(lowFestival).find(v => v.id === 'on-stage');
+  assert.equal(lowSeat.blocked, true);
+
+  // Huge 1,000 x 1,000 m Easy-named rig answers quickly
+  const huge = {
+    ...baseArena,
+    platforms: [{ id: 'huge', name: 'Huge', x: 0, z: 0, width: 1000, depth: 1000, height: 1.6 }],
+  };
+  const t0 = performance.now();
+  const hugeSeat = easyOnStageLanding(huge, []);
+  const elapsed = performance.now() - t0;
+  assert.ok(elapsed < 200, `easyOnStageLanding took ${elapsed.toFixed(1)} ms`);
+  assert.equal(hugeSeat.blocked, undefined);
+});
+
+test('Sprint 149: Detroit acts and Signal Tower keep exact baseline viewpoints', () => {
+  const expected = {"signalTower":[{"id":"front-row","label":"Front Row","x":0,"z":9.705,"floorY":0,"yawRad":0,"virtualTier":false,"pitchRad":0.3669898276376881},{"id":"foh","label":"FOH","x":0,"z":34.26,"floorY":0,"yawRad":0,"virtualTier":false,"pitchRad":0.11046499973716528},{"x":0,"z":3.6,"floorY":1.8,"id":"on-stage","label":"On-Stage","virtualTier":false,"yawRad":-3.141592653589793,"pitchRad":0.11065722117389565},{"x":-25.5,"z":22,"floorY":4.29,"id":"balcony","label":"Balcony","virtualTier":false,"yawRad":0.8589494538859874,"pitchRad":-0.07379985351373078},{"id":"crowd","label":"In the Crowd","x":-2.2,"z":19.66,"floorY":0,"yawRad":0.11491643336016288,"virtualTier":false,"pitchRad":0.18043549506162876}],"detroit-act-1":[{"id":"front-row","label":"Front Row","x":0,"z":7.055,"floorY":0,"yawRad":0,"virtualTier":false,"pitchRad":0.2498087388230468},{"id":"foh","label":"FOH","x":-2.8999999999999995,"z":17.2,"floorY":1.7000000000000002,"yawRad":0.1670336893195774,"virtualTier":false,"pitchRad":0.017197413906417325},{"x":-0.6,"z":2.9000000000000004,"floorY":1,"id":"on-stage","label":"On-Stage","virtualTier":false,"yawRad":3.0850492166449754,"pitchRad":0.05645326383457393},{"id":"balcony","label":"Balcony","x":-5.170000000000001,"z":18.869999999999997,"floorY":3.4,"yawRad":0.26741754978869103,"virtualTier":true,"pitchRad":-0.13211344951415366},{"id":"crowd","label":"In the Crowd","x":-2.8999999999999995,"z":11.5,"floorY":0.68,"yawRad":0.24702365005121862,"virtualTier":false,"pitchRad":0.09415571190322305}],"detroit-act-2":[{"id":"front-row","label":"Front Row","x":0,"z":8.205,"floorY":0,"yawRad":0,"virtualTier":false,"pitchRad":0.2390913101257739},{"id":"foh","label":"FOH","x":0,"z":26.47,"floorY":0,"yawRad":0,"virtualTier":false,"pitchRad":0.08292237246222078},{"x":-0.6,"z":2.9000000000000004,"floorY":1.2,"id":"on-stage","label":"On-Stage","virtualTier":false,"yawRad":3.0850492166449754,"pitchRad":0.05645326383457393},{"id":"balcony","label":"Balcony","x":-7.700000000000001,"z":28.709999999999997,"floorY":2.8,"yawRad":0.2620326649079221,"virtualTier":true,"pitchRad":-0.06048196878731851},{"id":"crowd","label":"In the Crowd","x":-2.2,"z":15.270000000000001,"floorY":0,"yawRad":0.1430887306373716,"virtualTier":false,"pitchRad":0.12891824789800968}],"detroit-act-3":[{"id":"front-row","label":"Front Row","x":0,"z":3.73,"floorY":0,"yawRad":0,"virtualTier":false,"pitchRad":0.3590644422950236},{"id":"foh","label":"FOH","x":0,"z":15.86,"floorY":0,"yawRad":0,"virtualTier":false,"pitchRad":0.10054255988417081},{"x":0,"z":0,"floorY":0.6,"blocked":true,"id":"on-stage","label":"On-Stage","virtualTier":false,"yawRad":-3.141592653589793,"pitchRad":0.08314123188844125},{"id":"balcony","label":"Balcony","x":-4.455,"z":17.18,"floorY":1.3,"yawRad":0.25372459659815405,"virtualTier":true,"pitchRad":-0.05066590330884373},{"id":"crowd","label":"In the Crowd","x":-1.47,"z":9.26,"floorY":0,"yawRad":0.157433592897803,"virtualTier":false,"pitchRad":0.14822303513953272}],"detroit-act-4":[{"id":"front-row","label":"Front Row","x":0,"z":9.705,"floorY":0,"yawRad":0,"virtualTier":false,"pitchRad":0.3669898276376881},{"id":"foh","label":"FOH","x":0,"z":34.26,"floorY":0,"yawRad":0,"virtualTier":false,"pitchRad":0.11046499973716528},{"x":0,"z":3.6,"floorY":1.8,"id":"on-stage","label":"On-Stage","virtualTier":false,"yawRad":-3.141592653589793,"pitchRad":0.11065722117389565},{"x":-25.5,"z":22,"floorY":4.29,"id":"balcony","label":"Balcony","virtualTier":false,"yawRad":0.8589494538859874,"pitchRad":-0.07379985351373078},{"id":"crowd","label":"In the Crowd","x":-2.2,"z":19.66,"floorY":0,"yawRad":0.11491643336016288,"virtualTier":false,"pitchRad":0.18043549506162876}],"detroit-act-5":[{"id":"front-row","label":"Front Row","x":0,"z":10.205,"floorY":0,"yawRad":0,"virtualTier":false,"pitchRad":0.28591880516876844},{"id":"foh","label":"FOH","x":0,"z":38.09,"floorY":0,"yawRad":0,"virtualTier":false,"pitchRad":0.08381473487168481},{"x":0,"z":4.1,"floorY":2.2,"id":"on-stage","label":"On-Stage","virtualTier":false,"yawRad":-3.141592653589793,"pitchRad":0.038941343097039255},{"id":"balcony","label":"Balcony","x":-38.5,"z":41.37,"floorY":2.4,"yawRad":0.7494802255004469,"virtualTier":true,"pitchRad":-0.007077890685518407},{"id":"crowd","label":"In the Crowd","x":-2.2,"z":21.69,"floorY":0,"yawRad":0.10108353059768405,"virtualTier":false,"pitchRad":0.13674774098445602}],"detroit-act-6":[{"id":"front-row","label":"Front Row","x":0,"z":9.205,"floorY":0,"yawRad":0,"virtualTier":false,"pitchRad":0.2752839432963194},{"id":"foh","label":"FOH","x":0,"z":34.129999999999995,"floorY":0,"yawRad":0,"virtualTier":false,"pitchRad":0.0818559478934985},{"x":0,"z":3.1,"floorY":1.8,"id":"on-stage","label":"On-Stage","virtualTier":false,"yawRad":-3.141592653589793,"pitchRad":0.044746231454615606},{"id":"balcony","label":"Balcony","x":-14.850000000000001,"z":37.09,"floorY":4.29,"yawRad":0.380831731504788,"virtualTier":false,"pitchRad":-0.06722873209308469},{"id":"crowd","label":"In the Crowd","x":-2.2,"z":19.33,"floorY":0,"yawRad":0.11332509246252975,"virtualTier":false,"pitchRad":0.13285594634726555}],"detroit-act-7":[{"id":"front-row","label":"Front Row","x":0,"z":9.705,"floorY":0,"yawRad":0,"virtualTier":false,"pitchRad":0.3669898276376881},{"id":"foh","label":"FOH","x":0,"z":34.26,"floorY":0,"yawRad":0,"virtualTier":false,"pitchRad":0.11046499973716528},{"x":0,"z":3.6,"floorY":1.8,"id":"on-stage","label":"On-Stage","virtualTier":false,"yawRad":-3.141592653589793,"pitchRad":0.11065722117389565},{"x":-25.5,"z":22,"floorY":4.29,"id":"balcony","label":"Balcony","virtualTier":false,"yawRad":0.8589494538859874,"pitchRad":-0.07379985351373078},{"id":"crowd","label":"In the Crowd","x":-2.2,"z":19.66,"floorY":0,"yawRad":0.11491643336016288,"virtualTier":false,"pitchRad":0.18043549506162876}]};
+  assert.deepEqual(deriveXrShowViewpoints(SIGNAL_TOWER), expected.signalTower);
+  for (const act of DETROIT_CONCERT_ACTS) {
+    assert.deepEqual(deriveXrShowViewpoints(resolveConcertActStage(act).rig), expected[act.id], act.id);
   }
 });
 
