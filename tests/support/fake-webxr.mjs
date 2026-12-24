@@ -686,6 +686,12 @@ export async function installFakeWebXr(page, options = {}) {
       systemExit() { return state.activeSession?.end(); },
       setVisibility(value) { state.activeSession?.setVisibility(value); },
       connectController(index = 0) { return state.activeSession?.connectController(index); },
+      disconnectController(index = 0) {
+        const session = state.activeSession;
+        if (!session || index < 0 || index >= session.inputSources.length) return false;
+        session.inputSources.splice(index, 1);
+        return true;
+      },
       dispatchInput(type, index = 0) { state.activeSession?.dispatchInput(type, index); },
       // Gives a controller a Quest-style gamepad. `pressed` lists button numbers (4 is A or X, 5 is B or Y).
       // Every pulse the app asks for is recorded; `rejectPulse` makes the motor fail the way a busy one does.
@@ -723,6 +729,38 @@ export async function installFakeWebXr(page, options = {}) {
           orientation: { x: 0, y: 0, z: 0, w: 1 },
         };
         const desired = compose(menuPose, local);
+        const offset = state.offsetTransforms.at(-1) ?? {
+          position: { x: 0, y: 0, z: 0 },
+          orientation: { x: 0, y: 0, z: 0, w: 1 },
+        };
+        source.targetRaySpace.pose = compose(offset, desired);
+      },
+      aimControllerFrom(from, to, index = 0) {
+        const session = state.activeSession;
+        if (!session) return;
+        const source = session.inputSources[index] ?? session.connectController(index);
+        const dx = to[0] - from[0];
+        const dy = to[1] - from[1];
+        const dz = to[2] - from[2];
+        const len = Math.hypot(dx, dy, dz) || 1;
+        const fx = dx / len;
+        const fy = dy / len;
+        const fz = dz / len;
+        const dot = -fz;
+        let q;
+        if (dot > 0.999999) {
+          q = { x: 0, y: 0, z: 0, w: 1 };
+        } else if (dot < -0.999999) {
+          q = { x: 0, y: 1, z: 0, w: 0 };
+        } else {
+          const w = 1 + dot;
+          const x = fy;
+          const y = -fx;
+          const z = 0;
+          const qlen = Math.hypot(x, y, z, w) || 1;
+          q = { x: x / qlen, y: y / qlen, z: z / qlen, w: w / qlen };
+        }
+        const desired = { position: { x: from[0], y: from[1], z: from[2] }, orientation: q };
         const offset = state.offsetTransforms.at(-1) ?? {
           position: { x: 0, y: 0, z: 0 },
           orientation: { x: 0, y: 0, z: 0, w: 1 },

@@ -13,6 +13,7 @@ export interface XrShowPageButton extends XrMenuRect {
 export type XrShowNextId = 'next-act' | 'next-section' | 'next-look';
 
 export const XR_SHOW_HINT_LABEL = 'Trigger or pinch for the menu';
+export const XR_SHOW_SPOT_HINT_LABEL = 'Point where you want to stand';
 export const XR_SHOW_HINT_SECONDS = 8;
 /** The MENU button shows when the wearer looks down past 15 degrees and stays until they look up past 8. */
 export const XR_SHOW_LOOK_DOWN_ON = Math.sin((15 * Math.PI) / 180);
@@ -41,9 +42,12 @@ function row(y: number, height: number, font: number, items: readonly [XrShowCon
 }
 
 /** Four big buttons in two rows, then MORE, CLOSE and EXIT. Slot four turns into TAP FOR SOUND while the sound is blocked. */
-export function buildQuickControls(next: XrShowNextId, soundBlocked: boolean): readonly XrShowPageButton[] {
+export function buildQuickControls(next: XrShowNextId, soundBlocked: boolean, spots = false): readonly XrShowPageButton[] {
+  const firstRow: [XrShowControlId, string][] = spots
+    ? [[next, NEXT_LABELS[next]], ['spot:pick', 'MOVE'], ['seat:next', 'SEAT']]
+    : [[next, NEXT_LABELS[next]], ['seat:next', 'SEAT']];
   return [
-    ...row(214, 122, 34, [[next, NEXT_LABELS[next]], ['seat:next', 'SEAT']]),
+    ...row(214, 122, spots ? 30 : 34, firstRow),
     ...row(352, 122, 34, [['play-pause', 'PLAY'], soundBlocked ? ['retry-audio', 'TAP FOR SOUND'] : ['mute', 'SOUND OFF']]),
     ...row(494, 84, 28, [['menu:more', 'MORE'], ['hide-hud', 'CLOSE'], ['exit', 'EXIT']]),
   ];

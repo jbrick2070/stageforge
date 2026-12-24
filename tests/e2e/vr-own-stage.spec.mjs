@@ -302,3 +302,142 @@ test('Sprint 150: Detroit Act 1 keeps deckDetailActive false and baseline peak d
     await ctx.close();
   }
 });
+
+// Club starter stage encoded via easyShare
+const CLUB_BUILD =
+  'eyJ2IjoxLCJyb29tIjoiY2x1YiIsInRydXNzIjoic3RyYWlnaHQiLCJzdGFnZSI6InBsYWluIiwiaGVpZ2h0TSI6NCwid2lkdGhNIjo4LCJyb3dzIjpbIncuYi53LmIudyJdLCJmbG9vciI6ImsuLi5oLi4uayIsImNyb3dkIjowLjcsIm1vb2QiOjIsImhhemUiOjAuNDUsIm5hbWUiOiIifQ';
+
+test('Sprint 153: grip-and-point and MOVE teleport on Club and Festival stages', async ({ browser }) => {
+  test.setTimeout(180_000);
+  const waitFrames = (p, n = 4) =>
+    p.evaluate(
+      (count) =>
+        new Promise((resolve) => {
+          let left = count;
+          const step = () => (left-- > 0 ? requestAnimationFrame(step) : resolve());
+          step();
+        }),
+      n,
+    );
+
+  // 1. Club: grip hold toward deck, preserve yaw within 2 deg, MOVE button, red spot, SEAT leaves spot, MENU cancels MOVE, disconnect cancels hold
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await ctx.newPage();
+  try {
+    const xr = await openAndEnterVr(page, `/xr-show.html?build=${CLUB_BUILD}&probe&no-sw`);
+    await page.waitForFunction(() => window.stageforgeXrShowProbe.read().xr.audience?.inputEnabled, undefined, { timeout: 15_000 });
+    await page.evaluate(() => window.__fakeWebXr.setHeadYaw(15));
+    await waitFrames(page, 4);
+
+    // Hold grip aiming at the clear right-front corner of the Club deck (x=2.5, y=0.8, z=1.5)
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([0, 1.5, 6], [2.5, 0.8, 1.5], 0);
+      window.__fakeWebXr.dispatchInput('squeezestart', 0);
+    });
+    await waitFrames(page, 4);
+    const holdDiag = await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience);
+    expect(holdDiag.spotActive).toBe(true);
+    expect(holdDiag.spotValid).toBe(true);
+
+    // Release grip -> blinks to 'spot' keeping ~15 deg head yaw
+    await page.evaluate(() => window.__fakeWebXr.dispatchInput('squeezeend', 0));
+    await page.waitForFunction(() => {
+      const s = window.stageforgeXrShowProbe.read();
+      return s.viewpoint === 'spot' && s.xr.audience?.blink === null && s.xr.audience?.inputEnabled;
+    }, undefined, { timeout: 10_000 });
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.spotActive)).toBe(false);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.yawOffsetDeg)).toBe(0);
+
+    // MOVE button via quick menu -> red spot (DJ booth) does NOT move, valid floor spot moves without opening menu
+    await page.evaluate(() => window.stageforgeXrShowProbe.transientPointer('spot:pick', 'transient-pointer'));
+    await waitFrames(page, 4);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.spotPick)).toBe(true);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().hudOpen)).toBe(false);
+
+    // Aim at DJ booth (red) and pull trigger -> stays on 'spot', still picking
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([0, 2.2, 4], [0, 0.8, 0.6], 0);
+      window.__fakeWebXr.dispatchInput('selectstart', 0);
+      window.__fakeWebXr.dispatchInput('selectend', 0);
+    });
+    await waitFrames(page, 4);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.spotPick)).toBe(true);
+
+    // Look down MENU cancels MOVE
+    await page.evaluate(() => window.__fakeWebXr.setHeadPitch(35));
+    await waitFrames(page, 4);
+    await page.evaluate(() => window.stageforgeXrShowProbe.transientPointer('show-hud', 'transient-pointer'));
+    await waitFrames(page, 4);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.spotPick)).toBe(false);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().hudOpen)).toBe(true);
+    await page.evaluate(() => window.__fakeWebXr.setHeadPitch(0));
+
+    // NEXT SEAT leaves 'spot'
+    await page.evaluate(() => window.stageforgeXrShowProbe.transientPointer('seat:next', 'transient-pointer'));
+    await page.waitForFunction(() => {
+      const s = window.stageforgeXrShowProbe.read();
+      return s.viewpoint !== 'spot' && s.xr.audience?.blink === null && s.xr.audience?.inputEnabled;
+    }, undefined, { timeout: 10_000 });
+
+    // Disconnecting controller during grip hold cancels cleanly
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([0, 1.5, 6], [2.5, 0.8, 1.5], 0);
+      window.__fakeWebXr.dispatchInput('squeezestart', 0);
+    });
+    await waitFrames(page, 3);
+    await page.evaluate(() => window.__fakeWebXr.disconnectController?.(0));
+    await waitFrames(page, 3);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.spotActive)).toBe(false);
+    expect(xr.errors).toEqual([]);
+    xr.dispose();
+  } finally {
+    await ctx.close();
+  }
+
+  // 2. 12-piece Festival stage: from FOH point at front of deck -> stands on it; ring + 2 rays within Quest budget
+  const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page2 = await ctx2.newPage();
+  try {
+    const xr2 = await openAndEnterVr(page2, `/xr-show.html?build=${FEST_TENTACLES}&probe&no-sw`);
+    await page2.waitForFunction(() => window.stageforgeXrShowProbe.read().xr.audience?.inputEnabled, undefined, { timeout: 15_000 });
+    await page2.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([0, 1.5, 16], [-5, 1.2, 5], 0);
+      window.__fakeWebXr.aimControllerFrom([1, 1.5, 16], [5, 1.2, 5], 1);
+      window.__fakeWebXr.dispatchInput('squeezestart', 0);
+    });
+    await waitFrames(page2, 8);
+    const budget = await page2.evaluate(() => {
+      const p = window.stageforgeXrShowProbe;
+      p.resetXrBudgetPeak();
+      return new Promise((resolve) => {
+        let left = 12;
+        const step = () => {
+          if (left-- > 0) requestAnimationFrame(step);
+          else {
+            const s = p.read();
+            resolve({
+              spotActive: s.xr.audience?.spotActive,
+              spotValid: s.xr.audience?.spotValid,
+              calls: s.xr.budgetPeak.maxEyeCalls,
+              tris: s.xr.budgetPeak.maxEyeTriangles,
+            });
+          }
+        };
+        step();
+      });
+    });
+    expect(budget.spotActive).toBe(true);
+    expect(budget.spotValid).toBe(true);
+    expect(budget.calls).toBeLessThanOrEqual(165);
+    expect(budget.tris).toBeLessThanOrEqual(420_000);
+    await page2.evaluate(() => window.__fakeWebXr.dispatchInput('squeezeend', 0));
+    await page2.waitForFunction(() => {
+      const s = window.stageforgeXrShowProbe.read();
+      return s.viewpoint === 'spot' && s.xr.audience?.blink === null;
+    }, undefined, { timeout: 10_000 });
+    expect(xr2.errors).toEqual([]);
+    xr2.dispose();
+  } finally {
+    await ctx2.close();
+  }
+});

@@ -435,6 +435,9 @@ export function nextClearXrViewpoint(
 ): XrShowViewpoint | null {
   if (viewpoints.length <= 1) return null;
   const start = currentId ? viewpoints.findIndex(v => v.id === currentId) : -1;
+  if (currentId && start < 0) {
+    return viewpoints.find(v => !v.blocked) ?? null;
+  }
   const base = start >= 0 ? start : 0;
   for (let offset = 1; offset < viewpoints.length; offset++) {
     const candidate = viewpoints[(base + offset) % viewpoints.length];

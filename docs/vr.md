@@ -60,6 +60,7 @@ The show page opens on the show with the menu closed. This section is about that
 - **In the Crowd seat:** a fifth seat, **CROWD** (key `5`), stands on the audience floor facing the stage.
 - **On-Stage seat on Easy Build stages:** picks the nearest clear, level spot on the decks (keeping away from the DJ booth, scenery feet, and deck gaps; blocked if any truss is lower than 2.9 m above the deck).
 - **Real decks on Easy Build stages:** stages made in Easy Build show their stairs, aluminium frame edge, and cloth skirt in the headset while keeping stairs clear of scenery feet.
+- **Point and stand (Easy Build stages):** hold the grip (or choose **MOVE** in the quick menu for hands/gaze) and aim at a deck, riser, or the floor; a cyan ring shows where you can stand (red where you cannot). Release the grip or pull the trigger to blink there, keeping the direction you look.
 - **Flat view:** on a desktop or phone, the `Headphones? Turn on Spatial Audio` offer sits inside the controls panel and is hidden with it.
 - **Picture size:** on a Quest the show starts at three quarters of full size. It grows while frames arrive in time and shrinks when they come late. If the browser ignores that, the edges of the picture get softer instead.
 

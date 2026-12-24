@@ -698,7 +698,8 @@ export function XrShowApp() {
     function publish() {
       if (unmounted) return;
       if (phase === 'orienting' && audio?.orientationFadeComplete) phase = 'running';
-      const nextView = nextClearXrViewpoint(viewpoints, currentViewpoint?.id);
+      const seat = mode === 'xr' ? (scene?.currentSeat ?? currentViewpoint) : currentViewpoint;
+      const nextView = nextClearXrViewpoint(viewpoints, seat?.id);
       const activeLookEntry = lookDeck?.looks[lookDeck.index];
       const takeDurationSeconds = takePlayer ? takePlayer.getStatus().durationMs / 1000 : 0;
       setView({
@@ -715,7 +716,7 @@ export function XrShowApp() {
         lookCount: lookDeck?.looks.length ?? 1,
         modelsLoading, modelsTotal, canContinueWithPlaceholders,
         ...status(),
-        viewpoint: currentViewpoint?.id ?? '', viewpointLabel: currentViewpoint?.label ?? '',
+        viewpoint: seat?.id ?? '', viewpointLabel: seat?.label ?? '',
         nextViewpointLabel: nextView?.label ?? '',
         destinationLabel: blink?.destinationLabel ?? '',
         crowdDanceMode,
@@ -908,6 +909,9 @@ export function XrShowApp() {
               concertMode: !isCustom && showId === DETROIT_CONCERT_ID,
               picture,
               ownStage: isCustom,
+              spots: isEasyStageRig(activeRig) && engine
+                ? () => ({ rig: activeRig, obstacles: engine!.getWebXrViewpointContext().obstacles })
+                : undefined,
               actions: {
                 getStatus: status,
                 playPause: handlePlayPause,
@@ -1860,10 +1864,10 @@ export function XrShowApp() {
           ...status(),
           pwaStatus: stageForgePwaStatus.get(),
           sectionIndex: audio?.position.sectionIndex ?? 0,
-          viewpoint: hud?.currentViewpoint ?? currentViewpoint?.id ?? null,
+          viewpoint: (mode === 'xr' ? scene?.currentSeat?.id : undefined) ?? hud?.currentViewpoint ?? currentViewpoint?.id ?? null,
           viewpointIds: viewpoints.filter((v) => !v.blocked).map((v) => v.id),
-          viewpointLabel: currentViewpoint?.label ?? null,
-          nextViewpointLabel: nextClearXrViewpoint(viewpoints, currentViewpoint?.id)?.label ?? null,
+          viewpointLabel: (mode === 'xr' ? scene?.currentSeat?.label : undefined) ?? currentViewpoint?.label ?? null,
+          nextViewpointLabel: nextClearXrViewpoint(viewpoints, (mode === 'xr' ? scene?.currentSeat?.id : undefined) ?? currentViewpoint?.id)?.label ?? null,
           destinationLabel: hud?.destinationLabel ?? blink?.destinationLabel ?? null,
           safetyLimiterLocked: engine?.getFullRateStrobePreview() === false,
           houseLights: engine?.getHouseLightsApplied() ?? 0,

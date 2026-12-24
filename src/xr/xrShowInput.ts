@@ -1,8 +1,8 @@
 import type { XrPoint3, XrQuaternion } from './audienceExperience';
 
-export type XrShowViewpointId = 'front-row' | 'foh' | 'on-stage' | 'balcony' | 'crowd';
+export type XrShowViewpointId = 'front-row' | 'foh' | 'on-stage' | 'balcony' | 'crowd' | 'spot';
 export type XrShowInputTier = 'gaze-dwell' | 'transient-pointer' | 'tracked-pointer' | 'host';
-export type XrShowControlId = `seat:${XrShowViewpointId}` | 'snap:left' | 'snap:right' | 'reset' | 'vignette'
+export type XrShowControlId = `seat:${XrShowViewpointId}` | 'spot:pick' | 'snap:left' | 'snap:right' | 'reset' | 'vignette'
   | 'eye:seated' | 'eye:standing' | 'spatial-audio' | 'crowd-bed' | 'dismiss-spatial-hint'
   | 'prev-section' | 'play-pause' | 'next-section' | 'restart' | 'mute' | 'retry-audio'
   | 'prev-look' | 'next-look' | 'seek:-15' | 'seek:+15' | 'crowd-dance'
