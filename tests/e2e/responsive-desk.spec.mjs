@@ -14,6 +14,7 @@ function deskControls(page) {
     button(header, 'Auto-LD'),
     header.getByRole('combobox', { name: 'Camera view', exact: true }),
     button(header, 'Views'),
+    header.locator('summary').filter({ hasText: /^Layers$/ }),
     button(header, 'Rig builder'),
     button(header, 'DMX monitor'),
     button(header, 'Measure overlay'),

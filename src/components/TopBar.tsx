@@ -751,7 +751,6 @@ export const TopBar: React.FC<TopBarProps> = ({
         <button type="button" className="transport-btn" aria-label="Show files" title="Show files" onClick={onShowFiles}>
           <FolderOpen/><span className="transport-extra-label">Files</span>
         </button>
-        {layerMenu}
         <div ref={audioPanelRef}>
           <button ref={audioButtonRef} type="button" className="transport-btn" aria-label="Audio settings"
             title="Audio settings" aria-controls="sound-settings" aria-expanded={audioOpen}
@@ -993,6 +992,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <ChevronDown />
         </label>
         {linkedViews}
+        {layerMenu}
         {focused ? (
           <>
             {proAllowed ? (
