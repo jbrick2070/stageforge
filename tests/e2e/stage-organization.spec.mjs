@@ -134,6 +134,49 @@ test('legacy MVR layout UUIDs agree across visible and full exports', async ({ p
   expect(layoutUuids(last)).toEqual(layoutUuids(first));
 });
 
+test('fixture overlays work without layers and keep the saved show and physical output unchanged', async ({ page }) => {
+  const show = structuredClone(source);
+  show.version = 20;
+  show.$schema = show.$schema.replace('v3', 'v20');
+  Object.assign(show.rig.trussPods[0].fixtures[0], {
+    modelName: 'LEDBeam 150', catalogId: 'robe-ledbeam-150', phase: 'L1',
+    dmxMode: 'Mode 2 (Reduced 8-bit)', dmxChannels: 16,
+  });
+  show.look.autoDirector = false;
+  expect(show.stage.organization).toBeUndefined();
+  await page.goto('/?probe&ui=full');
+  await expect(await openJson(page, show)).toBeHidden();
+  const before = await state(page);
+  const views = page.getByRole('button', { name: 'Views', exact: true });
+  await views.click();
+  await page.getByRole('button', { name: 'Linked 2D Plan', exact: true }).click();
+  await views.click();
+  await viewMenu(page).click();
+  const mode = page.getByLabel('Colour overlay', { exact: true });
+  const legend = page.getByRole('list', { name: 'Colour overlay legend' });
+  const fixture = page.getByTestId('linked-plan-pane').locator('[data-organization-key^="fixture:"]').first();
+  await expect(fixture).toBeVisible();
+  for (const [value, label] of [
+    ['model', 'LEDBeam 150'], ['universe', 'Universe 1'], ['patch', 'Patched'],
+    ['phase', 'L1'], ['weight', 'Under 10 kg'],
+  ]) {
+    await mode.selectOption(value);
+    await expect(legend).toContainText(label);
+    await expect.poll(() => fixture.evaluate(node => node.style.getPropertyValue('--overlay-color'))).toMatch(/^#(?!a3aab7)[a-f0-9]{6}$/);
+  }
+  await mode.selectOption('universe');
+  await viewMenu(page).click();
+  const designer = await openDesigner(page);
+  await expect(designer).toBeVisible({ timeout: 20_000 });
+  await expect(designer.getByLabel('Colour overlay', { exact: true })).toHaveValue('universe');
+  await expect(designer.getByRole('list', { name: 'Colour overlay legend' })).toContainText('Universe 1');
+  await designer.getByRole('button', { name: 'Close designer' }).click();
+  expect(await state(page)).toEqual(before);
+  expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
+  const wire = await page.evaluate(() => window.stageforgeProbe.physicalDmxSnapshot());
+  expect(Object.values(wire).flat().some(Boolean)).toBe(false);
+});
+
 test('colour overlays share visible objects across the viewports and reset on open', async ({ page }) => {
   const id = n => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
   const show = structuredClone(source);

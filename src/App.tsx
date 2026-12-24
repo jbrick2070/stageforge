@@ -10955,10 +10955,11 @@ export const App: React.FC = () => {
     const engine = engineRef.current;
     if (engine && !engine.frameSelection()) engine.frameStage();
   };
-  const layerViewportMenu = studioStage?.organization && (
-    <LayerViewportMenu organization={studioStage.organization} view={layerView} onView={setLocalLayerView} readOnly={viewerMode}>
+  const layerViewportMenu = (studioStage?.organization || shownDensity === 'full' || viewerMode || overlayMode !== 'off') && (
+    <LayerViewportMenu active={overlayMode !== 'off'}>
       <ErrorBoundary label="Colour overlay" onReset={() => (viewerMode ? setViewerOverlayMode : setDeskOverlayMode)('off')}>
         <ViewportStageOverlay rig={rig} stage={studioStage} view={layerView} engineRef={engineRef}
+          onView={setLocalLayerView} readOnly={viewerMode}
           showMarkers={workspaceLayout !== 'plan'}
           mode={overlayMode} onMode={viewerMode ? setViewerOverlayMode : setDeskOverlayMode} />
       </ErrorBoundary>
@@ -11316,8 +11317,8 @@ export const App: React.FC = () => {
             <ErrorBoundary label="Linked plan pane" onReset={() => setLinkedEnabled(false)} {...recoveryExports}>
               <LinkedPlanPane
                 objects={linkedObjects}
-                organization={studioStage?.organization}
-                overlayMode={deskOverlayMode}
+                rig={rig} stage={studioStage}
+                overlayMode={overlayMode}
                 selected={linkedSelection?.target ?? null}
                 filter={selectionFilter}
                 onFilterChange={setSelectionFilter}

@@ -7,7 +7,7 @@ import {
   type LayerView, type LayerViewAction, type StageMembership, type StageOrganization,
 } from '../data/stageOrganization';
 import { ensureNativeStage } from '../data/studioGeometry';
-import { LayerViewControls } from './LayerViewportMenu';
+import { LayerViewControls } from './LayerViewControls';
 import { StageFields } from './StageFields';
 import type { NativeStage } from '../data/showFile';
 import type { RigConfig } from '../types/show';

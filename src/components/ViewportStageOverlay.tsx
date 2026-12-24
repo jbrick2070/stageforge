@@ -2,21 +2,24 @@ import { useLayoutEffect, useMemo, type RefObject } from 'react';
 import { BufferAttribute, BufferGeometry, Color, Points, PointsMaterial } from 'three';
 import { linkedSelectionObjects } from '../data/linkedSelection';
 import type { NativeStage } from '../data/showFile';
-import type { LayerView } from '../data/stageOrganization';
+import type { LayerView, LayerViewAction } from '../data/stageOrganization';
+import { LayerViewControls } from './LayerViewControls';
 import { buildStageOverlay } from '../data/stageOverlay';
 import type { StageEngine } from '../engine/StageEngine';
 import type { RigConfig } from '../types/show';
 import { StageOverlayControls, type StageOverlayControlProps } from './StageOverlayControls';
 
-export function ViewportStageOverlay({ rig, stage, view, mode, onMode, engineRef, showMarkers }: StageOverlayControlProps & {
+export function ViewportStageOverlay({ rig, stage, view, onView, readOnly, mode, onMode, engineRef, showMarkers }: StageOverlayControlProps & {
   rig: RigConfig;
-  stage: NativeStage;
+  stage?: NativeStage;
   view: LayerView;
+  onView: LayerViewAction;
+  readOnly: boolean;
   engineRef: RefObject<StageEngine | null>;
   showMarkers: boolean;
 }) {
   const overlay = useMemo(() => mode === 'off' ? undefined : buildStageOverlay(
-    linkedSelectionObjects(rig, stage, view), stage.organization, mode,
+    linkedSelectionObjects(rig, stage, view), stage?.organization, mode, rig, stage,
   ), [rig, stage, view, mode]);
 
   useLayoutEffect(() => {
@@ -44,5 +47,8 @@ export function ViewportStageOverlay({ rig, stage, view, mode, onMode, engineRef
     return engine.mountStageOverlay(points);
   }, [engineRef, overlay, showMarkers]);
 
-  return <StageOverlayControls organization={stage.organization} mode={mode} onMode={onMode} legend={overlay?.legend} />;
+  return <>
+    <StageOverlayControls organization={stage?.organization} mode={mode} onMode={onMode} legend={overlay?.legend} />
+    <LayerViewControls organization={stage?.organization} view={view} onView={onView} readOnly={readOnly} flat />
+  </>;
 }

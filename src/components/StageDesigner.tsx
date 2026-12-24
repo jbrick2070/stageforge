@@ -895,15 +895,15 @@ export function StageDesigner({
       return { value: null, error: error instanceof Error ? error.message : 'Invalid crowd layout.' };
     }
   }, [shownRig, shownCrowd, shownStage?.venue?.seating?.replaceProcedural]);
-  const access = useMemo(() => organizationView(stageDraft?.organization, layerView), [stageDraft?.organization, layerView]);
+  const access = useMemo(() => organizationView(shownStage?.organization, layerView), [shownStage?.organization, layerView]);
   const displayOverlay = useMemo(() => {
-    if (overlayMode === 'off' || !shownStage?.organization) return undefined;
+    if (overlayMode === 'off') return undefined;
     const shapes = linkedSelectionObjects(shownRig, shownStage, layerView).filter(object => !object.fixture);
     const fixtures = planFixtures.flatMap(unit => {
       const organizationKey = 'fixture:' + unit.unitId;
-      return access.hidden.has(organizationKey) ? [] : [{ organizationKey, position: unit.position }];
+      return access.hidden.has(organizationKey) ? [] : [{ organizationKey, position: unit.position, fixture: unit }];
     });
-    return buildStageOverlay([...shapes, ...fixtures], shownStage.organization, overlayMode);
+    return buildStageOverlay([...shapes, ...fixtures], shownStage?.organization, overlayMode, shownRig, shownStage);
   }, [overlayMode, shownRig, shownStage, layerView, planFixtures, access]);
   const keyForSelection = ({ kind, id }: Selection) => {
     if (kind === 'platform') return 'deck:' + id;

@@ -12,8 +12,8 @@ import {
 } from '../data/selectionFilter';
 import { isGizmoTargetKey, type GizmoCapabilities, type GizmoMode } from '../data/viewportTransform';
 import { buildStageOverlay, type StageOverlayMode } from '../data/stageOverlay';
-import type { StageOrganization } from '../data/stageOrganization';
-import type { PlanPoint } from '../types/show';
+import type { NativeStage } from '../data/showFile';
+import type { PlanPoint, RigConfig } from '../types/show';
 import './LinkedPlanPane.css';
 
 interface LinkedPlanPaneProps {
@@ -22,7 +22,8 @@ interface LinkedPlanPaneProps {
   filter?: SelectionFilterCategory;
   onFilterChange?: (next: SelectionFilterCategory) => void;
   onSelect: (target: LinkedSelectionTarget | null) => void;
-  organization?: StageOrganization;
+  rig: RigConfig;
+  stage?: NativeStage;
   overlayMode?: StageOverlayMode;
   cameraShots?: readonly ShowCameraShot[];
   showCameraFrustums?: boolean;
@@ -96,7 +97,7 @@ function PlanShape({ object, hitRadius }: { object: LinkedSelectionObject; hitRa
 }
 
 export function LinkedPlanPane({
-  objects, selected, filter = 'all', onFilterChange, onSelect, organization, overlayMode = 'off',
+  objects, selected, filter = 'all', onFilterChange, onSelect, rig, stage, overlayMode = 'off',
   cameraShots, showCameraFrustums = false, activeCameraShotId = null,
 }: LinkedPlanPaneProps) {
   const [planFrustums, setPlanFrustums] = useState<readonly ResolvedCameraFrustum[]>([]);
@@ -114,9 +115,9 @@ export function LinkedPlanPane({
   const grid = useId();
   const extent = useMemo(() => planBounds(objects, planFrustums), [objects, planFrustums]);
   const overlayColors = useMemo(() => {
-    const overlay = buildStageOverlay(objects, organization, overlayMode);
+    const overlay = buildStageOverlay(objects, stage?.organization, overlayMode, rig, stage);
     return overlay && new Map(overlay.markers.map(marker => [marker.organizationKey, marker.color]));
-  }, [objects, organization, overlayMode]);
+  }, [objects, rig, stage, overlayMode]);
   const [view, setView] = useState<{ zoom: number; center?: PlanPoint }>({ zoom: 1 });
   const { zoom } = view;
   const selectedKey = selected && linkedSelectionKey(selected);

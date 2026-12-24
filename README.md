@@ -62,6 +62,8 @@ The project specification, schemas, examples and implementation are public under
 
 ## Draw the stage plan
 
+In the full Studio toolbar, open **Layers → Colour overlay** to group fixtures by model, DMX universe, patch status, power phase or weight. The linked 2D plan and 3D stage share the same colours. In Stage Designer, the overlay follows your draft. Weight uses verified catalogue data per fixture. Grey marks unknown or unassigned values. Choose **Off** to clear the overlay. The colours stay out of saved shows and lighting output.
+
 Choose **Design stage** beside Play to open the plan view. Start a blank design or edit the current rig. Draw deck modules at different heights to make platforms, wings and runways. Click points to draw a truss, then finish the path. Move its vertices to change the span or corners. The plan uses metres, with the audience downstage.
 
 **Apply design** builds the 3D stage from the drawing. Open **Rig builder** to equip the trusses with lights, set their motors, add floor effects and place PA or scenery. This browser saves the applied design and subsequent equipment changes. Reloading restores that stage and its fixture patch. After exploring a different rig, **Open saved design** brings the saved plan back into the editor. Export named rig JSON files to keep several designs or open them on another device. The arena, festival, warehouse and starter rigs are also available as starting points.
