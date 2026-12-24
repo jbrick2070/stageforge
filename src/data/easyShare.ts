@@ -10,7 +10,7 @@ const FORBIDDEN_OWN_KEYS = ['__proto__', 'constructor', 'prototype'] as const;
 
 function orderedEasyRecipe(recipe: EasyRecipe): EasyRecipe {
   const clean = parseEasyRecipe(recipe);
-  return {
+  const out: EasyRecipe = {
     v: clean.v,
     room: clean.room,
     truss: clean.truss,
@@ -24,6 +24,9 @@ function orderedEasyRecipe(recipe: EasyRecipe): EasyRecipe {
     haze: clean.haze,
     name: clean.name,
   };
+  if (clean.pieces?.length) out.pieces = clean.pieces;
+  if (clean.sides) out.sides = true;
+  return out;
 }
 
 export function encodeEasyRecipe(recipe: EasyRecipe): string {

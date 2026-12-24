@@ -477,6 +477,16 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
 
   const applyAiRecipe = (nextRecipe: EasyRecipe): boolean => {
     const current = recipeFromRig(rigRef.current, lookRef.current);
+    if (current?.pieces?.length) {
+      const nextPieces = nextRecipe.pieces ?? [];
+      const sameTuple = (a: readonly (string | number)[], b: readonly (string | number)[]) =>
+        a.length === 7 && b.length === 7 && a.every((v, idx) => v === b[idx]);
+      const changesExisting = current.pieces.some((oldPiece) => !nextPieces.some((np) => sameTuple(oldPiece, np)));
+      if (changesExisting) {
+        setStatus('That design changes your pieces. Remove them first, or ask again.');
+        return false;
+      }
+    }
     const nameChanged = nextRecipe.name !== (current?.name ?? '');
     let lookedInsideHistory = false;
     const ok = onApplyRig(buildRigFromRecipe(nextRecipe), current === null, undefined, () => {
@@ -516,7 +526,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
 
   const handleApplyAiPaste = () => {
     try {
-      const nextRecipe = extractRecipeFromAiReply(aiPaste);
+      const nextRecipe = extractRecipeFromAiReply(aiPaste, recipeRef.current);
       applyAiRecipe(nextRecipe);
     } catch (err) {
       setStatus(err instanceof Error && err.message ? err.message : AI_RECIPE_PARSE_ERROR);
@@ -541,9 +551,9 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
       }
       let nextRecipe: EasyRecipe;
       try {
-        nextRecipe = extractRecipeFromAiReply(res.text);
-      } catch {
-        setStatus(AI_RECIPE_PARSE_ERROR);
+        nextRecipe = extractRecipeFromAiReply(res.text, askedRecipe);
+      } catch (err) {
+        setStatus(err instanceof Error && err.message ? err.message : AI_RECIPE_PARSE_ERROR);
         return;
       }
       const liveCurrent = recipeFromRig(rigRef.current, lookRef.current);
@@ -555,7 +565,10 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
       ) {
         applyAiRecipe(nextRecipe);
       } else {
-        setAiPaste(JSON.stringify(nextRecipe, null, 2));
+        const deferred: Record<string, unknown> = { ...nextRecipe };
+        if (!nextRecipe.pieces?.length) deferred.pieces = [];
+        if (!nextRecipe.sides) deferred.sides = false;
+        setAiPaste(JSON.stringify(deferred, null, 2));
         setAiDeferredReady(true);
         setAiOpen(true);
         setStatus("Your AI's stage recipe is ready below. Click Apply to use it.");

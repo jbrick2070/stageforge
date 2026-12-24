@@ -273,7 +273,7 @@ test('mirrorSlot, nextFreeSlots, spaceEvenly, room heights, runway height, and n
 
   // Hostile input rejection & clamping
   assert.throws(() => parseEasyRecipe(null));
-  assert.throws(() => parseEasyRecipe({ ...EASY_KITS.club, v: 2 }));
+  assert.throws(() => parseEasyRecipe({ ...EASY_KITS.club, v: 3 }));
   assert.throws(() => parseEasyRecipe({ ...EASY_KITS.club, room: 'stadium' }));
   assert.throws(() => parseEasyRecipe({ ...EASY_KITS.club, rows: ['w.b'] }));
   assert.throws(() => parseEasyRecipe({ ...EASY_KITS.club, rows: ['x........'] }));
@@ -340,6 +340,8 @@ test('Round 1 QA regressions: mismatched mirror removal, Pro rig edits returning
   assert.equal(recipeFromRig({ ...baseRig, name: 'Custom Pro Stage' }, baseLook), null);
   assert.equal(recipeFromRig({ ...baseRig, ledWall: { ...baseRig.ledWall, curved: true } }, baseLook), null);
   assert.equal(recipeFromRig({ ...baseRig, ledWall: { ...baseRig.ledWall, sideWings: true } }, baseLook), null);
+  const warehouseRig = buildRigFromRecipe({ ...EASY_KITS.club, room: 'warehouse' });
+  assert.equal(recipeFromRig({ ...warehouseRig, ledWall: { ...warehouseRig.ledWall, sideWings: true } }, baseLook), null);
   assert.equal(recipeFromRig({ ...baseRig, audioRig: { ...baseRig.audioRig, lineArrays: true } }, baseLook), null);
   assert.equal(recipeFromRig({ ...baseRig, power: { system: 'us_208_3p' } }, baseLook), null);
   assert.equal(

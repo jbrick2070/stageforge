@@ -62,3 +62,31 @@ test('a bent truss preserves its drawing and fixture patch through save and relo
   assert.equal(patch.unitStart(saved.fixtures[0], 1), 497);
   assert.equal(patch.rows[0].end, 512);
 });
+
+test('withPlatforms keeps main deck height only for easy-deck stages with easy-piece platforms', () => {
+  const nonEasyFirst = withPlatforms(createBlankDesign(), [
+    { id: 'main', name: 'Main', x: 0, z: 0, width: 10, depth: 5, height: 1 },
+    { id: 'easy-piece-1', name: 'DJ riser', x: 0, z: 0, width: 6, depth: 3, height: 1.4 },
+  ]);
+  assert.equal(nonEasyFirst.stageHeight, 1.4);
+
+  const easyWithCustomOther = withPlatforms(createBlankDesign(), [
+    { id: 'easy-deck', name: 'Main deck', x: 0, z: 0, width: 10, depth: 5, height: 1 },
+    { id: 'easy-piece-1', name: 'DJ riser', x: 0, z: 0, width: 6, depth: 3, height: 1.4 },
+    { id: 'custom-step', name: 'Step', x: 6, z: 0, width: 2, depth: 2, height: 1.2 },
+  ]);
+  assert.equal(easyWithCustomOther.stageHeight, 1.4);
+
+  const easyOnlyRaisedRunway = withPlatforms(createBlankDesign(), [
+    { id: 'easy-deck', name: 'Main deck', x: 0, z: 0, width: 10, depth: 5, height: 1 },
+    { id: 'easy-runway', name: 'Runway', x: 0, z: 5, width: 2.4, depth: 6, height: 1.5 },
+  ]);
+  assert.equal(easyOnlyRaisedRunway.stageHeight, 1.5);
+
+  const easyWithPieces = withPlatforms(createBlankDesign(), [
+    { id: 'easy-deck', name: 'Main deck', x: 0, z: 0, width: 10, depth: 5, height: 1 },
+    { id: 'easy-runway', name: 'Runway', x: 0, z: 5, width: 2.4, depth: 6, height: 1 },
+    { id: 'easy-piece-1', name: 'DJ riser', x: 0, z: 0.6, width: 6, depth: 3, height: 1.4 },
+  ]);
+  assert.equal(easyWithPieces.stageHeight, 1);
+});

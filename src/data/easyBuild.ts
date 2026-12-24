@@ -11,19 +11,29 @@ import type {
   TrussShape,
 } from '../types/show';
 import { allocateDmx } from './dmxPatch';
+import {
+  parsePieceTuples,
+  piecePlatforms,
+  pieceProps,
+  readPieces,
+  settlePieces,
+  type EasyPieceTuple,
+  type PieceSpace,
+} from './easyPieces';
 import { describeTrussCurve } from './fixtureAutoPlace';
 import { podMountY } from './fixtureDrag';
 import { FIXTURE_CATALOG, FLOOR_FX_CATALOG, RIG_TEMPLATES } from './presets';
 import { COLOR_PALETTES, INITIAL_SHOW_STATE } from './showSeed';
 import { createBlankDesign, podWorldPoint, stageSurfaceHeight, withPlatforms } from './stageDesign';
 import { GRID_HEIGHT } from './stageEquipment';
+import { computeVenueBounds } from './venueBounds';
 
 export type EasyRoom = 'club' | 'warehouse' | 'arena' | 'festival';
 export type EasyTruss = 'straight' | 'v' | 'ring';
 export type EasyStage = 'plain' | 'runway' | 'thrust';
 
 export interface EasyRecipe {
-  v: 1;
+  v: 1 | 2;
   room: EasyRoom;
   truss: EasyTruss;
   stage: EasyStage;
@@ -35,6 +45,8 @@ export interface EasyRecipe {
   mood: number;
   haze: number;
   name: string;
+  pieces?: EasyPieceTuple[];
+  sides?: true;
 }
 
 export type EasySlotRef =
@@ -191,7 +203,7 @@ export function parseEasyRecipe(raw: unknown): EasyRecipe {
     throw new Error('Easy Build recipe must be an object.');
   }
   const obj = raw as Record<string, unknown>;
-  if (obj.v !== 1) {
+  if (obj.v !== 1 && obj.v !== 2) {
     throw new Error('Unsupported Easy Build recipe version.');
   }
   if (typeof obj.room !== 'string' || !EASY_ROOMS.includes(obj.room as EasyRoom)) {
@@ -252,8 +264,36 @@ export function parseEasyRecipe(raw: unknown): EasyRecipe {
   }
   const name = typeof obj.name === 'string' ? sanitizeEasyName(obj.name) : '';
 
-  return {
-    v: 1,
+  if (obj.sides !== undefined && typeof obj.sides !== 'boolean') {
+    throw new Error('Easy Build side screens flag must be true or false.');
+  }
+  const sides = obj.sides === true && (room === 'arena' || room === 'festival') ? true : undefined;
+
+  let pieces: EasyPieceTuple[] = [];
+  if (obj.pieces !== undefined) {
+    const parsedTuples = parsePieceTuples(obj.pieces);
+    pieces = settlePieces(parsedTuples, easyPieceSpace({ room, stage, widthM, heightM }));
+  }
+
+  if (pieces.length === 0 && !sides) {
+    return {
+      v: 1,
+      room,
+      truss,
+      stage,
+      heightM,
+      widthM,
+      rows,
+      floor: obj.floor,
+      crowd,
+      mood,
+      haze,
+      name,
+    };
+  }
+
+  const out: EasyRecipe = {
+    v: 2,
     room,
     truss,
     stage,
@@ -266,6 +306,16 @@ export function parseEasyRecipe(raw: unknown): EasyRecipe {
     haze,
     name,
   };
+  if (pieces.length > 0) out.pieces = pieces;
+  if (sides) out.sides = true;
+  return out;
+}
+
+export function easyPiecesLost(raw: EasyRecipe): number {
+  const before = Array.isArray(raw.pieces) ? raw.pieces.length : 0;
+  if (before === 0) return 0;
+  const after = parseEasyRecipe(raw).pieces?.length ?? 0;
+  return Math.max(0, before - after);
 }
 
 export const EASY_KITS: Record<'club' | 'festival' | 'laser-dome' | 'empty', EasyRecipe> = {
@@ -382,14 +432,11 @@ export function easySlotUnitId(ref: EasySlotRef): string {
   return `ea51b11d-f100-4000-8000-0000${ref.slot.toString(16).padStart(8, '0')}`;
 }
 
-export function buildRigFromRecipe(rawRecipe: EasyRecipe): RigConfig {
-  const recipe = parseEasyRecipe(rawRecipe);
-  const base = createBlankDesign(RIG_TEMPLATES.blank_stage);
+function baseEasyPlatforms(recipe: Pick<EasyRecipe, 'room' | 'stage' | 'widthM'>): StagePlatform[] {
   const limits = EASY_ROOM_LIMITS[recipe.room];
   const W = recipe.widthM;
   const D = deckDepthForWidth(W);
   const stageHeight = limits.stageHeight;
-
   const platforms: StagePlatform[] = [
     { id: 'easy-deck', name: 'Main deck', x: 0, z: 0, width: W, depth: D, height: stageHeight },
   ];
@@ -414,17 +461,47 @@ export function buildRigFromRecipe(rawRecipe: EasyRecipe): RigConfig {
       height: stageHeight,
     });
   }
+  return platforms;
+}
+
+export function easyPieceSpace(recipe: Pick<EasyRecipe, 'room' | 'stage' | 'widthM' | 'heightM'>): PieceSpace {
+  const limits = EASY_ROOM_LIMITS[recipe.room];
+  const W = recipe.widthM;
+  const D = deckDepthForWidth(W);
+  const stageHeight = limits.stageHeight;
+  const base = baseEasyPlatforms(recipe);
+  const stageWidth = Math.max(...base.map((p) => 2 * Math.abs(p.x) + p.width));
+  const stageDepth = Math.max(...base.map((p) => 2 * Math.abs(p.z) + p.depth));
+  const halfWidth = computeVenueBounds({ venue: recipe.room, stageWidth, stageDepth }).halfWidth;
+  return { W, D, stageHeight, heightM: recipe.heightM, halfWidth, base };
+}
+
+export function easyPlatforms(recipe: EasyRecipe): StagePlatform[] {
+  const space = easyPieceSpace(recipe);
+  return [...space.base, ...piecePlatforms(recipe.pieces ?? [], space)];
+}
+
+export function buildRigFromRecipe(rawRecipe: EasyRecipe): RigConfig {
+  const recipe = parseEasyRecipe(rawRecipe);
+  const base = createBlankDesign(RIG_TEMPLATES.blank_stage);
+  const limits = EASY_ROOM_LIMITS[recipe.room];
+  const W = recipe.widthM;
+  const D = deckDepthForWidth(W);
+  const platforms = easyPlatforms(recipe);
+  const sceneryProps = recipe.pieces?.length ? pieceProps(recipe.pieces) : [];
 
   let rigSoFar: RigConfig = withPlatforms(
     {
       ...base,
       name: 'Easy Build stage',
       venue: recipe.room,
+      props: sceneryProps.length ? sceneryProps : base.props,
       ledWall: {
         ...base.ledWall,
         enabled: true,
         width: Math.min(16, W - 2),
         height: Math.min(7.5, limits.maxHeight - 1),
+        ...(recipe.sides ? { sideWings: true } : {}),
       },
       audioRig: {
         ...base.audioRig,
@@ -544,8 +621,7 @@ export function recipeFromRig(rig: RigConfig, look: ShowState): EasyRecipe | nul
 
   if (rig.name !== 'Easy Build stage') return null;
   if (rig.power !== undefined) return null;
-  if ((rig.props?.length ?? 0) > 0) return null;
-  if (!Array.isArray(rig.platforms) || rig.platforms.length < 1 || rig.platforms.length > 2) return null;
+  if (!Array.isArray(rig.platforms) || rig.platforms.length < 1 || rig.platforms.length > 14) return null;
 
   const deck = rig.platforms[0];
   if (!deck || deck.id !== 'easy-deck' || Math.abs(deck.x) > 0.02 || Math.abs(deck.z) > 0.02) return null;
@@ -558,11 +634,13 @@ export function recipeFromRig(rig: RigConfig, look: ShowState): EasyRecipe | nul
   if (Math.abs(deck.depth - D) > 0.02 || Math.abs(deck.height - limits.stageHeight) > 0.02) {
     return null;
   }
+  const hasSides = rig.ledWall?.sideWings === true;
+  if (hasSides && room !== 'arena' && room !== 'festival') return null;
+  const sides = hasSides ? (true as const) : undefined;
   if (
     !rig.ledWall ||
     rig.ledWall.enabled !== true ||
     rig.ledWall.curved ||
-    rig.ledWall.sideWings ||
     rig.ledWall.cabinets !== undefined ||
     Math.abs(rig.ledWall.width - Math.min(16, roundedW - 2)) > 0.02 ||
     Math.abs(rig.ledWall.height - Math.min(7.5, limits.maxHeight - 1)) > 0.02
@@ -580,31 +658,35 @@ export function recipeFromRig(rig: RigConfig, look: ShowState): EasyRecipe | nul
   }
 
   let stage: EasyStage = 'plain';
-  if (rig.platforms.length === 2) {
+  let pieceStart = 1;
+  if (rig.platforms.length >= 2) {
     const ext = rig.platforms[1];
-    if (!ext || Math.abs(ext.x) > 0.02 || Math.abs(ext.height - limits.stageHeight) > 0.02) return null;
-    if (ext.id === 'easy-runway') {
-      if (
-        Math.abs(ext.z - (D / 2 + 3)) > 0.02 ||
-        Math.abs(ext.width - 2.4) > 0.02 ||
-        Math.abs(ext.depth - 6) > 0.02
-      ) {
-        return null;
+    if (ext && (ext.id === 'easy-runway' || ext.id === 'easy-thrust')) {
+      if (Math.abs(ext.x) > 0.02 || Math.abs(ext.height - limits.stageHeight) > 0.02) return null;
+      if (ext.id === 'easy-runway') {
+        if (
+          Math.abs(ext.z - (D / 2 + 3)) > 0.02 ||
+          Math.abs(ext.width - 2.4) > 0.02 ||
+          Math.abs(ext.depth - 6) > 0.02
+        ) {
+          return null;
+        }
+        stage = 'runway';
+      } else {
+        if (
+          Math.abs(ext.z - (D / 2 + 1.5)) > 0.02 ||
+          Math.abs(ext.width - Math.min(8, Math.round(W) / 2)) > 0.02 ||
+          Math.abs(ext.depth - 3) > 0.02
+        ) {
+          return null;
+        }
+        stage = 'thrust';
       }
-      stage = 'runway';
-    } else if (ext.id === 'easy-thrust') {
-      if (
-        Math.abs(ext.z - (D / 2 + 1.5)) > 0.02 ||
-        Math.abs(ext.width - Math.min(8, Math.round(W) / 2)) > 0.02 ||
-        Math.abs(ext.depth - 3) > 0.02
-      ) {
-        return null;
-      }
-      stage = 'thrust';
-    } else {
-      return null;
+      pieceStart = 2;
     }
   }
+  const rawPieces = readPieces(rig.platforms.slice(pieceStart), rig.props ?? [], limits.stageHeight);
+  if (rawPieces === null) return null;
 
   if (!Array.isArray(rig.trussPods) || rig.trussPods.length < 1 || rig.trussPods.length > 3) return null;
   const truss = SHAPE_TO_TRUSS[rig.trussPods[0].shape];
@@ -781,7 +863,7 @@ export function recipeFromRig(rig: RigConfig, look: ShowState): EasyRecipe | nul
 
   try {
     const parsed = parseEasyRecipe({
-      v: 1,
+      v: rawPieces.length > 0 || sides ? 2 : 1,
       room,
       truss,
       stage,
@@ -793,11 +875,21 @@ export function recipeFromRig(rig: RigConfig, look: ShowState): EasyRecipe | nul
       mood,
       haze: look.atmo?.hazeLevel ?? 0,
       name,
+      ...(rawPieces.length > 0 ? { pieces: rawPieces } : {}),
+      ...(sides ? { sides: true } : {}),
     });
+    const parsedPieces = parsed.pieces ?? [];
+    if (parsedPieces.length !== rawPieces.length) return null;
+    for (let i = 0; i < rawPieces.length; i++) {
+      for (let j = 0; j < 7; j++) {
+        if (parsedPieces[i][j] !== rawPieces[i][j]) return null;
+      }
+    }
     const rebuilt = buildRigFromRecipe(parsed);
     // Fields a recipe cannot represent (names, speaker profile overrides, motor
     // limits, ...) must match the canonical rebuild or the rig is customised.
     if (!looseEqual(rebuilt.platforms, rig.platforms)) return null;
+    if (!looseEqual(rebuilt.props ?? [], rig.props ?? [])) return null;
     if (!looseEqual(rebuilt.audioRig, rig.audioRig)) return null;
     for (let r = 0; r < rebuilt.trussPods.length && r < rig.trussPods.length; r++) {
       const { fixtures: _rf, ...rebuiltPod } = rebuilt.trussPods[r];
@@ -852,15 +944,7 @@ export function easySlotPoints(rawRecipe: EasyRecipe): EasySlotPoint[] {
   const recipe = parseEasyRecipe(rawRecipe);
   const W = recipe.widthM;
   const D = deckDepthForWidth(W);
-  const limits = EASY_ROOM_LIMITS[recipe.room];
-  const platforms: StagePlatform[] = [
-    { id: 'easy-deck', name: 'Main deck', x: 0, z: 0, width: W, depth: D, height: limits.stageHeight },
-  ];
-  if (recipe.stage === 'runway') {
-    platforms.push({ id: 'easy-runway', name: 'Runway', x: 0, z: D / 2 + 3, width: 2.4, depth: 6, height: limits.stageHeight });
-  } else if (recipe.stage === 'thrust') {
-    platforms.push({ id: 'easy-thrust', name: 'Thrust', x: 0, z: D / 2 + 1.5, width: Math.min(8, W / 2), depth: 3, height: limits.stageHeight });
-  }
+  const platforms = easyPlatforms(recipe);
   const dummyRig = withPlatforms(createBlankDesign(RIG_TEMPLATES.blank_stage), platforms);
   const pods = makeEmptyPods(recipe, W, D);
   const out: EasySlotPoint[] = [];
@@ -1260,6 +1344,8 @@ export function easySlotsFor(recipe: EasyRecipe, letter: string): EasySlotRef[] 
 }
 
 export function sameEasyRecipe(a: EasyRecipe, b: EasyRecipe): boolean {
+  const ap = a.pieces ?? [];
+  const bp = b.pieces ?? [];
   if (
     a.v !== b.v
     || a.room !== b.room
@@ -1272,12 +1358,19 @@ export function sameEasyRecipe(a: EasyRecipe, b: EasyRecipe): boolean {
     || a.mood !== b.mood
     || a.haze !== b.haze
     || a.name !== b.name
+    || Boolean(a.sides) !== Boolean(b.sides)
     || a.rows.length !== b.rows.length
+    || ap.length !== bp.length
   ) {
     return false;
   }
   for (let i = 0; i < a.rows.length; i++) {
     if (a.rows[i] !== b.rows[i]) return false;
+  }
+  for (let i = 0; i < ap.length; i++) {
+    for (let j = 0; j < 7; j++) {
+      if (ap[i][j] !== bp[i][j]) return false;
+    }
   }
   return true;
 }

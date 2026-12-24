@@ -64,7 +64,12 @@ export function withPlatforms(rig: RigConfig, platforms: StagePlatform[]): RigCo
   // The venue and default equipment use a centred envelope. Geometry uses the actual modules.
   const stageWidth = Math.max(...platforms.map((p) => 2 * Math.abs(p.x) + p.width));
   const stageDepth = Math.max(...platforms.map((p) => 2 * Math.abs(p.z) + p.depth));
-  const stageHeight = Math.max(...platforms.map((p) => p.height));
+  const stageHeight =
+    platforms[0].id === 'easy-deck' &&
+    platforms.some((p) => /^easy-piece-\d+$/.test(p.id)) &&
+    platforms.every((p, i) => !i || /^easy-(piece-\d+|runway|thrust)$/.test(p.id))
+      ? platforms[0].height
+      : Math.max(...platforms.map((p) => p.height));
   return { ...rig, platforms, schemaVersion: 1, stageWidth, stageDepth, stageHeight };
 }
 

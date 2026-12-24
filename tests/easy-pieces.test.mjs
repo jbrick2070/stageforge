@@ -1,0 +1,294 @@
+import assert from 'node:assert/strict';
+import { after, test } from 'node:test';
+import { createServer } from 'vite';
+
+const vite = await createServer({
+  configFile: false,
+  server: { middlewareMode: true, hmr: false, ws: false },
+  appType: 'custom',
+  optimizeDeps: { noDiscovery: true },
+});
+after(() => vite.close());
+
+const {
+  EASY_KITS,
+  EASY_ROOM_LIMITS,
+  buildRigFromRecipe,
+  easyLookPatch,
+  easyPieceSpace,
+  easyPlatforms,
+  easyPiecesLost,
+  parseEasyRecipe,
+  recipeFromRig,
+  sameEasyRecipe,
+} = await vite.ssrLoadModule('/src/data/easyBuild.ts');
+const {
+  EASY_PIECE_KINDS,
+  EASY_PIECE_MAX,
+  EASY_SCENERY_MAX,
+  parsePieceTuples,
+  piecePlatforms,
+  pieceProps,
+  readPieces,
+  sceneryFeet,
+  settlePieces,
+} = await vite.ssrLoadModule('/src/data/easyPieces.ts');
+const { INITIAL_SHOW_STATE } = await vite.ssrLoadModule('/src/data/showSeed.ts');
+const { DJ_BOOTH_Z } = await vite.ssrLoadModule('/src/data/stageEquipment.ts');
+
+function lookFor(recipe) {
+  return {
+    ...INITIAL_SHOW_STATE,
+    ...easyLookPatch(recipe),
+    atmo: { ...INITIAL_SHOW_STATE.atmo, hazeLevel: recipe.haze },
+  };
+}
+
+const arenaBase = {
+  v: 1,
+  room: 'arena',
+  truss: 'straight',
+  stage: 'plain',
+  heightM: 10,
+  widthM: 14,
+  rows: ['.........'],
+  floor: '.........',
+  crowd: 0.6,
+  mood: 0,
+  haze: 0.4,
+  name: '',
+};
+
+test('parsePieceTuples validates shape, caps, finite numbers, rounds ints, and fixes bad/duplicate ids', () => {
+  assert.throws(() => parsePieceTuples(null), /not valid/);
+  assert.throws(() => parsePieceTuples('[]'), /not valid/);
+  assert.throws(() => parsePieceTuples(Array.from({ length: 65 }, (_, i) => [i + 1, 'b', 0, 0, 200, 200, 0])), /not valid/);
+  assert.throws(() => parsePieceTuples([[1, 'b', 0, 0, 200, 200]]), /not valid/);
+  assert.throws(() => parsePieceTuples([[1, 'z', 0, 0, 200, 200, 0]]), /not valid/);
+  assert.throws(() => parsePieceTuples([[1, 'b', Number.NaN, 0, 200, 200, 0]]), /not valid/);
+  assert.throws(() => parsePieceTuples([[1, 'b', Number.POSITIVE_INFINITY, 0, 200, 200, 0]]), /not valid/);
+
+  const parsed = parsePieceTuples([
+    [0, 'b', 800.4, -0.2, 200.6, 199.8, 0.2],
+    [1, 'w', -900, 0, 400, 200, 0],
+    [100, 'm', 400, 0, 100, -45, 0],
+  ]);
+  assert.deepEqual(parsed, [
+    [1, 'b', 800, 0, 201, 200, 0],
+    [2, 'w', -900, 0, 400, 200, 0],
+    [3, 'm', 400, 0, 100, -45, 0],
+  ]);
+});
+
+test('settlePieces enforces every placement rule with one passing and one failing piece', () => {
+  const space = easyPieceSpace(arenaBase); // W=14, D=7, stageHeight=1.0, heightM=10
+
+  // 1. Deck size & up clamping + negative turn normalization
+  const clamped = settlePieces([
+    [1, 'w', 700, 0, 999, 50, 999],
+    [2, 'm', -400, 0, 250, -45, 0],
+  ], space);
+  assert.equal(clamped.length, 2);
+  assert.deepEqual(clamped[0], [1, 'w', 700, 0, 800, 100, 300]);
+  assert.deepEqual(clamped[1], [2, 'm', -400, 0, 186, 315, 0]);
+
+  // 2. Rear bound: -D/2 + 0.5 = -3.0
+  assert.equal(settlePieces([[1, 'b', 800, -200, 200, 200, 0]], space).length, 1);
+  assert.equal(settlePieces([[1, 'b', 800, -250, 200, 200, 0]], space).length, 0);
+
+  // 3. Front bound for deck: D/2 + 6 = 9.5
+  assert.equal(settlePieces([[1, 'b', 800, 850, 200, 200, 0]], space).length, 1);
+  assert.equal(settlePieces([[1, 'b', 800, 900, 200, 200, 0]], space).length, 0);
+
+  // 4. Side bound: min(W/2 + 4, halfWidth - 0.5) = 11.0
+  assert.equal(settlePieces([[1, 'b', 1000, 0, 200, 200, 0]], space).length, 1);
+  assert.equal(settlePieces([[1, 'b', 1050, 0, 200, 200, 0]], space).length, 0);
+
+  // 5. No overlap between deck pieces; touching allowed
+  assert.equal(settlePieces([
+    [1, 'b', 800, 0, 200, 200, 0],
+    [2, 'b', 1000, 0, 200, 200, 0],
+  ], space).length, 2);
+  assert.equal(settlePieces([
+    [1, 'b', 800, 0, 200, 200, 0],
+    [2, 'b', 950, 0, 200, 200, 0],
+  ], space).length, 1);
+
+  // 6. Overlapping base platform requires up >= 0.2
+  assert.equal(settlePieces([[1, 'b', -400, -100, 200, 200, 20]], space).length, 1);
+  assert.equal(settlePieces([[1, 'b', -400, -100, 200, 200, 0]], space).length, 0);
+
+  // 7. Deck overlapping DJ booth must contain all of it
+  const djZCm = Math.round(DJ_BOOTH_Z * 100);
+  assert.equal(settlePieces([[1, 'r', 0, djZCm, 600, 300, 40]], space).length, 1);
+  assert.equal(settlePieces([[1, 'b', 100, djZCm, 200, 200, 20]], space).length, 0);
+
+  // 8. Scenery stands level: arch across a riser with both feet on main deck is dropped
+  const riser = [1, 'r', 0, djZCm, 600, 300, 40];
+  const archAcross = [2, 'a', 0, djZCm, 100, 0, 0];
+  const archClear = [3, 'a', 0, -200, 100, 0, 0];
+  assert.equal(settlePieces([riser, archAcross], space).length, 1);
+  assert.equal(settlePieces([riser, archClear], space).length, 2);
+
+  // 9. Scenery on bare floor cannot exceed D/2 (front foot edge)
+  assert.equal(settlePieces([[1, 'm', 850, 290, 100, 0, 0]], space).length, 1);
+  assert.equal(settlePieces([[1, 'm', 850, 320, 100, 0, 0]], space).length, 0);
+
+  // 10. Scenery feet cannot touch DJ booth or another scenery's real turned feet
+  assert.equal(settlePieces([[1, 'm', 0, djZCm, 100, 0, 0]], space).length, 0);
+  assert.equal(settlePieces([[1, 'm', 400, djZCm, 100, 0, 0]], space).length, 1);
+  // Two diagonal stars: bounding boxes overlap, real turned feet clear -> 2
+  assert.equal(settlePieces([
+    [1, 's', 400, 0, 100, 0, 0],
+    [2, 's', 400, 20, 100, 90, 0],
+  ], space).length, 2);
+  // Real turned feet collide at (5.12, 0) -> 1
+  assert.equal(settlePieces([
+    [1, 's', 400, 0, 100, 0, 0],
+    [2, 's', 512, 112, 100, 90, 0],
+  ], space).length, 1);
+
+  // 11. Caps: 13 pieces keep 12; 7 scenery keep 6
+  const thirteenDecks = Array.from({ length: 13 }, (_, i) => [
+    i + 1,
+    'b',
+    -1000 + (i % 2) * 2000,
+    -200 + Math.floor(i / 2) * 200,
+    100,
+    100,
+    0,
+  ]);
+  const settled12 = settlePieces(thirteenDecks, space);
+  assert.equal(settled12.length, EASY_PIECE_MAX);
+  // Idempotent
+  assert.deepEqual(settlePieces(settled12, space), settled12);
+
+  const sevenScenery = Array.from({ length: 7 }, (_, i) => [
+    i + 1,
+    'm',
+    -600 + i * 200,
+    -200,
+    60,
+    0,
+    0,
+  ]);
+  assert.equal(settlePieces(sevenScenery, space).length, EASY_SCENERY_MAX);
+});
+
+test('sceneryFeet rotates (o, 0) matching rotation.y', () => {
+  const feet90 = sceneryFeet('a', 1, 2, 1, 90);
+  assert.equal(feet90.length, 2);
+  // At 90 deg, (+3.5, 0) -> (1 + 0, 2 - 3.5) = (1, -1.5)
+  assert.ok(Math.abs(feet90[1].cx - 1) < 1e-6);
+  assert.ok(Math.abs(feet90[1].cz - (2 - 3.5)) < 1e-6);
+});
+
+test('every scenery kind fits a club by shrinking under the truss', () => {
+  const clubSpace = easyPieceSpace({ ...EASY_KITS.club, heightM: 3.5 });
+  for (const spec of EASY_PIECE_KINDS.filter((k) => k.category === 'scenery')) {
+    const settled = settlePieces([[1, spec.kind, 0, -100, 100, 0, 0]], clubSpace);
+    assert.equal(settled.length, 1, `Expected ${spec.label} to fit in club`);
+    assert.ok(settled[0][4] >= 35 && settled[0][4] < 100, `Expected ${spec.label} to shrink, got ${settled[0][4]}`);
+  }
+});
+
+test('round-trips all 8 kinds across all 4 rooms, leaves rig.stageHeight alone, and rejects subtle Pro edits', () => {
+  for (const room of Object.keys(EASY_ROOM_LIMITS)) {
+    const limits = EASY_ROOM_LIMITS[room];
+    const widthM = Math.max(limits.minWidth, Math.min(limits.maxWidth, room === 'club' ? 10 : 14));
+    const heightM = Math.min(limits.maxHeight, room === 'club' ? 4.5 : 10);
+    const halfW = Math.round((widthM / 2) * 100);
+    const djZCm = Math.round(DJ_BOOTH_Z * 100);
+    const pieces = [
+      [1, 'b', halfW + 100, 150, 200, 200, 0],
+      [2, 'w', -(halfW + 200), 0, 400, 200, 0],
+      [3, 'c', halfW + 100, -100, 200, 200, 0],
+      [4, 'r', 0, djZCm, 600, 300, 40],
+      [5, 'm', -380, -150, 50, 0, 0],
+      [6, 'a', 0, -150, 40, 0, 0],
+      [7, 's', 380, -150, 45, 45, 0],
+      [8, 't', -380, 150, 40, 0, 0],
+    ];
+    const recipe = parseEasyRecipe({
+      v: 2,
+      room,
+      truss: 'straight',
+      stage: 'plain',
+      heightM,
+      widthM,
+      rows: ['.........'],
+      floor: '.........',
+      crowd: 0.6,
+      mood: 0,
+      haze: 0.4,
+      name: '',
+      pieces,
+    });
+    assert.equal(recipe.v, 2);
+    assert.equal(recipe.pieces.length, 8, `Room ${room} kept ${recipe.pieces.length} of 8 pieces`);
+    const rig = buildRigFromRecipe(recipe);
+    assert.equal(rig.stageHeight, limits.stageHeight, `Room ${room} rig.stageHeight changed`);
+    const roundTripped = recipeFromRig(rig, lookFor(recipe));
+    assert.deepEqual(roundTripped, recipe, `Room ${room} round-trip mismatch`);
+    assert.equal(sameEasyRecipe(roundTripped, recipe), true);
+  }
+
+  // Subtle Pro edits must return null
+  const baseRecipe = parseEasyRecipe({
+    ...arenaBase,
+    v: 2,
+    pieces: [
+      [1, 'w', 900, 0, 400, 200, 0],
+      [2, 'r', 0, Math.round(DJ_BOOTH_Z * 100), 600, 300, 40],
+      [3, 's', -400, -150, 100, 0, 0],
+    ],
+  });
+  const baseRig = buildRigFromRecipe(baseRecipe);
+  const baseLook = lookFor(baseRecipe);
+  assert.deepEqual(recipeFromRig(baseRig, baseLook), baseRecipe);
+
+  // Changed prop colour
+  assert.equal(
+    recipeFromRig({ ...baseRig, props: [{ ...baseRig.props[0], color: '#112233' }] }, baseLook),
+    null,
+  );
+  // Scale 100.4%
+  assert.equal(
+    recipeFromRig({ ...baseRig, props: [{ ...baseRig.props[0], scale: 1.004 }] }, baseLook),
+    null,
+  );
+  // Height +0.41 m
+  assert.equal(
+    recipeFromRig({
+      ...baseRig,
+      platforms: baseRig.platforms.map((p) => (p.id === 'easy-piece-2' ? { ...p, height: baseRig.stageHeight + 0.41 } : p)),
+    }, baseLook),
+    null,
+  );
+  // Width 2.01 m
+  assert.equal(
+    recipeFromRig({
+      ...baseRig,
+      platforms: baseRig.platforms.map((p) => (p.id === 'easy-piece-1' ? { ...p, width: 2.01 } : p)),
+    }, baseLook),
+    null,
+  );
+  // sideWings true in warehouse
+  const whRig = buildRigFromRecipe({ ...arenaBase, room: 'warehouse' });
+  assert.equal(
+    recipeFromRig({ ...whRig, ledWall: { ...whRig.ledWall, sideWings: true } }, baseLook),
+    null,
+  );
+  // sideWings true in arena round-trips
+  const arenaSides = parseEasyRecipe({ ...arenaBase, v: 2, sides: true });
+  assert.equal(arenaSides.sides, true);
+  assert.deepEqual(recipeFromRig(buildRigFromRecipe(arenaSides), lookFor(arenaSides)), arenaSides);
+
+  // readPieces rejects unknown name/id
+  assert.equal(readPieces([{ id: 'other-1', name: 'Wing', x: 0, z: 0, width: 2, depth: 2, height: 1 }], [], 1), null);
+  assert.equal(readPieces([{ id: 'easy-piece-1', name: 'Unknown', x: 0, z: 0, width: 2, depth: 2, height: 1 }], [], 1), null);
+  assert.equal(piecePlatforms([[1, 'b', 0, 0, 200, 200, 20]], { stageHeight: 1 }).length, 1);
+  assert.equal(pieceProps([[1, 'm', 0, 0, 100, 0, 0]]).length, 1);
+  assert.equal(easyPlatforms(arenaBase).length, 1);
+  assert.equal(easyPiecesLost({ ...arenaBase, pieces: [[1, 'b', 9900, 0, 200, 200, 0]] }), 1);
+});

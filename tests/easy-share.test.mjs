@@ -21,14 +21,46 @@ const {
 
 const BROKEN_MSG = 'That share link is broken or too long.';
 
+const GOLDEN_V1_LINKS = {
+  club: 'eyJ2IjoxLCJyb29tIjoiY2x1YiIsInRydXNzIjoic3RyYWlnaHQiLCJzdGFnZSI6InBsYWluIiwiaGVpZ2h0TSI6NCwid2lkdGhNIjo4LCJyb3dzIjpbIncuYi53LmIudyJdLCJmbG9vciI6ImsuLi5oLi4uayIsImNyb3dkIjowLjcsIm1vb2QiOjIsImhhemUiOjAuNDUsIm5hbWUiOiIifQ',
+  festival: 'eyJ2IjoxLCJyb29tIjoiZmVzdGl2YWwiLCJ0cnVzcyI6InN0cmFpZ2h0Iiwic3RhZ2UiOiJydW53YXkiLCJoZWlnaHRNIjoxMSwid2lkdGhNIjoyMCwicm93cyI6WyJiLmIuYi5iLmIiLCJ3Lmwudy5sLnciLCJ3Lncudy53LnciXSwiZmxvb3IiOiJmLmsucC5rLmYiLCJjcm93ZCI6MC45LCJtb29kIjo0LCJoYXplIjowLjYsIm5hbWUiOiIifQ',
+  'laser-dome': 'eyJ2IjoxLCJyb29tIjoid2FyZWhvdXNlIiwidHJ1c3MiOiJyaW5nIiwic3RhZ2UiOiJ0aHJ1c3QiLCJoZWlnaHRNIjo4LCJ3aWR0aE0iOjE0LCJyb3dzIjpbImwubC5sLmwubC5sLiJdLCJmbG9vciI6ImYuaC4uLmguZiIsImNyb3dkIjowLjgsIm1vb2QiOjEsImhhemUiOjAuNywibmFtZSI6IiJ9',
+  empty: 'eyJ2IjoxLCJyb29tIjoiYXJlbmEiLCJ0cnVzcyI6InN0cmFpZ2h0Iiwic3RhZ2UiOiJwbGFpbiIsImhlaWdodE0iOjgsIndpZHRoTSI6MTQsInJvd3MiOlsiLi4uLi4uLi4uIl0sImZsb29yIjoiLi4uLi4uLi4uIiwiY3Jvd2QiOjAuNiwibW9vZCI6MCwiaGF6ZSI6MC40LCJuYW1lIjoiIn0',
+};
+
 test('every starter kit round-trips through encodeEasyRecipe and decodeEasyRecipe under 600 chars and matches Buffer base64url', () => {
   for (const [id, kit] of Object.entries(EASY_KITS)) {
     const encoded = encodeEasyRecipe(kit);
     assert.ok(encoded.length > 0 && encoded.length < 600, `${id} encoded length ${encoded.length} should be < 600`);
+    assert.equal(encoded, GOLDEN_V1_LINKS[id], `${id} must match golden v1 link`);
     assert.equal(encoded, Buffer.from(JSON.stringify(kit)).toString('base64url'), `${id} matches Buffer base64url`);
     const decoded = decodeEasyRecipe(encoded);
     assert.deepEqual(decoded, kit);
   }
+});
+
+test('a festival stage with 12 pieces encodes under 1000 characters and round-trips identically', () => {
+  const fest = {
+    ...EASY_KITS.festival,
+    v: 2,
+    pieces: [
+      [1, 'b', 1100, -100, 200, 200, 0],
+      [2, 'b', -1100, -100, 200, 200, 0],
+      [3, 'w', 1200, 200, 400, 200, 0],
+      [4, 'w', -1200, 200, 400, 200, 0],
+      [5, 'c', 1100, 500, 200, 400, 0],
+      [6, 'r', 0, 60, 600, 300, 40],
+      [7, 'm', -800, -200, 100, 0, 0],
+      [8, 'm', 800, -200, 100, 0, 0],
+      [9, 'a', 0, -200, 100, 0, 0],
+      [10, 's', -500, 100, 100, 45, 0],
+      [11, 's', 500, 100, 100, 315, 0],
+      [12, 't', -800, 200, 100, 0, 0],
+    ],
+  };
+  const encoded = encodeEasyRecipe(fest);
+  assert.ok(encoded.length < 1000, `Expected < 1000 chars, got ${encoded.length}`);
+  assert.deepEqual(decodeEasyRecipe(encoded), fest);
 });
 
 test('encodeEasyRecipe preserves Unicode stage names and canonical key order', () => {
@@ -56,8 +88,8 @@ test('decodeEasyRecipe rejects oversized, malformed, invalid UTF-8, wrong versio
   expectBroken('abcde', 'length % 4 === 1');
   expectBroken(Buffer.from('not json').toString('base64url'), 'non-JSON payload');
   expectBroken(
-    Buffer.from(JSON.stringify({ ...EASY_KITS.club, v: 2 })).toString('base64url'),
-    'unsupported recipe version v: 2',
+    Buffer.from(JSON.stringify({ ...EASY_KITS.club, v: 3 })).toString('base64url'),
+    'unsupported recipe version v: 3',
   );
   expectBroken(Buffer.from([0xff, 0xfe, 0xfd]).toString('base64url'), 'invalid UTF-8 bytes');
   expectBroken(

@@ -106,3 +106,7 @@ While watching the Detroit 7-Act Concert, open the acts sheet and click **Make m
 ## On a phone
 
 On a phone, StageForge keeps **Watch**, **Lights**, **Build** (Easy Build), the **APC40** touch desk, and **Walk in VR**, with a shorter header where the name and Play share the top row. Pro authoring and lighting I/O tools need a tablet or computer; a screen that shrinks to phone size keeps anything already open, and keeps Pro controls while live output is active. **Auto-LD** is the sparkle button in the header so you can hand the lights back to the music by touch.
+
+## How pieces are stored
+
+Extra deck pieces (Floor block, Wing, Catwalk, DJ riser) and scenery pieces (Marquee, Arch, Star, Tentacle) are stored as ordinary StageForge `platforms` and `props` using ids `easy-piece-<id>` (`1`–`99`), so saved show files keep the exact same format. Inside `EasyRecipe` and `?build=` share links, stages with no pieces or side screens stay `v: 1` with byte-identical links; stages with pieces or arena/festival side screens become `v: 2` with compact 7-entry tuples `[id, kind, xCm, zCm, a, b, upCm]` (maximum 12 pieces and 6 scenery pieces). `settlePieces` validates bounds, overlaps, DJ booth clearance, level feet, and overhead clearance; `withPlatforms` keeps `easy-deck`'s height as `stageHeight` when pieces are present so raised risers never lift the LED wall or truss.
