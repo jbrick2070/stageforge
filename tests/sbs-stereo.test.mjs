@@ -297,6 +297,7 @@ describe('B4 Commit 6: Lazy SbsStereoView direct stereo rendering', () => {
       sbsStageTarget: { x: 0, y: 2.7, z: 0 },
       renderViewport: () => { composerCalls++; },
       clearStage: () => {},
+      loadDeckDetail: () => Promise.resolve(),
       onFrameRendered: () => { renderedCallbacks++; },
       telemetryAccum: 0,
       onFrameTelemetry: undefined,
