@@ -22,6 +22,7 @@ export const XR_SHOW_LOOK_DOWN_OFF = Math.sin((8 * Math.PI) / 180);
 export const XR_SHOW_CLOSED_OFFSET_Y_M = -0.56;
 
 export const XR_SHOW_QUICK_PANEL = { x: 12, y: 12, width: 1000, height: 590 };
+export const XR_SHOW_BUILD_BOUNDS: readonly XrMenuRect[] = [{ id: 'build-panel', x: 12, y: 300, width: 1000, height: 378 }];
 export const XR_SHOW_HINT_RECT = { x: 272, y: 424, width: 480, height: 56 };
 
 const closedRetry: XrShowPageButton = { id: 'retry-audio', label: 'TAP FOR SOUND', x: 322, y: 498, width: 380, height: 64, font: 30, quick: true };
@@ -42,14 +43,49 @@ function row(y: number, height: number, font: number, items: readonly [XrShowCon
 }
 
 /** Four big buttons in two rows, then MORE, CLOSE and EXIT. Slot four turns into TAP FOR SOUND while the sound is blocked. */
-export function buildQuickControls(next: XrShowNextId, soundBlocked: boolean, spots = false): readonly XrShowPageButton[] {
+export function buildQuickControls(
+  next: XrShowNextId,
+  soundBlocked: boolean,
+  spots = false,
+  build = false,
+  buildDisabled = false,
+): readonly XrShowPageButton[] {
   const firstRow: [XrShowControlId, string][] = spots
     ? [[next, NEXT_LABELS[next]], ['spot:pick', 'MOVE'], ['seat:next', 'SEAT']]
     : [[next, NEXT_LABELS[next]], ['seat:next', 'SEAT']];
+  const secondRight: [XrShowControlId, string] = soundBlocked ? ['retry-audio', 'TAP FOR SOUND'] : ['mute', 'SOUND OFF'];
+  const secondRow: [XrShowControlId, string][] = build
+    ? [['play-pause', 'PLAY'], secondRight, ['build:start', buildDisabled ? 'NO BUILD' : 'BUILD']]
+    : [['play-pause', 'PLAY'], secondRight];
   return [
     ...row(214, 122, spots ? 30 : 34, firstRow),
-    ...row(352, 122, 34, [['play-pause', 'PLAY'], soundBlocked ? ['retry-audio', 'TAP FOR SOUND'] : ['mute', 'SOUND OFF']]),
+    ...row(352, 122, build ? 30 : 34, secondRow),
     ...row(494, 84, 28, [['menu:more', 'MORE'], ['hide-hud', 'CLOSE'], ['exit', 'EXIT']]),
+  ];
+}
+
+/** Lower-half build panel buttons (3 rows, 84 px high, 12 px apart from y 358). */
+export function buildStageBuildControls(): readonly XrShowPageButton[] {
+  return [
+    ...row(358, 84, 20, [
+      ['build:add-b', 'BLOCK'],
+      ['build:add-w', 'WING'],
+      ['build:add-c', 'CATWALK'],
+      ['build:add-r', 'RISER'],
+      ['build:add-m', 'MARQUEE'],
+      ['build:add-a', 'ARCH'],
+      ['build:add-s', 'STAR'],
+      ['build:add-t', 'TENTACLE'],
+    ]),
+    ...row(454, 84, 26, [
+      ['build:undo', 'UNDO'],
+      ['build:delete', 'DELETE'],
+    ]),
+    ...row(550, 84, 26, [
+      ['build:done', 'DONE'],
+      ['spot:pick', 'MOVE'],
+      ['build:cancel', 'CANCEL'],
+    ]),
   ];
 }
 

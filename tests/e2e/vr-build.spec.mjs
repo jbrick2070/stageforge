@@ -1,0 +1,239 @@
+import { expect, test } from '@playwright/test';
+import { installFakeWebXr } from '../support/fake-webxr.mjs';
+
+const EMPTY_ARENA =
+  'eyJ2IjoxLCJyb29tIjoiYXJlbmEiLCJ0cnVzcyI6InN0cmFpZ2h0Iiwic3RhZ2UiOiJwbGFpbiIsImhlaWdodE0iOjgsIndpZHRoTSI6MTQsInJvd3MiOlsiLi4uLi4uLi4uIl0sImZsb29yIjoiLi4uLi4uLi4uIiwiY3Jvd2QiOjAuNiwibW9vZCI6MCwiaGF6ZSI6MC40LCJuYW1lIjoiIn0';
+
+const CLUB_BUILD =
+  'eyJ2IjoxLCJyb29tIjoiY2x1YiIsInRydXNzIjoic3RyYWlnaHQiLCJzdGFnZSI6InBsYWluIiwiaGVpZ2h0TSI6NCwid2lkdGhNIjo4LCJyb3dzIjpbIncuYi53LmIudyJdLCJmbG9vciI6ImsuLi5oLi4uayIsImNyb3dkIjowLjcsIm1vb2QiOjIsImhhemUiOjAuNDUsIm5hbWUiOiIifQ';
+
+const FEST_12 =
+  'eyJ2IjoyLCJyb29tIjoiZmVzdGl2YWwiLCJ0cnVzcyI6InN0cmFpZ2h0Iiwic3RhZ2UiOiJwbGFpbiIsImhlaWdodE0iOjExLCJ3aWR0aE0iOjIwLCJyb3dzIjpbImJiYmJiYmJiYiIsInd3d3d3d3d3dyJdLCJmbG9vciI6Imtra2tra2trayIsImNyb3dkIjoxLCJtb29kIjo0LCJoYXplIjowLjYsIm5hbWUiOiJGZXN0IFRlbnRhY2xlcyAxMiIsInBpZWNlcyI6W1sxLCJ3IiwtMTIwMCwwLDQwMCw1MDAsMF0sWzIsInciLDEyMDAsMCw0MDAsNTAwLDBdLFszLCJiIiwtNzUwLDcwMCwyMDAsMjAwLDBdLFs0LCJiIiw3NTAsNzAwLDIwMCwyMDAsMF0sWzUsImMiLDAsNzAwLDI1MCw0MDAsMF0sWzYsInIiLDAsMCw2MDAsMzAwLDQwXSxbNywidCIsLTEyMDAsLTEzMCwxMDAsMCwwXSxbOCwidCIsLTEyMDAsMTMwLDEwMCwwLDBdLFs5LCJ0IiwxMjAwLC0xMzAsMTAwLDAsMF0sWzEwLCJ0IiwxMjAwLDEzMCwxMDAsMCwwXSxbMTEsInQiLC03NTAsNzAwLDEwMCwwLDBdLFsxMiwidCIsNzUwLDcwMCwxMDAsMCwwXV19';
+
+const waitFrames = (page, count = 4) =>
+  page.evaluate(
+    (n) =>
+      new Promise((resolve) => {
+        let left = n;
+        const step = () => (left-- > 0 ? requestAnimationFrame(step) : resolve());
+        step();
+      }),
+    count,
+  );
+
+async function enterBuildUrl(page, url) {
+  const errors = [];
+  const onErr = (e) => errors.push(e.message);
+  page.on('pageerror', onErr);
+  await installFakeWebXr(page);
+  await page.addInitScript(() => {
+    for (const [k, v] of [
+      ['deviceMemory', 4],
+      ['hardwareConcurrency', 6],
+    ]) {
+      Object.defineProperty(navigator, k, { configurable: true, get: () => v });
+    }
+  });
+  await page.goto(url);
+  await page.getByRole('button', { name: 'Enter XR Show', exact: true }).click({ timeout: 60_000 });
+  await page.waitForFunction(
+    () => {
+      const s = window.stageforgeXrShowProbe?.read();
+      return s?.mode === 'xr' && s.xr?.lastViews === 2 && s.orientationFadeComplete && s.xr.audience?.inputEnabled;
+    },
+    undefined,
+    { timeout: 60_000 },
+  );
+  return { errors, dispose: () => page.off('pageerror', onErr) };
+}
+
+async function startBuildMode(page) {
+  await page.evaluate(() => window.stageforgeXrShowProbe.transientPointer('build:start', 'transient-pointer'));
+  await page.waitForFunction(
+    () => {
+      const s = window.stageforgeXrShowProbe.read();
+      return s.build?.phase === 'on' && s.xr.audience?.menuPage === 'build' && s.xr.audience?.inputEnabled;
+    },
+    undefined,
+    { timeout: 15_000 },
+  );
+}
+
+async function finishBuildMode(page, action = 'build:done') {
+  await page.evaluate((id) => window.stageforgeXrShowProbe.transientPointer(id, 'transient-pointer'), action);
+  await page.waitForFunction(
+    () => {
+      const s = window.stageforgeXrShowProbe.read();
+      return s.build === null && s.xr.audience?.menuPage === 'closed' && s.xr.audience?.inputEnabled;
+    },
+    undefined,
+    { timeout: 15_000 },
+  );
+}
+
+test('Sprint 154: BUILD -> Wing -> DONE rebuilds twice, CANCEL restores, and systemExit keeps finished work', async ({ browser }, info) => {
+  test.setTimeout(240_000);
+
+  // 1. Arena: BUILD -> Wing -> DONE (only 2 rebuilds) + screenshot
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await ctx.newPage();
+  try {
+    const xr = await enterBuildUrl(page, `/xr-show.html?build=${EMPTY_ARENA}&probe&no-sw`);
+    const rebuildsBefore = await page.evaluate(() => window.stageforgeXrShowProbe.read().rebuilds);
+    await startBuildMode(page);
+    await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe.read().viewpoint)).toBe('on-stage');
+
+    // Double press BUILD does nothing extra; arm Wing
+    await page.evaluate(() => {
+      window.stageforgeXrShowProbe.transientPointer('build:add-w', 'transient-pointer');
+    });
+    await waitFrames(page, 3);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().build.armed)).toBe('w');
+
+    // Aim beside the 14 m arena deck at x=9, z=0 and place the Wing
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([9, 5, 4], [9, 1.6, 0], 0);
+      window.__fakeWebXr.dispatchInput('selectstart', 0);
+    });
+    await waitFrames(page, 3);
+    await page.screenshot({ path: info.outputPath('s154-build-view.png') });
+    await page.evaluate(() => window.__fakeWebXr.dispatchInput('selectend', 0));
+    await waitFrames(page, 3);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().build.count)).toBe(1);
+
+    // MOVE from build panel -> moves and returns to build panel
+    await page.evaluate(() => window.stageforgeXrShowProbe.transientPointer('spot:pick', 'transient-pointer'));
+    await waitFrames(page, 3);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.spotPick)).toBe(true);
+    await page.evaluate(() => window.__fakeWebXr.setHeadPitch(35));
+    await waitFrames(page, 3);
+    await page.evaluate(() => window.stageforgeXrShowProbe.transientPointer('show-hud', 'transient-pointer'));
+    await waitFrames(page, 3);
+    await page.evaluate(() => window.__fakeWebXr.setHeadPitch(0));
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.spotPick)).toBe(false);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.menuPage)).toBe('build');
+
+    await finishBuildMode(page, 'build:done');
+    const afterDone = await page.evaluate(() => window.stageforgeXrShowProbe.read());
+    expect(afterDone.pieces.length).toBe(1);
+    expect(afterDone.rebuilds - rebuildsBefore).toBe(2);
+
+    // CANCEL puts the old stage back
+    await startBuildMode(page);
+    await page.evaluate(() => {
+      window.stageforgeXrShowProbe.transientPointer('build:add-b', 'transient-pointer');
+    });
+    await waitFrames(page, 2);
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([-9, 5, 4], [-9, 1.6, 0], 0);
+      window.__fakeWebXr.dispatchInput('selectstart', 0);
+    });
+    await waitFrames(page, 2);
+    await page.evaluate(() => window.__fakeWebXr.dispatchInput('selectend', 0));
+    await waitFrames(page, 2);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().build.count)).toBe(2);
+    await finishBuildMode(page, 'build:cancel');
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().pieces.length)).toBe(1);
+
+    // systemExit between pieces keeps finished piece; unfinished hold does NOT count
+    await startBuildMode(page);
+    await page.evaluate(() => {
+      window.stageforgeXrShowProbe.transientPointer('build:add-b', 'transient-pointer');
+    });
+    await waitFrames(page, 2);
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([-9, 5, 4], [-9, 1.6, 0], 0);
+      window.__fakeWebXr.dispatchInput('selectstart', 0);
+    });
+    await waitFrames(page, 2);
+    await page.evaluate(() => window.__fakeWebXr.dispatchInput('selectend', 0));
+    await waitFrames(page, 2);
+    // Start a hold that won't be finished
+    await page.evaluate(() => {
+      window.stageforgeXrShowProbe.transientPointer('build:add-b', 'transient-pointer');
+    });
+    await waitFrames(page, 2);
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([-11, 5, 4], [-11, 1.6, 0], 0);
+      window.__fakeWebXr.dispatchInput('selectstart', 0);
+    });
+    await waitFrames(page, 2);
+    await page.evaluate(() => window.__fakeWebXr.systemExit());
+    await page.waitForFunction(() => window.stageforgeXrShowProbe.read().mode === 'landing', undefined, { timeout: 15_000 });
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().pieces.length)).toBe(2);
+
+    expect(xr.errors).toEqual([]);
+    xr.dispose();
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('Sprint 154: 12-piece Festival build mode stays inside Quest budget with <= 2 tool draws', async ({ browser }) => {
+  test.setTimeout(180_000);
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await ctx.newPage();
+  try {
+    const xr = await enterBuildUrl(page, `/xr-show.html?build=${FEST_12}&probe&no-sw`);
+    await startBuildMode(page);
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([0, 3, 10], [-4, 2.2, 0], 0);
+      window.__fakeWebXr.aimControllerFrom([1, 3, 10], [4, 2.2, 0], 1);
+    });
+    await waitFrames(page, 6);
+    const stats = await page.evaluate(() => {
+      const p = window.stageforgeXrShowProbe;
+      p.resetXrBudgetPeak();
+      return new Promise((resolve) => {
+        let left = 16;
+        const step = () => {
+          if (left-- > 0) requestAnimationFrame(step);
+          else {
+            const s = p.read();
+            resolve({
+              count: s.build?.count,
+              calls: s.xr.budgetPeak.maxEyeCalls,
+              tris: s.xr.budgetPeak.maxEyeTriangles,
+              fallbackStep: p.opticsDiagnostics()?.xrBudgetFallbackStep ?? 0,
+            });
+          }
+        };
+        step();
+      });
+    });
+    expect(stats.count).toBe(12);
+    expect(stats.calls).toBeLessThanOrEqual(165);
+    expect(stats.tris).toBeLessThanOrEqual(420_000);
+    expect(stats.fallbackStep).toBe(0);
+    await finishBuildMode(page, 'build:done');
+    expect(xr.errors).toEqual([]);
+    xr.dispose();
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('Sprint 154: Club build supports controller disconnect cancel cleanly', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await ctx.newPage();
+  try {
+    const xr = await enterBuildUrl(page, `/xr-show.html?build=${CLUB_BUILD}&probe&no-sw`);
+    await startBuildMode(page);
+    await page.evaluate(() => window.stageforgeXrShowProbe.transientPointer('build:add-m', 'transient-pointer'));
+    await waitFrames(page, 2);
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([2, 4, 3], [2.5, 0.8, 0.5], 0);
+      window.__fakeWebXr.dispatchInput('selectstart', 0);
+    });
+    await waitFrames(page, 2);
+    await page.evaluate(() => window.__fakeWebXr.disconnectController(0));
+    await waitFrames(page, 3);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.buildHoldActive)).toBe(false);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().build.count)).toBe(0);
+    expect(xr.errors).toEqual([]);
+    xr.dispose();
+  } finally {
+    await ctx.close();
+  }
+});

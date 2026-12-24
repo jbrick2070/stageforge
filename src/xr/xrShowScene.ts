@@ -41,7 +41,9 @@ import {
 } from './xrShowInput';
 import {
   buildQuickControls,
+  buildStageBuildControls,
   quickButtonLabel,
+  XR_SHOW_BUILD_BOUNDS,
   XR_SHOW_CLOSED_OFFSET_Y_M,
   XR_SHOW_CLOSED_SETS,
   XR_SHOW_HINT_LABEL,
@@ -53,9 +55,11 @@ import {
   XR_SHOW_SPOT_HINT_LABEL,
   type XrShowNextId,
 } from './xrShowMenuLayout';
+import type { EasyPieceKind } from '../data/easyPieces';
 import type { RigConfig } from '../types/show';
 import type { XrAudienceObstacle } from './audienceExperience';
 import { spotFromRay, type XrSpotResult } from './xrSpot';
+import type { XrStageBuild } from './xrStageBuild';
 
 export interface XrShowHudStatus {
   sectionLabel: string;
@@ -91,6 +95,8 @@ interface XrShowSceneConfig {
   ownStage?: boolean;
   /** Optional spot-teleport source for Easy Build stages (grip-and-point and MOVE). */
   spots?: () => { rig: RigConfig; obstacles: readonly XrAudienceObstacle[]; blocks?: (x: number, z: number) => boolean };
+  /** True when the visitor can enter Build inside VR (Sprint 154). */
+  canBuild?: boolean;
   actions: {
     getStatus: () => Readonly<XrShowHudStatus>;
     playPause: () => void;
@@ -109,6 +115,9 @@ interface XrShowSceneConfig {
     toggleSpatialAudio?: () => void;
     toggleCrowdBed?: () => void;
     dismissSpatialHint?: () => void;
+    onBuildStart?: () => void;
+    onBuildDone?: () => void;
+    onBuildCancel?: () => void;
     onHeadPose?: (pos: XrPoint3, forward: XrPoint3, up: XrPoint3, timeSeconds: number) => void;
     requestExit: () => void;
     onOrientationStart?: () => void;
@@ -122,7 +131,7 @@ interface XrShowButton extends XrMenuRect {
   quick?: boolean;
 }
 
-type XrShowPage = 'closed' | 'quick' | 'full';
+type XrShowPage = 'closed' | 'quick' | 'full' | 'build';
 
 const CANVAS_WIDTH = 1024;
 const CANVAS_HEIGHT = 678;
@@ -215,11 +224,18 @@ export class WebXrShowScene {
   private spotCache: { rig: RigConfig; obstacles: readonly XrAudienceObstacle[]; blocks?: (x: number, z: number) => boolean } | null = null;
   private lastSpot: XrSpotResult | null = null;
   private readonly spotRayDirection = new THREE.Vector3();
+  private readonly buildControls: readonly XrShowButton[] = buildStageBuildControls();
+  private buildTool: XrStageBuild | null = null;
+  private buildHoldSource: XRInputSource | null = null;
+  private buildLookAwaySince = NaN;
+  private buildHeadX = NaN;
+  private buildHeadZ = NaN;
+  private buildDisabled = false;
   private readonly inverseMenu = new THREE.Matrix4();
   private readonly menuRayOrigin = new THREE.Vector3();
   private readonly menuRayEnd = new THREE.Vector3();
   private readonly menuHitScratch: XrMenuHit = { id: '', pixelX: 0, pixelY: 0, distance: 0 };
-  private get menuOpen() { return this.page !== 'closed'; }
+  private get menuOpen() { return this.page !== 'closed' && !(this.page === 'build' && this.spotPick); }
   private readonly headOrigin = new THREE.Vector3();
   private readonly headDirection = new THREE.Vector3();
   private readonly headUp = new THREE.Vector3(0, 1, 0);
@@ -240,7 +256,7 @@ export class WebXrShowScene {
   private eyeMode: XrEyeMode;
   private yawOffset = 0;
   private page: XrShowPage = 'closed';
-  private readonly quickControls: readonly [readonly XrShowButton[], readonly XrShowButton[]];
+  private quickControls: readonly [readonly XrShowButton[], readonly XrShowButton[]];
   private readonly pad = createXrShowPadState();
   private readonly rayHover: (string | null)[] = [null, null];
   private lookDown = false;
@@ -295,7 +311,11 @@ export class WebXrShowScene {
     this.openControlsWithCrowdBed = [...this.openControls, crowdBedControl];
     const next: XrShowNextId = config.concertMode ? 'next-act' : config.ownStage ? 'next-look' : 'next-section';
     const hasSpots = Boolean(config.spots);
-    this.quickControls = [buildQuickControls(next, false, hasSpots), buildQuickControls(next, true, hasSpots)];
+    const canBuild = Boolean(config.canBuild);
+    this.quickControls = [
+      buildQuickControls(next, false, hasSpots, canBuild, false),
+      buildQuickControls(next, true, hasSpots, canBuild, false),
+    ];
 
     const canvas = document.createElement('canvas');
     canvas.width = CANVAS_WIDTH;
@@ -356,11 +376,55 @@ export class WebXrShowScene {
 
   private placeMenuForViewpoint() {
     const head = viewpointHeadPose(this.currentViewpoint, this.eyeMode, this.yawOffset);
-    this.positionMenu(head.position, -this.currentViewpoint.yawRad - this.yawOffset);
+    const yaw = -this.currentViewpoint.yawRad - this.yawOffset;
+    if (this.page === 'build') {
+      this.tabYaw = yaw;
+      this.positionMenu(head.position, yaw, XR_SHOW_CLOSED_OFFSET_Y_M);
+    } else {
+      this.positionMenu(head.position, yaw);
+    }
+  }
+
+  public setBuildUnavailable() {
+    this.buildDisabled = true;
+    const next: XrShowNextId = this.config.concertMode ? 'next-act' : this.config.ownStage ? 'next-look' : 'next-section';
+    const hasSpots = Boolean(this.config.spots);
+    const canBuild = Boolean(this.config.canBuild);
+    this.quickControls = [
+      buildQuickControls(next, false, hasSpots, canBuild, true),
+      buildQuickControls(next, true, hasSpots, canBuild, true),
+    ];
+    this.dirty = true;
+  }
+
+  public setBuildTool(tool: XrStageBuild | null) {
+    this.cancelSpot();
+    this.buildHoldSource = null;
+    this.buildLookAwaySince = NaN;
+    if (this.buildTool && this.buildTool !== tool) {
+      this.buildTool.cancelHold();
+      this.buildTool.root.removeFromParent();
+    }
+    this.buildTool = tool;
+    if (tool) {
+      this.root.add(tool.root);
+      this.page = 'build';
+      this.buildHeadX = NaN;
+      this.buildHeadZ = NaN;
+      this.placeMenuForViewpoint();
+    } else if (this.page === 'build') {
+      this.page = 'closed';
+      this.placeMenuForViewpoint();
+    }
+    this.resetDwell();
+    this.dirty = true;
   }
 
   private activeButtons(): readonly XrShowButton[] {
     const status = this.config.actions.getStatus();
+    if (this.page === 'build') {
+      return this.spotPick ? XR_SHOW_CLOSED_SETS[(status.audioRetryNeeded ? 1 : 0) | (this.lookDown ? 2 : 0)] : this.buildControls;
+    }
     if (this.page === 'closed') return XR_SHOW_CLOSED_SETS[(status.audioRetryNeeded ? 1 : 0) | (this.lookDown ? 2 : 0)];
     if (this.page === 'quick') return this.quickControls[status.audioRetryNeeded ? 1 : 0];
     if (status.audioRetryNeeded) return this.openControlsWithRetry;
@@ -386,12 +450,20 @@ export class WebXrShowScene {
     this.spotRing.visible = false;
   }
 
+  private cancelBuildHold() {
+    if (!this.buildHoldSource) return;
+    this.buildHoldSource = null;
+    this.buildTool?.cancelHold();
+    this.dirty = true;
+  }
+
   private readonly handleSessionEnd = () => {
     this.cancelSpot();
+    this.cancelBuildHold();
   };
 
   private readonly handleSqueezeStart = (event: XRInputSourceEvent) => {
-    if (!this.config.spots || !this.inputEnabled || this.squeezeSource || this.spotPick) return;
+    if (!this.config.spots || !this.inputEnabled || this.squeezeSource || this.spotPick || this.buildHoldSource) return;
     if (event.inputSource.targetRayMode !== 'tracked-pointer') return;
     this.squeezeSource = event.inputSource;
     this.spotCache = this.config.spots();
@@ -471,7 +543,7 @@ export class WebXrShowScene {
 
   private readonly handleSelectStart = (event: XRInputSourceEvent) => {
     const source = event.inputSource;
-    if (!this.inputEnabled || this.claimedFrame === this.frameSerial || this.selectDown.has(source)) return;
+    if (!this.inputEnabled || this.buildHoldSource || this.claimedFrame === this.frameSerial || this.selectDown.has(source)) return;
     this.selectDown.set(source, null);
     const hit = hitTestXrShowPointer(event.frame, source, this.referenceSpace, this.menuRayHit, this.pointerDirection);
     if (!hit) {
@@ -491,6 +563,20 @@ export class WebXrShowScene {
           } else {
             pulseXrShowHaptic(source, false);
           }
+        }
+        return;
+      }
+      if (this.page === 'build' && this.buildTool && !this.squeezeSource) {
+        if (source.targetRayMode === 'tracked-pointer' || source.targetRayMode === 'transient-pointer' || source.targetRayMode === 'gaze') {
+          const localHit = menuHitTest(this.menuRayOrigin, this.menuRayEnd, CANVAS_WIDTH, CANVAS_HEIGHT, XR_SHOW_BUILD_BOUNDS, this.menuHitScratch);
+          if (localHit) return;
+          const pose = event.frame.getPose(source.targetRaySpace, this.referenceSpace)?.transform;
+          if (!pose) return;
+          this.claimedFrame = this.frameSerial;
+          this.inputTier = source.targetRayMode === 'tracked-pointer' ? 'tracked-pointer' : 'transient-pointer';
+          this.buildHoldSource = source;
+          this.buildTool.press(pose.position, xrRayForward(pose.orientation, this.spotRayDirection));
+          this.dirty = true;
         }
         return;
       }
@@ -529,6 +615,16 @@ export class WebXrShowScene {
 
   private readonly handleSelectEnd = (event: XRInputSourceEvent) => {
     this.selectDown.delete(event.inputSource);
+    if (event.inputSource === this.buildHoldSource) {
+      this.buildHoldSource = null;
+      const pose = event.frame?.getPose(event.inputSource.targetRaySpace, this.referenceSpace)?.transform;
+      if (!pose || !this.inputEnabled || !this.buildTool) {
+        this.buildTool?.cancelHold();
+      } else {
+        this.buildTool.release();
+      }
+      this.dirty = true;
+    }
   };
 
   private applyTeleport(frame: XRFrame): boolean {
@@ -583,6 +679,7 @@ export class WebXrShowScene {
    */
   public beginIntermission(kicker: string, title: string, subtitle: string, onBlackout: () => void) {
     this.cancelSpot();
+    this.cancelBuildHold();
     this.blink = null;
     this.blinkDestination = null;
     this.inputEnabled = false;
@@ -617,9 +714,14 @@ export class WebXrShowScene {
    * Complete an active intermission: install the new venue's clear viewpoints, preserve the
    * wearer's chosen seat slot (falling back to FOH if blocked), reset facing yaw to 0, and fade back in.
    */
-  public finishIntermission(nextViewpoints: readonly XrShowViewpoint[], subtitle?: string): XrShowViewpoint {
+  public finishIntermission(
+    nextViewpoints: readonly XrShowViewpoint[],
+    subtitle?: string,
+    preferredSeatId?: string,
+  ): XrShowViewpoint {
     this.applyViewpoints(nextViewpoints);
-    const preserved = pickPreservedViewpoint(nextViewpoints, this.currentViewpoint.id) ?? this.currentViewpoint;
+    const targetId = preferredSeatId ?? this.currentViewpoint.id;
+    const preserved = pickPreservedViewpoint(nextViewpoints, targetId) ?? this.currentViewpoint;
     this.pendingViewpoint = preserved;
     this.yawOffset = 0;
     if (this.intermission) {
@@ -652,6 +754,7 @@ export class WebXrShowScene {
   }
 
   private closeMenu() {
+    if (this.page === 'build') return;
     this.page = 'closed';
     this.resetDwell();
     this.dirty = true;
@@ -673,7 +776,16 @@ export class WebXrShowScene {
     if (bits & XR_SHOW_PAD_MENU && this.inputEnabled) {
       if (this.spotPick) {
         this.cancelSpot();
-        this.openQuick();
+        if (this.page === 'build') {
+          this.tabYaw = flatYaw(this.headDirection, this.tabYaw);
+          this.positionMenu(this.headOrigin, this.tabYaw, XR_SHOW_CLOSED_OFFSET_Y_M);
+        } else {
+          this.openQuick();
+        }
+      } else if (this.page === 'build') {
+        this.tabYaw = flatYaw(this.headDirection, this.tabYaw);
+        this.positionMenu(this.headOrigin, this.tabYaw, XR_SHOW_CLOSED_OFFSET_Y_M);
+        this.dirty = true;
       } else if (this.page === 'closed') this.openQuick();
       else this.closeMenu();
     }
@@ -702,6 +814,24 @@ export class WebXrShowScene {
       const actNum = Number(id.slice(4));
       if (Number.isInteger(actNum) && actNum >= 1 && actNum <= 7) {
         this.config.actions.jumpToAct?.(actNum - 1);
+      }
+      this.dirty = true;
+      return;
+    }
+    if (id.startsWith('build:')) {
+      if (id === 'build:start') {
+        if (!this.buildDisabled) this.config.actions.onBuildStart?.();
+      } else if (id === 'build:done') {
+        this.config.actions.onBuildDone?.();
+      } else if (id === 'build:cancel') {
+        this.config.actions.onBuildCancel?.();
+      } else if (id === 'build:undo') {
+        this.buildTool?.undo();
+      } else if (id === 'build:delete') {
+        this.buildTool?.remove();
+      } else if (id.startsWith('build:add-')) {
+        const letter = id.slice(10) as EasyPieceKind;
+        this.buildTool?.arm(letter);
       }
       this.dirty = true;
       return;
@@ -737,12 +867,21 @@ export class WebXrShowScene {
       case 'crowd-bed': actions.toggleCrowdBed?.(); break;
       case 'dismiss-spatial-hint': actions.dismissSpatialHint?.(); break;
       case 'hide-hud': this.closeMenu(); break;
-      case 'show-hud': this.cancelSpot(); this.openQuick(); break;
+      case 'show-hud':
+        this.cancelSpot();
+        if (this.page === 'build') {
+          this.tabYaw = flatYaw(this.headDirection, this.tabYaw);
+          this.positionMenu(this.headOrigin, this.tabYaw, XR_SHOW_CLOSED_OFFSET_Y_M);
+        } else {
+          this.openQuick();
+        }
+        break;
       case 'spot:pick':
         if (this.config.spots) {
+          this.buildTool?.disarm();
           this.spotCache = this.config.spots();
           this.spotPick = true;
-          this.closeMenu();
+          if (this.page !== 'build') this.closeMenu();
         }
         break;
       case 'menu:more': this.page = 'full'; this.resetDwell(); break;
@@ -754,10 +893,12 @@ export class WebXrShowScene {
 
   private drawButton(button: XrShowButton, status: Readonly<XrShowHudStatus>) {
     const ctx = this.context;
+    const armedKind = this.page === 'build' ? this.buildTool?.status().armed : null;
     const selected = button.id === `seat:${this.currentViewpoint.id}` || button.id === `eye:${this.eyeMode}`
       || button.id === 'vignette' && this.vignette.visible
       || button.id === 'spatial-audio' && Boolean(status.spatialAudioEnabled)
       || button.id === 'crowd-bed' && Boolean(status.crowdBedEnabled)
+      || (Boolean(armedKind) && button.id === `build:add-${armedKind}`)
       || (button.id.startsWith('act:') && status.actNumber !== undefined && button.id === `act:${status.actNumber}`);
     const blocked = this.blockedButtons.has(button.id);
     const retry = button.id === 'retry-audio';
@@ -904,6 +1045,23 @@ export class WebXrShowScene {
       const hint = this.hintVisible(nowMs / 1000);
       this.closedSignature = this.closedSig(status, hint);
       this.drawClosed(status, hint);
+    } else if (this.page === 'build') {
+      if (this.spotPick) {
+        const hint = this.hintVisible(nowMs / 1000);
+        this.closedSignature = this.closedSig(status, hint);
+        this.drawClosed(status, hint);
+      } else {
+        this.drawPanelFrame(12, 300, 1000, 378, 0);
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#dffbff';
+        ctx.font = 'bold 24px sans-serif';
+        ctx.fillText(this.buildTool?.status().hint ?? 'Build your stage', CANVAS_WIDTH / 2, 330, 960);
+        for (let i = 0; i < this.buildControls.length; i++) this.drawButton(this.buildControls[i], status);
+        ctx.fillStyle = '#a3e7d1';
+        ctx.font = 'bold 18px sans-serif';
+        ctx.fillText(XR_SHOW_SAFETY_LABEL, CANVAS_WIDTH / 2, 656, 940);
+      }
     } else if (this.page === 'quick') {
       this.drawQuick(status);
     } else {
@@ -995,10 +1153,11 @@ export class WebXrShowScene {
           if (hitId) pulseXrShowHaptic(source, false);
         }
         // A controller pointed between buttons still takes precedence over head dwell.
+        const hudBounds = this.page === 'build' ? XR_SHOW_BUILD_BOUNDS : this.page === 'quick' ? quickBounds : panelBounds;
         const hudHit = hit ?? (this.menuOpen ? menuHitTest(this.menuRayOrigin, this.menuRayEnd,
-          CANVAS_WIDTH, CANVAS_HEIGHT, this.page === 'quick' ? quickBounds : panelBounds, this.menuHitScratch) : null);
+          CANVAS_WIDTH, CANVAS_HEIGHT, hudBounds, this.menuHitScratch) : null);
         aiming ||= hudHit !== null;
-        const spotRay = this.squeezeSource === source || this.spotPick;
+        const spotRay = this.squeezeSource === source || this.spotPick || this.page === 'build';
         ray.visible = this.menuOpen || reticle.visible || spotRay;
         ray.scale.z = hudHit?.distance ?? (spotRay ? 12 : 2.5);
         if (hit) reticle.position.z = -hit.distance + 0.009;
@@ -1037,6 +1196,7 @@ export class WebXrShowScene {
       this.inputEnabled = false;
       this.selectDown = new WeakMap();
       this.cancelSpot();
+      this.cancelBuildHold();
       this.resetDwell();
       this.pacing.pause();
     }
@@ -1051,6 +1211,7 @@ export class WebXrShowScene {
     if (!head) {
       this.inputEnabled = false;
       this.cancelSpot();
+      this.cancelBuildHold();
       this.resetDwell();
       this.trackedPointerAiming = this.updateTrackedRays(frame);
       return;
@@ -1143,9 +1304,9 @@ export class WebXrShowScene {
     this.inputEnabled = this.orientationFadeComplete && this.blink === null && this.intermission === null;
     const lookDown = this.lookDown ? this.headDirection.y < -XR_SHOW_LOOK_DOWN_OFF : this.headDirection.y < -XR_SHOW_LOOK_DOWN_ON;
     this.lookDown = lookDown;
-    const padBits = stepXrShowPad(this.pad, this.session.inputSources, this.inputEnabled);
+    const padBits = stepXrShowPad(this.pad, this.session.inputSources, this.inputEnabled && !this.buildHoldSource);
     if (padBits !== 0) this.applyPad(padBits);
-    if (this.page === 'closed' && !this.dirty && this.inputEnabled &&
+    if ((this.page === 'closed' || (this.page === 'build' && this.spotPick)) && !this.dirty && this.inputEnabled &&
       this.closedSig(status, this.hintVisible(timeSeconds)) !== this.closedSignature) this.dirty = true;
     if (this.intermission !== null || (this.blink !== null && this.blinkDestination)) {
       this.menu.renderOrder = 10_005;
@@ -1159,8 +1320,54 @@ export class WebXrShowScene {
     }
     this.trackedPointerAiming = this.updateTrackedRays(frame);
     this.updateSpotRing(frame);
+    if (this.buildTool && this.page === 'build' && !this.spotPick && this.inputEnabled) {
+      if (!Number.isFinite(this.buildHeadX) || Math.hypot(this.headOrigin.x - this.buildHeadX, this.headOrigin.z - this.buildHeadZ) > 0.01) {
+        this.buildHeadX = this.headOrigin.x;
+        this.buildHeadZ = this.headOrigin.z;
+        this.buildTool.setHeadPosition(this.buildHeadX, this.buildHeadZ);
+      }
+      if (this.buildHoldSource) {
+        const hs = this.buildHoldSource;
+        if (hs.targetRayMode === 'tracked-pointer' && !Array.prototype.includes.call(this.session.inputSources, hs)) {
+          this.cancelBuildHold();
+        } else {
+          const pose = frame.getPose(hs.targetRaySpace, this.referenceSpace)?.transform;
+          if (pose) {
+            this.buildTool.aim(pose.position, xrRayForward(pose.orientation, this.spotRayDirection));
+            this.dirty = true;
+          }
+        }
+      } else {
+        if (this.buildTool.status().armed) {
+          const sources = this.session.inputSources;
+          for (let i = 0; i < sources.length; i++) {
+            if (sources[i].targetRayMode !== 'tracked-pointer') continue;
+            const pose = frame.getPose(sources[i].targetRaySpace, this.referenceSpace)?.transform;
+            if (pose) {
+              this.buildTool.aim(pose.position, xrRayForward(pose.orientation, this.spotRayDirection));
+              break;
+            }
+          }
+        }
+        // Look-away auto-follow after > 60 deg for >= 1 s (never during a hold)
+        const fwdLen = Math.hypot(this.headDirection.x, this.headDirection.z);
+        if (fwdLen > 0.001) {
+          const dot = (this.headDirection.x * -Math.sin(this.tabYaw) + this.headDirection.z * -Math.cos(this.tabYaw)) / fwdLen;
+          if (dot < 0.5) {
+            if (!Number.isFinite(this.buildLookAwaySince)) this.buildLookAwaySince = timeSeconds;
+            else if (timeSeconds - this.buildLookAwaySince >= 1.0) {
+              this.tabYaw = flatYaw(this.headDirection, this.tabYaw);
+              this.positionMenu(this.headOrigin, this.tabYaw, XR_SHOW_CLOSED_OFFSET_Y_M);
+              this.buildLookAwaySince = NaN;
+            }
+          } else {
+            this.buildLookAwaySince = NaN;
+          }
+        }
+      }
+    }
     const nowMs = timeSeconds * 1000;
-    const hit = this.inputEnabled ? this.menuRayHit(this.headOrigin, this.headDirection) : null;
+    const hit = this.inputEnabled && !this.buildHoldSource ? this.menuRayHit(this.headOrigin, this.headDirection) : null;
     this.advanceDwell(hit, nowMs);
     if (this.dirty || this.menuOpen && nowMs - this.lastStatusDrawMs >= 250) this.drawMenu(status, nowMs);
   }
@@ -1253,6 +1460,8 @@ export class WebXrShowScene {
       spotPick: this.spotPick,
       spotValid: Boolean(this.lastSpot?.viewpoint),
       spotPos: this.lastSpot ? { x: this.lastSpot.x, y: this.lastSpot.y, z: this.lastSpot.z } : null,
+      buildHoldActive: Boolean(this.buildHoldSource),
+      buildToolStatus: this.buildTool?.status() ?? null,
       safetyLabel: XR_SHOW_SAFETY_LABEL,
       buttons: this.activeButtons().map(button => button.id),
       menuRects: this.activeButtons().map(button => ({ ...button })),
@@ -1269,6 +1478,9 @@ export class WebXrShowScene {
 
   public dispose() {
     this.cancelSpot();
+    this.cancelBuildHold();
+    this.buildTool?.root.removeFromParent();
+    this.buildTool = null;
     this.session.removeEventListener('selectstart', this.handleSelectStart);
     this.session.removeEventListener('select', this.handleSelect);
     this.session.removeEventListener('selectend', this.handleSelectEnd);

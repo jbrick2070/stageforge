@@ -54,6 +54,8 @@ import {
 import { isEasyStageRig } from '../data/concertLighting';
 import { isSignalTower, SIGNAL_TOWER, SIGNAL_TOWER_STAGE } from '../data/signalTower';
 import { createXrLookDeckState, evaluateXrLookDeck, stepXrLookDeck, type XrLookDeckState } from './xrShowLooks';
+import type { XrStageBuild } from './xrStageBuild';
+import type { EasyRecipe } from '../data/easyBuild';
 import {
   clampCinemaPitch,
   createXrShowGamepadState,
@@ -196,6 +198,20 @@ export function XrShowApp() {
     let activeRig: RigConfig = SIGNAL_TOWER;
     let activeStage: NativeStage | undefined = SIGNAL_TOWER_STAGE;
     let isCustom = false;
+    let canBuild = false;
+    let easyBuildMod: typeof import('../data/easyBuild') | null = null;
+    let buildShowState: ShowState | null = null;
+    let stageBuildModPromise: Promise<typeof import('./xrStageBuild')> | null = null;
+    let xrSessionGen = 0;
+    let pendingBuildRig: RigConfig | null = null;
+    type XrBuildState = {
+      phase: 'loading' | 'on' | 'leaving';
+      before: EasyRecipe;
+      draft: EasyRecipe;
+      tool: XrStageBuild | null;
+      sessionGen: number;
+    };
+    let buildState: XrBuildState | null = null;
     let showId: ConcertShowId = 'signal-tower';
     let actIndex = 0;
     let actLoading = false;
@@ -505,6 +521,118 @@ export function XrShowApp() {
       return currentViewpoint;
     }
 
+    function applyOwnStage(rig: RigConfig, preserveSeat = true, preferredOverride?: string): XrShowViewpoint | undefined {
+      if (!engine) return currentViewpoint;
+      activeRig = rig;
+      activeStage = undefined;
+      xrAdmissionDecision = null;
+      engine.setXrCustomAmbience(deriveXrCustomAmbience(rig, true));
+      engine.rebuildRig(rig, undefined);
+      engine.previewRig();
+      spatialGraph?.configureVenue(rig, { isXr: mode === 'xr' });
+      const { foh, obstacles } = engine.getWebXrViewpointContext();
+      viewpoints = ensureClearXrViewpoints(deriveXrShowViewpoints(rig, foh, obstacles), rig, foh);
+      const preferredId = preserveSeat ? (preferredOverride ?? currentViewpoint?.id) : 'foh';
+      currentViewpoint = pickPreservedViewpoint(viewpoints, preferredId);
+      yaw = 0;
+      lookYaw = 0;
+      lookPitch = 0;
+      walkOffset = { x: 0, y: 0, z: 0 };
+      cinemaLook?.reset(false);
+      if (mode !== 'xr') setCinemaPose();
+      return currentViewpoint;
+    }
+
+    function startBuild() {
+      if (!scene || !engine || !easyBuildMod || !buildShowState || !canBuild || buildState !== null || mode !== 'xr') return;
+      const before = easyBuildMod.recipeFromRig(activeRig, buildShowState);
+      if (!before) return;
+      const sessionGen = xrSessionGen;
+      const state: XrBuildState = {
+        phase: 'loading',
+        before,
+        draft: structuredClone(before),
+        tool: null,
+        sessionGen,
+      };
+      buildState = state;
+      const modPromise = stageBuildModPromise ?? (stageBuildModPromise = import('./xrStageBuild'));
+      void modPromise
+        .then(({ XrStageBuild: BuildTool }) => {
+          if (buildState !== state || state.sessionGen !== xrSessionGen || !scene || !engine || !easyBuildMod) return;
+          const activeScene = scene;
+          const mod = easyBuildMod;
+          activeScene.beginIntermission('YOUR STAGE', 'Build', 'Point and pull the trigger', () => {
+            if (buildState !== state || state.sessionGen !== xrSessionGen || !engine || !scene) {
+              scene?.finishIntermission(viewpoints, 'Ready');
+              return;
+            }
+            try {
+              const bareRecipe: EasyRecipe = { ...state.before, crowd: 0, pieces: [] };
+              delete bareRecipe.pieces;
+              const bareRig = mod.buildRigFromRecipe(bareRecipe);
+              applyOwnStage(bareRig, true, 'on-stage');
+              const tool = new BuildTool(state.before, (nextRecipe) => {
+                if (buildState === state && state.phase === 'on') {
+                  state.draft = nextRecipe;
+                }
+              });
+              state.tool = tool;
+              state.phase = 'on';
+              activeScene.setBuildTool(tool);
+              currentViewpoint = activeScene.finishIntermission(viewpoints, 'Ready', 'on-stage');
+            } catch {
+              try {
+                applyOwnStage(mod.buildRigFromRecipe(state.before), true, 'foh');
+              } catch { /* fallback handled by watchdog */ }
+              state.tool?.dispose();
+              buildState = null;
+              activeScene.setBuildTool(null);
+              currentViewpoint = activeScene.finishIntermission(viewpoints, 'Ready');
+            }
+          });
+        })
+        .catch(() => {
+          if (buildState === state) buildState = null;
+          if (state.sessionGen === xrSessionGen && scene) {
+            scene.setBuildUnavailable();
+          }
+        });
+    }
+
+    function finishBuild(save: boolean) {
+      if (!scene || !engine || !easyBuildMod || !buildState || buildState.phase !== 'on' || mode !== 'xr') return;
+      const state = buildState;
+      const mod = easyBuildMod;
+      state.phase = 'leaving';
+      if (!save) {
+        state.draft = state.before;
+      } else if (state.tool) {
+        state.draft = state.tool.result();
+      }
+      const targetRecipe = save ? state.draft : state.before;
+      const activeScene = scene;
+      activeScene.beginIntermission('YOUR STAGE', 'Building', 'Setting up your stage…', () => {
+        if (buildState !== state || state.sessionGen !== xrSessionGen || !engine || !scene) {
+          scene?.finishIntermission(viewpoints, 'Ready');
+          return;
+        }
+        try {
+          applyOwnStage(mod.buildRigFromRecipe(targetRecipe), true);
+        } catch {
+          try {
+            applyOwnStage(mod.buildRigFromRecipe(state.before), true);
+          } catch { /* keep watchdog reveal */ }
+        } finally {
+          state.tool?.dispose();
+          state.tool = null;
+          buildState = null;
+          activeScene.setBuildTool(null);
+          currentViewpoint = activeScene.finishIntermission(viewpoints, 'Ready');
+        }
+      });
+    }
+
     function checkXrAdmission() {
       if (!engine || engine.isContextLost()) {
         xrAdmissionDecision = null;
@@ -776,6 +904,26 @@ export function XrShowApp() {
         void engine?.setSbsMode('off').catch(() => {});
       }
       scene?.cancelIntermission();
+      if (buildState) {
+        const draft = buildState.draft;
+        buildState.tool?.dispose();
+        buildState.tool = null;
+        buildState = null;
+        if (easyBuildMod && engine) {
+          try {
+            const rebuilt = easyBuildMod.buildRigFromRecipe(draft);
+            if (engine.isContextLost()) {
+              activeRig = rebuilt;
+              pendingBuildRig = rebuilt;
+              xrAdmissionDecision = null;
+            } else {
+              applyOwnStage(rebuilt, true);
+              pendingBuildRig = null;
+            }
+          } catch { /* keep current rig if rebuild fails */ }
+        }
+      }
+      xrSessionGen++;
       intermission = null;
       actTrackSwapPending = false;
       autoAdvancedActIndex = -1;
@@ -897,6 +1045,10 @@ export function XrShowApp() {
           },
           createScene(renderer, stage, xrSession, referenceSpace) {
             // Preload lazy optics/catalog/scenery/reflection chunks at show load (never cue time); 0 GPU textures while unused.
+            xrSessionGen++;
+            if (canBuild && !stageBuildModPromise) {
+              stageBuildModPromise = import('./xrStageBuild');
+            }
             void engine?.preloadGoboAtlas();
             void engine?.preloadVerifiedFixtureCatalog();
             void engine?.preloadBeamProfileResolver();
@@ -909,8 +1061,13 @@ export function XrShowApp() {
               concertMode: !isCustom && showId === DETROIT_CONCERT_ID,
               picture,
               ownStage: isCustom,
+              canBuild,
               spots: isEasyStageRig(activeRig) && engine
-                ? () => ({ rig: activeRig, obstacles: engine!.getWebXrViewpointContext().obstacles })
+                ? () => ({
+                  rig: activeRig,
+                  obstacles: engine!.getWebXrViewpointContext().obstacles,
+                  blocks: buildState?.tool ? (x: number, z: number) => buildState!.tool!.blocks(x, z) : undefined,
+                })
                 : undefined,
               actions: {
                 getStatus: status,
@@ -934,6 +1091,9 @@ export function XrShowApp() {
                 toggleSpatialAudio: () => { void setSpatialAudioEnabled(!spatialAudioEnabled); },
                 toggleCrowdBed: () => { setCrowdBedEnabled(!crowdBedEnabled); },
                 dismissSpatialHint,
+                onBuildStart: startBuild,
+                onBuildDone: () => finishBuild(true),
+                onBuildCancel: () => finishBuild(false),
                 onHeadPose: (pos, forward, up, timeSeconds) => {
                   spatialGraph?.updateListenerPose(pos, forward, up, timeSeconds * 1000);
                 },
@@ -1345,6 +1505,11 @@ export function XrShowApp() {
       engine?.setHouseLights(hasHouseLights(isCustom, showId, actIndex) ? houseLightLevel(audio?.playbackSeconds ?? 0) : 0);
       if (mode === 'landing') {
         if (lastCrowdSeatKey) { lastCrowdSeatKey = ''; engine?.setCrowdSeat(null); }
+        if (pendingBuildRig && engine && !engine.isContextLost()) {
+          const rigToRestore = pendingBuildRig;
+          pendingBuildRig = null;
+          applyOwnStage(rigToRestore, true);
+        }
         // Measure after the new venue has rendered with the selected track's opening look.
         if (ready && !actLoading && !pendingScenery && !xrAdmissionDecision) {
           checkXrAdmission();
@@ -1763,6 +1928,19 @@ export function XrShowApp() {
         );
         const sceneryReady = bootDetroit && initialAct ? prepareConcertScenery(initialAct.id) : undefined;
         const deckDetailReady = isEasyStageRig(activeRig) ? engine.loadDeckDetail() : undefined;
+        const canBuildReady = (isCustom && !hasTake && !walk.stage && !walk.crowd && !walk.spectacle && isEasyStageRig(activeRig))
+          ? import('../data/easyBuild').then((mod) => {
+            easyBuildMod = mod;
+            buildShowState = walk.showState;
+            const rec = mod.recipeFromRig(activeRig, walk.showState);
+            if (!rec) return false;
+            const bareRecipe: EasyRecipe = { ...rec, crowd: 0, pieces: [] };
+            delete bareRecipe.pieces;
+            const bareRig = mod.buildRigFromRecipe(bareRecipe);
+            const onStage = deriveXrShowViewpoints(bareRig).find((v) => v.id === 'on-stage');
+            return Boolean(onStage && !onStage.blocked);
+          }).catch(() => false)
+          : undefined;
         engine.previewRig();
         const { foh, obstacles } = engine.getWebXrViewpointContext();
         viewpoints = ensureClearXrViewpoints(deriveXrShowViewpoints(activeRig, foh, obstacles), activeRig, foh);
@@ -1802,7 +1980,7 @@ export function XrShowApp() {
           })();
 
         try {
-          [, xrSupported] = await Promise.all([audioReady, vrReady, modelsReady, spectacleReady, sceneryReady, deckDetailReady]);
+          [, xrSupported, , , , , canBuild] = await Promise.all([audioReady, vrReady, modelsReady, spectacleReady, sceneryReady, deckDetailReady, canBuildReady]).then((res) => [res[0], res[1], res[2], res[3], res[4], res[5], Boolean(res[6])] as const);
         } finally {
           if (escapeTimer !== null) window.clearTimeout(escapeTimer);
           unsubscribeModelStatus?.();
@@ -1855,6 +2033,15 @@ export function XrShowApp() {
           showId, actIndex, actLoading,
           rigVenue: activeRig.venue,
           rigName: activeRig.name,
+          rebuilds: engine?.gizmoDiagnostics().rigRebuildCount ?? 0,
+          pieces: buildShowState ? (easyBuildMod?.recipeFromRig(activeRig, buildShowState)?.pieces ?? []) : [],
+          build: buildState ? {
+            phase: buildState.phase,
+            count: buildState.tool?.status().count ?? buildState.draft.pieces?.length ?? 0,
+            selected: buildState.tool?.status().selected ?? null,
+            armed: buildState.tool?.status().armed ?? null,
+            ok: buildState.tool?.status().ok ?? false,
+          } : null,
           intermissionActive: intermission !== null,
           intermissionPhase: hud?.intermission ?? intermission?.phase ?? null,
           intermissionTitle: intermission?.title ?? null,

@@ -1,0 +1,96 @@
+import assert from 'node:assert/strict';
+import { after, test } from 'node:test';
+import { createServer } from 'vite';
+
+const compiler = await createServer({
+  configFile: false,
+  server: { middlewareMode: true, hmr: false, ws: false },
+  appType: 'custom',
+  optimizeDeps: { noDiscovery: true },
+});
+after(() => compiler.close());
+
+const { EASY_KITS, parseEasyRecipe } = await compiler.ssrLoadModule('/src/data/easyBuild.ts');
+const { XrStageBuild } = await compiler.ssrLoadModule('/src/xr/xrStageBuild.ts');
+
+const aim = (from, to) => [
+  { x: from[0], y: from[1], z: from[2] },
+  { x: to[0] - from[0], y: to[1] - from[1], z: to[2] - from[2] },
+];
+
+test('Sprint 154: XrStageBuild arms, places, rejects red, selects, deletes, undoes, caps at 12, and matches parseEasyRecipe', () => {
+  const arena = { ...EASY_KITS.empty, room: 'arena' };
+  const changes = [];
+  const tool = new XrStageBuild(arena, (next) => changes.push(next));
+  try {
+    // 1. Arm Wing, press, aim beside main deck (x=9, z=0), release -> adds 1 piece
+    tool.arm('w');
+    assert.equal(tool.status().armed, 'w');
+    const [o1, d1] = aim([9, 6, 4], [9, 1.6, 0]);
+    tool.press(o1, d1);
+    assert.equal(tool.status().ok, true);
+    assert.equal(tool.release(), true);
+    assert.equal(tool.status().count, 1);
+    assert.equal(tool.status().armed, null);
+    assert.equal(tool.status().selected, 1);
+    assert.equal(changes.length, 1);
+    assert.equal(tool.blocks(9, 0), true);
+    assert.equal(tool.blocks(20, 20), false);
+
+    // 2. Red box (overlapping main deck DJ booth at x=0, z=0.6) adds none and stays armed
+    tool.arm('w');
+    const [oRed, dRed] = aim([0, 6, 4], [0, 1.6, 0.6]);
+    tool.press(oRed, dRed);
+    assert.equal(tool.status().ok, false);
+    assert.equal(tool.release(), false);
+    assert.equal(tool.status().count, 1);
+    assert.equal(tool.status().armed, 'w');
+    tool.disarm();
+
+    // 3. Select the placed wing, delete it, then undo -> restores piece
+    const [oSel, dSel] = aim([9, 6, 4], [9, 1.2, 0]);
+    assert.equal(tool.press(oSel, dSel), true);
+    assert.equal(tool.status().selected, 1);
+    assert.equal(tool.remove(), true);
+    assert.equal(tool.status().count, 0);
+    assert.equal(tool.undo(), true);
+    assert.equal(tool.status().count, 1);
+
+    // 4. Fill up to 12 pieces (decks + scenery on wings/blocks); 13th must be refused
+    const spots = [
+      ['w', -9, 0],
+      ['b', -9, 2.0],
+      ['b', 9, 2.0],
+      ['b', -9, -2.0],
+      ['b', 9, -2.0],
+      ['b', -6, 4.5],
+      ['b', 6, 4.5],
+      ['b', -3, 4.5],
+      ['b', 3, 4.5],
+      ['m', -9, 0],
+      ['m', 9, 0],
+    ];
+    for (const [kind, x, z] of spots) {
+      if (tool.status().count >= 12) break;
+      tool.arm(kind);
+      const [o, d] = aim([x, 6, z + 3], [x, 1.6, z]);
+      tool.press(o, d);
+      assert.equal(tool.status().ok, true, `expected ${kind} at (${x}, ${z}) to fit`);
+      tool.release();
+    }
+    assert.equal(tool.status().count, 12);
+
+    tool.arm('b');
+    const [o13, d13] = aim([0, 6, 9], [0, 1.6, 6]);
+    tool.press(o13, d13);
+    assert.equal(tool.status().ok, false);
+    assert.equal(tool.release(), false);
+    assert.equal(tool.status().count, 12);
+
+    // 5. result() equals its own parseEasyRecipe
+    const res = tool.result();
+    assert.deepEqual(res, parseEasyRecipe(res));
+  } finally {
+    tool.dispose();
+  }
+});
