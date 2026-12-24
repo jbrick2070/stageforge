@@ -59,11 +59,15 @@ test('Share menu shows Stand on it in VR, updates live, opens XR link, scales QR
 
   // Change stage while Share stays open -> links & QR update
   await page.getByTestId('easy-room-arena').click();
-  await expect
-    .poll(() => page.getByTestId('easy-share-look').getAttribute('href'))
-    .not.toBe(lookHref1);
+  // A disabled button with no href temporarily replaces the link while the QR is rebuilt.
+  await expect.poll(async () => {
+    const href = await page.getByTestId('easy-share-look').getAttribute('href');
+    if (!href || href === lookHref1) return null;
+    const build = new URL(href).searchParams.get('build');
+    return build && JSON.parse(Buffer.from(build, 'base64url').toString('utf8')).room;
+  }).toBe('arena');
   const lookHref2 = await page.getByTestId('easy-share-look').getAttribute('href');
-  expect(await qr.getAttribute('data-url')).toBe(lookHref2);
+  await expect(qr).toHaveAttribute('data-url', lookHref2);
   expect(await page.getByTestId('easy-share-quest').getAttribute('href')).toContain(encodeURIComponent(lookHref2));
 
   // Verify clip box and save .sfshow still work
