@@ -51,6 +51,15 @@ function sortStages(list: readonly MyStageEntry[]): MyStageEntry[] {
   });
 }
 
+function backupCorruptOnce(storage: Storage, raw: string): void {
+  const backupKey = `${MY_STAGES_KEY}.corrupt`;
+  try {
+    if (storage.getItem(backupKey) === null) {
+      storage.setItem(backupKey, raw);
+    }
+  } catch { /* ignore backup error */ }
+}
+
 function readInternal(storage: Storage | null | undefined): {
   ok: boolean;
   stages: MyStageEntry[];
@@ -72,15 +81,11 @@ function readInternal(storage: Storage | null | undefined): {
   try {
     parsed = JSON.parse(raw);
   } catch {
-    try {
-      storage.setItem(`${MY_STAGES_KEY}.corrupt`, raw);
-    } catch { /* ignore backup error */ }
+    backupCorruptOnce(storage, raw);
     return { ok: true, stages: [], readOnly: false };
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    try {
-      storage.setItem(`${MY_STAGES_KEY}.corrupt`, raw);
-    } catch { /* ignore backup error */ }
+    backupCorruptOnce(storage, raw);
     return { ok: true, stages: [], readOnly: false };
   }
   const obj = parsed as StoredPayload;
@@ -89,22 +94,28 @@ function readInternal(storage: Storage | null | undefined): {
   }
   const rawStages = Array.isArray(obj.stages) ? obj.stages : [];
   const stages: MyStageEntry[] = [];
+  let droppedAny = false;
   for (const item of rawStages) {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    if (!item || typeof item !== 'object' || Array.isArray(item)) { droppedAny = true; continue; }
     const rec = item as Record<string, unknown>;
-    if (typeof rec.id !== 'string' || !rec.id.trim()) continue;
+    if (typeof rec.id !== 'string' || !rec.id.trim()) { droppedAny = true; continue; }
     let validRecipe: EasyRecipe;
     try {
       validRecipe = parseEasyRecipe(rec.recipe);
     } catch {
+      droppedAny = true;
       continue;
     }
     const cleanName = sanitizeEasyName(typeof rec.name === 'string' ? rec.name : '') || defaultStageName(stages);
     const savedAt = typeof rec.savedAt === 'number' && Number.isFinite(rec.savedAt) ? rec.savedAt : 0;
     const starred = rec.starred === true;
+    if (stages.length >= MY_STAGES_MAX) {
+      droppedAny = true;
+      break;
+    }
     stages.push({ id: rec.id, name: cleanName, recipe: validRecipe, savedAt, starred });
-    if (stages.length >= MY_STAGES_MAX) break;
   }
+  if (droppedAny) backupCorruptOnce(storage, raw);
   return { ok: true, stages: sortStages(stages), readOnly: false };
 }
 

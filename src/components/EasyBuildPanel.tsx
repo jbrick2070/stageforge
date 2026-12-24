@@ -1200,7 +1200,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
                 aria-label="Confirm AI piece changes"
                 className="easy-confirm-box"
               >
-                <p>This removes {pendingAiConfirm.removed} pieces. Change it?</p>
+                <p>This removes {pendingAiConfirm.removed} {pendingAiConfirm.removed === 1 ? 'piece' : 'pieces'}. Change it?</p>
                 <div className="easy-confirm-actions">
                   <button
                     type="button"

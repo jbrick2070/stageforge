@@ -49,8 +49,14 @@ export function buildAiRecipePrompt(wish: string, current: EasyRecipe | null): s
     body = sanitize(baseLines.filter((l) => l !== exampleLine).join('\n'));
   }
   if (body.length + 1 + safeWish.length > MAX_PROMPT_CHARS) {
-    const budget = Math.max(0, MAX_PROMPT_CHARS - safeWish.length - 1);
-    body = body.slice(0, budget);
+    const tail = sanitize(`${currentLabel}\n${JSON.stringify(seed)}`);
+    const headerLines = baseLines.slice(0, baseLines.indexOf(exampleLine));
+    const budget = Math.max(0, MAX_PROMPT_CHARS - safeWish.length - tail.length - 2);
+    const header = budget > 0 ? sanitize(headerLines.join('\n')).slice(0, budget) : '';
+    body = header ? `${header}\n${tail}` : tail;
+  }
+  if (body.length + 1 + safeWish.length > MAX_PROMPT_CHARS) {
+    body = body.slice(0, Math.max(0, MAX_PROMPT_CHARS - safeWish.length - 1));
   }
   return `${body}\n${safeWish}`;
 }

@@ -5701,11 +5701,10 @@ export class StageEngine {
   }
 
   /**
-   * Test-only hook (`?probe`): set exact deterministic camera position and target without lerp lag.
+   * Frame the perspective camera on a world pose without changing standby or resize-refit state.
    */
-  public setProbeCameraPose(pos: [number, number, number], target: [number, number, number]) {
-    this.previewRig();
-    this.fitCameraOnResize = false;
+  public frameCameraOn(pos: [number, number, number], target: [number, number, number], probe = false) {
+    if (!probe && (this.orthoView || this.webXrLease || this.xrShowLighting)) return;
     this.cameraLerpActive = false;
     this.orbitAuto = false;
     this.camera.position.set(pos[0], pos[1], pos[2]);
@@ -5719,6 +5718,15 @@ export class StageEngine {
       this.refreshCommittedFixtureWorldTransforms();
       this.particles.syncLitFromCommittedState(this.buildParticleLightingUpdate());
     }
+  }
+
+  /**
+   * Test-only hook (`?probe`): set exact deterministic camera position and target without lerp lag.
+   */
+  public setProbeCameraPose(pos: [number, number, number], target: [number, number, number]) {
+    this.previewRig();
+    this.fitCameraOnResize = false;
+    this.frameCameraOn(pos, target, true);
   }
 
   public setCameraPreset(preset: CameraPreset) {

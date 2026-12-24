@@ -12314,7 +12314,7 @@ export const App: React.FC = () => {
             onFrameStage={(p, t) => {
               demoCameraManual.current = true;
               cameraDirectorRef.current?.onManualOrbit();
-              engineRef.current?.setProbeCameraPose(p, t);
+              engineRef.current?.frameCameraOn(p, t);
             }}
           />
         </ErrorBoundary>
