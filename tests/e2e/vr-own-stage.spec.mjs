@@ -1,0 +1,279 @@
+import { expect, test } from '@playwright/test';
+import { installFakeWebXr } from '../support/fake-webxr.mjs';
+
+const QUEST_UA =
+  'Mozilla/5.0 (X11; Linux x86_64; Quest 3) AppleWebKit/537.36 (KHTML, like Gecko) OculusBrowser/41.0.0.0 Chrome/144.0.0.0 VR Safari/537.36';
+
+// 12-piece Festival Easy Build stages (6 decks + 6 scenery, 2 full rows + floor, crowd 1)
+const FEST_TENTACLES =
+  'eyJ2IjoyLCJyb29tIjoiZmVzdGl2YWwiLCJ0cnVzcyI6InN0cmFpZ2h0Iiwic3RhZ2UiOiJwbGFpbiIsImhlaWdodE0iOjExLCJ3aWR0aE0iOjIwLCJyb3dzIjpbImJiYmJiYmJiYiIsInd3d3d3d3d3dyJdLCJmbG9vciI6Imtra2tra2trayIsImNyb3dkIjoxLCJtb29kIjo0LCJoYXplIjowLjYsIm5hbWUiOiJGZXN0IFRlbnRhY2xlcyAxMiIsInBpZWNlcyI6W1sxLCJ3IiwtMTIwMCwwLDQwMCw1MDAsMF0sWzIsInciLDEyMDAsMCw0MDAsNTAwLDBdLFszLCJiIiwtNzUwLDcwMCwyMDAsMjAwLDBdLFs0LCJiIiw3NTAsNzAwLDIwMCwyMDAsMF0sWzUsImMiLDAsNzAwLDI1MCw0MDAsMF0sWzYsInIiLDAsMCw2MDAsMzAwLDQwXSxbNywidCIsLTEyMDAsLTEzMCwxMDAsMCwwXSxbOCwidCIsLTEyMDAsMTMwLDEwMCwwLDBdLFs5LCJ0IiwxMjAwLC0xMzAsMTAwLDAsMF0sWzEwLCJ0IiwxMjAwLDEzMCwxMDAsMCwwXSxbMTEsInQiLC03NTAsNzAwLDEwMCwwLDBdLFsxMiwidCIsNzUwLDcwMCwxMDAsMCwwXV19';
+
+const FEST_MARQUEES =
+  'eyJ2IjoyLCJyb29tIjoiZmVzdGl2YWwiLCJ0cnVzcyI6InN0cmFpZ2h0Iiwic3RhZ2UiOiJwbGFpbiIsImhlaWdodE0iOjExLCJ3aWR0aE0iOjIwLCJyb3dzIjpbImJiYmJiYmJiYiIsInd3d3d3d3d3dyJdLCJmbG9vciI6Imtra2tra2trayIsImNyb3dkIjoxLCJtb29kIjo0LCJoYXplIjowLjYsIm5hbWUiOiJGZXN0IE1hcnF1ZWVzIDEyIiwicGllY2VzIjpbWzEsInciLC0xMjAwLDAsNDAwLDUwMCwwXSxbMiwidyIsMTIwMCwwLDQwMCw1MDAsMF0sWzMsImIiLC03NTAsNzAwLDIwMCwyMDAsMF0sWzQsImIiLDc1MCw3MDAsMjAwLDIwMCwwXSxbNSwiYyIsMCw3MDAsMjUwLDQwMCwwXSxbNiwiciIsMCwwLDYwMCwzMDAsNDBdLFs3LCJtIiwtMTIwMCwtMTMwLDEwMCwwLDBdLFs4LCJtIiwtMTIwMCwxMzAsMTAwLDAsMF0sWzksIm0iLDEyMDAsLTEzMCwxMDAsMCwwXSxbMTAsIm0iLDEyMDAsMTMwLDEwMCwwLDBdLFsxMSwibSIsLTc1MCw3MDAsMTAwLDAsMF0sWzEyLCJtIiw3NTAsNzAwLDEwMCwwLDBdXX0';
+
+// Measured on base 70a5b6d before Sprint 150 (SwiftShader: 62; PW_HARDWARE=1: 58)
+const DETROIT_ACT1_BASE_MAX_EYE_CALLS = 62;
+
+async function handoffEasyStage(page, encoded, { blackout = false } = {}) {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`/?build=${encoded}&probe&no-sw&ui=focused`);
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const rig = window.stageforgeProbe?.rig?.();
+        return rig ? `${rig.name}|${rig.platforms?.length ?? 0}|${rig.props?.length ?? 0}` : '';
+      }),
+    )
+    .toBe('Easy Build stage|7|6');
+  const remixBtn = page.getByRole('button', { name: 'Remix', exact: true });
+  if (await remixBtn.isVisible().catch(() => false)) {
+    await remixBtn.click();
+  }
+  await expect(page.getByTestId('mode-rail-vr')).toBeVisible({ timeout: 20_000 });
+  if (blackout) {
+    await page.keyboard.press('k');
+    await expect
+      .poll(() => page.evaluate(() => window.stageforgeProbe.showStateSummary().blackout))
+      .toBe(true);
+  }
+  await page.getByTestId('mode-rail-vr').click();
+  await expect(page).toHaveURL(/\/xr-show\.html\?walk=[a-zA-Z0-9_-]+$/, { timeout: 20_000 });
+  return page.url();
+}
+
+async function openAndEnterVr(page, walkUrl) {
+  const errors = [];
+  const onErr = (err) => errors.push(err.message);
+  page.on('pageerror', onErr);
+  await installFakeWebXr(page);
+  await page.addInitScript(() => {
+    for (const [key, value] of [
+      ['deviceMemory', 4],
+      ['hardwareConcurrency', 6],
+    ]) {
+      Object.defineProperty(navigator, key, { configurable: true, get: () => value });
+    }
+  });
+  await page.goto(`${walkUrl}&probe&no-sw`);
+  const enterBtn = page.getByRole('button', { name: 'Enter XR Show', exact: true });
+  await expect(enterBtn).toBeEnabled({ timeout: 60_000 });
+  await enterBtn.click();
+  await page.waitForFunction(
+    () => {
+      const show = window.stageforgeXrShowProbe?.read();
+      return show?.mode === 'xr' && show.xr?.lastViews === 2 && show.orientationFadeComplete;
+    },
+    undefined,
+    { timeout: 60_000 },
+  );
+  return { page, errors, dispose: () => page.off('pageerror', onErr) };
+}
+
+async function selectSeat(page, seatId) {
+  await page.waitForFunction(
+    () => window.stageforgeXrShowProbe.read().xr.audience?.inputEnabled,
+    undefined,
+    { timeout: 15_000 },
+  );
+  await page.evaluate(
+    (id) => window.stageforgeXrShowProbe.transientPointer(`seat:${id}`, 'transient-pointer'),
+    seatId,
+  );
+  await page.waitForFunction(
+    (id) => {
+      const show = window.stageforgeXrShowProbe.read();
+      return show.viewpoint === id && show.xr.audience?.blink === null;
+    },
+    seatId,
+    { timeout: 10_000 },
+  );
+}
+
+async function verifyAllSeatsAndSections(page, label) {
+  const pre = await page.evaluate(() => ({
+    rigName: window.stageforgeXrShowProbe.read().rigName,
+    deckDetailActive: window.stageforgeXrShowProbe.opticsDiagnostics()?.deckDetailActive ?? false,
+    viewpointIds: window.stageforgeXrShowProbe.read().viewpointIds,
+  }));
+  expect(pre.rigName, `${label} rigName`).toBe('Easy Build stage');
+  expect(pre.deckDetailActive, `${label} deckDetailActive`).toBe(true);
+  expect(pre.viewpointIds.length, `${label} clear seats`).toBeGreaterThan(0);
+
+  let sectionsMeasured = 0;
+  let totalFramesMeasured = 0;
+  let maxCallsSeen = 0;
+  let maxTrisSeen = 0;
+
+  for (const seatId of pre.viewpointIds) {
+    await selectSeat(page, seatId);
+    for (let section = 0; ; section++) {
+      const row = await page.evaluate(async (idx) => {
+        const probe = window.stageforgeXrShowProbe;
+        probe.jumpToSection(idx);
+        if (probe.read().sectionIndex !== idx) return null;
+        const frames = (count) =>
+          new Promise((resolve) => {
+            let n = count;
+            const step = () => (n-- > 0 ? requestAnimationFrame(step) : resolve());
+            step();
+          });
+        await frames(4);
+        probe.resetXrBudgetPeak();
+        await frames(22);
+        const show = probe.read();
+        return {
+          section: show.sectionLabel,
+          frames: 22,
+          maxEyeCalls: show.xr.budgetPeak.maxEyeCalls,
+          maxEyeTriangles: show.xr.budgetPeak.maxEyeTriangles,
+          fallbackStep: probe.opticsDiagnostics()?.xrBudgetFallbackStep ?? 0,
+        };
+      }, section);
+      if (!row) break;
+      sectionsMeasured++;
+      totalFramesMeasured += row.frames;
+      maxCallsSeen = Math.max(maxCallsSeen, row.maxEyeCalls);
+      maxTrisSeen = Math.max(maxTrisSeen, row.maxEyeTriangles);
+      expect(row.maxEyeCalls, `${label} ${seatId} ${row.section} calls`).toBeLessThanOrEqual(165);
+      expect(row.maxEyeTriangles, `${label} ${seatId} ${row.section} tris`).toBeLessThanOrEqual(420_000);
+      expect(row.fallbackStep, `${label} ${seatId} ${row.section} fallbackStep`).toBe(0);
+    }
+  }
+  expect(sectionsMeasured, `${label} sectionsMeasured`).toBeGreaterThanOrEqual(1);
+  expect(totalFramesMeasured, `${label} totalFramesMeasured`).toBeGreaterThanOrEqual(20);
+
+  // Confirm batching stays steady: after settling 20 frames on a fixed seat/section, draws 10 and 120 frames later match within ±3
+  if (pre.viewpointIds.includes('front-row')) {
+    await selectSeat(page, 'front-row');
+  }
+  const steady = await page.evaluate(async () => {
+    const p = window.stageforgeXrShowProbe;
+    p.jumpToSection(1);
+    const frames = (count) =>
+      new Promise((resolve) => {
+        let n = count;
+        const step = () => (n-- > 0 ? requestAnimationFrame(step) : resolve());
+        step();
+      });
+    await frames(25);
+    await frames(10);
+    const s10 = p.read();
+    const d10 = p.opticsDiagnostics();
+    await frames(110);
+    const s120 = p.read();
+    const d120 = p.opticsDiagnostics();
+    return {
+      c10: s10.xr.maxEyeCalls,
+      c120: s120.xr.maxEyeCalls,
+      vm120: d120?.venueMerge?.batches ?? 0,
+      rel120: d120?.batcher?.released ?? -1,
+      tris120: s120.xr.maxEyeTriangles,
+      d10Rel: d10?.batcher?.released ?? -1,
+    };
+  });
+  console.log(`S150_STEADY_${label.toUpperCase()}=${JSON.stringify(steady)}`);
+  expect(steady.vm120, `${label} venueMerge active`).toBeGreaterThanOrEqual(1);
+  expect(steady.rel120, `${label} no released batches`).toBe(0);
+  expect(Math.abs(steady.c120 - steady.c10), `${label} steady per-eye draws c10=${steady.c10} c120=${steady.c120}`).toBeLessThanOrEqual(3);
+  return { maxCallsSeen, maxTrisSeen, steady };
+}
+
+test('Sprint 150: 12-piece Festival stages stay inside Quest budget with real decks', async ({ browser }, info) => {
+  test.setTimeout(360_000);
+
+  const runCase = async (encoded, { blackout = false, label, captureFrontRow = false }) => {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await ctx.newPage();
+    try {
+      const walkUrl = await handoffEasyStage(page, encoded, { blackout });
+      const xr = await openAndEnterVr(page, walkUrl);
+      try {
+        if (blackout) {
+          const diag = await xr.page.evaluate(() => ({
+            rigName: window.stageforgeXrShowProbe.read().rigName,
+            deckDetailActive: window.stageforgeXrShowProbe.opticsDiagnostics()?.deckDetailActive ?? false,
+          }));
+          expect(diag).toEqual({ rigName: 'Easy Build stage', deckDetailActive: true });
+        } else {
+          const stats = await verifyAllSeatsAndSections(xr.page, label);
+          console.log(`S150_${label.toUpperCase()}=${JSON.stringify(stats)}`);
+          if (captureFrontRow && (await xr.page.evaluate(() => window.stageforgeXrShowProbe.read().viewpointIds)).includes('front-row')) {
+            await selectSeat(xr.page, 'front-row');
+            await xr.page.evaluate(() => {
+              const p = window.stageforgeXrShowProbe;
+              p.jumpToSection(3);
+              if (p.read().hudOpen) p.transientPointer('hide-hud', 'transient-pointer');
+            });
+            await xr.page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r)))));
+            await xr.page.screenshot({ path: info.outputPath('s150-front-row.png') });
+          }
+        }
+        expect(xr.errors).toEqual([]);
+      } finally {
+        xr.dispose();
+      }
+    } finally {
+      await ctx.close();
+    }
+  };
+
+  await runCase(FEST_TENTACLES, { label: 'tentacles', captureFrontRow: true });
+  await runCase(FEST_TENTACLES, { blackout: true, label: 'tentacles-blackout' });
+  await runCase(FEST_MARQUEES, { label: 'marquees' });
+});
+
+test('Sprint 150: Detroit Act 1 keeps deckDetailActive false and baseline peak draws', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const ctx = await browser.newContext({
+    userAgent: QUEST_UA,
+    hasTouch: true,
+    isMobile: true,
+  });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  try {
+    await installFakeWebXr(page);
+    await page.addInitScript(() => {
+      for (const [key, value] of [
+        ['deviceMemory', 4],
+        ['hardwareConcurrency', 6],
+      ]) {
+        Object.defineProperty(navigator, key, { configurable: true, get: () => value });
+      }
+    });
+    await page.goto('/xr-show.html?concert=detroit&act=1&probe&no-sw');
+    await page.getByRole('button', { name: 'Enter XR Show', exact: true }).click({ timeout: 60_000 });
+    await page.waitForFunction(
+      () => {
+        const s = window.stageforgeXrShowProbe?.read();
+        return s?.mode === 'xr' && s.xr?.lastViews === 2 && s.orientationFadeComplete;
+      },
+      undefined,
+      { timeout: 60_000 },
+    );
+    const res = await page.evaluate(async () => {
+      const p = window.stageforgeXrShowProbe;
+      const frames = (n) =>
+        new Promise((resolve) => {
+          let left = n;
+          const step = () => (left-- > 0 ? requestAnimationFrame(step) : resolve());
+          step();
+        });
+      await frames(6);
+      p.resetXrBudgetPeak();
+      await frames(24);
+      const s = p.read();
+      return {
+        deckDetailActive: p.opticsDiagnostics()?.deckDetailActive ?? false,
+        maxEyeCalls: s.xr.budgetPeak.maxEyeCalls,
+      };
+    });
+    expect(res.deckDetailActive).toBe(false);
+    console.log('DETROIT_ACT1_NOW=' + JSON.stringify(res));
+    expect(res.maxEyeCalls).toBeLessThanOrEqual(DETROIT_ACT1_BASE_MAX_EYE_CALLS);
+    expect(errors).toEqual([]);
+  } finally {
+    await ctx.close();
+  }
+});

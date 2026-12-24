@@ -59,6 +59,7 @@ The show page opens on the show with the menu closed. This section is about that
 - **Softer lamp halos and LED wall glow:** lamps show a wider, softer halo in the headset show, and flat main LED walls add a soft edge glow in the wall colours (off on curved walls, tilted screens, Signal Tower, and blackout).
 - **In the Crowd seat:** a fifth seat, **CROWD** (key `5`), stands on the audience floor facing the stage.
 - **On-Stage seat on Easy Build stages:** picks the nearest clear, level spot on the decks (keeping away from the DJ booth, scenery feet, deck gaps, and trusses lower than 2.9 m).
+- **Real decks on Easy Build stages:** stages made in Easy Build show their stairs, aluminium frame edge, and cloth skirt in the headset while keeping stairs clear of scenery feet.
 - **Flat view:** on a desktop or phone, the `Headphones? Turn on Spatial Audio` offer sits inside the controls panel and is hidden with it.
 - **Picture size:** on a Quest the show starts at three quarters of full size. It grows while frames arrive in time and shrinks when they come late. If the browser ignores that, the edges of the picture get softer instead.
 

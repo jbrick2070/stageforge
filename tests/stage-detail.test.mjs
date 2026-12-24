@@ -331,3 +331,23 @@ test('standalone main deck and centred raiser GLBs contain clear generated acces
     if (elevated.length) assert.equal(new THREE.Box3().setFromPoints(elevated).intersectsBox(booth), false);
   }
 });
+
+test('Sprint 150: Easy Build deck stairs stay clear of marquee feet beside a raised block', () => {
+  const rig = {
+    ...rigWith(platform('main', 0, 0, 10, 6, 1.2), platform('riser', -2, 0, 2, 2, 2.0)),
+    name: 'Easy Build Arena',
+    venue: 'arena',
+    props: [{ id: 'm1', kind: 'marquee', x: 0.2, z: 0, scale: 1, rotation: 0, color: '#ffffff' }],
+  };
+  const { flights } = layoutDeckAccess(rig);
+  const foot = { left: 0.2 - 0.9, right: 0.2 + 0.9, back: -0.9, front: 0.9 };
+  for (const f of flights) {
+    const run = (f.risers - 1) * 0.28 + 0.22;
+    const end = f.edge.fixed + f.edge.side * run;
+    const rect = f.edge.alongX
+      ? { left: f.center - f.width / 2, right: f.center + f.width / 2, back: Math.min(f.edge.fixed, end), front: Math.max(f.edge.fixed, end) }
+      : { left: Math.min(f.edge.fixed, end), right: Math.max(f.edge.fixed, end), back: f.center - f.width / 2, front: f.center + f.width / 2 };
+    const overlaps = rect.left < foot.right && rect.right > foot.left && rect.back < foot.front && rect.front > foot.back;
+    assert.equal(overlaps, false, `stair flight overlaps marquee foot: ${JSON.stringify(rect)}`);
+  }
+});

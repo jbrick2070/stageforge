@@ -51,6 +51,7 @@ import {
   nextClearXrViewpoint,
   type XrShowViewpoint,
 } from './xrShowChoreography';
+import { isEasyStageRig } from '../data/concertLighting';
 import { isSignalTower, SIGNAL_TOWER, SIGNAL_TOWER_STAGE } from '../data/signalTower';
 import { createXrLookDeckState, evaluateXrLookDeck, stepXrLookDeck, type XrLookDeckState } from './xrShowLooks';
 import {
@@ -1757,6 +1758,7 @@ export function XrShowApp() {
           },
         );
         const sceneryReady = bootDetroit && initialAct ? prepareConcertScenery(initialAct.id) : undefined;
+        const deckDetailReady = isEasyStageRig(activeRig) ? engine.loadDeckDetail() : undefined;
         engine.previewRig();
         const { foh, obstacles } = engine.getWebXrViewpointContext();
         viewpoints = ensureClearXrViewpoints(deriveXrShowViewpoints(activeRig, foh, obstacles), activeRig, foh);
@@ -1796,7 +1798,7 @@ export function XrShowApp() {
           })();
 
         try {
-          [, xrSupported] = await Promise.all([audioReady, vrReady, modelsReady, spectacleReady, sceneryReady]);
+          [, xrSupported] = await Promise.all([audioReady, vrReady, modelsReady, spectacleReady, sceneryReady, deckDetailReady]);
         } finally {
           if (escapeTimer !== null) window.clearTimeout(escapeTimer);
           unsubscribeModelStatus?.();

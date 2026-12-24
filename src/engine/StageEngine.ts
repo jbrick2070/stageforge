@@ -859,6 +859,7 @@ export class StageEngine {
   private platformDeck?: THREE.Group;
   private deckAssembly?: THREE.Group;
   private stageDetail?: typeof import('./stageDetail') | null;
+  private stageDetailPromise?: Promise<void>;
   private venueShellMod?: typeof import('./venueShellMesh');
   private pendingVenueShellLoad: Promise<void> | null = null;
   private filteredDeckKey = '';
@@ -6877,12 +6878,26 @@ export class StageEngine {
     }
   }
 
+  public loadDeckDetail(): Promise<void> {
+    if (this.stageDetail || this.disposed) return Promise.resolve();
+    if (this.stageDetailPromise) return this.stageDetailPromise;
+    this.stageDetail = null;
+    this.stageDetailPromise = import('./stageDetail').then(detail => {
+      if (this.disposed) return;
+      this.stageDetail = detail;
+      this.syncDeckDetail();
+    }).catch(console.warn);
+    return this.stageDetailPromise;
+  }
+
   private syncDeckDetail(rebuildBatcher = true) {
-    if (!this.stageDetail || !this.currentRig || this.xrShowLighting) return;
-    const trussChanged = this.stageDetail.updateStageDetail(this.currentRig, this.mats, !this.webXrLease, this.renderTier === 'high',
-      this.deckAssembly, this.platformDeck, this.filteredDeckKey ? this.layerAccess.hidden : undefined,
-      this.trussPods, this.venueRoot, this.lastRebuildStage?.venue);
-    if (trussChanged && rebuildBatcher) this.batcher?.rebuild(this.rigGroup);
+    if (!this.stageDetail || !this.currentRig || (this.xrShowLighting && !isEasyStageRig(this.currentRig))) return;
+    const xrOwn = Boolean(this.xrShowLighting);
+    const trussChanged = this.stageDetail.updateStageDetail(this.currentRig, this.mats, xrOwn ? true : !this.webXrLease,
+      xrOwn ? false : this.renderTier === 'high', this.deckAssembly, this.platformDeck,
+      this.filteredDeckKey ? this.layerAccess.hidden : undefined,
+      this.trussPods, xrOwn ? undefined : this.venueRoot, this.lastRebuildStage?.venue);
+    if ((trussChanged || xrOwn) && rebuildBatcher) this.batcher?.rebuild(this.rigGroup);
     this.linkedMeshes = undefined;
   }
 
@@ -8811,12 +8826,7 @@ export class StageEngine {
             this.sbsStereoView.renderPair(this.renderer, this.scene, this.camera, this.sbsStageTarget);
           } else this.renderViewport();
           if (this.stageDetail === undefined && !this.xrShowLighting && !this.webXrLease && !offline) {
-            this.stageDetail = null;
-            void import('./stageDetail').then(detail => {
-              if (this.disposed) return;
-              this.stageDetail = detail;
-              this.syncDeckDetail();
-            }).catch(console.warn);
+            void this.loadDeckDetail();
           }
         } else {
           // Three binds the XR layer before this callback. Keep it bound for the clear-only frame.

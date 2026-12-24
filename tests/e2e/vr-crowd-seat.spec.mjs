@@ -44,13 +44,13 @@ const checkAllSections = async (page) => {
         section: show.sectionLabel,
         maxEyeCalls: show.xr.budgetPeak.maxEyeCalls,
         maxEyeTriangles: show.xr.budgetPeak.maxEyeTriangles,
-        dropped: show.xr.droppedOptics ?? [],
+        fallbackStep: probe.opticsDiagnostics()?.xrBudgetFallbackStep ?? 0,
       };
     }, section);
     if (!row) break;
     expect(row.maxEyeCalls, `Act ${row.act} ${row.section} calls`).toBeLessThanOrEqual(165);
     expect(row.maxEyeTriangles, `Act ${row.act} ${row.section} tris`).toBeLessThanOrEqual(420_000);
-    expect(row.dropped, `Act ${row.act} ${row.section} dropped`).toEqual([]);
+    expect(row.fallbackStep, `Act ${row.act} ${row.section} xrBudgetFallbackStep`).toBe(0);
   }
 };
 

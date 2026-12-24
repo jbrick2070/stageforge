@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { sceneryFeet } from '../data/easyPieces';
 import { getPlatforms, stageSurfaceHeight } from '../data/stageDesign';
 import { DJ_BOOTH_DEPTH, DJ_BOOTH_HEIGHT, DJ_BOOTH_STRIP_DEPTH, DJ_BOOTH_STRIP_Z, DJ_BOOTH_WIDTH, DJ_BOOTH_Z,
   GRID_HEIGHT, stageBayWidth, subwooferPositions } from '../data/stageEquipment';
@@ -129,6 +130,20 @@ export function layoutDeckAccess(rig: RigConfig, authoredRig = rig, authoredAcce
   }
   const reservedBoxes = authoredAccess?.reservedBoxes;
   const occupied: Array<{ left: number; right: number; back: number; front: number }> = [];
+  if (authoredRig.name === 'Easy Build stage') {
+    for (const prop of authoredRig.props ?? []) {
+      for (const foot of sceneryFeet(prop.kind, prop.x, prop.z, prop.scale, prop.rotation)) {
+        let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+        for (const pt of foot.corners) {
+          if (pt.x < minX) minX = pt.x;
+          if (pt.x > maxX) maxX = pt.x;
+          if (pt.z < minZ) minZ = pt.z;
+          if (pt.z > maxZ) maxZ = pt.z;
+        }
+        occupied.push({ left: minX - 0.3, right: maxX + 0.3, back: minZ - 0.3, front: maxZ + 0.3 });
+      }
+    }
+  }
   const floorObstacles: typeof occupied = [];
   const booth = rig.audioRig?.djBooth ? {
     left: -DJ_BOOTH_WIDTH / 2, right: DJ_BOOTH_WIDTH / 2,
@@ -441,6 +456,7 @@ export function updateDeckDetail(assembly: THREE.Group, fallback: THREE.Object3D
   const authoredAccess = buildAuthoredAccessReservations(authoredRig, venue);
   const accessKey = authoredAccess?.accessKey ?? '';
 
+  const isXrShow = !desktop && typeof window !== 'undefined' && window.location?.pathname?.includes('xr-show');
   let detail = details.get(assembly);
   if (detail && (detail.fallback !== fallback || detail.accessKey !== accessKey)) {
     detail.root.removeFromParent();
@@ -467,7 +483,7 @@ export function updateDeckDetail(assembly: THREE.Group, fallback: THREE.Object3D
     frame.addTo(root, 'Aluminium deck frame', mats.aluminumTruss, 'preview');
     const velvet = desktop ? createPleatedVelvetMaterial(0x131318, 0x3b3a3c)
       : new THREE.MeshStandardMaterial({ color: 0x141419, roughness: 0.93 });
-    if (!desktop && typeof window !== 'undefined' && window.location?.pathname?.includes('xr-show')) {
+    if (isXrShow) {
       attachVenuePbrAsync(velvet, 'fox-velvet', { colorHex: 0x26222c, albedoOnly: true, anisotropy: 1 });
     }
     velvet.side = THREE.FrontSide;
@@ -487,6 +503,7 @@ export function updateDeckDetail(assembly: THREE.Group, fallback: THREE.Object3D
     details.set(assembly, detail);
   }
   if (detail) {
+    if (isXrShow) detail.hidden.userData.noBatch = enabled;
     detail.hidden.visible = !enabled;
     detail.root.visible = enabled;
   }
