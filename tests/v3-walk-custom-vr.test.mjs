@@ -22,11 +22,13 @@ const {
   deriveXrCustomAmbience,
   deriveXrShowViewpoints,
   easyOnStageLanding,
+  easyStageObstacles,
   ensureClearXrViewpoints,
   IDENTITY_XR_AMBIENCE,
   nextClearXrViewpoint,
   synthesizeFallbackFohViewpoint,
 } = await compiler.ssrLoadModule('/src/xr/xrShowChoreography.ts');
+const { sceneryFeet } = await compiler.ssrLoadModule('/src/data/easyPieces.ts');
 const { computeVenueBounds } = await compiler.ssrLoadModule('/src/data/venueBounds.ts');
 const { stageSurfaceHeight } = await compiler.ssrLoadModule('/src/data/stageDesign.ts');
 const { EASY_KITS, buildRigFromRecipe } = await compiler.ssrLoadModule('/src/data/easyBuild.ts');
@@ -237,6 +239,24 @@ test('Sprint 149: Easy Build On-Stage lands on clear level deck, avoids scenery/
   const elapsed = performance.now() - t0;
   assert.ok(elapsed < 200, `easyOnStageLanding took ${elapsed.toFixed(1)} ms`);
   assert.equal(hugeSeat.blocked, undefined);
+});
+
+test('Sprint 149: easyStageObstacles foot circles match sceneryFeet centres and enclose each foot', () => {
+  const baseArena = buildRigFromRecipe({ ...EASY_KITS.empty, room: 'arena' });
+  for (const kind of ['marquee', 'arch', 'star', 'tentacle']) {
+    const prop = { id: `p-${kind}`, kind, x: 1.5, z: -0.5, scale: 1, rotation: 35, color: '#ffffff' };
+    const rig = { ...baseArena, audioRig: { ...baseArena.audioRig, djBooth: false }, floorFx: [], props: [prop] };
+    const obstacles = easyStageObstacles(rig);
+    const feet = sceneryFeet(kind, prop.x, prop.z, prop.scale, prop.rotation);
+    for (const foot of feet) {
+      const match = obstacles.find(o => Math.hypot(o.x - foot.cx, o.z - foot.cz) < 0.02);
+      assert.ok(match, `${kind} missing obstacle circle at foot (${foot.cx.toFixed(2)}, ${foot.cz.toFixed(2)})`);
+      for (const corner of foot.corners) {
+        const dist = Math.hypot(corner.x - match.x, corner.z - match.z);
+        assert.ok(dist <= match.radius + 0.02, `${kind} foot corner (${dist.toFixed(3)}) outside circle radius ${match.radius}`);
+      }
+    }
+  }
 });
 
 test('Sprint 149: Detroit acts and Signal Tower keep exact baseline viewpoints', () => {
