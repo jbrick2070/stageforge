@@ -7,7 +7,6 @@ import {
   FolderOpen,
   Glasses,
   Import,
-  Music,
   Play,
   Sparkles,
   Trash2,
@@ -50,7 +49,7 @@ export interface StartPanelProps {
 }
 
 const FOCUSABLE_SELECTOR =
-  'button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  'button:not([disabled]), a[href], input:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
 
 function formatKindBadge(kind: string): string {
   if (kind === 'sfshow') return '.sfshow';
@@ -190,58 +189,82 @@ export const StartPanel: React.FC<StartPanelProps> = ({
             Watch a live show, build your own stage, or light up your own song.
           </p>
 
-          {/* Featured Live Show */}
-          <div className="start-panel-hero-grid" role="group" aria-label="Featured live shows">
+          {/* Featured Three Picture Cards */}
+          <div className="start-pic-grid" role="group" aria-label="Featured ways to start">
             {canPlayDetroit && (
               <button
-                ref={primaryBtnRef}
                 type="button"
-                className="start-hero-card is-detroit"
+                className="start-pic-card"
                 data-testid="start-watch-detroit"
                 disabled={busy}
                 onClick={onWatchDetroit}
               >
-                <span className="start-hero-badge">7-ACT LIVE CONCERT</span>
-                <strong>
-                  <Play size={16} aria-hidden="true" />
-                  <span>Watch Detroit</span>
-                </strong>
-                <small>Auto-playing tour across 6 iconic Detroit venues with synchronized music &amp; crowd</small>
+                <img
+                  src={`${import.meta.env.BASE_URL}kits/detroit.webp`}
+                  alt=""
+                  width={480}
+                  height={270}
+                  className="start-pic-img"
+                  onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                />
+                <div className="start-pic-body">
+                  <strong>Watch a show</strong>
+                  <small>Detroit: seven acts with lights, lasers and a crowd.</small>
+                </div>
               </button>
             )}
-          </div>
-
-          {/* Primary Actions */}
-          <div className="start-panel-actions-grid" role="group" aria-label="Show workspace actions">
             {onBuildStage && (
               <button
+                ref={!canPlayDetroit ? primaryBtnRef : undefined}
                 type="button"
-                className="start-action-tile"
+                className={`start-pic-card${!canPlayDetroit ? ' is-primary-card' : ''}`}
                 data-testid="start-easy-build"
                 disabled={busy}
                 onClick={onBuildStage}
               >
-                <DraftingCompass size={18} aria-hidden="true" />
-                <span>Build a stage</span>
-                <small>Pick parts, drop them on the truss</small>
+                <img
+                  src={`${import.meta.env.BASE_URL}kits/club.webp`}
+                  alt=""
+                  width={480}
+                  height={270}
+                  className="start-pic-img"
+                  onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                />
+                <div className="start-pic-body">
+                  <strong>Make your stage</strong>
+                  <small>Pick one, then change what you like.</small>
+                </div>
               </button>
             )}
             {onUseMySong && (
               <button
                 type="button"
-                className="start-action-tile"
+                className="start-pic-card"
                 data-testid="start-use-song"
                 disabled={busy}
                 onClick={() => songInputRef.current?.click()}
               >
-                <Music size={18} aria-hidden="true" />
-                <span>Use my song</span>
-                <small>Pick a song and watch the lights follow it</small>
+                <img
+                  src={`${import.meta.env.BASE_URL}kits/laser-dome.webp`}
+                  alt=""
+                  width={480}
+                  height={270}
+                  className="start-pic-img"
+                  onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                />
+                <div className="start-pic-body">
+                  <strong>Use your song</strong>
+                  <small>Lights follow the music from your own file.</small>
+                </div>
               </button>
             )}
+          </div>
+
+          <div className="start-open-row">
             <button
+              ref={!canPlayDetroit && !onBuildStage ? primaryBtnRef : undefined}
               type="button"
-              className="start-action-tile"
+              className={`start-open-btn${!canPlayDetroit && !onBuildStage ? ' ldi-btn is-vegas-primary' : ''}`}
               data-testid="start-open-show"
               disabled={busy}
               onClick={() => {
@@ -252,7 +275,7 @@ export const StartPanel: React.FC<StartPanelProps> = ({
                 }
               }}
             >
-              <FolderOpen size={18} aria-hidden="true" />
+              <FolderOpen size={16} aria-hidden="true" />
               <span>Open Show…</span>
               <small>.sfshow, .zip, .json</small>
             </button>
@@ -262,7 +285,6 @@ export const StartPanel: React.FC<StartPanelProps> = ({
             <summary data-testid="start-more-toggle">More</summary>
             <div className="start-panel-actions-grid" role="group" aria-label="More start options">
               <button
-                ref={!canPlayDetroit ? primaryBtnRef : undefined}
                 type="button"
                 className="start-action-tile"
                 data-testid="start-play-signal-tower"
@@ -464,24 +486,19 @@ export const StartPanel: React.FC<StartPanelProps> = ({
               >
                 <span>LDI Vegas Board</span>
               </button>
-              <button
-                type="button"
-                className="start-footer-link"
-                disabled={busy}
-                onClick={onEnterStage}
-              >
-                <span>Enter Live Stage</span>
-              </button>
-              <button
-                type="button"
-                className="ldi-btn is-vegas-primary start-enter-btn"
-                data-testid="start-main-door"
-                disabled={busy}
-                onClick={canPlayDetroit ? onWatchDetroit : onEnterStage}
-              >
-                <Play size={14} aria-hidden="true" />
-                <span>Start the show</span>
-              </button>
+              {canPlayDetroit && (
+                <button
+                  ref={primaryBtnRef}
+                  type="button"
+                  className="ldi-btn is-vegas-primary start-enter-btn"
+                  data-testid="start-main-door"
+                  disabled={busy}
+                  onClick={onWatchDetroit}
+                >
+                  <Play size={14} aria-hidden="true" />
+                  <span>Start the show</span>
+                </button>
+              )}
             </div>
           </footer>
         </div>

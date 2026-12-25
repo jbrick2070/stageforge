@@ -1,5 +1,118 @@
+.start-pic-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.start-pic-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  text-align: left;
+  padding: 0;
+  border-radius: 10px;
+  border: 1px solid #343a44;
+  background: rgba(24, 28, 35, 0.92);
+  color: #edf2f7;
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.start-pic-card:hover:not(:disabled) {
+  border-color: #6f8699;
+  background: rgba(31, 37, 46, 0.96);
+}
+
+.start-pic-card.is-primary-card {
+  border-color: #568e80;
+  background: #233933;
+  color: #e6fff8;
+}
+
+.start-pic-img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  height: auto;
+  object-fit: cover;
+  background: #0d1015;
+}
+
+.start-pic-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+}
+
+.start-pic-body strong {
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: #f8fafc;
+}
+
+.start-pic-body small {
+  font-size: 12px;
+  line-height: 1.35;
+  color: #a9b4c2;
+}
+
+.start-open-row {
+  display: flex;
+  margin-bottom: 6px;
+}
+
+.start-open-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 6px 14px;
+  border-radius: 8px;
+  border: 1px solid #383e47;
+  background: rgba(24, 28, 35, 0.9);
+  color: #e2e8f0;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.start-open-btn:hover:not(:disabled) {
+  border-color: #6f8699;
+}
+
+.start-open-btn small {
+  font-size: 11px;
+  font-weight: 400;
+  color: #94a3b8;
+}
+
+@media (max-width: 719px) {
+  .start-pic-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .start-pic-card {
+    flex-direction: row;
+    align-items: center;
+  }
+
+  .start-pic-img {
+    width: 120px;
+    flex: none;
+    align-self: stretch;
+  }
+
+  .start-pic-body {
+    padding: 8px 10px;
+  }
+}
+
 .start-more {
-  margin-top: 10px;
+  margin-top: 8px;
 }
 
 .start-more > summary {

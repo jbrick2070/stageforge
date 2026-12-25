@@ -69,7 +69,7 @@ test('production builds emit a relative manifest and scoped precache under /stag
     assert.ok(settings.xrPrecache.some(path => /(?:^|\/)stageDetail-[^/]+\.js$/.test(path)), 'stageDetail lazy chunk must be in xrPrecache');
     assert.ok(settings.xrPrecache.some(path => /(?:^|\/)easyShare-[^/]+\.js$/.test(path)), 'easyShare lazy chunk must be in xrPrecache');
     assert.ok(settings.xrPrecache.some(path => /(?:^|\/)xrStageBuild-[^/]+\.js$/.test(path)), 'xrStageBuild lazy chunk must be in xrPrecache');
-    for (const kit of ['kits/club.webp', 'kits/festival.webp', 'kits/laser-dome.webp', 'kits/empty.webp', 'kits/catwalk.webp', 'kits/towers.webp', 'kits/deep-sea.webp', 'kits/gate.webp']) {
+    for (const kit of ['kits/club.webp', 'kits/festival.webp', 'kits/laser-dome.webp', 'kits/empty.webp', 'kits/catwalk.webp', 'kits/towers.webp', 'kits/deep-sea.webp', 'kits/gate.webp', 'kits/detroit.webp']) {
       assert.ok(settings.editorPrecache.includes(kit), `editorPrecache must include ${kit}`);
     }
     assert.equal(new Set(paths).size, paths.length);

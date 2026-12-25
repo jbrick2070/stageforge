@@ -91,6 +91,16 @@
       "timestampSeconds": 45,
       "quality": 0.8,
       "sha256": "7e756ac35361d946a2ab7000721efb783124277a41d19dfee55c57a3532e6e5a"
+    },
+    {
+      "path": "public/kits/detroit.webp",
+      "shows": "Detroit 7-Act Concert Act 1 (Grand Fox Theatre) lit at 75 s with golden arch, red proscenium, tower sconces, and beams",
+      "bytes": 8578,
+      "width": 480,
+      "height": 270,
+      "timestampSeconds": 75,
+      "quality": 0.8,
+      "sha256": "5a5b6887c33bbcea869dcb30482b294fdc9216872774769e0f2b8b269a6e679f"
     }
   ]
 }

@@ -11,7 +11,7 @@ In **Watch**, **Lights**, and **Build**, **Space** plays and pauses the music, w
 
 ## Start Panel
 
-On first visit, the **Start a Show** panel highlights three plain choices: **Watch Detroit**, **Build a stage**, and **Open Show…**. Advanced options sit inside the collapsible **More** fold: **Play Signal Tower**, **Start with Signal Tower**, **Empty stage**, **Import MVR…**, **One-Tap XR Show**, the DMX-off default note, and the rig/resolution readout.
+On first visit, the **Start a Show** panel highlights three picture cards (**Watch a show**, **Make your stage**, and **Use your song**) above one primary **Start the show** button and **Open Show…**. Advanced options sit inside the collapsible **More** fold: **Play Signal Tower**, **Start with Signal Tower**, **Empty stage**, **Import MVR…**, **One-Tap XR Show**, the DMX-off default note, and the rig/resolution readout.
 
 ## Who's Driving the Lights
 

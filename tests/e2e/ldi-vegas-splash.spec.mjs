@@ -35,8 +35,8 @@ test('First visitor launch displays the clean Start Panel with actions, resoluti
   // Toggle "Don't show on startup" persists to localStorage
   await startPanel.getByLabel("Don't show on startup").check();
 
-  // Enter Live Stage dismisses Start Panel
-  await startPanel.getByRole('button', { name: 'Enter Live Stage', exact: true }).click();
+  // Close dismisses Start Panel
+  await startPanel.getByRole('button', { name: 'Enter live stage', exact: true }).click();
   await expect(startPanel).toBeHidden();
 
   // TopBar resolution indicator and Display & safety readout show live resolution

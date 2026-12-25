@@ -1,6 +1,6 @@
 # StageForge 3D
 
-StageForge is an open-source concert stage designer and simulator for Windows, Apple Silicon Macs and desktop browsers. Build a stage, program cues, and record or replay a performance from the lighting desk. Phones open in the player, with **Show desk** available when needed.
+StageForge is an open-source concert stage designer and simulator for Windows, Apple Silicon Macs and desktop browsers. Build a stage, program cues, and record or replay a performance from the lighting desk. Phones open in the player, with **Show desk** available when needed. On first launch, **Start a Show** opens with three picture cards (**Watch a show**, **Make your stage**, and **Use your song**) and one **Start the show** button.
 
 [Launch StageForge in your browser](https://jbrick2070.github.io/stageforge/)
 
