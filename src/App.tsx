@@ -7,6 +7,7 @@ import type { EnginePostPipelineLike, StageEngineRuntime } from './engine/engine
 import { createViewportNav3d, isNavFlightKey, type ViewportNavController } from './engine/viewportNav3d';
 import type { LuxOverlaySummary } from './engine/luxOverlayView';
 import { DEFAULT_SECTION_CLIP_STATE, type LinkedViewMode, type SectionClipState } from './engine/linkedViewState';
+import type { StillCaptureHost } from './capture/stillCapture';
 import type { DetailedHumanDisplay } from './engine/detailedHumans';
 import type { SecondaryScreenState } from './engine/StageScreens';
 import {
@@ -12373,6 +12374,14 @@ export const App: React.FC = () => {
             onPatchLed={(p) => patchDeskLed(p, { keepDirector: true })}
             onApplyLook={applyEasyLook}
             captureThumb={(o) => (isBlackout() ? null : engineRef.current?.captureJpeg(o) ?? null)}
+            getPosterHost={(): StillCaptureHost | 'rec' | 'dark' | 'none' => {
+              if (captureRecordingActiveRef.current) return 'rec';
+              if (isBlackout() || showStateRef.current.masterDimmer <= 0) return 'dark';
+              const h = engineRef.current?.getCaptureBindings()?.stillHost;
+              if (!h) return 'none';
+              previewRig();
+              return h;
+            }}
             autoLights={showState.autoDirector}
             onResumeAutoLights={resumeAutoLights}
             songStatus={songSections}

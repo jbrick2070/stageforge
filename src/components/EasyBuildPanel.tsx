@@ -19,6 +19,7 @@ import {
 } from '../data/stagePictures';
 import { songStatusText, type SongSectionsStatus } from '../audio/songSections';
 import type { DemoTrackMap } from '../data/demoTrack';
+import type { StillCaptureHost } from '../capture/stillCapture';
 import type { HardwareType } from '../data/equipmentCatalog';
 import type { CameraPreset, RigConfig, ShowState } from '../types/show';
 import {
@@ -98,6 +99,7 @@ export interface EasyBuildPanelProps {
   onPatchLed?: (patch: Partial<ShowState['led']>) => void;
   onApplyLook?: (patches: EasyLookPatches) => boolean;
   captureThumb?: (opts: { maxWidth: number; quality: number; maxBytes: number }) => Promise<{ base64: string } | null> | null;
+  getPosterHost?: () => StillCaptureHost | 'rec' | 'dark' | 'none';
   autoLights?: boolean;
   onResumeAutoLights?: () => void;
   onUseMySong?: (file: File) => void;
@@ -237,6 +239,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   onPatchLed,
   onApplyLook,
   captureThumb,
+  getPosterHost,
   autoLights = false,
   onResumeAutoLights,
   onUseMySong,
@@ -278,6 +281,100 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     qr: { size: number; d: string } | null;
   } | null>(null);
   const qrDialogRef = useRef<HTMLDialogElement | null>(null);
+  const posterDialogRef = useRef<HTMLDialogElement | null>(null);
+  const posterBusyRef = useRef(false);
+  const posterUrlRef = useRef<string | null>(null);
+  const [posterBusy, setPosterBusy] = useState(false);
+  const [posterData, setPosterData] = useState<{
+    readonly blob: Blob;
+    readonly url: string;
+    readonly title: string;
+    readonly shareFile: File | null;
+    readonly canShare: boolean;
+  } | null>(null);
+  const revokePosterUrl = () => {
+    if (posterUrlRef.current) {
+      URL.revokeObjectURL(posterUrlRef.current);
+      posterUrlRef.current = null;
+    }
+  };
+  useEffect(() => () => {
+    revokePosterUrl();
+  }, []);
+  const closePosterDialog = () => {
+    if (posterDialogRef.current?.open) posterDialogRef.current.close();
+    revokePosterUrl();
+    setPosterData(null);
+  };
+  const handleMakePoster = async () => {
+    if (posterBusyRef.current || !recipe || !getPosterHost) return;
+    const hostOrCode = getPosterHost();
+    if (hostOrCode === 'rec') {
+      setStatus('Finish the recording first.');
+      return;
+    }
+    if (hostOrCode === 'dark') {
+      setStatus('Your stage is dark. Turn the lights on first.');
+      return;
+    }
+    if (hostOrCode === 'none') {
+      setStatus("The stage isn't ready yet.");
+      return;
+    }
+    posterBusyRef.current = true;
+    setPosterBusy(true);
+    try {
+      const [{ renderStagePoster }, { easyShareUrl }] = await Promise.all([
+        import('../data/stagePoster'),
+        import('../data/easyShare'),
+      ]);
+      const link = easyShareUrl(recipe, window.location);
+      const blob = await renderStagePoster({
+        host: hostOrCode,
+        title: recipe.name ?? '',
+        room: recipe.room,
+        link,
+      });
+      if (!mountedRef.current) return;
+      revokePosterUrl();
+      const url = URL.createObjectURL(blob);
+      posterUrlRef.current = url;
+      let shareFile: File | null = null;
+      let canShare = false;
+      try {
+        shareFile = new File([blob], 'stage-poster.png', { type: 'image/png' });
+        canShare = typeof navigator.share === 'function'
+          && typeof navigator.canShare === 'function'
+          && navigator.canShare({ files: [shareFile] });
+      } catch {
+        shareFile = null;
+        canShare = false;
+      }
+      setPosterData({ blob, url, title: recipe.name || 'stage', shareFile, canShare });
+      setStatus('');
+      requestAnimationFrame(() => {
+        if (posterDialogRef.current && !posterDialogRef.current.open) {
+          posterDialogRef.current.showModal();
+        }
+      });
+    } catch (err) {
+      if (mountedRef.current) {
+        const msg = err instanceof Error && /VR|Side-by-Side|MAX_TEXTURE_SIZE|GPU/i.test(err.message)
+          ? err.message
+          : "The poster didn't work. Try again.";
+        setStatus(msg);
+      }
+    } finally {
+      posterBusyRef.current = false;
+      if (mountedRef.current) setPosterBusy(false);
+    }
+  };
+  const handleSavePoster = async () => {
+    if (!posterData) return;
+    const { saveCaptureBlob, sanitizeCaptureFilenameBase } = await import('../capture/captureSession');
+    const name = `${sanitizeCaptureFilenameBase(posterData.title)}-poster.png`;
+    await saveCaptureBlob(posterData.blob, name);
+  };
   const [nameDraft, setNameDraft] = useState(recipe?.name ?? '');
   const recipeKey = recipe ? JSON.stringify(recipe) : '';
   const [pendingTruss, setPendingTruss] = useState<{ id: EasyTruss; lost: number } | null>(null);
@@ -1110,6 +1207,22 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
           )}
           <p className="easy-share-desc">Your stage name is in the link. Your song isn't.</p>
         </div>
+        {getPosterHost && (
+          <div className="easy-share-row">
+            <button
+              type="button"
+              data-testid="easy-share-poster"
+              className="easy-btn"
+              disabled={posterBusy}
+              onClick={() => {
+                void handleMakePoster();
+              }}
+            >
+              {posterBusy ? 'Making it…' : 'Make a poster'}
+            </button>
+            <p className="easy-share-desc">A picture of your stage with a code that opens it.</p>
+          </div>
+        )}
         <div className="easy-share-row">
           <button
             type="button"
@@ -1156,6 +1269,64 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
             <p className="easy-share-desc">Everything, including your song, to open in StageForge.</p>
           </div>
         )}
+        <dialog
+          ref={posterDialogRef}
+          className="easy-poster-dialog"
+          aria-label="Stage poster"
+          onClose={() => {
+            revokePosterUrl();
+            setPosterData(null);
+          }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) closePosterDialog();
+          }}
+        >
+          {posterData && (
+            <div className="easy-share-qr-dialog-inner">
+              <img
+                src={posterData.url}
+                alt={`Poster of ${posterData.title}`}
+                data-testid="easy-poster-picture"
+                className="easy-poster-img"
+              />
+              <div className="easy-poster-actions">
+                <button
+                  type="button"
+                  data-testid="easy-poster-save"
+                  className="easy-btn easy-poster-btn"
+                  onClick={() => {
+                    void handleSavePoster();
+                  }}
+                >
+                  Save poster
+                </button>
+                {posterData.canShare && posterData.shareFile && (
+                  <button
+                    type="button"
+                    data-testid="easy-poster-share"
+                    className="easy-btn easy-poster-btn"
+                    onClick={() => {
+                      const file = posterData.shareFile;
+                      if (!file) return;
+                      void navigator.share({ files: [file] }).catch((err) => {
+                        if (err && typeof err === 'object' && 'name' in err && err.name === 'AbortError') return;
+                      });
+                    }}
+                  >
+                    Share poster
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="easy-btn easy-poster-btn"
+                  onClick={closePosterDialog}
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          )}
+        </dialog>
       </div>
     );
   };

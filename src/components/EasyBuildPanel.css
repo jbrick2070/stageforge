@@ -960,6 +960,43 @@
   height: auto;
 }
 
+.easy-poster-dialog {
+  padding: 14px;
+  margin: auto;
+  box-sizing: border-box;
+  border: 1px solid #39414d;
+  border-radius: 10px;
+  background: #0f1217;
+  color: #e2e8f0;
+  max-width: min(92vw, 420px);
+}
+
+.easy-poster-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.72);
+}
+
+.easy-poster-img {
+  display: block;
+  width: 100%;
+  max-width: 360px;
+  max-height: 68vh;
+  height: auto;
+  border-radius: 8px;
+  object-fit: contain;
+}
+
+.easy-poster-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.easy-build-root .easy-poster-dialog .easy-poster-btn {
+  min-height: 44px;
+}
+
 .easy-ai-head {
   display: flex;
   align-items: center;
