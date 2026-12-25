@@ -42,7 +42,7 @@ export function computeSongEnvelope(buffer: AudioBuffer, hopMs: number): Float32
 export type SongSectionsStatus =
   | { state: 'none' }
   | { state: 'reading'; name: string }
-  | { state: 'found'; name: string; parts: number }
+  | { state: 'found'; name: string; parts: number; fromCues?: true }
   | { state: 'not-found'; name: string; reason: string };
 
 export function formatSongSectionsToast(count: number): string {
@@ -53,7 +53,7 @@ export function songStatusText(s: SongSectionsStatus): string {
   switch (s.state) {
     case 'none': return '';
     case 'reading': return 'Reading your song…';
-    case 'found': return formatSongSectionsToast(s.parts);
+    case 'found': return s.fromCues ? `Lights follow your cue list: ${s.parts} parts` : formatSongSectionsToast(s.parts);
     case 'not-found': return `Your song is playing. ${s.reason || "StageForge couldn't find clear parts in it."}`;
   }
 }

@@ -11,6 +11,7 @@ import {
   type MyStagesResult,
 } from '../data/myStages';
 import { songStatusText, type SongSectionsStatus } from '../audio/songSections';
+import type { DemoTrackMap } from '../data/demoTrack';
 import type { HardwareType } from '../data/equipmentCatalog';
 import type { CameraPreset, RigConfig, ShowState } from '../types/show';
 import {
@@ -71,6 +72,7 @@ import EasyCoach from './EasyCoach';
 import './EasyBuildPanel.css';
 
 const LayoutGallery = React.lazy(() => import('./LayoutGallery'));
+const EasyCueListPanel = React.lazy(() => import('./EasyCueListPanel'));
 
 export interface EasyBuildPanelProps {
   rig: RigConfig;
@@ -86,6 +88,8 @@ export interface EasyBuildPanelProps {
   onResumeAutoLights?: () => void;
   onUseMySong?: (file: File) => void;
   songStatus?: SongSectionsStatus;
+  readSongMap?: () => DemoTrackMap | null;
+  onReplaceSongParts?: (map: DemoTrackMap | null, expectedMap?: DemoTrackMap) => boolean;
   startInPicker?: boolean;
   coach?: boolean;
   playing?: boolean;
@@ -221,6 +225,8 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   onResumeAutoLights,
   onUseMySong,
   songStatus,
+  readSongMap,
+  onReplaceSongParts,
   startInPicker = false,
   coach = false,
   playing = false,
@@ -351,6 +357,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     setPendingAiConfirm(null);
   }, [recipeKey, aiOpen]);
   const [shareOpen, setShareOpen] = useState(false);
+  const [cueListOpen, setCueListOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(() => Boolean(startInPicker));
   const [showLayouts, setShowLayouts] = useState(false);
   const [layoutPosition, setLayoutPosition] = useState({ query: '', category: '', page: 0 });
@@ -2641,6 +2648,32 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
         >
           Beams need haze: add some
         </button>
+      )}
+      {songStatus?.state === 'found' && readSongMap && onReplaceSongParts && (
+        <>
+          <div className="easy-my-row">
+            <button
+              type="button"
+              data-testid="easy-cue-list"
+              className="easy-btn"
+              style={{ minHeight: 40 }}
+              aria-expanded={cueListOpen}
+              onClick={() => setCueListOpen((v) => !v)}
+            >
+              Add a cue list
+            </button>
+          </div>
+          {cueListOpen && (
+            <React.Suspense fallback={null}>
+              <EasyCueListPanel
+                fromCues={Boolean(songStatus.fromCues)}
+                readSongMap={readSongMap}
+                onReplaceSongParts={onReplaceSongParts}
+                onClose={() => setCueListOpen(false)}
+              />
+            </React.Suspense>
+          )}
+        </>
       )}
       <div className="easy-my-row">
         <button

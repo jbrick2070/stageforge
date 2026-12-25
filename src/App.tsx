@@ -10484,6 +10484,29 @@ export const App: React.FC = () => {
       timelineRef.current.sampleNow();
     }
   };
+  const replaceSongParts = (next: import('./data/demoTrack').DemoTrackMap | null, expected?: import('./data/demoTrack').DemoTrackMap) => {
+    if (timelineRef.current.mode !== 'idle') {
+      showToast('Stop the take first.');
+      return false;
+    }
+    if (liveDmxRef.current.hasOutputActivity()) {
+      showToast('Live output is on. Turn it off in Pro to let the lights follow the music.');
+      return false;
+    }
+    const ae = audioEngineRef.current;
+    const cur = ae?.getSongMap();
+    if (!ae || !cur || concertActIndexRef.current !== null || (expected && cur !== expected)) return false;
+    if (!(next ? ae.replaceSongMap(next) : ae.resetSongMap())) return false;
+    const active = ae.getSongMap();
+    if (!active) return false;
+    handleSeekTrack(ae.getPlaybackMs() / 1000);
+    setSongSections((prev) =>
+      prev.state === 'found'
+        ? (next ? { state: 'found', name: prev.name, parts: active.sections.length, fromCues: true } : { state: 'found', name: prev.name, parts: active.sections.length })
+        : prev,
+    );
+    return true;
+  };
   const setSongPartMood = (index: number, role?: import('./data/demoShow').DemoSectionId) => {
     const ae = audioEngineRef.current;
     const map = ae?.getSongMap();
@@ -12339,6 +12362,8 @@ export const App: React.FC = () => {
             autoLights={showState.autoDirector}
             onResumeAutoLights={resumeAutoLights}
             songStatus={songSections}
+            readSongMap={() => audioEngineRef.current?.getSongMap() ?? null}
+            onReplaceSongParts={replaceSongParts}
             startInPicker={easyBuildStartInPicker}
             onUseMySong={(f) => { void handleUploadAudio(f); }}
             coach={guidedShow}

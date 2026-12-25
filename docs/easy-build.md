@@ -97,6 +97,16 @@ When your uploaded song has its parts detected, **Audio settings** shows a colou
 
 Tap any part on the timeline strip to pick its lighting mood underneath: **Big drop**, **Build up**, **Groove**, or **Quiet breakdown**. **Automatic** gives that part back the mood StageForge heard. Mood changes last until the song or its tempo changes, are not saved to show files, apply to exported clips, and Auto-LD never strobes.
 
+## Bring a cue list
+
+When your song's parts are found, click **Add a cue list** in Easy Build to paste lines (or open a `.txt`, `.csv`, or `.tsv` file up to 64 KB) using any of three formats:
+
+- **Plain lines:** e.g. `0:00 intro`, `0:32 build`, `1:04 drop` (also accepts `h:mm:ss`, `.fraction`, `hh:mm:ss:ff`, or `hh:mm:ss;ff`, dropping frames).
+- **Audacity labels:** `start TAB end TAB words` (lines starting with `\` are ignored).
+- **Header table:** tab-, semicolon-, or comma-separated with a time column (`time`, `start`, `position`, `timecode`, `at`) and a word column (`name`, `label`, `section`, `part`, `cue name`, `description`, `notes`, `mood`).
+
+StageForge translates recognized mood words (`finale`, `rebuild`, `build`, `breakdown`, `drop`, `intro`, `outro`, `groove` and common synonyms), snaps each change to the nearest bar (so times can shift up to a second at 120 BPM), skips unrecognized lines (such as `blackout`), and previews what it understood before applying. Colours and lighting-desk files (USITT ASCII or console show files) aren't read. Cue-list changes last until you change the song, change its tempo, or press **Use StageForge's own parts**, are not saved to show files, and carry into exported clips too.
+
 ## Calm lights
 
 Open **Display and safety settings** and tick **Calm lights** (right under **Reduced effects**) to soften every automatic show (Detroit, Signal Tower, or your own song): blinders stay capped at 15%, CO₂ bursts stay off, and moving heads move at 60% speed. It resets to off when you reload, is not saved to show files, and does not carry into VR (**Walk in VR** opens the separate VR page with calm off). Auto-LD never strobes with or without it.
