@@ -51,7 +51,6 @@ import { canMoveHoistHeight, usesMotorPatternSpeed } from '../data/trussMotors';
 import { evaluateLaserScan } from '../data/laserScan';
 import { getCatalogEntry } from '../data/equipmentCatalog';
 import { laserProjectors } from '../data/laserProjectors';
-import { SecondaryScreenCues } from './SecondaryScreenCues';
 import type { CameraTrackPanelProps } from './CameraTrackPanel';
 import type { SpectacleAppHost } from '../types/spectacleTypes';
 import type { TempoControlProps } from './TopBar';
@@ -73,6 +72,7 @@ import {
 // ONE lazy chunk for the Camera Track and Spectacle tabs (its default export picks the panel from its props).
 const LazyConsolePanel = React.lazy(() => import('./consolePanels'));
 const AudioMappingSection = deferredComponent(() => import('./AudioMappingSection').then((m) => m.AudioMappingSection));
+const SecondaryScreenCues = deferredComponent(() => import('./SecondaryScreenCues').then((m) => m.SecondaryScreenCues));
 
 type ConsoleTab = 'show' | 'dmx' | 'laser' | 'motors_fx' | 'cameras' | 'spectacle';
 
@@ -1363,13 +1363,22 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                       <input type="checkbox" checked={captureVideoPosition} onChange={e => onCaptureVideoPosition(e.target.checked)} />
                       Store cues at current video position
                     </label>}
-                    <SecondaryScreenCues
-                      stage={stage}
-                      playheadMs={take.timeMs}
-                      readPlayhead={take.playhead}
-                      onApplyEvent={onApplyWallCue}
-                      onRemoveEvent={onRemoveWallCue}
-                    />
+                    <ErrorBoundary
+                      label="Wall cues"
+                      fallback={
+                        <div className="rounded border border-white/10 bg-black/30 px-2.5 py-2 text-[11px] text-zinc-400" data-testid="wall-cues-fallback">
+                          Wall cues failed to load. Reload to retry.
+                        </div>
+                      }
+                    >
+                      <SecondaryScreenCues
+                        stage={stage}
+                        playheadMs={take.timeMs}
+                        readPlayhead={take.playhead}
+                        onApplyEvent={onApplyWallCue}
+                        onRemoveEvent={onRemoveWallCue}
+                      />
+                    </ErrorBoundary>
                   </div>
                 </div>
               </div>

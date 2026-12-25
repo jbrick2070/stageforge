@@ -120,3 +120,13 @@ test('Studio renders and seeks native v3 hangs and dual screens, then authors an
     await fresh.close();
   }
 });
+
+test('failed SecondaryScreenCues lazy chunk stays isolated in a local ErrorBoundary on Motors & FX', async ({ page }) => {
+  await page.route('**/assets/SecondaryScreenCues-*.js', (route) => route.abort());
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/?probe&no-sw');
+  await expect.poll(() => page.evaluate(() => typeof window.stageforgeProbe?.graphicsProbe), { timeout: 25_000 }).toBe('function');
+  await page.getByRole('button', { name: 'Motors & FX', exact: true }).click();
+  await expect(page.getByTestId('wall-cues-fallback')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('button', { name: /Blackout/i }).first()).toBeVisible();
+});
