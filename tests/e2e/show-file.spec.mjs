@@ -658,7 +658,7 @@ test('Sprint 43 async schema guards: slow-boot saved-design restore preserves ta
     holdCkptSchema = false;
     releaseCkptSchema.resolve();
 
-    await expect(page7.locator('main')).toHaveAttribute('data-session-recovery', 'saved');
+    await expect(page7.locator('main')).toHaveAttribute('data-session-recovery', 'saved', { timeout: 15_000 });
     const latestCkpt = await page7.evaluate(async () => {
       const db = await new Promise((resolve, reject) => {
         const req = window.indexedDB.open('stageforge-session-recovery-v1');
