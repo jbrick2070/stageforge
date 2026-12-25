@@ -238,4 +238,63 @@ describe('Sprint 4: Finite scrim segment attenuation, cloth sway, velvet RG8 map
     sys.dispose();
     deckMat.dispose();
   });
+
+  it('Sprint 169: fox-theatre scrimGain dims front wash when no hero beams are lit and preserves cyclorama and other presets', () => {
+    const scene = new THREE.Scene();
+    const deckMat = new THREE.MeshStandardMaterial({ color: 0x111111 });
+    const sys = new sceneryMod.OpticalScenerySystem(scene, 'high');
+    const baseFrame = {
+      timeSec: 1,
+      previewMaster: 1,
+      blackout: false,
+      ledMode: 0,
+      ledBrightness: 0.5,
+      ledSpeed: 0.5,
+      ledPhaseOffset: 0,
+      primaryColor: new THREE.Color(0xffffff),
+      accentColor: new THREE.Color(0xffffff),
+      bass: 0,
+      mid: 0,
+      high: 0,
+      beatPulse: 0,
+      backdropGain: 1.2,
+    };
+    const mkBeam = (intensity) => ({
+      origin: new THREE.Vector3(0, 6, 0),
+      axis: new THREE.Vector3(0, -1, 0),
+      basisX: new THREE.Vector3(1, 0, 0),
+      basisY: new THREE.Vector3(0, 0, 1),
+      r: 1, g: 1, b: 1, intensity,
+      range: 10, halfTanX: 0.2, halfTanY: 0.2,
+    });
+    const readScrimWash = () => {
+      let val = null;
+      sys.group.traverse((obj) => {
+        if (val === null && obj.isMesh && obj.material?.uniforms?.uFrontWashIntensity) {
+          val = obj.material.uniforms.uFrontWashIntensity.value;
+        }
+      });
+      return val;
+    };
+
+    sys.rebuild(presetsMod.RIG_TEMPLATES.small_theatre, 'fox-theatre', deckMat);
+    sys.update({ ...baseFrame, heroBeams: undefined });
+    const cycNoBeam = sys.cyclorama.uniforms.uCycIntensity.value;
+    assert.ok(readScrimWash() <= 0.3 * 0.14 + 1e-6, `no beams wash=${readScrimWash()}`);
+
+    sys.update({ ...baseFrame, heroBeams: [mkBeam(0.6), mkBeam(0.5)] });
+    assert.ok(Math.abs(readScrimWash() - 1.2 * 0.14) < 1e-6, `lit beams wash=${readScrimWash()}`);
+    assert.equal(sys.cyclorama.uniforms.uCycIntensity.value, cycNoBeam);
+
+    sys.update({ ...baseFrame, blackout: true, heroBeams: [mkBeam(1)] });
+    assert.equal(readScrimWash(), 0);
+
+    // Other preset with a scrim is unchanged
+    sys.rebuild(presetsMod.RIG_TEMPLATES.arena_mainstage, 'integrated-cutaway', deckMat);
+    sys.update({ ...baseFrame, heroBeams: undefined });
+    assert.ok(Math.abs(readScrimWash() - 1.2 * 0.14) < 1e-6, `other preset wash=${readScrimWash()}`);
+
+    sys.dispose();
+    deckMat.dispose();
+  });
 });

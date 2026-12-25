@@ -806,14 +806,19 @@ export class OpticalScenerySystem {
 
     const beams = frame.heroBeams ?? [];
     const lasers = frame.laserPlanes ?? [];
+    const bCount = Math.min(4, beams.length);
+    let beamSum = 0;
+    for (let i = 0; i < bCount; i++) beamSum += Math.max(0, beams[i].intensity);
+    const scrimGain = this.presetId === 'fox-theatre'
+      ? Math.min(backdrop, 0.3 + 0.9 * Math.min(1, beamSum))
+      : backdrop;
     for (const scrim of this.scrims) {
       const u = scrim.mesh.material.uniforms;
       u.uTime.value = frame.timeSec;
       u.uMasterGate.value = blackout ? 0 : frame.previewMaster;
       (u.uFrontWashColor.value as THREE.Color).copy(frame.primaryColor).lerp(frame.accentColor, 0.35);
-      u.uFrontWashIntensity.value = blackout ? 0 : backdrop * (0.14 + 0.24 * frame.bass + 0.16 * frame.beatPulse);
+      u.uFrontWashIntensity.value = blackout ? 0 : scrimGain * (0.14 + 0.24 * frame.bass + 0.16 * frame.beatPulse);
 
-      const bCount = Math.min(4, beams.length);
       u.uHeroBeamCount.value = bCount;
       const origins = u.uBeamOrigin.value as THREE.Vector3[];
       const axes = u.uBeamAxis.value as THREE.Vector3[];
