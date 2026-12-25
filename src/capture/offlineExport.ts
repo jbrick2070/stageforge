@@ -1,5 +1,5 @@
 import type * as THREE from 'three';
-import type { AudioMetrics, ScreenRef, ShowState } from '../types/show';
+import type { AudioMetrics, CameraPreset, RigConfig, ScreenRef, ShowState } from '../types/show';
 import type { ShowTimeline } from '../data/showFile';
 import { createTakeFrameCursor, type ResolvedTakeFrame, type TransportFrame } from '../data/showClock';
 import type { StageEngine } from '../engine/StageEngine';
@@ -207,6 +207,12 @@ export interface OfflineExportHost {
   readonly getStillHost: () => StillCaptureHost | null;
   readonly getCameraBindings?: () => EngineCaptureBindingsLike | null;
   readonly getCameraTrack?: () => CameraTrackShowLike | null;
+  readonly getOwnShow?: () => {
+    readonly rig: RigConfig;
+    readonly reducedMotion: boolean;
+    readonly camera: CameraPreset;
+    readonly setCameraPreset: (p: CameraPreset) => void;
+  } | null;
   readonly getLiveInputBlockingReason: () => string | null;
   readonly getAudioSourceSpec: (atMs?: number) => OfflineAudioSourceSpec;
   readonly getTakeVisuals?: () => OfflineTakeVisuals | undefined;
@@ -2799,6 +2805,9 @@ async function executeOfflineFramePump(params: SharedOfflineFramePumpParams): Pr
   let screenOverride: ScreenRef | undefined;
   let restoreCtx: ExportViewportSnapshot | null = null;
   let timeMapInstalled = false;
+  let ownShow: ReturnType<NonNullable<OfflineExportHost['getOwnShow']>> = null;
+  let ownShowPick: ((pos: NonNullable<AudioMetrics['demo']>, rig: RigConfig, still: boolean) => CameraPreset) | null = null;
+  let ownShowLastPreset: CameraPreset | null = null;
 
   try {
     if (!spectacleReadyAlready) {
@@ -2849,6 +2858,13 @@ async function executeOfflineFramePump(params: SharedOfflineFramePumpParams): Pr
         ? { position: restoreCtx.origCamPose.position, target: restoreCtx.origCamPose.target, fov: restoreCtx.origCamPose.fov }
         : { position: [0, 8, 26] as [number, number, number], target: [0, 4, 0] as [number, number, number], fov: 50 };
     const readCameraPose = useCameraTrack && cameraTrack && createCameraPoseCursor(cameraTrack, fallbackPose);
+    if (!useCameraTrack) {
+      ownShow = host.getOwnShow?.() ?? null;
+      if (ownShow) {
+        const mod = await import('../data/ownShowCamera');
+        ownShowPick = mod.ownShowCamera;
+      }
+    }
     const preEncodePixels = onPreEncodeFrame ? new Uint8Array(width * height * 4) : null;
     const gl = onPreEncodeFrame ? stillHost.renderer.getContext() : null;
     const silentAudio = makeSilentAudioMetrics(silentLabel);
@@ -2983,6 +2999,21 @@ async function executeOfflineFramePump(params: SharedOfflineFramePumpParams): Pr
         );
       }
 
+      if (ownShow && ownShowPick && frameAudio.demo) {
+        const nextPreset = ownShowPick(frameAudio.demo, ownShow.rig, ownShow.reducedMotion);
+        if (nextPreset !== ownShowLastPreset) {
+          ownShowLastPreset = nextPreset;
+          ownShow.setCameraPreset(nextPreset);
+          if (height > width && nextPreset !== 'foh') {
+            const cam = stillHost.camera as THREE.PerspectiveCamera;
+            if (cam.isPerspectiveCamera) {
+              cam.fov = Math.max(cam.fov, Math.min(75, cam.fov * 1.3));
+              cam.updateProjectionMatrix();
+            }
+          }
+        }
+      }
+
       offlineSession.renderFrame(tick.nowMs, frameAudio, renderDtSec);
       if (targetOutputFlashClockMs !== null) {
         sessionHost.previewFlashState.clockMs = targetOutputFlashClockMs;
@@ -3015,6 +3046,9 @@ async function executeOfflineFramePump(params: SharedOfflineFramePumpParams): Pr
       }
       try { screenOverride = takeVisuals?.restore(); } catch { /* ignore */ }
       try { host.restoreShowStateAfterExport?.(); } catch { /* ignore */ }
+      if (ownShow) {
+        try { ownShow.setCameraPreset(ownShow.camera); } catch { /* ignore */ }
+      }
       if (restoreCtx) {
         restoreExportViewportAndCamera(restoreCtx);
       }

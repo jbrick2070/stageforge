@@ -1,4 +1,5 @@
 import type { DemoSectionId } from '../data/demoShow';
+export { ownShowCamera } from '../data/ownShowCamera';
 import {
   DEMO_TRACK_FORMAT,
   DEMO_TRACK_MAX_SECTION_BARS,

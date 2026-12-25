@@ -252,3 +252,92 @@ test.describe('phone Use my song button', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   });
 });
+
+test('Sprint 167: camera follows song on Easy Club stage, respects Easy Build open, manual orbit, and reduced motion', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto('/?probe&no-sw&ui=focused');
+
+  const songBuffer = makeBeatGridWav(128, (bar) =>
+    (bar >= 16 && bar <= 31) || (bar >= 48 && bar <= 63) ? 30000 : 6000,
+  );
+
+  await page.getByTestId('mode-rail-build').click();
+  await page.getByTestId('easy-kit-club').click();
+  await page.getByTestId('easy-use-song-input').setInputFiles({
+    name: 'cam-song.wav',
+    mimeType: 'audio/wav',
+    buffer: songBuffer,
+  });
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.songMap() !== null), { timeout: 30_000 }).toBe(true);
+
+  // While Easy Build is open, seeking into the drop must NOT move the camera
+  await page.evaluate(() => window.stageforgeProbe.seekTrack(36));
+  await page.waitForTimeout(400);
+  expect(await page.evaluate(() => window.stageforgeProbe.camera())).toBe('foh');
+
+  // Close Easy Build with Play it and seek to start (intro -> foh) then drop (wide_arena)
+  await page.getByRole('button', { name: 'Play it', exact: true }).click();
+  await page.evaluate(() => window.stageforgeProbe.seekTrack(3));
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.camera()), { timeout: 10_000 }).toBe('foh');
+  await page.waitForTimeout(1_200);
+  await page.screenshot({ path: test.info().outputPath('sprint167-club-intro-1280.png') });
+
+  await page.evaluate(() => window.stageforgeProbe.seekTrack(36));
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.camera()), { timeout: 10_000 }).toBe('wide_arena');
+  await page.waitForTimeout(1_200);
+  await page.screenshot({ path: test.info().outputPath('sprint167-club-drop-1280.png') });
+
+  // Capture Arena and Festival drop views for visual check (nothing blocking the stage)
+  await page.getByTestId('mode-rail-build').click();
+  await page.getByTestId('easy-room-arena').click();
+  await page.getByRole('button', { name: 'Play it', exact: true }).click();
+  await page.evaluate(() => window.stageforgeProbe.seekTrack(36));
+  await page.waitForTimeout(1_400);
+  await page.screenshot({ path: test.info().outputPath('sprint167-arena-drop-1280.png') });
+
+  await page.getByTestId('mode-rail-build').click();
+  await page.getByTestId('easy-room-festival').click();
+  await page.getByRole('button', { name: 'Play it', exact: true }).click();
+  await page.evaluate(() => window.stageforgeProbe.seekTrack(36));
+  await page.waitForTimeout(1_400);
+  await page.screenshot({ path: test.info().outputPath('sprint167-festival-drop-1280.png') });
+
+  // Manual orbit drag stops automatic camera changes on subsequent seeks
+  const canvas = page.locator('canvas').first();
+  const box = await canvas.boundingBox();
+  expect(box).not.toBeNull();
+  await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.65, box.y + box.height * 0.45, { steps: 6 });
+  await page.mouse.up();
+  const camAfterOrbit = await page.evaluate(() => window.stageforgeProbe.camera());
+  await page.evaluate(() => window.stageforgeProbe.seekTrack(3));
+  await page.waitForTimeout(600);
+  expect(await page.evaluate(() => window.stageforgeProbe.camera())).toBe(camAfterOrbit);
+});
+
+test('Sprint 167: reducedMotion keeps own-song camera steady at foh', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, reducedMotion: 'reduce' });
+  try {
+    const page = await ctx.newPage();
+    await page.goto('/?probe&no-sw&ui=focused');
+    const songBuffer = makeBeatGridWav(128, (bar) =>
+      (bar >= 16 && bar <= 31) || (bar >= 48 && bar <= 63) ? 30000 : 6000,
+    );
+    await page.getByTestId('mode-rail-build').click();
+    await page.getByTestId('easy-kit-club').click();
+    await page.getByTestId('easy-use-song-input').setInputFiles({
+      name: 'reduced-cam.wav',
+      mimeType: 'audio/wav',
+      buffer: songBuffer,
+    });
+    await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.songMap() !== null), { timeout: 30_000 }).toBe(true);
+    await page.getByRole('button', { name: 'Play it', exact: true }).click();
+    await page.evaluate(() => window.stageforgeProbe.seekTrack(36));
+    await page.waitForTimeout(800);
+    expect(await page.evaluate(() => window.stageforgeProbe.camera())).toBe('foh');
+  } finally {
+    await ctx.close();
+  }
+});

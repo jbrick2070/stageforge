@@ -832,6 +832,10 @@ export const App: React.FC = () => {
     easyClip?: { dropMs: number | null; songMs: number | null };
   } | null>(null);
   const [easyBuildOpen, setEasyBuildOpen] = useState(false);
+  const easyBuildOpenRef = useRef(false);
+  easyBuildOpenRef.current = easyBuildOpen;
+  const ownShowShotRef = useRef<CameraPreset | null>(null);
+  const ownShowCameraRef = useRef<((pos: ReturnType<typeof getDemoPosition>, rig: RigConfig, still: boolean) => CameraPreset) | null>(null);
   const [easyBuildStartInPicker, setEasyBuildStartInPicker] = useState(false);
   const [buildLabel, setBuildLabel] = useState<'Build' | 'Remix' | 'Change stage'>('Build');
   const buildLabelRef = useRef<'Build' | 'Remix' | 'Change stage'>('Build');
@@ -1460,13 +1464,32 @@ export const App: React.FC = () => {
   const [activeCamera, setActiveCamera] = useState<CameraPreset>('foh');
   const activeCameraRef = useRef(activeCamera);
   const demoCameraManual = useRef(false);
+  const ownShowMap = () =>
+    isEasyStageRig(rigRef.current)
+    && concertActIndexRef.current === null
+    && cameraShotsRef.current.length === 0
+    && !demoCameraManual.current
+    && !cameraDirectorRef.current?.isEnabled()
+    && autoDirRef.current
+    && directorArmed.current
+    && timelineRef.current.mode === 'idle'
+    && allows(clockModeRef.current, 'autoLD', 'auto_ld')
+      ? audioEngineRef.current?.getSongMap() ?? null
+      : null;
   const updateDemoCamera = (position: ReturnType<typeof getDemoPosition>, engine: StageEngine | null, restart = false) => {
     if (demoCameraManual.current || cameraDirectorRef.current?.isEnabled()) return;
-    const tower = isSignalTower(rigRef.current);
-    if (!tower && !position.lightingProfileId?.startsWith('detroit-act-')) return;
     const still = prefersReducedMotionRef.current || window.innerHeight > window.innerWidth;
-    const camera = tower ? signalTowerCamera(position) : still ? 'foh' : detroitActCamera(position);
-    if (!restart && camera === activeCameraRef.current) return;
+    let camera: CameraPreset;
+    if (ownShowCameraRef.current && !easyBuildOpenRef.current && ownShowMap()) {
+      camera = ownShowCameraRef.current(position, rigRef.current, still);
+      if (!restart && camera === ownShowShotRef.current) return;
+      ownShowShotRef.current = camera;
+    } else {
+      const tower = isSignalTower(rigRef.current);
+      if (!tower && !position.lightingProfileId?.startsWith('detroit-act-')) return;
+      camera = tower ? signalTowerCamera(position) : still ? 'foh' : detroitActCamera(position);
+      if (!restart && camera === activeCameraRef.current) return;
+    }
     activeCameraRef.current = camera;
     setActiveCamera(camera);
     engine?.setCameraPreset(camera);
@@ -5318,7 +5341,7 @@ export const App: React.FC = () => {
           }
           showToast(`Beat grid ready: ${result.grid.bpm} BPM`);
           if (envelope && durationMs !== undefined) {
-            void loadSongSections().then(({ detectSongSections, formatSongSectionsToast }) => {
+            void loadSongSections().then(({ detectSongSections, formatSongSectionsToast, ownShowCamera }) => {
               if (!stillCurrent()) return;
               if (concertActIndexRef.current !== null) {
                 setSongSections(SONG_NONE);
@@ -5331,6 +5354,9 @@ export const App: React.FC = () => {
               }
               const map = detectSongSections(envelope, SONG_ENVELOPE_HOP_MS, activeGrid, durationMs, uploadedName);
               if (map && audioEngineRef.current?.attachSongMap(map)) {
+                ownShowShotRef.current = null;
+                demoCameraManual.current = false;
+                ownShowCameraRef.current = ownShowCamera;
                 setSongSections({ state: 'found', name, parts: map.sections.length });
                 const attachedGrid = audioEngineRef.current?.getBeatGrid();
                 if (attachedGrid) setBeatGridStatus({ state: 'ready', grid: attachedGrid });
@@ -6032,6 +6058,21 @@ export const App: React.FC = () => {
       prepareSpectacleReady: syncSpectacle,
       getOfflineLtc: () => ({ config: fxRef.current.audioLtc, ...showControlRef.current.settings }),
       getAvOfflineExportVideos: (showSeconds) => engineRef.current?.getAvHost()?.getOfflineExportVideos(showSeconds) ?? [],
+      getOwnShow: () => {
+        const eng = engineRef.current;
+        if (
+          !eng
+          || !ownShowMap()
+          || eng.getCaptureBindings().getViewMode() !== 'perspective'
+          || eng.isWebXrSessionActive()
+        ) return null;
+        return {
+          rig: rigRef.current,
+          reducedMotion: prefersReducedMotionRef.current,
+          camera: activeCameraRef.current,
+          setCameraPreset: (p) => eng.setCameraPreset(p),
+        };
+      },
       ...overrides,
     };
   }
@@ -12338,6 +12379,8 @@ export const App: React.FC = () => {
               saveDocument('sfshow').catch((e) => showToast(e instanceof Error ? e.message : 'Could not save the show.'));
             }}
             onPlay={() => {
+              ownShowShotRef.current = null;
+              demoCameraManual.current = false;
               closeEasyBuild();
               if (!audioDiscrete.playing) handlePrimaryTogglePlay();
             }}
