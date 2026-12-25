@@ -418,8 +418,16 @@ export const EasyPieceLayer: React.FC<EasyPieceLayerProps> = ({
       ? `${preview.valid ? 1 : 0}:${preview.readout}:${JSON.stringify(preview.tuples)}`
       : 'none';
     const selKey = curSelTuple ? JSON.stringify(curSelTuple) : 'none';
+    const targetProj = pose ? proj(pose.target[0], pose.target[1], pose.target[2]) : null;
+    const offsetProj = pose ? proj(pose.target[0] + 1, pose.target[1], pose.target[2]) : null;
+    const targetKey = targetProj && Number.isFinite(targetProj.x) && Number.isFinite(targetProj.y)
+      ? `${targetProj.x.toFixed(1)},${targetProj.y.toFixed(1)}`
+      : 'none';
+    const offsetKey = offsetProj && Number.isFinite(offsetProj.x) && Number.isFinite(offsetProj.y)
+      ? `${offsetProj.x.toFixed(1)},${offsetProj.y.toFixed(1)}`
+      : 'none';
     const poseKey = pose
-      ? `${pose.position[0].toFixed(4)},${pose.position[1].toFixed(4)},${pose.position[2].toFixed(4)}|${pose.target[0].toFixed(4)},${pose.target[1].toFixed(4)},${pose.target[2].toFixed(4)}|${vw}x${vh}|${curPieces.length}|${selKey}|${previewKey}|${isPhone ? 1 : 0}`
+      ? `${pose.position[0].toFixed(4)},${pose.position[1].toFixed(4)},${pose.position[2].toFixed(4)}|${pose.target[0].toFixed(4)},${pose.target[1].toFixed(4)},${pose.target[2].toFixed(4)}|${targetKey}|${offsetKey}|${vw}x${vh}|${curPieces.length}|${selKey}|${previewKey}|${isPhone ? 1 : 0}`
       : `none|${vw}x${vh}`;
     if (!force && poseKey === lastPoseKeyRef.current) return;
     lastPoseKeyRef.current = poseKey;

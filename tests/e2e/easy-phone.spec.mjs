@@ -261,3 +261,126 @@ test.describe('Easy Build phone badge counter verification', () => {
     });
   });
 });
+
+for (const size of touchSizes) {
+  test.describe(`phone Build viewport above sheet ${size.width}x${size.height}`, () => {
+    test.use({ viewport: size, isMobile: true, hasTouch: true });
+
+    test(`keeps the stage canvas and drop spots above the Build sheet at ${size.width}x${size.height}`, async ({ page }, testInfo) => {
+      const enc = encodeKit(KITS.club);
+      await page.goto(`/?probe&no-sw&ui=focused&build=${enc}`, { waitUntil: 'commit' });
+      await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.rig?.()?.name), { timeout: 30_000 }).toBe('Easy Build stage');
+
+      // Exit watch view to the desk so closing Build returns to the desk height.
+      await page.getByTestId('cinema-build').tap();
+      const sheet = page.locator('.easy-build-sheet');
+      await expect(sheet).toBeVisible();
+      await page.getByTestId('easy-build-close').tap();
+      await expect(sheet).toHaveCount(0);
+
+      const canvas = page.locator('.stage-viewport canvas');
+      await expect(canvas).toBeVisible();
+      const deskCanvasHeight = await canvas.evaluate((el) => el.getBoundingClientRect().height);
+      expect(deskCanvasHeight).toBeGreaterThanOrEqual(160);
+
+      // Re-open Build from the desk via the mode rail (or Lights/Build toggle).
+      const waitCameraSettled = async () => {
+        let prev = '';
+        await expect.poll(async () => {
+          const cur = await page.evaluate(() => {
+            const p = window.stageforgeProbe?.cameraPose?.();
+            return p ? `${p.position.map((n) => n.toFixed(2)).join(',')}|${p.target.map((n) => n.toFixed(2)).join(',')}` : '';
+          });
+          const same = cur !== '' && cur === prev;
+          prev = cur;
+          return same;
+        }, { intervals: [150], timeout: 10_000 }).toBe(true);
+        await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      };
+      const buildBtn = page.getByTestId('mode-rail-build');
+      await buildBtn.tap();
+      await expect(sheet).toBeVisible();
+
+      const header = page.locator('.stage-transport');
+      const headerBox = await header.boundingBox();
+      await expect.poll(async () => {
+        const cb = await canvas.boundingBox();
+        const sb = await sheet.boundingBox();
+        if (!cb || !sb) return 999;
+        return cb.y + cb.height - sb.y;
+      }).toBeLessThanOrEqual(1);
+      await waitCameraSettled();
+
+      const canvasBox = await canvas.boundingBox();
+      const sheetBox = await sheet.boundingBox();
+      expect(canvasBox).not.toBeNull();
+      expect(sheetBox).not.toBeNull();
+      if (headerBox) {
+        expect(headerBox.y + headerBox.height).toBeLessThanOrEqual(canvasBox.y + 1);
+      }
+      expect(canvasBox.y + canvasBox.height).toBeLessThanOrEqual(sheetBox.y + 1);
+      expect(sheetBox.height).toBeLessThanOrEqual(size.height * 0.42 + 1);
+      expect(canvasBox.height).toBeGreaterThanOrEqual(160);
+
+      const visibleSpots = await page.locator('[data-testid^="easy-slot-"]').evaluateAll((els) =>
+        els
+          .filter((el) => el.style.display !== 'none' && el.getBoundingClientRect().width > 0)
+          .map((el) => {
+            const r = el.getBoundingClientRect();
+            return { id: el.getAttribute('data-testid'), cx: r.left + r.width / 2, cy: r.top + r.height / 2 };
+          }),
+      );
+      expect(visibleSpots.length).toBeGreaterThan(0);
+      for (const s of visibleSpots) {
+        expect(s.cx, `${s.id} cx`).toBeGreaterThanOrEqual(canvasBox.x - 1);
+        expect(s.cx, `${s.id} cx`).toBeLessThanOrEqual(canvasBox.x + canvasBox.width + 1);
+        expect(s.cy, `${s.id} cy`).toBeGreaterThanOrEqual(canvasBox.y - 1);
+        expect(s.cy, `${s.id} cy`).toBeLessThanOrEqual(canvasBox.y + canvasBox.height + 1);
+      }
+
+      if (size.width === 390 && size.height === 844) {
+        await page.screenshot({ path: testInfo.outputPath('sprint161-phone-lights-390.png') });
+        await page.getByTestId('easy-mode-pieces').tap();
+        await page.waitForTimeout(200);
+        await page.screenshot({ path: testInfo.outputPath('sprint161-phone-pieces-390.png') });
+        await page.getByTestId('easy-mode-lights').tap();
+        await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      }
+
+      // Close Build -> returns to desk height.
+      await page.getByTestId('easy-build-close').tap();
+      await expect(sheet).toHaveCount(0);
+      await expect.poll(() => canvas.evaluate((el) => Math.abs(el.getBoundingClientRect().height - el.clientHeight))).toBeLessThanOrEqual(1);
+      await expect.poll(async () => Math.abs((await canvas.evaluate((el) => el.getBoundingClientRect().height)) - deskCanvasHeight)).toBeLessThanOrEqual(2);
+
+      // Re-open Build -> drop spots return to the same positions.
+      await buildBtn.tap();
+      await expect(sheet).toBeVisible();
+      await expect.poll(async () => {
+        const cb = await canvas.boundingBox();
+        const sb = await sheet.boundingBox();
+        if (!cb || !sb) return 999;
+        return cb.y + cb.height - sb.y;
+      }).toBeLessThanOrEqual(1);
+      await waitCameraSettled();
+      await expect.poll(async () => {
+        const reopened = await page.locator('[data-testid^="easy-slot-"]').evaluateAll((els) =>
+          els
+            .filter((el) => el.style.display !== 'none' && el.getBoundingClientRect().width > 0)
+            .map((el) => {
+              const r = el.getBoundingClientRect();
+              return { id: el.getAttribute('data-testid'), cx: r.left + r.width / 2, cy: r.top + r.height / 2 };
+            }),
+        );
+        if (reopened.length !== visibleSpots.length) return 999;
+        let maxDiff = 0;
+        for (let i = 0; i < reopened.length; i++) {
+          const prev = visibleSpots.find((v) => v.id === reopened[i].id);
+          if (!prev) return 999;
+          maxDiff = Math.max(maxDiff, Math.abs(reopened[i].cx - prev.cx), Math.abs(reopened[i].cy - prev.cy));
+        }
+        return maxDiff;
+      }).toBeLessThanOrEqual(2);
+    });
+  });
+}

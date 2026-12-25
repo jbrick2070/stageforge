@@ -91,8 +91,16 @@ export const EasySlotLayer: React.FC<EasySlotLayerProps> = ({
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
     const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
 
+    const targetProj = pose && project ? project(pose.target[0], pose.target[1], pose.target[2]) : null;
+    const offsetProj = pose && project ? project(pose.target[0] + 1, pose.target[1], pose.target[2]) : null;
+    const targetKey = targetProj && Number.isFinite(targetProj.x) && Number.isFinite(targetProj.y)
+      ? `${targetProj.x.toFixed(1)},${targetProj.y.toFixed(1)}`
+      : 'none';
+    const offsetKey = offsetProj && Number.isFinite(offsetProj.x) && Number.isFinite(offsetProj.y)
+      ? `${offsetProj.x.toFixed(1)},${offsetProj.y.toFixed(1)}`
+      : 'none';
     const poseKey = pose
-      ? `${pose.position[0].toFixed(4)},${pose.position[1].toFixed(4)},${pose.position[2].toFixed(4)}|${pose.target[0].toFixed(4)},${pose.target[1].toFixed(4)},${pose.target[2].toFixed(4)}|${vw}x${vh}|${pts.length}`
+      ? `${pose.position[0].toFixed(4)},${pose.position[1].toFixed(4)},${pose.position[2].toFixed(4)}|${pose.target[0].toFixed(4)},${pose.target[1].toFixed(4)},${pose.target[2].toFixed(4)}|${targetKey}|${offsetKey}|${vw}x${vh}|${pts.length}`
       : `none|${vw}x${vh}|${pts.length}`;
     if (!force && poseKey === lastPoseKeyRef.current) return;
     lastPoseKeyRef.current = poseKey;

@@ -118,7 +118,7 @@ While watching the Detroit 7-Act Concert, open the acts sheet and click **Make m
 
 ## On a phone
 
-On a phone, StageForge keeps **Watch**, **Lights**, **Build** (Easy Build), the **APC40** touch desk, and **Walk in VR**, with a shorter header where the name and Play share the top row. Pro authoring and lighting I/O tools need a tablet or computer; a screen that shrinks to phone size keeps anything already open, and keeps Pro controls while live output is active. **Auto-LD** is the sparkle button in the header so you can hand the lights back to the music by touch.
+On a phone, StageForge keeps **Watch**, **Lights**, **Build** (Easy Build), the **APC40** touch desk, and **Walk in VR**, with a shorter header where the name and Play share the top row. While Build is open on a phone, the stage stays visible above the sheet. Pro authoring and lighting I/O tools need a tablet or computer; a screen that shrinks to phone size keeps anything already open, and keeps Pro controls while live output is active. **Auto-LD** is the sparkle button in the header so you can hand the lights back to the music by touch.
 
 ## How pieces are stored
 

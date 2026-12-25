@@ -558,8 +558,22 @@
   font-size: 10.5px;
 }
 
+.stage-workstation[data-phone="true"] {
+  --easy-sheet-h: 42vh;
+}
+
+@supports (height: 1dvh) {
+  .stage-workstation[data-phone="true"] {
+    --easy-sheet-h: 42dvh;
+  }
+}
+
+.stage-workstation[data-phone="true"]:has(.easy-build-sheet) .stage-viewport {
+  height: max(160px, calc(100% - var(--easy-sheet-h, 42vh)));
+}
+
 .easy-build-sheet {
-  max-height: 42vh;
+  height: var(--easy-sheet-h, 42vh);
   background: rgba(18, 20, 24, 0.98);
   border-top: 1px solid #383e47;
   display: flex;
