@@ -34,6 +34,8 @@ When the active rig was not made by Easy Build (or when you click **Starting sta
 - **Deep sea** — 20 m festival thrust stage framed by giant tentacles around the DJ riser.
 - **Star gate** — 16 m arena thrust stage with an overhead ring truss, central arch, and stepped front blocks.
 
+**Browse 120 stage layouts** opens with two pages of twelve favourite layouts, each showing a picture of its lit stage (falling back to the drawn plan if the image can't load). Searching or filtering by category returns to the full library order.
+
 ## My stages
 
 Click **Keep in My stages** (under Mood and Haze on desktop, or at the end of the Mood tab on a phone) to save up to **24** Easy Build recipes inside this browser (`stageforge.easystages.v1`). **My stages** appears above the starter kits when you open **Starting stages** (starred stages first, then newest, with a search box once you have more than 6), and lets you open, star, rename (card label only — never changes the LED wall text), or remove any entry. My stages live **in this browser only** and never hold songs or cues; use **Share** to move a stage to another device.

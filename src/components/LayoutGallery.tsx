@@ -1,6 +1,6 @@
 import { memo, useRef, useState } from 'react';
 import { easyPlatforms, easySlotPoints, easyTotals, slotOccupiedLetter, type EasyRecipe } from '../data/easyBuild';
-import { LAYOUT_LIBRARY } from '../data/layoutLibrary';
+import { FAVOURITE_LAYOUT_IDS, LAYOUT_LIBRARY } from '../data/layoutLibrary';
 import './LayoutGallery.css';
 
 interface GalleryPosition { query: string; category: string; page: number }
@@ -14,6 +14,15 @@ interface LayoutGalleryProps {
 }
 
 const categories = [...new Set(LAYOUT_LIBRARY.map((item) => item.category))];
+const FAVOURITE_SET = new Set<string>(FAVOURITE_LAYOUT_IDS);
+const BY_ID = new Map(LAYOUT_LIBRARY.map((item) => [item.id, item]));
+const DEFAULT_ORDER = [
+  ...FAVOURITE_LAYOUT_IDS.flatMap((id) => {
+    const item = BY_ID.get(id);
+    return item ? [item] : [];
+  }),
+  ...LAYOUT_LIBRARY.filter((item) => !FAVOURITE_SET.has(item.id)),
+];
 const pageSize = 6;
 const colors: Record<string, string> = {
   b: '#65e9ce', w: '#a8baff', l: '#fd98c4', s: '#ffffff',
@@ -75,14 +84,18 @@ export default function LayoutGallery({ onPick, onBack, phone, position, onPosit
   const [query, setQuery] = useState(position.query);
   const [category, setCategory] = useState(position.category);
   const [page, setPage] = useState(position.page);
+  const [brokenPictures, setBrokenPictures] = useState<ReadonlySet<string>>(() => new Set());
   const firstCard = useRef<HTMLButtonElement>(null);
   const changePage = (next: number) => {
     setPage(next);
     requestAnimationFrame(() => firstCard.current?.focus());
   };
-  const terms = query.trim().toLowerCase().split(/\s+/);
-  const matches = LAYOUT_LIBRARY.filter(({ title, category: group, description, recipe }) => {
+  const trimmed = query.trim().toLowerCase();
+  const terms = trimmed ? trimmed.split(/\s+/) : [];
+  const source = !trimmed && !category ? DEFAULT_ORDER : LAYOUT_LIBRARY;
+  const matches = source.filter(({ title, category: group, description, recipe }) => {
     if (category && category !== group) return false;
+    if (!terms.length) return true;
     const text = [title, group, description, recipe.room, recipe.stage, recipe.truss,
       recipe.truss === 'v' ? 'chevron' : recipe.truss === 'ring' ? 'circle' : 'bar',
       recipe.sides ? 'side screens' : '', easyTotals(recipe).phoneFriendly ? 'phone' : '',  `${recipe.widthM}m`].join(' ').toLowerCase();
@@ -121,7 +134,25 @@ export default function LayoutGallery({ onPick, onBack, phone, position, onPosit
           return (
             <button type="button" key={id} data-testid={`layout-pick-${id}`} className="layout-choice"
               ref={index === 0 ? firstCard : undefined} onClick={() => { onPosition({ query, category, page }); onPick(recipe); }}>
-              <Plan recipe={recipe} />
+              {FAVOURITE_SET.has(id) && !brokenPictures.has(id) ? (
+                <img
+                  className="layout-picture"
+                  src={`${import.meta.env.BASE_URL}kits/layout-${id}.webp`}
+                  alt=""
+                  width={480}
+                  height={270}
+                  loading="lazy"
+                  decoding="async"
+                  onError={() => setBrokenPictures((prev) => {
+                    if (prev.has(id)) return prev;
+                    const next = new Set(prev);
+                    next.add(id);
+                    return next;
+                  })}
+                />
+              ) : (
+                <Plan recipe={recipe} />
+              )}
               <span className="layout-copy">
                 <strong>{title}</strong>
                 <span>{description}</span>

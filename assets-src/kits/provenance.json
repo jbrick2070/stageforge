@@ -101,6 +101,126 @@
       "timestampSeconds": 75,
       "quality": 0.8,
       "sha256": "5a5b6887c33bbcea869dcb30482b294fdc9216872774769e0f2b8b269a6e679f"
+    },
+    {
+      "path": "public/kits/layout-celestial-harbor.webp",
+      "shows": "Celestial Harbor layout (Scenic worlds) lit at 45 s",
+      "bytes": 16318,
+      "width": 480,
+      "height": 270,
+      "timestampSeconds": 45,
+      "quality": 0.8,
+      "sha256": "b2a76c0381e23e952d8f41856aaf98b196c1ea7c7af93a0dc657304b7d68fca4"
+    },
+    {
+      "path": "public/kits/layout-amber-room.webp",
+      "shows": "Amber Room layout (Essentials) lit at 45 s",
+      "bytes": 12026,
+      "width": 480,
+      "height": 270,
+      "timestampSeconds": 45,
+      "quality": 0.8,
+      "sha256": "529b2539d60956fe83cf306303a436f248802accb551395802ca459f302455b9"
+    },
+    {
+      "path": "public/kits/layout-grid-tunnel.webp",
+      "shows": "Grid Tunnel layout (Clubs & electronic) lit at 45 s",
+      "bytes": 11858,
+      "width": 480,
+      "height": 270,
+      "timestampSeconds": 45,
+      "quality": 0.8,
+      "sha256": "080b8973e09f60e0fdd92fc1495477545dc7550f2706c4c9b1c81a648df75d41"
+    },
+    {
+      "path": "public/kits/layout-kelp-forest.webp",
+      "shows": "Kelp Forest layout (Scenic worlds) lit at 45 s",
+      "bytes": 10192,
+      "width": 480,
+      "height": 270,
+      "timestampSeconds": 45,
+      "quality": 0.8,
+      "sha256": "e4d8d972b7c3ac36db847b227b4c843df73747fda5a98fac46efd9856e3843d0"
+    },
+    {
+      "path": "public/kits/layout-drum-cage.webp",
+      "shows": "Drum Cage layout (Live bands) lit at 45 s",
+      "bytes": 11044,
+      "width": 480,
+      "height": 270,
+      "timestampSeconds": 45,
+      "quality": 0.8,
+      "sha256": "b4a0b96d568d4c56f93c416cd332ef3b4dc577b00676c9689466892f48c8cf27"
+    },
+    {
+      "path": "public/kits/layout-prize-night.webp",
+      "shows": "Prize Night layout (Broadcast & events) lit at 45 s",
+      "bytes": 17524,
+      "width": 480,
+      "height": 270,
+      "timestampSeconds": 45,
+      "quality": 0.8,
+      "sha256": "3df87bf341d8d26931d49252600314454146a0efcef84c7823f61d3aa299a307"
+    },
+    {
+      "path": "public/kits/layout-strings-in-the-round.webp",
+      "shows": "Strings in the Round layout (Intimate rooms) lit at 45 s",
+      "bytes": 15330,
+      "width": 480,
+      "height": 270,
+      "timestampSeconds": 45,
+      "quality": 0.8,
+      "sha256": "5336f89d862e3466fe4383938f77117359d7c46e69f0429a3526d3a0a33da02b"
+    },
+    {
+      "path": "public/kits/layout-mirror-booths.webp",
+      "shows": "Mirror Booths layout (Clubs & electronic) lit at 45 s",
+      "bytes": 11214,
+      "width": 480,
+      "height": 270,
+      "timestampSeconds": 45,
+      "quality": 0.8,
+      "sha256": "a67334096020100f40bd479d1061a6a8c711fd1c4152d2855a20aea4dba0067c"
+    },
+    {
+      "path": "public/kits/layout-skyline.webp",
+      "shows": "Skyline layout (Festival stages) lit at 45 s",
+      "bytes": 20366,
+      "width": 480,
+      "height": 270,
+      "timestampSeconds": 45,
+      "quality": 0.8,
+      "sha256": "6cf61405e298b7d87fcabe7f1c476e997763b576881196d0455e058c8a1c3e82"
+    },
+    {
+      "path": "public/kits/layout-candlelight-ensemble.webp",
+      "shows": "Candlelight Ensemble layout (Orchestra & choir) lit at 45 s",
+      "bytes": 10020,
+      "width": 480,
+      "height": 270,
+      "timestampSeconds": 45,
+      "quality": 0.8,
+      "sha256": "27361d0839ff986193e330ced941ce444c7bc6d4463fd55d192c9d668d84b86f"
+    },
+    {
+      "path": "public/kits/layout-theatre-in-three-parts.webp",
+      "shows": "Theatre in Three Parts layout (Dance & theatre) lit at 45 s",
+      "bytes": 9716,
+      "width": 480,
+      "height": 270,
+      "timestampSeconds": 45,
+      "quality": 0.8,
+      "sha256": "56e82eee3f28197b25b38192fa511345aeccf03562abfeec78d887e4bcb87e65"
+    },
+    {
+      "path": "public/kits/layout-runway-loop.webp",
+      "shows": "Runway Loop layout (Fashion & runways) lit at 45 s",
+      "bytes": 16034,
+      "width": 480,
+      "height": 270,
+      "timestampSeconds": 45,
+      "quality": 0.8,
+      "sha256": "f2cee3e31f159566e7f5dbb9a1890d6056535c145c117b55d4d5c03b1907ceba"
     }
   ]
 }

@@ -69,9 +69,11 @@ import { EasyPieceLayer, type PieceDragPreview, type PieceEdgeSide } from './Eas
 import EasyPiecesTray from './EasyPiecesTray';
 import { EquipmentThumbnail } from './EquipmentThumbnail';
 import EasyCoach from './EasyCoach';
+import { deferredComponent } from './deferred';
+import { ErrorBoundary } from './ErrorBoundary';
 import './EasyBuildPanel.css';
 
-const LayoutGallery = React.lazy(() => import('./LayoutGallery'));
+const LayoutGallery = deferredComponent(() => import('./LayoutGallery').then((m) => m.default));
 const EasyCueListPanel = React.lazy(() => import('./EasyCueListPanel'));
 
 export interface EasyBuildPanelProps {
@@ -360,6 +362,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   const [cueListOpen, setCueListOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(() => Boolean(startInPicker));
   const [showLayouts, setShowLayouts] = useState(false);
+  const [layoutBoundaryKey, setLayoutBoundaryKey] = useState(0);
   const [layoutPosition, setLayoutPosition] = useState({ query: '', category: '', page: 0 });
   const browseLayouts = () => {
     setSlotMenu(null);
@@ -386,6 +389,11 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   useEffect(() => {
     if (!recipe || pickerOpen) refreshMyStages();
   }, [Boolean(recipe), pickerOpen]);
+  useEffect(() => {
+    if (!recipe || pickerOpen || showLayouts) {
+      LayoutGallery.preload().catch(() => {});
+    }
+  }, [Boolean(recipe), pickerOpen, showLayouts]);
   const [aiWish, setAiWish] = useState('');
   const [aiPaste, setAiPaste] = useState('');
   const [aiTools, setAiTools] = useState<ReadonlyArray<{ id: 'claude'; label: string }> | null>(null);
@@ -618,6 +626,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
       onPatchLed?.(easyNamePatch(nextRecipe.name));
     }
     setPickerOpen(false);
+    setSelectedPiece(null);
     setShowLayouts(false);
     setShareFallbackUrl(null);
     setStatus('');
@@ -1502,7 +1511,32 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
             )}
           </div>
           {showLayouts ? (
-            <React.Suspense fallback={<span role="status" className="easy-group-title">Loading layouts…</span>}>
+            <ErrorBoundary
+              key={layoutBoundaryKey}
+              label="Stage layouts"
+              fallback={(
+                <div className="easy-ai-panel" role="alert">
+                  <p className="easy-status-line">The layouts didn&apos;t load. Check your connection.</p>
+                  <div className="easy-my-row">
+                    <button
+                      type="button"
+                      className="easy-btn easy-btn--primary"
+                      data-testid="layout-retry"
+                      onClick={() => setLayoutBoundaryKey((k) => k + 1)}
+                    >
+                      Try again
+                    </button>
+                    <button
+                      type="button"
+                      className="easy-btn"
+                      onClick={() => setShowLayouts(false)}
+                    >
+                      Back to starters
+                    </button>
+                  </div>
+                </div>
+              )}
+            >
               <LayoutGallery
                 onPick={handlePickKit}
                 onBack={() => setShowLayouts(false)}
@@ -1510,7 +1544,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
                 position={layoutPosition}
                 onPosition={setLayoutPosition}
               />
-            </React.Suspense>
+            </ErrorBoundary>
           ) : (
             <>
               <button

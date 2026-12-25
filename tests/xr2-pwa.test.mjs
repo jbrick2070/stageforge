@@ -69,7 +69,14 @@ test('production builds emit a relative manifest and scoped precache under /stag
     assert.ok(settings.xrPrecache.some(path => /(?:^|\/)stageDetail-[^/]+\.js$/.test(path)), 'stageDetail lazy chunk must be in xrPrecache');
     assert.ok(settings.xrPrecache.some(path => /(?:^|\/)easyShare-[^/]+\.js$/.test(path)), 'easyShare lazy chunk must be in xrPrecache');
     assert.ok(settings.xrPrecache.some(path => /(?:^|\/)xrStageBuild-[^/]+\.js$/.test(path)), 'xrStageBuild lazy chunk must be in xrPrecache');
-    for (const kit of ['kits/club.webp', 'kits/festival.webp', 'kits/laser-dome.webp', 'kits/empty.webp', 'kits/catwalk.webp', 'kits/towers.webp', 'kits/deep-sea.webp', 'kits/gate.webp', 'kits/detroit.webp']) {
+    for (const kit of [
+      'kits/club.webp', 'kits/festival.webp', 'kits/laser-dome.webp', 'kits/empty.webp',
+      'kits/catwalk.webp', 'kits/towers.webp', 'kits/deep-sea.webp', 'kits/gate.webp', 'kits/detroit.webp',
+      'kits/layout-celestial-harbor.webp', 'kits/layout-amber-room.webp', 'kits/layout-grid-tunnel.webp',
+      'kits/layout-kelp-forest.webp', 'kits/layout-drum-cage.webp', 'kits/layout-prize-night.webp',
+      'kits/layout-strings-in-the-round.webp', 'kits/layout-mirror-booths.webp', 'kits/layout-skyline.webp',
+      'kits/layout-candlelight-ensemble.webp', 'kits/layout-theatre-in-three-parts.webp', 'kits/layout-runway-loop.webp',
+    ]) {
       assert.ok(settings.editorPrecache.includes(kit), `editorPrecache must include ${kit}`);
     }
     assert.equal(new Set(paths).size, paths.length);
