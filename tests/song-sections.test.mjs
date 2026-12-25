@@ -165,4 +165,31 @@ test('withSectionRole relabels roles without changing timing and AudioEngine gua
   const ae = new AudioEngine();
   assert.equal(ae.replaceSongMap(map), false);
   assert.equal(ae.resetSongMap(), false);
+  assert.equal(ae.originalPartRole(0), undefined);
+
+  // Stub an active file so attachSongMap/replaceSongMap/originalPartRole can run.
+  ae.source = 'file';
+  ae.activeFile = { name: 'mood-test.wav' };
+  assert.equal(ae.attachSongMap(map), true);
+  const twoChanged = withSectionRole(withSectionRole(map, 0, 'drop'), 1, 'breakdown');
+  assert.ok(twoChanged);
+  assert.equal(ae.replaceSongMap(twoChanged), true);
+  assert.equal(ae.originalPartRole(0), map.sections[0].role);
+  const onlyFirstReset = withSectionRole(ae.getSongMap(), 0, ae.originalPartRole(0));
+  assert.equal(onlyFirstReset.sections[0].role, map.sections[0].role);
+  assert.equal(onlyFirstReset.sections[1].role, 'breakdown');
+
+  // When current map has different section lengths (e.g., cue list), lookup uses startStep position.
+  const firstTwoBars = map.sections[0].bars + map.sections[1].bars;
+  const shiftedSections = [
+    { role: 'groove', label: 'Groove', bars: Math.max(1, map.sections[0].bars - 2) },
+    { role: 'drop', label: 'Drop', bars: firstTwoBars - Math.max(1, map.sections[0].bars - 2) },
+    ...map.sections.slice(2).map((s) => ({ role: s.role, label: s.label, bars: s.bars })),
+  ];
+  const shifted = parseDemoTrackMap({
+    ...reserializeTrackMap(map),
+    sections: shiftedSections,
+  });
+  assert.equal(ae.replaceSongMap(shifted), true);
+  assert.equal(ae.originalPartRole(1), map.sections[0].role);
 });

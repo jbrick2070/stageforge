@@ -50,15 +50,23 @@ test('tapping a song part lets the user change its mood and reset to Automatic',
   });
 
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.songMap()), { timeout: 30_000 }).not.toBeNull();
-  const initialRole = await page.evaluate(() => window.stageforgeProbe.songMap().roles[0]);
+  const initialRole0 = await page.evaluate(() => window.stageforgeProbe.songMap().roles[0]);
+  const initialRole1 = await page.evaluate(() => window.stageforgeProbe.songMap().roles[1]);
 
   await page.getByTestId('song-part-0').click();
   await expect(page.getByTestId('song-part-moods')).toBeVisible();
   await page.getByTestId('song-mood-drop').click();
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.songMap()?.roles[0])).toBe('drop');
 
+  await page.getByTestId('song-part-1').click();
+  await page.getByTestId('song-mood-breakdown').click();
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.songMap()?.roles[1])).toBe('breakdown');
+
   await page.screenshot({ path: test.info().outputPath('sprint127-moods-1280.png') });
 
+  // Automatic resets only the selected part (part 1); part 0 stays changed.
   await page.getByTestId('song-mood-reset').click();
-  await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.songMap()?.roles[0])).toBe(initialRole);
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.songMap()?.roles[1])).toBe(initialRole1);
+  expect(await page.evaluate(() => window.stageforgeProbe?.songMap()?.roles[0])).toBe('drop');
+  expect(initialRole0).not.toBe(undefined);
 });

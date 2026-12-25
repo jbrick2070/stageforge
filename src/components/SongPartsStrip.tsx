@@ -31,11 +31,10 @@ export interface SongPartsStripProps {
   parts: readonly SongTimelinePart[];
   activeIndex: number | null;
   onJump: (ms: number) => void;
-  onSetPartMood?: (index: number, role: DemoSectionId) => void;
-  onResetPartMoods?: () => void;
+  onSetPartMood?: (index: number, role?: DemoSectionId) => void;
 }
 
-export function SongPartsStrip({ parts, activeIndex, onJump, onSetPartMood, onResetPartMoods }: SongPartsStripProps) {
+export function SongPartsStrip({ parts, activeIndex, onJump, onSetPartMood }: SongPartsStripProps) {
   const [selected, setSelected] = useState<number | null>(null);
   const selectedPart = selected !== null ? parts.find((p) => p.index === selected) ?? null : null;
 
@@ -120,17 +119,15 @@ export function SongPartsStrip({ parts, activeIndex, onJump, onSetPartMood, onRe
               {m.label}
             </button>
           ))}
-          {onResetPartMoods && (
-            <button
-              type="button"
-              data-testid="song-mood-reset"
-              onClick={onResetPartMoods}
-              className="transport-btn"
-              style={{ fontSize: '11px', padding: '4px 8px' }}
-            >
-              Automatic
-            </button>
-          )}
+          <button
+            type="button"
+            data-testid="song-mood-reset"
+            onClick={() => onSetPartMood(selectedPart.index)}
+            className="transport-btn"
+            style={{ fontSize: '11px', padding: '4px 8px' }}
+          >
+            Automatic
+          </button>
         </div>
       )}
     </div>

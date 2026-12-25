@@ -757,6 +757,17 @@ export class AudioEngine {
     return this.songMapOriginal ? this.replaceSongMap(this.songMapOriginal) : false;
   }
 
+  public originalPartRole(index: number): DemoSectionId | undefined {
+    const cur = this.getSongMap();
+    const orig = this.songMapOriginal;
+    if (!cur || !orig) return undefined;
+    const target = cur.timeline.sections[index];
+    if (!target) return undefined;
+    const step = target.startStep;
+    const hit = orig.timeline.sections.find((s) => step >= s.startStep && step < s.startStep + s.steps);
+    return hit?.role;
+  }
+
   public getDetectedSongMap(): { title: string; bpm: number; roles: string[] } | null {
     if (this.source !== 'file' || !this.songMapDetected || !this.activeFile?.demoTrack) {
       return null;

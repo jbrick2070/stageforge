@@ -94,7 +94,7 @@ When your uploaded song has its parts detected, **Audio settings** shows a colou
 
 ## Set a part's mood
 
-Tap any part on the timeline strip to pick its lighting mood underneath: **Big drop**, **Build up**, **Groove**, or **Quiet breakdown**. **Automatic** restores every part to what StageForge detected. Mood changes last until the song or its tempo changes, are not saved to show files, apply to exported clips, and Auto-LD never strobes.
+Tap any part on the timeline strip to pick its lighting mood underneath: **Big drop**, **Build up**, **Groove**, or **Quiet breakdown**. **Automatic** gives that part back the mood StageForge heard. Mood changes last until the song or its tempo changes, are not saved to show files, apply to exported clips, and Auto-LD never strobes.
 
 ## Calm lights
 

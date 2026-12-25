@@ -67,3 +67,46 @@ test.describe('390x844 phone My stages overflow check', () => {
     expect(overflow).toBeLessThanOrEqual(1);
   });
 });
+
+test('Sprint 163: My stages shows storage error without hiding saved stages and clears after success', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/?probe&no-sw&ui=focused');
+  await page.getByTestId('mode-rail-build').click();
+  await page.getByTestId('easy-kit-club').click();
+  await page.getByTestId('easy-keep').click();
+  await expect(page.getByTestId('easy-build-status')).toHaveText('Kept in My stages, in this browser only.');
+
+  // Block writes to My stages key only.
+  await page.evaluate(() => {
+    const orig = Storage.prototype.setItem;
+    window.__origSetItem = orig;
+    Storage.prototype.setItem = function (k, v) {
+      if (k === 'stageforge.easystages.v1') {
+        throw new DOMException('QuotaExceededError', 'QuotaExceededError');
+      }
+      return orig.call(this, k, v);
+    };
+  });
+
+  // Keep in Build reports the error in status line.
+  await page.getByTestId('easy-keep').click();
+  await expect(page.getByTestId('easy-build-status')).not.toHaveText('Kept in My stages, in this browser only.');
+
+  // Star in picker shows easy-my-error and keeps the list visible.
+  await page.getByTestId('easy-start-over').click();
+  const mySection = page.getByTestId('easy-my-stages');
+  await expect(mySection).toBeVisible();
+  const openBtn = mySection.locator('[data-testid^="easy-my-open-"]').first();
+  const stageId = (await openBtn.getAttribute('data-testid')).replace('easy-my-open-', '');
+  await page.getByTestId(`easy-my-star-${stageId}`).click();
+  await expect(page.getByTestId('easy-my-error')).toBeVisible();
+  await expect(mySection).toContainText('My stage 1');
+
+  // Restore writes; a succeeding star clears easy-my-error.
+  await page.evaluate(() => {
+    if (window.__origSetItem) Storage.prototype.setItem = window.__origSetItem;
+  });
+  await page.getByTestId(`easy-my-star-${stageId}`).click();
+  await expect(page.getByTestId('easy-my-error')).toHaveCount(0);
+  await expect(page.getByTestId(`easy-my-star-${stageId}`)).toHaveAttribute('aria-pressed', 'true');
+});

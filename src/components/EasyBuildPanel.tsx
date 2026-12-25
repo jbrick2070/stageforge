@@ -8,6 +8,7 @@ import {
   safeLocalStorage,
   starMyStage,
   type MyStageEntry,
+  type MyStagesResult,
 } from '../data/myStages';
 import { songStatusText, type SongSectionsStatus } from '../audio/songSections';
 import type { HardwareType } from '../data/equipmentCatalog';
@@ -357,12 +358,21 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     setPickerOpen(true);
   };
   const [myStages, setMyStages] = useState<MyStageEntry[]>(() => readMyStages(safeLocalStorage()).stages);
+  const [myError, setMyError] = useState<string | null>(() => readMyStages(safeLocalStorage()).error ?? null);
   const [mySearch, setMySearch] = useState('');
   const [renamingMyId, setRenamingMyId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [confirmRemoveMyId, setConfirmRemoveMyId] = useState<string | null>(null);
+  const applyMyResult = (res: MyStagesResult) => {
+    if (res.error) {
+      setMyError(res.error);
+      return;
+    }
+    setMyStages(res.stages);
+    setMyError(null);
+  };
   const refreshMyStages = () => {
-    setMyStages(readMyStages(safeLocalStorage()).stages);
+    applyMyResult(readMyStages(safeLocalStorage()));
   };
   useEffect(() => {
     if (!recipe || pickerOpen) refreshMyStages();
@@ -608,11 +618,11 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     const cur = recipeRef.current;
     if (!cur) return;
     const res = addMyStage(safeLocalStorage(), cur);
+    applyMyResult(res);
     if (!res.ok) {
       setStatus(res.error ?? "This browser won't let StageForge save here. Use Share to keep a link.");
       return;
     }
-    setMyStages(res.stages);
     setStatus('Kept in My stages, in this browser only.');
   };
 
@@ -1503,12 +1513,17 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
               >
                 Browse 120 stage layouts
               </button>
-          {myStages.length > 0 && (
+          {(myStages.length > 0 || myError) && (
             <div data-testid="easy-my-stages" className="easy-my-stages">
               <div className="easy-my-head">
                 <p className="easy-group-title">My stages</p>
                 <span className="easy-my-note">Saved in this browser only</span>
               </div>
+              {myError && (
+                <p role="status" className="easy-status-line" data-testid="easy-my-error">
+                  {myError}
+                </p>
+              )}
               {myStages.length > 6 && (
                 <input
                   type="search"
@@ -1532,7 +1547,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
                           onSubmit={(e) => {
                             e.preventDefault();
                             const res = renameMyStage(safeLocalStorage(), s.id, renameDraft);
-                            setMyStages(res.stages);
+                            applyMyResult(res);
                             setRenamingMyId(null);
                           }}
                         >
@@ -1561,7 +1576,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
                             className="easy-btn easy-btn--danger"
                             onClick={() => {
                               const res = removeMyStage(safeLocalStorage(), s.id);
-                              setMyStages(res.stages);
+                              applyMyResult(res);
                               setConfirmRemoveMyId(null);
                             }}
                           >
@@ -1584,7 +1599,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
                             data-testid={`easy-my-star-${s.id}`}
                             aria-pressed={s.starred}
                             className="easy-btn"
-                            onClick={() => setMyStages(starMyStage(safeLocalStorage(), s.id).stages)}
+                            onClick={() => applyMyResult(starMyStage(safeLocalStorage(), s.id))}
                           >
                             {s.starred ? '★' : '☆'}
                           </button>
