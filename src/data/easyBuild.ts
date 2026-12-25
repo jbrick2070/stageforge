@@ -1445,3 +1445,70 @@ export function isUntouchedVisit(facts: UntouchedVisitFacts): boolean {
     && !facts.hasCableBook
   );
 }
+
+const LIGHT_STAGE_TARGETS: Record<EasyRoom, { rows: readonly [readonly string[], readonly string[], readonly string[]]; ring: string; floor: string }> = {
+  club: {
+    rows: [
+      ['..w.b.w..'],
+      ['..w.b.w..', '..b...b..'],
+      ['..w.b.w..', '..b...b..', '....w....'],
+    ],
+    ring: 'b..w..b..w..',
+    floor: '....h....',
+  },
+  warehouse: {
+    rows: [
+      ['w.b.b.b.w'],
+      ['w.b.w.b.w', '..l...l..'],
+      ['w.b.w.b.w', '..l...l..', '..w...w..'],
+    ],
+    ring: 'b.w.w.b.w.w.',
+    floor: 'k...h...k',
+  },
+  arena: {
+    rows: [
+      ['w.b.w.b.w'],
+      ['b.w.b.w.b', 'w.l.w.l.w'],
+      ['b.w.b.w.b', 'w.l.w.l.w', 'w...w...w'],
+    ],
+    ring: 'b.w.w.b.w.w.',
+    floor: 'f.k...k.f',
+  },
+  festival: {
+    rows: [
+      ['b.w.b.w.b'],
+      ['b.w.b.w.b', 'w.l.w.l.w'],
+      ['b.b.b.b.b', 'w.l.w.l.w', 'w.w.w.w.w'],
+    ],
+    ring: 'bwbwbwbwbwbw',
+    floor: 'f.k.p.k.f',
+  },
+};
+
+function fillLine(recipe: Pick<EasyRecipe, 'truss'>, orig: string, tgt: string, kind: 'row' | 'floor', row: number): string {
+  let out = '';
+  for (let i = 0; i < orig.length; i++) {
+    if (orig[i] !== '.') {
+      out += orig[i];
+      continue;
+    }
+    const mirror = mirrorSlot(recipe, kind === 'floor' ? { kind: 'floor', slot: i } : { kind: 'row', row, slot: i });
+    const mirrored = orig[mirror.slot];
+    if (mirrored && mirrored !== '.') {
+      out += mirrored;
+    } else {
+      out += tgt[i] ?? '.';
+    }
+  }
+  return out;
+}
+
+export function lightStage(recipe: EasyRecipe, phone: boolean): EasyRecipe {
+  const target = LIGHT_STAGE_TARGETS[phone ? 'club' : recipe.room];
+  const targetRows = recipe.truss === 'ring'
+    ? [target.ring]
+    : target.rows[Math.max(0, Math.min(2, recipe.rows.length - 1))];
+  const rows = recipe.rows.map((orig, r) => fillLine(recipe, orig, targetRows[r] ?? '', 'row', r));
+  const floor = phone ? recipe.floor : fillLine(recipe, recipe.floor, target.floor, 'floor', 0);
+  return { ...recipe, rows, floor };
+}

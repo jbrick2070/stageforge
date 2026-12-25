@@ -392,3 +392,26 @@ test('Easy Build hides nav hint, controller guide, and idle pill, and wraps bott
     }
   }
 });
+
+test('Light my stage fills empty rig symmetrically, supports Undo/Redo, and reports when already lit', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/?probe&no-sw&ui=focused');
+  const ui = (id) => page.getByTestId(id);
+  const fixtures = () => page.evaluate(() => (window.stageforgeProbe.rig().trussPods ?? []).flatMap((p) => p.fixtures ?? []).reduce((s, f) => s + (f.count ?? 0), 0));
+  await ui('mode-rail-build').click();
+  await ui('easy-kit-empty').click();
+  await expect.poll(fixtures).toBe(0);
+
+  await ui('easy-light-stage').click();
+  await expect(ui('easy-build-status')).toHaveText('Lights added. Undo takes them back.');
+  await expect.poll(fixtures).toBeGreaterThan(0);
+  const litCount = await fixtures();
+
+  await ui('easy-undo').click();
+  await expect.poll(fixtures).toBe(0);
+  await ui('easy-redo').click();
+  await expect.poll(fixtures).toBe(litCount);
+
+  await ui('easy-light-stage').click();
+  await expect(ui('easy-build-status')).toHaveText('Your stage already has its lights.');
+});

@@ -27,6 +27,7 @@ import {
   easyPiecesLost,
   easySlotsFor,
   easyTotals,
+  lightStage,
   trussChangeLoss,
   maxSliderHeightForRoom,
   mirrorSlot,
@@ -2228,16 +2229,37 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
           </button>
         </div>
       ) : (
-        <button
-          type="button"
-          data-testid="easy-mirror"
-          aria-pressed={mirror}
-          className="easy-mirror-btn"
-          onClick={() => setMirror((v) => !v)}
-        >
-          <span>Mirror</span>
-          <span>{mirror ? 'On' : 'Off'}</span>
-        </button>
+        <>
+          <button
+            type="button"
+            data-testid="easy-mirror"
+            aria-pressed={mirror}
+            className="easy-mirror-btn"
+            onClick={() => setMirror((v) => !v)}
+          >
+            <span>Mirror</span>
+            <span>{mirror ? 'On' : 'Off'}</span>
+          </button>
+          <button
+            type="button"
+            data-testid="easy-light-stage"
+            className="easy-mirror-btn"
+            onClick={() => {
+              const cur = recipeRef.current ?? recipe;
+              if (!cur) return;
+              const next = lightStage(cur, phone);
+              if (sameEasyRecipe(cur, next)) {
+                setStatus('Your stage already has its lights.');
+                return;
+              }
+              if (applyRecipe(next)) {
+                setStatus('Lights added. Undo takes them back.');
+              }
+            }}
+          >
+            Light my stage
+          </button>
+        </>
       )}
 
       {trayMode === 'pieces' ? (

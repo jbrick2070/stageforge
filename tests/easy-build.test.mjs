@@ -27,7 +27,9 @@ const {
   buildRigFromRecipe,
   recipeFromRig,
   easySlotPoints,
+  lightStage,
   mirrorSlot,
+  sameEasyRecipe,
   placePart,
   removePart,
   removeOutermostPart,
@@ -620,4 +622,69 @@ test('Sprint 166: isUntouchedVisit requires every untouched condition', () => {
   assert.equal(isUntouchedVisit({ ...clean, localDesignMode: 'document' }), false);
   assert.equal(isUntouchedVisit({ ...clean, hasCrowd: true }), false);
   assert.equal(isUntouchedVisit({ ...clean, hasCableBook: true }), false);
+});
+
+test('Sprint 174: lightStage produces valid, idempotent, symmetrical rigs across rooms, trusses, rows, and devices', () => {
+  for (const room of ['club', 'warehouse', 'arena', 'festival']) {
+    for (const truss of ['straight', 'v', 'ring']) {
+      const rowCounts = truss === 'ring' ? [1] : [1, 2, 3];
+      for (const n of rowCounts) {
+        const slotCount = EASY_SLOT_COUNT[truss];
+        const empty = parseEasyRecipe({
+          v: 1,
+          room,
+          truss,
+          stage: 'plain',
+          heightM: EASY_ROOM_LIMITS[room].maxHeight,
+          widthM: EASY_ROOM_LIMITS[room].maxWidth,
+          rows: Array.from({ length: n }, () => '.'.repeat(slotCount)),
+          floor: '.'.repeat(EASY_FLOOR_SLOTS),
+          crowd: 0.5,
+          mood: 0,
+          haze: 0.35,
+          name: 'Test',
+        });
+        for (const phone of [false, true]) {
+          const out = lightStage(empty, phone);
+          const tag = `${room}/${truss}/${n}/phone=${phone}`;
+          assert.deepEqual(parseEasyRecipe(out), out, `${tag} must round-trip parseEasyRecipe`);
+          assert.equal(sameEasyRecipe(out, lightStage(out, phone)), true, `${tag} must be idempotent`);
+          assert.equal(out.rows.length, n, `${tag} row count unchanged`);
+          for (let r = 0; r < out.rows.length; r++) {
+            for (let i = 0; i < slotCount; i++) {
+              const m = mirrorSlot(out, { kind: 'row', row: r, slot: i });
+              assert.equal(out.rows[r][i], out.rows[r][m.slot], `${tag} row ${r} slot ${i} symmetrical`);
+            }
+          }
+          if (phone) {
+            assert.equal(out.floor, empty.floor, `${tag} phone leaves floor unchanged`);
+            assert.equal(easyTotals(out).phoneFriendly, true, `${tag} phone result is phoneFriendly`);
+          } else {
+            for (let i = 0; i < EASY_FLOOR_SLOTS; i++) {
+              const m = mirrorSlot(out, { kind: 'floor', slot: i });
+              assert.equal(out.floor[i], out.floor[m.slot], `${tag} floor slot ${i} symmetrical`);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Arena 1-row s........ -> s.b.w.b.s, preserving existing letters even on asymmetric conflicts
+  const arenaOne = parseEasyRecipe({
+    v: 1, room: 'arena', truss: 'straight', stage: 'plain', heightM: 8, widthM: 16,
+    rows: ['s........'], floor: '.........', crowd: 0.5, mood: 0, haze: 0.35, name: 'Test',
+  });
+  const litOne = lightStage(arenaOne, false);
+  assert.equal(litOne.rows[0], 's.b.w.b.s');
+
+  const conflict = parseEasyRecipe({
+    v: 1, room: 'arena', truss: 'straight', stage: 'plain', heightM: 8, widthM: 16,
+    rows: ['s.......l'], floor: 'p.......h', crowd: 0.5, mood: 0, haze: 0.35, name: 'Test',
+  });
+  const litConflict = lightStage(conflict, false);
+  assert.equal(litConflict.rows[0][0], 's');
+  assert.equal(litConflict.rows[0][8], 'l');
+  assert.equal(litConflict.floor[0], 'p');
+  assert.equal(litConflict.floor[8], 'h');
 });

@@ -48,6 +48,7 @@ Every Easy Build stage round-trips cleanly between a compact recipe (`EasyRecipe
 - **On the floor:** Floor laser (`f`), Smoke jets (`k`), Hazer (`h`), Floor beam (`p`), `.` for empty.
 - **Slot counts:** Straight and V truss rows have **9 slots** (centre at index `4`, up to 3 rows). A Ring truss has **12 slots** (front centre at index `3`, 1 row). The stage floor has **9 slots** along the downstage edge.
 - **Mirror:** On by default. Tapping a part fills the centre slot first and then symmetric mirror pairs outward (`8 - i` on straight/V/floor; `(6 - i + 12) % 12` on a ring). The `−` button removes the outermost part of that type (and its mirror twin when Mirror is on).
+- **Light my stage:** Under **Mirror** on the **Lights** tray, fills empty slots on your trusses and floor with symmetric lights suited to the room (on phones it uses the lighter club targets and leaves the floor unchanged), keeps every light you already placed (mirroring any single light onto its empty twin), and can be reversed in one Undo step.
 
 ## Pieces
 
