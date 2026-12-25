@@ -73,8 +73,14 @@ export const EasyCueListPanel: React.FC<EasyCueListPanelProps> = ({
   };
 
   const handleApply = () => {
+    const latest = readSongMap();
     if (!previewMap || !sourceMap) {
       setError("That didn't fit your song. Use at most 24 lines, inside the song's length.");
+      return;
+    }
+    if (latest !== sourceMap) {
+      setSourceMap(latest);
+      setError('Your song changed, check the list again.');
       return;
     }
     setError('');

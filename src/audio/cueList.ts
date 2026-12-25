@@ -234,9 +234,9 @@ export function cueListToSongMap(map: DemoTrackMap, cues: readonly CueListEntry[
     const songEndMs = map.firstDownbeatMs + totalBars * barMs;
 
     let hourShiftMs = 0;
-    const firstAt = cues[0]?.atMs ?? 0;
-    if (firstAt >= HOUR_MS && firstAt > songEndMs) {
-      hourShiftMs = Math.floor(firstAt / HOUR_MS) * HOUR_MS;
+    const minAt = cues.reduce((m, c) => (c.atMs < m ? c.atMs : m), Infinity);
+    if (Number.isFinite(minAt) && minAt >= HOUR_MS && minAt > songEndMs) {
+      hourShiftMs = Math.floor(minAt / HOUR_MS) * HOUR_MS;
     }
 
     const byBar = new Map<number, DemoSectionId>();

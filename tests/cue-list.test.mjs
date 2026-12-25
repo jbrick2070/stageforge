@@ -150,10 +150,10 @@ test('Sprint 168: cueListToSongMap keeps exact length, splits >64 bars, shifts h
   // Cues only past end return null
   assert.equal(cueListToSongMap(m64, [{ atMs: 200_000, role: 'drop', words: 'drop' }]), null);
 
-  // Hour-1 timecode shifts cleanly into the song
+  // Hour-1 timecode shifts cleanly even when cues arrive out of order
   const tc = cueListToSongMap(m64, [
-    { atMs: 3_600_000, role: 'intro', words: 'intro' },
     { atMs: 3_632_000, role: 'drop', words: 'drop' },
+    { atMs: 3_600_000, role: 'intro', words: 'intro' },
   ]);
   assert.ok(tc);
   assert.equal(tc.timeline.totalSteps, m64.timeline.totalSteps);

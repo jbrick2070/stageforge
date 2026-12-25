@@ -843,7 +843,10 @@ export const App: React.FC = () => {
     buildLabelRef.current = next;
     setBuildLabel(next);
   };
-  const closeEasyBuild = () => setEasyBuildOpen(false);
+  const closeEasyBuild = () => {
+    ownShowShotRef.current = null;
+    setEasyBuildOpen(false);
+  };
   const toggleCinemaMode = () => {
     setEasyBuildOpen(false);
     setCinemaMode((v) => !v);
@@ -10485,6 +10488,7 @@ export const App: React.FC = () => {
     }
   };
   const replaceSongParts = (next: import('./data/demoTrack').DemoTrackMap | null, expected?: import('./data/demoTrack').DemoTrackMap) => {
+    if (!capabilitiesRef.current.edit) return false;
     if (timelineRef.current.mode !== 'idle') {
       showToast('Stop the take first.');
       return false;
