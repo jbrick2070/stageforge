@@ -1,0 +1,78 @@
+.layout-gallery {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+  flex: none;
+  color: #c2cfdd;
+  font: 500 12px/1.4 'Space Grotesk', system-ui, sans-serif;
+}
+.layout-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.layout-filters, .layout-results {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.layout-filters input, .layout-filters select {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  min-height: 40px;
+  padding: 7px 10px;
+  font: inherit;
+  font-size: 14px;
+  color: #eef4fa;
+  background: #141a20;
+  border-radius: 8px;
+  border: 1px solid #576572;
+  color-scheme: dark;
+}
+.layout-filters input::placeholder { color: #a2afbd; }
+.layout-choice {
+  display: grid;
+  grid-template-columns: 34% minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  padding: 8px;
+  min-width: 0;
+  border-radius: 9px;
+  border: 1px solid #3f4a55;
+  background: #21272f;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.layout-choice:hover { background: #26343c; border-color: #63c7b2; }
+.layout-gallery :focus-visible { outline: 2px solid #7de4cf; outline-offset: 2px; }
+.layout-gallery button:disabled { cursor: default; opacity: 0.5; }
+.layout-plan {
+  display: block;
+  width: 100%;
+  height: 84px;
+  background: #10171e;
+  border-radius: 5px;
+}
+.layout-copy {
+  display: grid;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+.layout-copy strong { color: #fff; font-size: 13px; line-height: 1.25; }
+.layout-meta { color: #94e0d0; }
+.layout-meta::first-letter { text-transform: uppercase; }
+@media (max-width: 620px) {
+  .layout-filters, .layout-results { grid-template-columns: minmax(0, 1fr); }
+  .layout-filters input, .layout-filters select { font-size: 16px; }
+  .layout-gallery :is(button, input, select) { min-height: 44px; }
+}
+.layout-sources { border-top: 1px solid #394651; padding-top: 8px; }
+.layout-sources summary { color: #cae4ed; cursor: pointer; padding: 5px 0; }
+.layout-sources a { color: #94e0d0; text-decoration: underline; }
+.layout-sources p { margin: 8px 0; }
+.layout-sources li { line-height: 2; }

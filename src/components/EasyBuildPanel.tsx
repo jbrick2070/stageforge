@@ -69,6 +69,8 @@ import { EquipmentThumbnail } from './EquipmentThumbnail';
 import EasyCoach from './EasyCoach';
 import './EasyBuildPanel.css';
 
+const LayoutGallery = React.lazy(() => import('./LayoutGallery'));
+
 export interface EasyBuildPanelProps {
   rig: RigConfig;
   look: ShowState;
@@ -349,6 +351,13 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   }, [recipeKey, aiOpen]);
   const [shareOpen, setShareOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [showLayouts, setShowLayouts] = useState(false);
+  const [layoutPosition, setLayoutPosition] = useState({ query: '', category: '', page: 0 });
+  const browseLayouts = () => {
+    setSlotMenu(null);
+    setShowLayouts(true);
+    setPickerOpen(true);
+  };
   const [myStages, setMyStages] = useState<MyStageEntry[]>(() => readMyStages(safeLocalStorage()).stages);
   const [mySearch, setMySearch] = useState('');
   const [renamingMyId, setRenamingMyId] = useState<string | null>(null);
@@ -592,6 +601,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
       onPatchLed?.(easyNamePatch(nextRecipe.name));
     }
     setPickerOpen(false);
+    setShowLayouts(false);
     setShareFallbackUrl(null);
     setStatus('');
   };
@@ -1453,13 +1463,13 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
       <div className="easy-build-kits-wrap">
         <div className="easy-build-kits">
           <div className="easy-kits-head">
-            <h2>Pick a starting stage</h2>
+            <h2>{showLayouts ? 'Stage layouts' : 'Pick a starting stage'}</h2>
             {overExisting ? (
               <button
                 type="button"
                 data-testid="easy-kits-back"
                 className="easy-btn"
-                onClick={() => setPickerOpen(false)}
+                onClick={() => { setShowLayouts(false); setPickerOpen(false); }}
               >
                 Back
               </button>
@@ -1474,6 +1484,27 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
               </button>
             )}
           </div>
+          {showLayouts ? (
+            <React.Suspense fallback={<span role="status" className="easy-group-title">Loading layouts…</span>}>
+              <LayoutGallery
+                onPick={handlePickKit}
+                onBack={() => setShowLayouts(false)}
+                phone={phone}
+                position={layoutPosition}
+                onPosition={setLayoutPosition}
+              />
+            </React.Suspense>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="easy-btn easy-btn--primary"
+                style={{ minHeight: 42, flexShrink: 0 }}
+                data-testid="browse-layouts"
+                onClick={browseLayouts}
+              >
+                Browse 120 stage layouts
+              </button>
           {myStages.length > 0 && (
             <div data-testid="easy-my-stages" className="easy-my-stages">
               <div className="easy-my-head">
@@ -1658,6 +1689,8 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
                 )}
               </div>
               {renderAiSection(true)}
+            </>
+          )}
             </>
           )}
         </div>
@@ -2081,7 +2114,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   };
 
   const renderModeSwitch = () => (
-    <div role="group" aria-label="What to add" className="easy-mode-switch">
+    <div role="group" aria-label="What to add" className="easy-mode-switch" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
       <button
         type="button"
         data-testid="easy-mode-lights"
@@ -2102,6 +2135,9 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
         }}
       >
         Pieces
+      </button>
+      <button type="button" data-testid="easy-layouts" style={{ padding: 0 }} className="easy-mode-btn" onClick={browseLayouts}>
+        Layouts
       </button>
     </div>
   );
