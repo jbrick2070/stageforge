@@ -238,12 +238,14 @@ test('Studio desktop focused & full toolbars expose consistent Eye toggle, Shows
   }))).toEqual({ live: false, armed: false });
   await expect(page.getByTestId('studio-concert-bar')).toBeVisible(pollOptions);
 
-  // Hiding HUD during Detroit non-VR hides the concert bar too, and H restores it.
+  // Hiding HUD during Detroit non-VR hides the header while keeping the concert bar visible.
   await page.keyboard.press('h');
   await expect(page.locator('main')).toHaveAttribute('data-cinema', 'true');
-  await expect(page.getByTestId('studio-concert-bar')).toHaveCount(0);
+  await expect(page.locator('.stage-transport')).toHaveCount(0);
+  await expect(page.getByTestId('studio-concert-bar')).toBeVisible();
   await page.keyboard.press('h');
   await expect(page.locator('main')).toHaveAttribute('data-cinema', 'false');
+  await expect(page.locator('.stage-transport')).toBeVisible();
   await expect(page.getByTestId('studio-concert-bar')).toBeVisible();
 
   // Collapsed dock must NEVER expose an ambiguous bare "Exit" button on the stage.

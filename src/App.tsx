@@ -368,6 +368,7 @@ import {
 } from './types/show';
 
 const StartPanel = deferredComponent(() => import('./components/StartPanel').then((m) => m.StartPanel));
+const WatchView = deferredComponent(() => import('./components/WatchView').then((m) => m.WatchView));
 const LdiVegasSplash = deferredComponent(() => import('./components/LdiVegasSplash').then((m) => m.LdiVegasSplash));
 const LDI_SPLASH_DISMISSED_KEY = 'stageforge.ldiSplashDismissed.v1';
 const START_PANEL_DISMISSED_KEY = 'stageforge.startPanelDismissed.v1';
@@ -11391,6 +11392,11 @@ export const App: React.FC = () => {
           onMakeMyVersion: makeMyVersion,
         } : undefined}
       />
+      {cinemaMode && !viewerMode && (
+        <ErrorBoundary label="Watch view" fallback={null}>
+          <WatchView playing={audioDiscrete.playing} />
+        </ErrorBoundary>
+      )}
       {showApc && <ApcPerformance open={apcDeskOpen} phone={phone} hideIdleLink={easyBuildOpen}
         showName={isSignalTower(rig) ? 'Signal Tower' : 'Deep House'}
         look={showState} rig={apcRig} cues={cues} cueId={apcCueId} midi={apcMidi} stopped={apcStopped} desk={apcDesk}
@@ -11499,6 +11505,8 @@ export const App: React.FC = () => {
         openingTotalBars={demoOpeningBlack ? audioDiscrete.openingTotalBars : undefined}
         openingBeforeDownbeat={demoOpeningBlack ? audioDiscrete.openingBeforeDownbeat : undefined}
         blackout={effectiveBlackout}
+        operatorBlackout={operatorBlackout}
+        onOperatorBlackout={() => applyOperatorBlackout()}
         autoDirector={showState.autoDirector}
         audioReactive={showState.audioReactive}
         activeCamera={activeCamera}
@@ -12338,6 +12346,7 @@ export const App: React.FC = () => {
               if (capabilities.edit && timeline.mode === 'idle') {
                 setConcertAutoAdvance(true);
                 concertAutoAdvanceRef.current = true;
+                setCinemaMode(true);
                 void startConcertAct(0, false, true);
                 requestAnimationFrame(() => {
                   document.querySelector<HTMLElement>('[data-help-play="true"]')?.focus();
@@ -12436,6 +12445,7 @@ export const App: React.FC = () => {
               if (capabilities.edit && timeline.mode === 'idle') {
                 setConcertAutoAdvance(true);
                 concertAutoAdvanceRef.current = true;
+                setCinemaMode(true);
                 void startConcertAct(0, false, true);
                 requestAnimationFrame(() => {
                   document.querySelector<HTMLElement>('[data-help-play="true"]')?.focus();

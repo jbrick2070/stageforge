@@ -18,8 +18,15 @@ test('the big green start button opens Detroit Act 1 and plays', async ({ page }
   await door.click();
 
   await expect(startPanel).toBeHidden(pollOptions);
+  await expect(page.locator('.cinema-tools')).toBeVisible(pollOptions);
+  await expect(page.locator('.stage-transport')).toHaveCount(0);
   const concertBar = page.getByTestId('studio-concert-bar');
   await expect(concertBar).toBeVisible(pollOptions);
   await expect(concertBar).toContainText('Act 1/7');
   await expect(page.getByRole('button', { name: 'Pause', exact: true })).toBeVisible(pollOptions);
+
+  // Show desk brings the header back.
+  await page.mouse.move(640, 300);
+  await page.getByRole('button', { name: 'Show desk', exact: true }).click();
+  await expect(page.locator('.stage-transport')).toBeVisible(pollOptions);
 });

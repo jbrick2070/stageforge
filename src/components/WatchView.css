@@ -1,0 +1,44 @@
+/* Cosmetic idle fade for WatchView (layout/collision geometry stays eager in index.css). */
+.stage-workstation[data-cinema="true"] :is(.cinema-tools, .cinema-build, .concert-dock, .demo-progress, .cinema-blackout) {
+  transition: opacity 400ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stage-workstation[data-cinema="true"] :is(.cinema-tools, .cinema-build, .concert-dock, .demo-progress, .cinema-blackout) {
+    transition: none;
+  }
+}
+
+.stage-workstation[data-cinema="true"][data-watch-idle="true"] .cinema-tools:not(:focus-visible):not(:has(:focus-visible)),
+.stage-workstation[data-cinema="true"][data-watch-idle="true"] .cinema-build:not(:focus-visible),
+.stage-workstation[data-cinema="true"][data-watch-idle="true"] .concert-dock:not(:focus-visible):not(:has(:focus-visible)),
+.stage-workstation[data-cinema="true"][data-watch-idle="true"] .demo-progress:not(:focus-visible):not(:has(:focus-visible)) {
+  opacity: 0;
+}
+
+.stage-workstation[data-cinema="true"][data-watch-idle="true"] .cinema-tools:not(:focus-visible):not(:has(:focus-visible)),
+.stage-workstation[data-cinema="true"][data-watch-idle="true"] .cinema-tools:not(:focus-visible):not(:has(:focus-visible)) *,
+.stage-workstation[data-cinema="true"][data-watch-idle="true"] .cinema-build:not(:focus-visible),
+.stage-workstation[data-cinema="true"][data-watch-idle="true"] .cinema-build:not(:focus-visible) *,
+.stage-workstation[data-cinema="true"][data-watch-idle="true"] .concert-dock:not(:focus-visible):not(:has(:focus-visible)),
+.stage-workstation[data-cinema="true"][data-watch-idle="true"] .concert-dock:not(:focus-visible):not(:has(:focus-visible)) *,
+.stage-workstation[data-cinema="true"][data-watch-idle="true"] .demo-progress:not(:focus-visible):not(:has(:focus-visible)),
+.stage-workstation[data-cinema="true"][data-watch-idle="true"] .demo-progress:not(:focus-visible):not(:has(:focus-visible)) *,
+.stage-workstation[data-cinema="true"][data-watch-idle="waking"] .cinema-tools:not(:focus-visible):not(:has(:focus-visible)),
+.stage-workstation[data-cinema="true"][data-watch-idle="waking"] .cinema-tools:not(:focus-visible):not(:has(:focus-visible)) *,
+.stage-workstation[data-cinema="true"][data-watch-idle="waking"] .cinema-build:not(:focus-visible),
+.stage-workstation[data-cinema="true"][data-watch-idle="waking"] .cinema-build:not(:focus-visible) *,
+.stage-workstation[data-cinema="true"][data-watch-idle="waking"] .concert-dock:not(:focus-visible):not(:has(:focus-visible)),
+.stage-workstation[data-cinema="true"][data-watch-idle="waking"] .concert-dock:not(:focus-visible):not(:has(:focus-visible)) *,
+.stage-workstation[data-cinema="true"][data-watch-idle="waking"] .demo-progress:not(:focus-visible):not(:has(:focus-visible)),
+.stage-workstation[data-cinema="true"][data-watch-idle="waking"] .demo-progress:not(:focus-visible):not(:has(:focus-visible)) * {
+  pointer-events: none;
+}
+
+.stage-workstation[data-cinema="true"][data-watch-idle="true"] .cinema-blackout:not([aria-pressed="true"]):not(:focus-visible) {
+  opacity: 0.4;
+}
+
+.stage-workstation[data-cinema="true"] .cinema-blackout {
+  pointer-events: auto;
+}

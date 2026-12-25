@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AudioLines, Camera, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Clock, DollarSign, DraftingCompass, Eye, EyeOff, Film, Glasses, Layers, ListVideo, Mic, Monitor, Music2, Pause,
-  Play, Radio, Redo2, RotateCcw, Undo2, Ruler, ShieldCheck, SlidersHorizontal, Sparkles, Upload, Wrench, FolderOpen, LocateFixed,
+  Play, Power, Radio, Redo2, RotateCcw, Undo2, Ruler, ShieldCheck, SlidersHorizontal, Sparkles, Upload, Wrench, FolderOpen, LocateFixed,
 } from 'lucide-react';
 import { AudioMetrics, CameraPreset, MusicRef } from '../types/show';
 import { useLive, type LiveStore } from '../state/liveTelemetry';
@@ -90,6 +90,8 @@ interface TopBarProps {
   openingTotalBars?: number;
   openingBeforeDownbeat?: boolean;
   blackout: boolean;
+  operatorBlackout?: boolean;
+  onOperatorBlackout?: () => void;
   autoDirector: boolean;
   audioReactive: boolean;
   activeCamera: CameraPreset;
@@ -175,7 +177,7 @@ function clockTime(seconds: number) {
 
 export const TopBar: React.FC<TopBarProps> = ({
   fpsStore, fixtureCount, laserCount, audioStore, getLinkedMusic, getTrackDuration, onSeekTrack, getSongTimeline, onSetPartMood, volume, bpm, tempo,
-  showcase, openingBar, openingTotalBars, openingBeforeDownbeat, blackout, autoDirector, audioReactive,
+  showcase, openingBar, openingTotalBars, openingBeforeDownbeat, blackout, operatorBlackout = false, onOperatorBlackout, autoDirector, audioReactive,
   activeCamera, rigDrawerOpen, dmxDrawerOpen, psnPanelOpen, showControlOpen, clockMode, costModalOpen, oneNightCostLabel,
   cinemaMode, measureEnabled = false, preflightLabel, preflightStatus = 'not_checked', availableDemoTrackTitle, demoTrackSectionCount = 0, demoTrackLoading, demoTrackProgress, concert, recordedTake, onNavigateVrLink, takeTransport,
   onTogglePlay, onStartDemo, onStartDemoTrack, onJumpDemoSection, onUndo, onRedo, layerMenu, linkedViews, onDesignStage, onShowFiles, onUploadAudio, onToggleMic, onToggleSystemAudio, onVolumeChange, onBpmChange,
@@ -590,6 +592,20 @@ export const TopBar: React.FC<TopBarProps> = ({
             </button>
           )}
         </div>
+        {onOperatorBlackout && (
+          <button
+            type="button"
+            data-testid="cinema-blackout"
+            data-editor-blackout-space
+            aria-pressed={operatorBlackout}
+            className="transport-btn cinema-blackout"
+            title={operatorBlackout ? 'Release blackout (K)' : 'Blackout (K)'}
+            onClick={onOperatorBlackout}
+          >
+            <Power aria-hidden="true" />
+            <span className="cinema-blackout-label">{operatorBlackout ? 'Lights back on' : 'Blackout'}</span>
+          </button>
+        )}
         {onOpenEasyBuild && !helpOpen && (
           <button
             type="button"

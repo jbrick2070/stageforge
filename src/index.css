@@ -768,6 +768,8 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
   .stage-show-hud:has(> .concert-dock):has(> .controller-guide) > .demo-progress {
     right: 54px;
   }
+  .stage-workstation[data-cinema="true"]:has(.concert-dock) :is(.concert-dock, .demo-progress) { left: 60px; }
+  .stage-workstation[data-cinema="true"]:has(.concert-dock) .concert-dock-sheet { width: calc(100cqw - 70px); max-height: calc(100cqh - 140px); }
   .concert-dock[data-open="true"] { z-index: 65; }
   .concert-dock-sheet {
     position: absolute;
@@ -859,6 +861,15 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
 .transport-btn[aria-expanded="true"], .transport-btn[aria-pressed="true"] { color: var(--mint); border-color: #568e80; background: #233933; }
 .transport-btn > svg, .camera-select svg, .audio-source > svg { width: 14px; height: 14px; flex: none; }
 .cinema-build { position: fixed; left: 12px; bottom: 10px; z-index: 40; min-height: 44px; }
+.cinema-blackout { position: fixed; left: 12px; bottom: 62px; z-index: 40; min-height: 44px; }
+.cinema-blackout[aria-pressed="true"] { background: #e11d48; border-color: #fda4af; color: #fff; }
+.cinema-blackout:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
+@media (max-width: 779px) {
+  .cinema-build,
+  .cinema-blackout { left: 8px; min-width: 44px; padding-inline: 0; justify-content: center; }
+  .cinema-build-label,
+  .cinema-blackout-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
 .transport-btn.help-btn {
   border-color: rgba(56, 189, 248, 0.55);
   background: linear-gradient(180deg, rgba(16, 42, 56, 0.92), rgba(14, 30, 42, 0.92));

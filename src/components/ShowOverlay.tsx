@@ -74,13 +74,13 @@ export function ShowOverlay({ audioStore, controller, cinema, showControllerGuid
   const demo = useLive(audioStore).demo;
   const menu = useRef<HTMLDetailsElement>(null);
 
-  // Close sheet & pulse dock gently when the active act changes; reset when leaving concert or entering cinema.
+  // Close sheet & pulse dock gently when the active act changes; reset when leaving concert.
   useEffect(() => {
-    if (!concertNav || cinema) {
+    if (!concertNav) {
       setActsOpen(false);
       setConfirmLeave(false);
       setActPulse(false);
-      prevActRef.current = concertNav ? concertNav.activeActIndex : null;
+      prevActRef.current = null;
       return;
     }
     if (prevActRef.current !== null && prevActRef.current !== concertNav.activeActIndex) {
@@ -92,7 +92,7 @@ export function ShowOverlay({ audioStore, controller, cinema, showControllerGuid
       return () => window.clearTimeout(id);
     }
     prevActRef.current = concertNav.activeActIndex;
-  }, [concertNav?.activeActIndex, Boolean(concertNav), cinema]);
+  }, [concertNav?.activeActIndex, Boolean(concertNav)]);
 
   // Move focus cleanly into the acts dialog on open and onto safe "Keep watching" when confirming leave.
   useEffect(() => {
@@ -141,7 +141,7 @@ export function ShowOverlay({ audioStore, controller, cinema, showControllerGuid
   }, [actsOpen]);
 
   const activeAct = concertNav ? getConcertAct(concertNav.activeActIndex) : null;
-  const showConcertDock = Boolean(concertNav && activeAct && !cinema);
+  const showConcertDock = Boolean(concertNav && activeAct);
 
   return <div className="stage-show-hud">
     {!cinema && navHint && (

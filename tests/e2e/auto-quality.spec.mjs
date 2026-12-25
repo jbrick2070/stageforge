@@ -33,6 +33,8 @@ test('nothing is measured while the start panel is open, then Auto steps up afte
   expect(errors.filter((e) => /measure|standby|frame measurement/i.test(e))).toEqual([]);
   await startPanel.getByTestId('start-main-door').click();
   await expect(startPanel).toBeHidden({ timeout: 15_000 });
+  await page.mouse.move(640, 300);
+  await page.getByRole('button', { name: 'Show desk', exact: true }).click();
   await page.getByTestId('display-settings-toggle').click();
   await expect(page.getByTestId('quality-effective-readout')).toContainText('Auto → Cinematic', { timeout: 40_000 });
   expect(await savedQuality(page)).toBeNull();
