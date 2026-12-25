@@ -23,6 +23,7 @@ import {
   type SavedShot,
   type ShotViewMode,
 } from '../data/savedShots';
+import { setGuideFlag } from '../data/guideProgress';
 import type {
   CaptureInterlockController,
   CaptureSessionCoordinator,
@@ -691,6 +692,7 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
   }, []);
 
   const handleStartOfflineExport = useCallback(async (override?: { durationSec?: number; startMs?: number }) => {
+    const exportedFromEasy = easyView;
     const host = offlineHostRef.current;
     if (!host || offlineBusyRef.current || stillBusyRef.current || startingRecordingRef.current || recording) return;
     const parsedSec = override?.durationSec ?? Number(offlineDurationSec);
@@ -757,6 +759,9 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
           if (mountedRef.current) setOfflineProgress(prog);
         },
       });
+      if (!result.canceled && exportedFromEasy) {
+        setGuideFlag('clip');
+      }
       if (!mountedRef.current) return;
       setOfflineNotices(result.notices);
       if (result.canceled) {
@@ -801,6 +806,7 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
     offlineIncludeAudio,
     offlineUseCameraTrack,
     showTitle,
+    easyView,
     ensureSession,
     onToast,
   ]);

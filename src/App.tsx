@@ -1483,7 +1483,10 @@ export const App: React.FC = () => {
     try { s = localStorage.getItem(GUIDED_SHOW_KEY); } catch {}
     return shouldShowGuidedShow(location.search, { webdriver: Boolean(navigator.webdriver), viewer: viewerMode, stored: s });
   });
-  const [coachClipOpened, setCoachClipOpened] = useState(false);
+  useEffect(() => {
+    if (!guidedShow || !audioDiscrete.playing) return;
+    void import('./data/guideProgress').then((m) => m.setGuideFlag('played')).catch(() => {});
+  }, [guidedShow, audioDiscrete.playing]);
   const [startPanelDontShow, setStartPanelDontShow] = useState<boolean>(readStartPanelDontShow);
   const [desktopRecentFiles, setDesktopRecentFiles] = useState<DesktopRecentFileBridge[]>([]);
   const [ldiSplashOpen, setLdiSplashOpen] = useState<boolean>(shouldOpenLdiSplashOnBoot);
@@ -12268,10 +12271,9 @@ export const App: React.FC = () => {
             onUseMySong={(f) => { void handleUploadAudio(f); }}
             coach={guidedShow}
             playing={audioDiscrete.playing}
-            clipOpened={coachClipOpened}
             onCoachDone={() => {
               setGuidedShow(false);
-              setCoachClipOpened(false);
+              void import('./data/guideProgress').then((m) => m.clearGuideFlags()).catch(() => {});
               if (!viewerMode && !/[?&]probe(?:=|&|$)/.test(location.search)) {
                 try { markGuidedShowDone(localStorage); } catch {}
               }
@@ -12287,7 +12289,6 @@ export const App: React.FC = () => {
                 showToast('Finish the recording first.');
                 return;
               }
-              setCoachClipOpened(true);
               closeEasyBuild();
               const info = audioEngineRef.current?.getOfflineAudioInfo();
               const map = info?.demoTrackMap;

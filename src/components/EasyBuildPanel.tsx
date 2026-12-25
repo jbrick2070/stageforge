@@ -87,7 +87,6 @@ export interface EasyBuildPanelProps {
   songStatus?: SongSectionsStatus;
   coach?: boolean;
   playing?: boolean;
-  clipOpened?: boolean;
   onCoachDone?: () => void;
   onSelectCamera: (cam: CameraPreset) => void;
   onOpenProDesigner: () => void;
@@ -222,7 +221,6 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   songStatus,
   coach = false,
   playing = false,
-  clipOpened = false,
   onCoachDone,
   onSelectCamera,
   onOpenProDesigner,
@@ -1713,7 +1711,6 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
             hasRecipe={false}
             songState={songStatus?.state ?? 'none'}
             playing={playing}
-            clipOpened={clipOpened}
             phone={phone}
             onDone={onCoachDone}
           />
@@ -2915,7 +2912,6 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
                 hasRecipe={Boolean(recipe)}
                 songState={songStatus?.state ?? 'none'}
                 playing={playing}
-                clipOpened={clipOpened}
                 phone
                 onDone={onCoachDone}
               />
@@ -3024,7 +3020,6 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
               hasRecipe
               songState={songStatus?.state ?? 'none'}
               playing={playing}
-              clipOpened={clipOpened}
               onDone={onCoachDone}
             />
           )}

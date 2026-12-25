@@ -1102,6 +1102,10 @@
   gap: 6px;
 }
 
+.easy-build-root:not(.easy-build-root--phone) > .easy-coach {
+  padding-bottom: 48px;
+}
+
 .easy-coach-list {
   margin: 0;
   padding: 0;

@@ -1,10 +1,11 @@
+import { useEffect, useState } from 'react';
 import type { SongSectionsStatus } from '../audio/songSections';
+import { clearGuideFlags, readGuideFlag, setGuideFlag } from '../data/guideProgress';
 
 export interface EasyCoachProps {
   hasRecipe: boolean;
   songState: SongSectionsStatus['state'];
   playing: boolean;
-  clipOpened: boolean;
   phone?: boolean;
   onDone: () => void;
 }
@@ -20,11 +21,25 @@ export default function EasyCoach({
   hasRecipe,
   songState,
   playing,
-  clipOpened,
   phone = false,
   onDone,
 }: EasyCoachProps) {
-  const doneFlags = [hasRecipe, songState !== 'none', playing, clipOpened];
+  const [played, setPlayed] = useState<boolean>(() => readGuideFlag('played'));
+  const [clip] = useState<boolean>(() => readGuideFlag('clip'));
+
+  useEffect(() => {
+    if (playing && !played) {
+      setGuideFlag('played');
+      setPlayed(true);
+    }
+  }, [playing, played]);
+
+  const handleDone = () => {
+    clearGuideFlags();
+    onDone();
+  };
+
+  const doneFlags = [hasRecipe, songState !== 'none', played || playing, clip];
   const allDone = doneFlags.every(Boolean);
   const currentIdx = doneFlags.findIndex((d) => !d);
 
@@ -38,7 +53,7 @@ export default function EasyCoach({
           type="button"
           data-testid={allDone ? 'easy-coach-done' : 'easy-coach-skip'}
           className="easy-btn"
-          onClick={onDone}
+          onClick={handleDone}
         >
           {allDone ? 'Done' : 'Skip'}
         </button>
@@ -61,12 +76,12 @@ export default function EasyCoach({
       {allDone ? (
         <div className="easy-coach-foot">
           <span>Nice! That&apos;s your first show.</span>
-          <button type="button" data-testid="easy-coach-done" className="easy-btn easy-btn--primary" onClick={onDone}>
+          <button type="button" data-testid="easy-coach-done" className="easy-btn easy-btn--primary" onClick={handleDone}>
             Done
           </button>
         </div>
       ) : (
-        <button type="button" data-testid="easy-coach-skip" className="easy-btn" onClick={onDone}>
+        <button type="button" data-testid="easy-coach-skip" className="easy-btn" onClick={handleDone}>
           Skip
         </button>
       )}

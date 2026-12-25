@@ -19,7 +19,7 @@ Easy Build always shows a status pill reading **Lights follow the music** when A
 
 ## Guided First Show
 
-The first time you open **Easy Build** (outside `?probe`, automated runs, and Pitch Viewer — or anytime with `?coach=1`), a compact coach card tracks four steps: **Pick a starting stage**, **Add your song**, **Press Play it**, and **Make a phone clip**. Skipping or completing it hides the coach for good. **Help** also includes **Your first show in 4 steps** with an **Open Easy Build** launcher.
+The first time you open **Easy Build** (outside `?probe`, automated runs, and Pitch Viewer — or anytime with `?coach=1`), a compact coach card tracks four steps: **Pick a starting stage**, **Add your song**, **Press Play it** (ticks once music actually plays and stays ticked), and **Make a phone clip** (ticks once a phone clip export finishes, not just when opening the window). Skipping or completing it hides the coach for good and clears its step progress. **Help** also includes **Your first show in 4 steps** with an **Open Easy Build** launcher.
 
 ## Starter Kits
 
