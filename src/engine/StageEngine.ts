@@ -5768,7 +5768,8 @@ export class StageEngine {
             this.camera.updateProjectionMatrix();
             break;
           }
-          if (rig && (this.screenLayout?.some(w => w.id !== 'main-led' || isCustomMainWall(w)) || rig.platforms !== undefined || rig.trussPods.some(pod => pod.shape === 'path'))) {
+          const easyFestival = Boolean(rig && rig.venue === 'festival' && isEasyStageRig(rig) && !this.xrShowLighting && !this.webXrLease);
+          if (!easyFestival && rig && (this.screenLayout?.some(w => w.id !== 'main-led' || isCustomMainWall(w)) || rig.platforms !== undefined || rig.trussPods.some(pod => pod.shape === 'path'))) {
             // The first rig child is the venue shell. Remaining children are stage equipment.
             const subjects = [...this.rigGroup.children.slice(1), ...Array.from(this.scenicPieces.values(), p => p.root)];
             const frame = fitAuthoredFoh(subjects, this.ledWallMats, this.camera.aspect, eyeCeiling, rearLimit, CAMERA_FOV);
@@ -5794,7 +5795,9 @@ export class StageEngine {
           // Arenas frame from at least 25 m; a small room frames the stage from a mix-position distance.
           const desiredZ = room
             ? Math.max(stageFront + 8, fitZ, stageFront + 0.6 * (room.rearZ - stageFront))
-            : Math.max(25, fitZ);
+            : easyFestival
+              ? Math.max(stageFront + 23, fitZ)
+              : Math.max(25, fitZ);
           // Keep FOH under the roof (rear edge at z=35 in the warehouse, 51 in the arena).
           const z = Math.min(desiredZ, rearLimit);
           fov = THREE.MathUtils.radToDeg(2 * Math.atan(halfAngle * (desiredZ - stageFront) / (z - stageFront)));

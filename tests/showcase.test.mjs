@@ -131,6 +131,54 @@ test('restoring FOH clears manual orbit momentum even with few rendered frames',
   assert.equal(controls.enableDamping, true);
 });
 
+test('Sprint 171: Easy Festival FOH uses max(stageFront + 23, fitZ), Easy Arena still uses fitAuthoredFoh, non-Easy Festival unchanged', async () => {
+  const { StageEngine } = await compiler.ssrLoadModule('/src/engine/StageEngine.ts');
+  const makeEngine = (r) => {
+    const cam = new PerspectiveCamera(46, 16 / 9, 0.1, 220);
+    const controls = new OrbitControls(cam);
+    return Object.assign(Object.create(StageEngine.prototype), {
+      currentRig: r, roofY: 16, camera: cam, controls, rigGroup: new Group(),
+      scenicPieces: new Map(), ledWallMats: [],
+      cameraTargetPos: new Vector3(), cameraTargetLook: new Vector3(),
+      detailedHumans: { invalidate() {} },
+    });
+  };
+  const easyFest = {
+    ...rig,
+    name: 'Easy Build stage',
+    venue: 'festival',
+    stageWidth: 20,
+    stageDepth: 12,
+    stageHeight: 1.5,
+    platforms: [{ id: 'p0', x: 0, z: 0, width: 20, depth: 12, height: 1.5 }],
+    ledWall: { ...rig.ledWall, enabled: false },
+  };
+  const eFest = makeEngine(easyFest);
+  eFest.setCameraPreset('foh');
+  assert.ok(eFest.cameraTargetPos.z >= 12 / 2 + 23 - 1e-3, `easy fest z=${eFest.cameraTargetPos.z}`);
+  assert.ok(Math.abs(eFest.cameraTargetPos.x - 3.8) < 1e-3);
+  assert.ok(Math.abs(eFest.cameraTargetPos.y - 6.6) < 1e-3);
+  assert.ok(Math.abs(eFest.cameraTargetLook.y - 5.8) < 1e-3);
+
+  // Easy Arena still routes to fitAuthoredFoh (which sets camera.far != 220 or exact framed x=0)
+  const easyArena = { ...easyFest, venue: 'arena' };
+  const eArena = makeEngine(easyArena);
+  eArena.setCameraPreset('foh');
+  assert.notEqual(eArena.cameraTargetPos.x, 3.8);
+
+  // Non-Easy Festival with platforms still routes to fitAuthoredFoh (not the Easy Festival shortcut)
+  const proFest = { ...easyFest, name: 'Pro Festival Rig' };
+  const eProFest = makeEngine(proFest);
+  eProFest.setCameraPreset('foh');
+  assert.notEqual(eProFest.cameraTargetPos.x, 3.8);
+
+  // Non-Easy Festival without platforms uses max(25, fitZ)
+  const plainFest = { ...proFest, platforms: undefined, trussPods: [] };
+  const ePlain = makeEngine(plainFest);
+  ePlain.setCameraPreset('foh');
+  assert.ok(ePlain.cameraTargetPos.z < 12 / 2 + 23 - 1, `plain fest z=${ePlain.cameraTargetPos.z}`);
+});
+
 test('Signal Tower has six loaded motors, four types of truss and a conflict-free patch', () => {
   assert.equal(RIG_TEMPLATES.signal_tower, rig);
   assert.equal(rig.trussPods.length, 6);

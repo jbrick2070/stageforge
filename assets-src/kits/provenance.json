@@ -25,12 +25,12 @@
     {
       "path": "public/kits/festival.webp",
       "shows": "Festival starter stage lit at 45 s with three truss rows, runway, LED wall, and lasers",
-      "bytes": 13942,
+      "bytes": 19962,
       "width": 480,
       "height": 270,
       "timestampSeconds": 45,
       "quality": 0.8,
-      "sha256": "9eae24ae350bfa5b9296b09e8153585c910f1d8075451e1923b10062ab6bd3e3"
+      "sha256": "3403e33f320b1bda03679a31d992ae2f29dc8076bf346894b365b8f1f592d165"
     },
     {
       "path": "public/kits/laser-dome.webp",
@@ -75,12 +75,12 @@
     {
       "path": "public/kits/deep-sea.webp",
       "shows": "Deep sea starter stage lit at 45 s with giant tentacles framing the DJ riser on a festival thrust stage",
-      "bytes": 9064,
+      "bytes": 22038,
       "width": 480,
       "height": 270,
       "timestampSeconds": 45,
       "quality": 0.8,
-      "sha256": "51562a79c5d030126d8b2114fed8f77b68f0ee172c5d81e5d2ee137e1642c7f5"
+      "sha256": "6ca42ef6e4684c71bb5e3ceea8283e31e41d607a2e55c28595b15fa97ecd7913"
     },
     {
       "path": "public/kits/gate.webp",
