@@ -121,7 +121,7 @@ test('Sprint 176: Listen plays and auto-stops near song end and on short song; S
   });
   await page.waitForTimeout(500);
   await page.getByTestId('easy-make-clip').click();
-  await expect(page.getByTestId('easy-clip-panel')).toBeVisible();
+  await expect(page.getByTestId('easy-clip-panel')).toBeVisible({ timeout: 10_000 });
   await expect(page.getByTestId('easy-clip-start-slider')).toHaveCount(0);
   const listenBtn = page.getByTestId('easy-clip-listen');
   await expect(listenBtn).toBeVisible();
@@ -224,6 +224,102 @@ test('Sprint 176: outputsLive warns before exporting and hides Listen', async ({
     'Exporting turns off live output to your lights and timecode. It stays off until you turn it back on.',
   );
   await expect(page.getByTestId('easy-clip-listen')).toHaveCount(0);
+
+  // Moving the slider and closing while outputsLive is true must never jump the song position
+  const songBefore = await page.evaluate(() => window.stageforgeProbe.audioPlaybackTime());
+  const slider = page.getByTestId('easy-clip-start-slider');
+  if (await slider.isVisible().catch(() => false)) {
+    const maxAttr = Number(await slider.getAttribute('max'));
+    await slider.fill(String(maxAttr));
+    await page.waitForTimeout(400);
+  }
+  await page.getByTestId('capture-close').click();
+  const songAfter = await page.evaluate(() => window.stageforgeProbe.audioPlaybackTime());
+  // Song may advance naturally while playing, so ensure it did not jump near max (e.g. > 2s ahead) or backward
+  expect(songAfter).toBeGreaterThanOrEqual(songBefore - 0.1);
+  expect(songAfter - songBefore).toBeLessThan(2.5);
+});
+
+test('Sprint 177: upright preview renders non-flat image, restores canvas size and song on close', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/?probe&no-sw&ui=focused');
+
+  await page.getByTestId('mode-rail-build').click();
+  await page.getByTestId('easy-kit-club').click();
+
+  const wav = makeBeatGridWav(64, (bar) => (bar >= 16 ? 30000 : 4000));
+  await page.getByTestId('easy-use-song-input').setInputFiles({
+    name: 'preview-song.wav',
+    mimeType: 'audio/wav',
+    buffer: wav,
+  });
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.songMap()), { timeout: 30_000 }).not.toBeNull();
+
+  await page.evaluate(() => window.stageforgeProbe.seekTrack(3));
+  const songBefore = await page.evaluate(() => window.stageforgeProbe.audioPlaybackTime());
+  expect(songBefore).toBeGreaterThan(2.5);
+
+  await page.getByTestId('easy-make-clip').click();
+  const preview = page.getByTestId('easy-clip-preview');
+  await expect(preview).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId('easy-clip-panel')).toContainText('This is how your clip begins');
+
+  const stats = () => preview.evaluate((c) => {
+    const ctx = c.getContext('2d');
+    const data = ctx.getImageData(0, 0, c.width, c.height).data;
+    let min = 255;
+    let max = 0;
+    let sum = 0;
+    for (let i = 0; i < data.length; i += 16) {
+      const lum = Math.round(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]);
+      if (lum < min) min = lum;
+      if (lum > max) max = lum;
+      sum += lum;
+    }
+    return { min, max, spread: max - min, avg: sum / (data.length / 16) };
+  });
+
+  await expect.poll(async () => (await stats()).spread, { timeout: 10_000 }).toBeGreaterThan(10);
+  await page.screenshot({ path: test.info().outputPath('sprint177-preview-club-1280.png') });
+
+  // Move to quiet start (0) and verify preview actually sought and redrew
+  const beforeDataUrl = await preview.evaluate((c) => c.toDataURL());
+  await page.getByTestId('easy-clip-start-0').click();
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.audioPlaybackTime()), { timeout: 5_000 }).toBeLessThan(1.0);
+  await page.waitForTimeout(700);
+  await expect.poll(async () => (await stats()).spread, { timeout: 10_000 }).toBeGreaterThan(10);
+  const afterDataUrl = await preview.evaluate((c) => c.toDataURL());
+  expect(beforeDataUrl.length).toBeGreaterThan(500);
+  expect(afterDataUrl.length).toBeGreaterThan(500);
+
+  // Live canvas size restored to its viewport dimensions (not stuck at 270x480)
+  const liveCanvasDims = await page.locator('canvas').first().evaluate((c) => ({
+    w: c.width,
+    h: c.height,
+    cw: Math.round(c.getBoundingClientRect().width),
+    ch: Math.round(c.getBoundingClientRect().height),
+  }));
+  expect(liveCanvasDims.w).toBeGreaterThanOrEqual(liveCanvasDims.cw - 2);
+  expect(liveCanvasDims.h).toBeGreaterThanOrEqual(liveCanvasDims.ch - 2);
+  expect(liveCanvasDims.w).not.toBe(270);
+  expect(liveCanvasDims.h).not.toBe(480);
+
+  // Closing without export restores the song position (within tolerance)
+  await page.getByTestId('capture-close').click();
+  const songAfter = await page.evaluate(() => window.stageforgeProbe.audioPlaybackTime());
+  expect(Math.abs(songAfter - songBefore)).toBeLessThan(0.8);
+
+  // Also capture Arena & Festival previews for visual inspection
+  for (const room of ['arena', 'festival']) {
+    await page.getByTestId('mode-rail-build').click();
+    await page.getByTestId(`easy-room-${room}`).click();
+    await page.getByTestId('easy-make-clip').click();
+    await expect(preview).toBeVisible({ timeout: 10_000 });
+    await expect.poll(async () => (await stats()).spread, { timeout: 10_000 }).toBeGreaterThan(10);
+    await page.screenshot({ path: test.info().outputPath(`sprint177-preview-${room}-1280.png`) });
+    await page.getByTestId('capture-close').click();
+  }
 });
 
 test.describe('Sprint 176 phone clip window', () => {

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Download, Play, Share2, Square } from 'lucide-react';
+import type { StillCaptureHost } from '../capture/stillCapture';
 
 export interface EasyClipSongState {
   readonly ms: number;
@@ -9,6 +10,7 @@ export interface EasyClipSongState {
 
 export interface EasyClipPanelHandle {
   readonly stopListen: (pauseAudio?: boolean) => void;
+  readonly restoreOnClose: (shouldRestore: boolean) => void;
 }
 
 export function clampStart(ms: number, songMs: number | null, lengthMs: number): number {
@@ -94,7 +96,9 @@ export interface EasyClipPanelProps {
   readonly captureBlocked: boolean;
   readonly liveInputBlocked: boolean;
   readonly outputsLive: boolean;
+  readonly stageDark?: boolean;
   readonly proAllowed: boolean;
+  readonly getStillHost?: () => StillCaptureHost | null;
   readonly onMoreSettings: () => void;
   readonly onExport: (startMs: number) => void;
   readonly onPreviewSeek?: (ms: number) => void;
@@ -119,7 +123,9 @@ export const EasyClipPanel = React.forwardRef<EasyClipPanelHandle, EasyClipPanel
   captureBlocked,
   liveInputBlocked,
   outputsLive,
+  stageDark = false,
   proAllowed,
+  getStillHost,
   onMoreSettings,
   onExport,
   onPreviewSeek,
@@ -138,6 +144,8 @@ export const EasyClipPanel = React.forwardRef<EasyClipPanelHandle, EasyClipPanel
   const canListen = Boolean(onPreviewSeek && onPreviewPlay && getSongState && !outputsLive);
 
   const [listening, setListening] = useState(false);
+  const [previewVisible, setPreviewVisible] = useState(false);
+  const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const pollTimerRef = useRef<number | null>(null);
   const startedByListenRef = useRef(false);
   const sawPlayingRef = useRef(false);
@@ -145,6 +153,12 @@ export const EasyClipPanel = React.forwardRef<EasyClipPanelHandle, EasyClipPanel
   const prevMsRef = useRef(0);
   const listenEndMsRef = useRef(0);
   const activeListenRef = useRef(false);
+  const mountedRef = useRef(true);
+  const songMovedRef = useRef(false);
+  const initialSongRef = useRef<EasyClipSongState | null | undefined>(undefined);
+  const drawingRef = useRef(false);
+  const pendingStartRef = useRef<number | null>(null);
+  const previewTimerRef = useRef<number | null>(null);
 
   const seekRef = useRef(onPreviewSeek);
   seekRef.current = onPreviewSeek;
@@ -154,10 +168,44 @@ export const EasyClipPanel = React.forwardRef<EasyClipPanelHandle, EasyClipPanel
   songStateRef.current = getSongState;
   const outputsLiveRef = useRef(outputsLive);
   outputsLiveRef.current = outputsLive;
+  const stageDarkRef = useRef(stageDark);
+  stageDarkRef.current = stageDark;
+  const exportingRef = useRef(offlineExporting);
+  exportingRef.current = offlineExporting;
+  const getStillHostRef = useRef(getStillHost);
+  getStillHostRef.current = getStillHost;
   const onListeningChangeRef = useRef(onListeningChange);
   onListeningChangeRef.current = onListeningChange;
   const onSongMovedRef = useRef(onSongMoved);
   onSongMovedRef.current = onSongMoved;
+
+  if (initialSongRef.current === undefined) {
+    initialSongRef.current = getSongState ? getSongState() : null;
+  }
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (previewTimerRef.current !== null) {
+        window.clearTimeout(previewTimerRef.current);
+        previewTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const restoreOnClose = useCallback((shouldRestore: boolean) => {
+    if (!shouldRestore || !songMovedRef.current || outputsLiveRef.current) return;
+    const init = initialSongRef.current;
+    const seek = seekRef.current;
+    const play = playRef.current;
+    const getState = songStateRef.current;
+    if (!init || !init.file || !seek || !getState) return;
+    const now = getState();
+    if (now.file !== init.file) return;
+    seek(init.ms);
+    play?.(init.playing);
+  }, []);
 
   const stopListen = useCallback((pauseAudio = true) => {
     if (pollTimerRef.current !== null) {
@@ -178,7 +226,100 @@ export const EasyClipPanel = React.forwardRef<EasyClipPanelHandle, EasyClipPanel
     }
   }, []);
 
-  useImperativeHandle(ref, () => ({ stopListen }), [stopListen]);
+  useImperativeHandle(ref, () => ({ stopListen, restoreOnClose }), [stopListen, restoreOnClose]);
+
+  const waitCameraSettle = useCallback(async (host: StillCaptureHost): Promise<void> => {
+    const cam = host.camera;
+    const snap = () => `${cam.position.x.toFixed(3)},${cam.position.y.toFixed(3)},${cam.position.z.toFixed(3)},${cam.quaternion.x.toFixed(4)},${cam.quaternion.y.toFixed(4)},${cam.quaternion.z.toFixed(4)},${cam.quaternion.w.toFixed(4)}`;
+    const deadline = performance.now() + 1500;
+    let prev = snap();
+    let stable = 0;
+    while (mountedRef.current && performance.now() < deadline && stable < 2) {
+      await new Promise<void>((resolve) => {
+        window.requestAnimationFrame(() => resolve());
+      });
+      const cur = snap();
+      if (cur === prev) stable++;
+      else stable = 0;
+      prev = cur;
+    }
+  }, []);
+
+  const runPreviewQueue = useCallback(async () => {
+    if (drawingRef.current) return;
+    drawingRef.current = true;
+    try {
+      while (pendingStartRef.current !== null && mountedRef.current) {
+        const targetMs = pendingStartRef.current;
+        pendingStartRef.current = null;
+        if (stageDarkRef.current || exportingRef.current || activeListenRef.current) {
+          if (mountedRef.current) setPreviewVisible(false);
+          continue;
+        }
+        const host = getStillHostRef.current?.() ?? null;
+        if (!host) {
+          if (mountedRef.current) setPreviewVisible(false);
+          continue;
+        }
+        if (seekRef.current && !outputsLiveRef.current) {
+          const st = songStateRef.current?.();
+          if (st?.playing) playRef.current?.(false);
+          songMovedRef.current = true;
+          onSongMovedRef.current?.();
+          seekRef.current(targetMs);
+        }
+        await waitCameraSettle(host);
+        if (!mountedRef.current || stageDarkRef.current || exportingRef.current || activeListenRef.current) {
+          if (mountedRef.current) setPreviewVisible(false);
+          continue;
+        }
+        if (pendingStartRef.current !== null) continue;
+        try {
+          const { captureUprightPreview } = await import('../capture/stillCapture');
+          if (!mountedRef.current || stageDarkRef.current || exportingRef.current || activeListenRef.current) continue;
+          const freshHost = getStillHostRef.current?.() ?? null;
+          if (!freshHost) {
+            setPreviewVisible(false);
+            continue;
+          }
+          const rendered = captureUprightPreview(freshHost);
+          const canvas = previewCanvasRef.current;
+          if (canvas) {
+            const ctx = canvas.getContext('2d');
+            if (ctx) {
+              ctx.clearRect(0, 0, canvas.width, canvas.height);
+              ctx.drawImage(rendered, 0, 0, canvas.width, canvas.height);
+              setPreviewVisible(true);
+            }
+          }
+        } catch {
+          if (mountedRef.current) setPreviewVisible(false);
+        }
+      }
+    } finally {
+      drawingRef.current = false;
+    }
+  }, [waitCameraSettle]);
+
+  const firstPreviewRef = useRef(true);
+  useEffect(() => {
+    if (!getStillHost) return;
+    if (stageDark || offlineExporting || listening) {
+      setPreviewVisible(false);
+      return;
+    }
+    if (previewTimerRef.current !== null) {
+      window.clearTimeout(previewTimerRef.current);
+      previewTimerRef.current = null;
+    }
+    const delay = firstPreviewRef.current ? 0 : 250;
+    firstPreviewRef.current = false;
+    previewTimerRef.current = window.setTimeout(() => {
+      previewTimerRef.current = null;
+      pendingStartRef.current = startMs;
+      void runPreviewQueue();
+    }, delay);
+  }, [startMs, stageDark, offlineExporting, listening, getStillHost, runPreviewQueue]);
 
   useEffect(() => {
     if (outputsLive || !onPreviewSeek || !onPreviewPlay || !getSongState) {
@@ -212,6 +353,7 @@ export const EasyClipPanel = React.forwardRef<EasyClipPanelHandle, EasyClipPanel
     }
     if (!seekRef.current || !playRef.current || !songStateRef.current || outputsLiveRef.current) return;
     const before = songStateRef.current();
+    songMovedRef.current = true;
     onSongMovedRef.current?.();
     seekRef.current(startMs);
     startedByListenRef.current = !before.playing;
@@ -256,6 +398,8 @@ export const EasyClipPanel = React.forwardRef<EasyClipPanelHandle, EasyClipPanel
 
   return (
     <section data-testid="easy-clip-panel" className="space-y-4">
+      <div className="flex items-start gap-4" style={{ flexWrap: 'wrap-reverse' }}>
+        <div className="flex-1 space-y-4" style={{ minWidth: 240 }}>
       {outputsLive && (
         <p className="rounded-lg border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-200" role="alert">
           Exporting turns off live output to your lights and timecode. It stays off until you turn it back on.
@@ -421,6 +565,30 @@ export const EasyClipPanel = React.forwardRef<EasyClipPanelHandle, EasyClipPanel
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
             Export clip
           </button>
+        )}
+      </div>
+        </div>
+        {getStillHost && (
+          <figure
+            className="flex flex-col items-center gap-1"
+            style={{
+              display: previewVisible ? 'flex' : 'none',
+              width: 135,
+              flexShrink: 0,
+              margin: '0 auto',
+            }}
+          >
+            <canvas
+              ref={previewCanvasRef}
+              data-testid="easy-clip-preview"
+              width={270}
+              height={480}
+              style={{ width: 135, height: 240, borderRadius: 8, display: 'block', background: '#000' }}
+            />
+            <figcaption className="text-[11px] text-zinc-400 text-center">
+              This is how your clip begins
+            </figcaption>
+          </figure>
         )}
       </div>
     </section>

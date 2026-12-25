@@ -360,3 +360,84 @@ test('DL13 lazy boundary: static source imports and built dist closures keep D4 
   assert.ok(assetFiles.some((f) => /^CaptureExportModal-.*\.js$/.test(f)), 'lazy CaptureExportModal chunk must be emitted');
   assert.ok(assetFiles.some((f) => /^captureSession-.*\.js$/.test(f)), 'lazy captureSession chunk must be emitted');
 });
+
+test('Sprint 177: captureUprightPreview widens lens, disables bloom, and restores renderer/camera/post even on throw', async () => {
+  const THREE = await import('three');
+  const origDoc = globalThis.document;
+  const createdCanvas = {
+    width: 0,
+    height: 0,
+    getContext: () => ({ drawImage: () => {} }),
+  };
+  globalThis.document = { createElement: () => createdCanvas };
+  try {
+    const makeFakeHost = (shouldThrow) => {
+      let pixelRatio = 2;
+      let width = 800;
+      let height = 600;
+      const calls = [];
+      const camera = new THREE.PerspectiveCamera(45, 800 / 600, 0.1, 1000);
+      const post = {
+        camera,
+        applySettings: (w, h, pr, settings) => calls.push(['applySettings', w, h, pr, settings.aa, settings.bloom]),
+        setSize: (w, h, pr) => calls.push(['setSize', w, h, pr]),
+      };
+      const highlight = { visible: true };
+      let renders = 0;
+      const host = {
+        renderer: {
+          getPixelRatio: () => pixelRatio,
+          setPixelRatio: (pr) => { pixelRatio = pr; calls.push(['setPixelRatio', pr]); },
+          setSize: (w, h) => { width = w; height = h; calls.push(['setSizeRenderer', w, h]); },
+          domElement: { width: 1600, height: 1200 },
+          info: { reset: () => calls.push(['info.reset']) },
+        },
+        scene: {},
+        camera,
+        post,
+        container: { clientWidth: 800, clientHeight: 600 },
+        getRenderSettings: () => ({ aa: 'msaa', bloom: 'high' }),
+        getRenderTier: () => 'high',
+        getPrefersReducedMotion: () => false,
+        getBloomStrength: () => 0.4,
+        isViewportInStandby: () => false,
+        isContextLost: () => false,
+        getCaptureBlockedReason: () => null,
+        getLinkedHighlight: () => highlight,
+        setViewportHeight: (h) => calls.push(['setViewportHeight', h]),
+        restoreViewport: () => calls.push(['restoreViewport']),
+        renderCurrentFrame: () => {
+          renders++;
+          if (shouldThrow && renders === 1) throw new Error('boom');
+        },
+      };
+      return { host, camera, highlight, calls, state: () => ({ pixelRatio, width, height }) };
+    };
+
+    const ok = makeFakeHost(false);
+    const out = stillMod.captureUprightPreview(ok.host);
+    assert.equal(out.width, 270);
+    assert.equal(out.height, 480);
+    assert.equal(ok.camera.fov, 45);
+    assert.equal(ok.camera.aspect, 800 / 600);
+    assert.equal(ok.state().pixelRatio, 2);
+    assert.equal(ok.state().width, 800);
+    assert.equal(ok.state().height, 600);
+    assert.equal(ok.highlight.visible, true);
+    const previewApply = ok.calls.find((c) => c[0] === 'applySettings');
+    assert.deepEqual(previewApply, ['applySettings', 270, 480, 1, 'fxaa', 'off']);
+    const restoreApply = ok.calls.findLast((c) => c[0] === 'applySettings');
+    assert.deepEqual(restoreApply, ['applySettings', 800, 600, 2, 'msaa', 'high']);
+
+    const bad = makeFakeHost(true);
+    assert.throws(() => stillMod.captureUprightPreview(bad.host), /boom/);
+    assert.equal(bad.camera.fov, 45);
+    assert.equal(bad.camera.aspect, 800 / 600);
+    assert.equal(bad.state().pixelRatio, 2);
+    assert.equal(bad.state().width, 800);
+    assert.equal(bad.state().height, 600);
+    assert.equal(bad.highlight.visible, true);
+  } finally {
+    globalThis.document = origDoc;
+  }
+});

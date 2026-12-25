@@ -12869,6 +12869,7 @@ export const App: React.FC = () => {
           initialOfflineResolution={captureStart?.resolution}
           easyClip={captureStart?.easyClip}
           outputsLive={helpOutputActive || isShowControlBusy(showControl)}
+          stageDark={isBlackout() || showState.masterDimmer <= 0}
           proAllowed={proAllowed}
           onPreviewSeek={canClipPreview ? (ms) => { const a = audioEngineRef.current; if (a?.getStatus().source === 'file') a.seekTrack(ms / 1000); } : undefined}
           onPreviewPlay={canClipPreview ? (w) => { const a = audioEngineRef.current; const s = a?.getStatus(); if (s?.source === 'file' && s.playing !== w) a?.togglePlayPause(); } : undefined}

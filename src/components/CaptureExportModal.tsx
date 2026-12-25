@@ -80,6 +80,7 @@ export interface CaptureExportModalProps {
   readonly initialOfflineResolution?: OfflineResolutionPreset;
   readonly easyClip?: { readonly dropMs: number | null; readonly songMs: number | null };
   readonly outputsLive?: boolean;
+  readonly stageDark?: boolean;
   readonly proAllowed?: boolean;
   readonly onPreviewSeek?: (ms: number) => void;
   readonly onPreviewPlay?: (want: boolean) => void;
@@ -150,6 +151,7 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
   initialOfflineResolution,
   easyClip,
   outputsLive,
+  stageDark,
   proAllowed,
   onPreviewSeek,
   onPreviewPlay,
@@ -224,8 +226,10 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
     readonly mimeType: string;
   } | null>(null);
   const easyClipRef = useRef<EasyClipPanelHandle | null>(null);
+  const easyExportedRef = useRef(false);
   const handleCloseModal = useCallback(() => {
     easyClipRef.current?.stopListen(true);
+    easyClipRef.current?.restoreOnClose(!easyExportedRef.current);
     setExportedClip(null);
     onClose();
   }, [onClose]);
@@ -802,6 +806,7 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
         },
       });
       if (!result.canceled && exportedFromEasy) {
+        easyExportedRef.current = true;
         setGuideFlag('clip');
       }
       if (!mountedRef.current) return;
@@ -1062,7 +1067,9 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
                 captureBlocked={Boolean(captureBlockedReason)}
                 liveInputBlocked={Boolean(offlineLiveBlock)}
                 outputsLive={Boolean(outputsLive)}
+                stageDark={Boolean(stageDark)}
                 proAllowed={proAllowed ?? true}
+                getStillHost={() => getEngineBindingsRef.current()?.stillHost ?? null}
                 onMoreSettings={() => {
                   setOfflineStartMs(0);
                   setEasyView(false);

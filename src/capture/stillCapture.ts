@@ -199,31 +199,23 @@ function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   });
 }
 
+export interface RenderStillOptions {
+  readonly width: number;
+  readonly height: number;
+  readonly resize: boolean;
+  readonly bloomMode: 'off' | 'half';
+  readonly fov?: number;
+}
+
 /**
- * DL12: Bounded single-frame PNG still export (no temporal jitter accumulation).
- * Forces FXAA + at most half-res bloom during offscreen sizing and restores EVERY temporary
- * dimension, camera aspect, post-pipeline setting, and highlight visibility in `finally`.
+ * Shared single-frame offscreen render helper. Restores renderer size/pixelRatio,
+ * camera aspect/bounds/fov, post-pipeline settings, and overlay visibility in `finally`.
  */
-export async function captureStillPng(
+export function renderStillToCanvas(
   host: StillCaptureHost,
-  preset: StillResolutionPreset,
-): Promise<CapturedStillResult> {
-  const blocked = host.getCaptureBlockedReason?.();
-  if (blocked) {
-    throw new Error(blocked);
-  }
-  if (host.isContextLost()) {
-    throw new Error('Cannot capture PNG while the WebGL graphics context is lost.');
-  }
-  if (host.isViewportInStandby()) {
-    throw new Error('Start or preview the stage before exporting a PNG still.');
-  }
-
-  const cap = resolveStillPresetCapability(host, preset);
-  if (!cap.allowed) {
-    throw new Error(cap.reason ?? `Cannot capture ${preset} PNG still on this GPU.`);
-  }
-
+  options: RenderStillOptions,
+): HTMLCanvasElement {
+  const { width, height, resize, bloomMode, fov } = options;
   const { renderer, camera, post } = host;
   const srcCanvas = renderer.domElement;
   const origSettings = host.getRenderSettings();
@@ -236,6 +228,7 @@ export async function captureStillPng(
   const origCssHeight = Math.max(1, host.container.clientHeight || Math.round(srcCanvas.height / Math.max(0.5, origPixelRatio)));
   const isOrtho = 'isOrthographicCamera' in camera && Boolean(camera.isOrthographicCamera);
   const origAspect = !isOrtho ? (camera as THREE.PerspectiveCamera).aspect : 1;
+  const origPerspFov = !isOrtho ? (camera as THREE.PerspectiveCamera).fov : null;
   const origOrthoLeft = isOrtho ? (camera as THREE.OrthographicCamera).left : -1;
   const origOrthoRight = isOrtho ? (camera as THREE.OrthographicCamera).right : 1;
   const origPostCamera = post?.camera;
@@ -250,11 +243,11 @@ export async function captureStillPng(
   const origAvVis = avOverlays.map((o) => o.visible);
 
   const outCanvas = document.createElement('canvas');
-  outCanvas.width = cap.width;
-  outCanvas.height = cap.height;
+  outCanvas.width = width;
+  outCanvas.height = height;
   const ctx = outCanvas.getContext('2d');
   if (!ctx) {
-    throw new Error('Could not allocate 2D canvas for PNG still encoding.');
+    throw new Error('Could not allocate 2D canvas for still frame copy.');
   }
 
   try {
@@ -262,12 +255,11 @@ export async function captureStillPng(
     for (const o of avOverlays) o.visible = false;
     if (post) post.camera = camera;
 
-    const needsResize = preset !== 'current';
-    if (needsResize) {
+    if (resize) {
       renderer.setPixelRatio(1);
-      renderer.setSize(cap.width, cap.height, false);
-      host.setViewportHeight(cap.height);
-      const nextAspect = cap.width / cap.height;
+      renderer.setSize(width, height, false);
+      host.setViewportHeight(height);
+      const nextAspect = width / height;
       if (isOrtho) {
         const ortho = camera as THREE.OrthographicCamera;
         ortho.left = -ortho.top * nextAspect;
@@ -276,34 +268,38 @@ export async function captureStillPng(
       } else {
         const persp = camera as THREE.PerspectiveCamera;
         persp.aspect = nextAspect;
+        if (fov !== undefined && Number.isFinite(fov)) {
+          persp.fov = fov;
+        }
         persp.updateProjectionMatrix();
       }
       if (post) {
         // Apply FXAA (samples = 0) and half/off bloom BEFORE resizing composer targets
         // so peak render-target allocation never briefly spikes with 4K MSAA or full-res bloom.
         post.applySettings(
-          cap.width,
-          cap.height,
+          width,
+          height,
           1,
-          { ...origSettings, aa: 'fxaa', bloom: cap.bloomMode },
+          { ...origSettings, aa: 'fxaa', bloom: bloomMode },
           tier,
           reducedMotion,
           bloomStrength,
         );
-        post.setSize(cap.width, cap.height, 1);
+        post.setSize(width, height, 1);
       }
     }
 
     // Render ONE committed frame synchronously and copy immediately (no preserveDrawingBuffer needed).
     renderer.info.reset();
     host.renderCurrentFrame();
-    ctx.drawImage(srcCanvas, 0, 0, srcCanvas.width, srcCanvas.height, 0, 0, cap.width, cap.height);
+    ctx.drawImage(srcCanvas, 0, 0, srcCanvas.width, srcCanvas.height, 0, 0, width, height);
+    return outCanvas;
   } finally {
     // Guaranteed unconditional restoration of renderer, composer, camera, and highlight state.
     if (post && origPostCamera) post.camera = origPostCamera;
     if (highlight && origHighlightVisible !== undefined) highlight.visible = origHighlightVisible;
     for (let i = 0; i < avOverlays.length; i++) avOverlays[i].visible = origAvVis[i];
-    if (preset !== 'current') {
+    if (resize) {
       if (isOrtho) {
         const ortho = camera as THREE.OrthographicCamera;
         ortho.left = origOrthoLeft;
@@ -312,6 +308,9 @@ export async function captureStillPng(
       } else {
         const persp = camera as THREE.PerspectiveCamera;
         persp.aspect = origAspect;
+        if (origPerspFov !== null) {
+          persp.fov = origPerspFov;
+        }
         persp.updateProjectionMatrix();
       }
       renderer.setPixelRatio(origPixelRatio);
@@ -339,6 +338,72 @@ export async function captureStillPng(
       }
     }
   }
+}
+
+/**
+ * Upright 270×480 phone-clip first-frame preview with the same widened perspective lens
+ * used by offline 9:16 exports (`Math.max(fov, Math.min(75, fov * 1.3))`) and bloom disabled.
+ */
+export function captureUprightPreview(host: StillCaptureHost): HTMLCanvasElement {
+  const blocked = host.getCaptureBlockedReason?.();
+  if (blocked) {
+    throw new Error(blocked);
+  }
+  if (host.isContextLost()) {
+    throw new Error('Cannot preview while the WebGL graphics context is lost.');
+  }
+  if (host.isViewportInStandby()) {
+    throw new Error('Start or preview the stage before rendering a clip preview.');
+  }
+  const camera = host.camera;
+  const isOrtho = 'isOrthographicCamera' in camera && Boolean(camera.isOrthographicCamera);
+  let fov: number | undefined;
+  if (!isOrtho) {
+    const origFov = (camera as THREE.PerspectiveCamera).fov;
+    if (Number.isFinite(origFov)) {
+      fov = Math.max(origFov, Math.min(75, origFov * 1.3));
+    }
+  }
+  return renderStillToCanvas(host, {
+    width: 270,
+    height: 480,
+    resize: true,
+    bloomMode: 'off',
+    fov,
+  });
+}
+
+/**
+ * DL12: Bounded single-frame PNG still export (no temporal jitter accumulation).
+ * Forces FXAA + at most half-res bloom during offscreen sizing and restores EVERY temporary
+ * dimension, camera aspect, post-pipeline setting, and highlight visibility in `finally`.
+ */
+export async function captureStillPng(
+  host: StillCaptureHost,
+  preset: StillResolutionPreset,
+): Promise<CapturedStillResult> {
+  const blocked = host.getCaptureBlockedReason?.();
+  if (blocked) {
+    throw new Error(blocked);
+  }
+  if (host.isContextLost()) {
+    throw new Error('Cannot capture PNG while the WebGL graphics context is lost.');
+  }
+  if (host.isViewportInStandby()) {
+    throw new Error('Start or preview the stage before exporting a PNG still.');
+  }
+
+  const cap = resolveStillPresetCapability(host, preset);
+  if (!cap.allowed) {
+    throw new Error(cap.reason ?? `Cannot capture ${preset} PNG still on this GPU.`);
+  }
+
+  const outCanvas = renderStillToCanvas(host, {
+    width: cap.width,
+    height: cap.height,
+    resize: preset !== 'current',
+    bloomMode: cap.bloomMode,
+  });
 
   const blob = await canvasToPngBlob(outCanvas);
   return {
