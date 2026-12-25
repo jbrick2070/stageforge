@@ -120,7 +120,7 @@ Open **Display and safety settings** and tick **Calm lights** (right under **Red
 
 ## Phone clip box
 
-Clicking **Make a phone clip** in Easy Build opens a quick 9:16 highlight clip box: pick **10**, **15**, or **30 seconds** (15 by default), start **From the drop** (when your song's parts are detected) or **From the start**, confirm the sound summary, and press **Export clip**. Choose **More settings** to open the full offline export controls.
+Clicking **Make a phone clip** in Easy Build opens a plain-language 9:16 phone clip box: pick **10**, **15**, or **30 seconds** (15 by default), drag the **Start** slider (or tap **From the drop** / **From the start**) to pick where in your song the clip begins, and press **Listen** to preview that moment (available for an uploaded song when live output is off). When live output is on, the window warns that exporting turns off lights and timecode until you turn them back on. Press **Export clip** to save the video; on browsers that support sharing files, **Share clip** appears next to the result. **More settings** is shown on tablets and computers where Pro controls are available.
 
 ## Share menu
 

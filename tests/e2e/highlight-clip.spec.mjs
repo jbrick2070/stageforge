@@ -59,19 +59,201 @@ test('Easy Build Make a phone clip opens highlight clip box and exports 10s 9:16
 
   await page.getByTestId('easy-make-clip').click();
   await expect(page.getByTestId('easy-clip-panel')).toBeVisible();
+  await expect(page.getByRole('dialog')).not.toContainText(/WebCodecs/i);
   await expect(page.getByTestId('easy-clip-len-15')).toHaveAttribute('aria-checked', 'true');
   await expect(page.getByTestId('easy-clip-start-drop')).toBeVisible();
-  await page.screenshot({ path: test.info().outputPath('sprint128-clip-panel-1280.png') });
+  const slider = page.getByTestId('easy-clip-start-slider');
+  await expect(slider).toBeVisible();
+  const dropVal = Number(await slider.inputValue());
+  expect(dropVal).toBeGreaterThan(0);
+  await expect(page.getByTestId('easy-clip-panel')).toContainText(/\d+:\d{2} to \d+:\d{2}/);
+  await page.screenshot({ path: test.info().outputPath('sprint176-clip-panel-1280.png') });
 
+  // Move slider near the end of the 128s song and switch to 30s -> slider clamps back to 98s (1:38 to 2:08)
+  const max15 = Number(await slider.getAttribute('max'));
+  await slider.fill(String(max15));
+  await page.getByTestId('easy-clip-len-30').click();
+  await expect(slider).toHaveAttribute('max', String(Math.round(Number(await slider.getAttribute('max')))));
+  const clamped30 = Number(await slider.inputValue());
+  expect(clamped30).toBeLessThan(max15);
+  await expect(page.getByTestId('easy-clip-panel')).toContainText(/1:3\d to 2:0\d/);
+
+  // Export 10s clip from the drop
+  await page.getByTestId('easy-clip-start-drop').click();
   await page.getByTestId('easy-clip-len-10').click();
   await expect(page.getByTestId('easy-clip-export')).toBeEnabled({ timeout: 25_000 });
   await page.getByTestId('easy-clip-export').click();
   await expect(page.getByTestId('offline-export-result')).toContainText(/1080×1920 · (240|300) frames/, { timeout: 120_000 });
+  await page.screenshot({ path: test.info().outputPath('sprint176-clip-after-1280.png') });
 
   // Clicking More settings must show the full panel without overwriting its duration field
   await page.getByTestId('easy-clip-more').click();
   await expect(page.getByTestId('offline-duration-input')).toBeVisible();
   await expect(page.getByTestId('offline-duration-input')).not.toHaveValue('10');
+});
+
+test('Sprint 176: Listen plays and auto-stops near song end and on short song; Share clip appears without file picker', async ({ page }) => {
+  test.setTimeout(150_000);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/?probe&no-sw&ui=focused');
+
+  await page.evaluate(() => {
+    delete window.showSaveFilePicker;
+    Object.defineProperty(navigator, 'canShare', {
+      configurable: true,
+      value: (data) => Boolean(data?.files?.length),
+    });
+    Object.defineProperty(navigator, 'share', {
+      configurable: true,
+      value: async () => {},
+    });
+  });
+
+  await page.getByTestId('mode-rail-build').click();
+  await page.getByTestId('easy-kit-club').click();
+
+  // Song shorter than the default 15s clip (6s) -> no slider, Listen auto-stops before song ends
+  const shortWav = makeBeatGridWav(6, () => 24000);
+  await page.getByTestId('easy-use-song-input').setInputFiles({
+    name: 'short-song.wav',
+    mimeType: 'audio/wav',
+    buffer: shortWav,
+  });
+  await page.waitForTimeout(500);
+  await page.getByTestId('easy-make-clip').click();
+  await expect(page.getByTestId('easy-clip-panel')).toBeVisible();
+  await expect(page.getByTestId('easy-clip-start-slider')).toHaveCount(0);
+  const listenBtn = page.getByTestId('easy-clip-listen');
+  await expect(listenBtn).toBeVisible();
+  await listenBtn.click();
+  await expect(listenBtn).toHaveText('Stop');
+  await expect(listenBtn).toHaveText('Listen', { timeout: 10_000 });
+  await page.getByTestId('capture-close').click();
+
+  // Longer song (20s): move slider to end (10s for 10s clip), Listen plays from 10s and auto-stops by end
+  await page.getByTestId('mode-rail-build').click();
+  const wav20 = makeBeatGridWav(20, (bar) => (bar >= 4 ? 30000 : 8000));
+  await page.getByTestId('easy-use-song-input').setInputFiles({
+    name: 'twenty-song.wav',
+    mimeType: 'audio/wav',
+    buffer: wav20,
+  });
+  await page.waitForTimeout(500);
+  await page.getByTestId('easy-make-clip').click();
+  await page.getByTestId('easy-clip-len-10').click();
+  const slider = page.getByTestId('easy-clip-start-slider');
+  await expect(slider).toBeVisible();
+  const maxVal = await slider.getAttribute('max');
+  await slider.fill(maxVal);
+  await expect(listenBtn).toBeVisible();
+  await listenBtn.click();
+  await expect(listenBtn).toHaveText('Stop');
+  await expect(listenBtn).toHaveText('Listen', { timeout: 14_000 });
+
+  // Export without showSaveFilePicker -> returns blob -> Share clip button appears
+  await expect(page.getByTestId('easy-clip-export')).toBeEnabled({ timeout: 25_000 });
+  await page.getByTestId('easy-clip-export').click();
+  await expect(page.getByTestId('offline-export-result')).toContainText(/1080×1920/, { timeout: 120_000 });
+  await expect(page.getByTestId('easy-clip-share')).toBeVisible();
+});
+
+test('Sprint 176: outputsLive warns before exporting and hides Listen', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.addInitScript(() => {
+    let status = {
+      enabled: false, state: 'idle', protocol: 'sacn', iface: '127.0.0.1', rateHz: 40,
+      measuredHz: 40, packetsSent: 0, degraded: false, lastError: null, universes: [1, 2], nodes: [],
+    };
+    window.stageforgeDesktop = {
+      onRigCommand: () => () => {},
+      onDmxStatus: () => () => {},
+      dmxControl: async ({ type, authority }) => {
+        if (type === 'listInterfaces') {
+          return [{ name: 'Loopback', address: '127.0.0.1', netmask: '255.0.0.0', broadcast: null, internal: true }];
+        }
+        if (type === 'enable') status = { ...status, authority, enabled: true, state: 'running' };
+        if (type === 'disable') status = { ...status, enabled: false, state: 'idle' };
+        return status;
+      },
+      outputClaim: async () => ({ ok: true, reason: null }),
+      sendDmxFrame: () => true,
+      sendDmxHeartbeat: () => true,
+    };
+  });
+  await page.goto('/?probe&no-sw&ui=focused');
+
+  await page.getByTestId('mode-rail-build').click();
+  await page.getByTestId('easy-kit-club').click();
+
+  const wav = makeBeatGridWav(24, () => 24000);
+  await page.getByTestId('easy-use-song-input').setInputFiles({
+    name: 'live-guard-song.wav',
+    mimeType: 'audio/wav',
+    buffer: wav,
+  });
+  await page.waitForTimeout(400);
+
+  // Arm mock live DMX output
+  await page.getByTestId('easy-build-close').click();
+  const pro = page.getByTestId('mode-rail-pro');
+  if (await pro.isVisible().catch(() => false)) await pro.click();
+  await page.getByRole('button', { name: 'DMX monitor', exact: true }).click();
+  if ((await page.getByTestId('dmx-advanced-details').getAttribute('open')) === null) {
+    await page.getByTestId('dmx-advanced-summary').click();
+  }
+  await page.getByTestId('dmx-open-preflight').click();
+  const preflight = page.getByTestId('preflight-panel');
+  await preflight.getByTestId('preflight-run-check').click();
+  for (const checkbox of await preflight.locator('input[data-testid^="preflight-ack-"], input[data-testid^="preflight-laser-inhibit-"]').all()) {
+    await checkbox.check();
+  }
+  await expect(preflight.getByTestId('preflight-eligibility')).toContainText('Eligible to arm');
+  await preflight.getByRole('button', { name: 'Done', exact: true }).click();
+  const arm = page.getByTestId('dmx-output-arm');
+  await expect(arm).toBeEnabled();
+  await arm.click();
+  await page.getByTestId('dmx-output-go-live').click();
+  await expect(page.getByTestId('live-dmx-badge')).toBeVisible();
+  await page.getByRole('button', { name: 'Close DMX monitor', exact: true }).click();
+
+  await page.getByRole('button', { name: 'Easy', exact: true }).click();
+  await page.getByTestId('mode-rail-build').click();
+  await page.getByTestId('easy-make-clip').click();
+  await expect(page.getByTestId('easy-clip-panel')).toBeVisible();
+  await expect(page.getByTestId('easy-clip-panel')).toContainText(
+    'Exporting turns off live output to your lights and timecode. It stays off until you turn it back on.',
+  );
+  await expect(page.getByTestId('easy-clip-listen')).toHaveCount(0);
+});
+
+test.describe('Sprint 176 phone clip window', () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  test('390x844 phone hides More settings, keeps buttons >=44px, and has no overflow', async ({ page }) => {
+    await page.goto('/?probe&no-sw&ui=focused');
+    await page.getByTestId('cinema-build').tap();
+    await page.getByTestId('easy-kit-club').tap();
+    await page.getByTestId('easy-make-clip').tap();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    await expect(page.getByTestId('easy-clip-panel')).toBeVisible();
+    await expect(dialog).not.toContainText(/WebCodecs/i);
+    await expect(page.getByTestId('easy-clip-more')).toHaveCount(0);
+    await page.screenshot({ path: test.info().outputPath('sprint176-clip-panel-390.png') });
+
+    const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+    expect(scrollWidth).toBeLessThanOrEqual(390);
+    const modalScroll = await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
+    expect(modalScroll).toBe(true);
+
+    const buttonHeights = await dialog.locator('button:visible').evaluateAll((btns) =>
+      btns.map((b) => ({ text: b.textContent?.trim() || '', h: Math.round(b.getBoundingClientRect().height) })),
+    );
+    expect(buttonHeights.length).toBeGreaterThan(0);
+    for (const btn of buttonHeights) {
+      expect(btn.h, `Button "${btn.text}" height`).toBeGreaterThanOrEqual(44);
+    }
+  });
 });
 
 test('Sprint 167: own-song offline export switches camera presets and restores original camera; silent clip restores only', async ({ page }) => {

@@ -10566,6 +10566,7 @@ export const App: React.FC = () => {
       psnBusy ||
       mvrBusy,
   );
+  const canClipPreview = audioDiscrete.source === 'file' && timeline.mode === 'idle' && !(timeline.canResume && playbackTarget === 'take');
   proAllowedRef.current = proAllowed;
   const shownDensity = shownUiDensity(uiDensity, proAllowed);
   uiDensityRef.current = shownDensity;
@@ -12867,6 +12868,11 @@ export const App: React.FC = () => {
           initialCaptureTab={captureStart?.tab}
           initialOfflineResolution={captureStart?.resolution}
           easyClip={captureStart?.easyClip}
+          outputsLive={helpOutputActive || isShowControlBusy(showControl)}
+          proAllowed={proAllowed}
+          onPreviewSeek={canClipPreview ? (ms) => { const a = audioEngineRef.current; if (a?.getStatus().source === 'file') a.seekTrack(ms / 1000); } : undefined}
+          onPreviewPlay={canClipPreview ? (w) => { const a = audioEngineRef.current; const s = a?.getStatus(); if (s?.source === 'file' && s.playing !== w) a?.togglePlayPause(); } : undefined}
+          getSongState={canClipPreview ? () => { const a = audioEngineRef.current; return { ms: a?.getPlaybackMs() ?? 0, playing: a?.getStatus().playing ?? false, file: a?.getOfflineAudioInfo().file ?? null }; } : undefined}
           onRecordingActiveChange={(active) => {
             if (active && !captureRecordingActiveRef.current) {
               sessionDirtyMutationRevRef.current++;
