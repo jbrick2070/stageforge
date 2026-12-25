@@ -1421,3 +1421,27 @@ export function movePart(recipe: EasyRecipe, from: EasySlotRef, to: EasySlotRef)
   }
   return recipe;
 }
+
+export interface UntouchedVisitFacts {
+  pristinePreset: boolean;
+  fileDirty: boolean;
+  concertEdited: boolean;
+  concertActIndex: number | null;
+  hasDeskSnapshot: boolean;
+  localDesignMode: 'attached' | 'document' | 'preset';
+  hasCrowd: boolean;
+  hasCableBook: boolean;
+}
+
+export function isUntouchedVisit(facts: UntouchedVisitFacts): boolean {
+  return (
+    facts.pristinePreset
+    && !facts.fileDirty
+    && !facts.concertEdited
+    && facts.concertActIndex === null
+    && !facts.hasDeskSnapshot
+    && facts.localDesignMode === 'preset'
+    && !facts.hasCrowd
+    && !facts.hasCableBook
+  );
+}

@@ -76,7 +76,55 @@ test('Use my song with a 5-second clip shows plain not-found message', async ({ 
   await expect(status).toContainText(/^Your song is playing\./, { timeout: 30_000 });
 });
 
-test('Start panel Use my song closes Start panel and opens Easy Build with status', async ({ page }) => {
+test('Start panel Use my song switches straight to playing club stage in Watch view and Change stage keeps song playing', async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'webdriver', { get: () => false });
+  });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto('/');
+
+  const panel = page.getByTestId('start-panel');
+  await expect(panel).toBeVisible({ timeout: 15_000 });
+  await page.waitForLoadState('networkidle');
+
+  const songBuffer = makeBeatGridWav(128, (bar) =>
+    (bar >= 16 && bar <= 31) || (bar >= 48 && bar <= 63) ? 30000 : 6000,
+  );
+  await panel.getByTestId('start-use-song-input').setInputFiles({
+    name: 'club-night.wav',
+    mimeType: 'audio/wav',
+    buffer: songBuffer,
+  });
+
+  await expect(panel).toHaveCount(0);
+  await expect(page.locator('.cinema-tools')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId('easy-build-panel')).toHaveCount(0);
+  const changeBtn = page.getByTestId('cinema-build');
+  await expect(changeBtn).toHaveAttribute('aria-label', 'Change stage');
+  await expect(changeBtn).toContainText('Change stage');
+  await expect(page.locator('[data-help-play="true"]')).toContainText('Pause', { timeout: 10_000 });
+  await expect(page.getByText(/Lights follow your song: \d+ parts found/)).toBeVisible({ timeout: 30_000 });
+
+  await page.waitForTimeout(5_000);
+  await page.screenshot({ path: test.info().outputPath('sprint166-club-5s-1280.png') });
+
+  // Wait into the first drop (bar 16 at 120 BPM = 32 s)
+  await page.waitForTimeout(29_000);
+  await page.screenshot({ path: test.info().outputPath('sprint166-club-drop-1280.png') });
+
+  // Wake Watch view controls after idle wait, then open Change stage picker
+  await page.mouse.move(120, 120);
+  await expect(changeBtn).toBeVisible();
+  await changeBtn.click();
+  await expect(page.getByTestId('easy-build-panel')).toBeVisible();
+  await expect(page.getByTestId('easy-kit-club')).toBeVisible();
+  await expect(page.getByTestId('easy-kit-festival')).toBeVisible();
+  await page.getByTestId('easy-kit-festival').click();
+  await expect(page.locator('[data-help-play="true"]')).toContainText('Pause');
+});
+
+test('Start panel Use my song with a 5-second clip stays on club stage in Watch view and toasts not-found', async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'webdriver', { get: () => false });
   });
@@ -85,6 +133,8 @@ test('Start panel Use my song closes Start panel and opens Easy Build with statu
 
   const panel = page.getByTestId('start-panel');
   await expect(panel).toBeVisible({ timeout: 15_000 });
+  await page.waitForLoadState('networkidle');
+
   await panel.getByTestId('start-use-song-input').setInputFiles({
     name: 'short.wav',
     mimeType: 'audio/wav',
@@ -92,12 +142,102 @@ test('Start panel Use my song closes Start panel and opens Easy Build with statu
   });
 
   await expect(panel).toHaveCount(0);
-  await expect(page.getByTestId('easy-build-panel')).toBeVisible();
-  await expect(page.getByTestId('easy-song-status')).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator('.cinema-tools')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId('easy-build-panel')).toHaveCount(0);
+  await expect(page.getByTestId('cinema-build')).toHaveAttribute('aria-label', 'Change stage');
+  await expect(page.getByText(/^Your song is playing\./)).toBeVisible({ timeout: 30_000 });
+});
+
+test('Start panel Use my song with a non-audio file opens Easy Build and shows error', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'webdriver', { get: () => false });
+  });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/');
+
+  const panel = page.getByTestId('start-panel');
+  await expect(panel).toBeVisible({ timeout: 15_000 });
+  await page.waitForLoadState('networkidle');
+
+  await panel.getByTestId('start-use-song-input').setInputFiles({
+    name: 'notes.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('not an audio file'),
+  });
+
+  await expect(panel).toHaveCount(0);
+  await expect(page.getByTestId('easy-build-panel')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText('Could not play audio file')).toBeVisible({ timeout: 10_000 });
+});
+
+test('Start panel Use my song falls back to Easy Build picker when easyBuild chunk is still loading', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'webdriver', { get: () => false });
+  });
+  let releaseRoute;
+  let markRouteSeen;
+  const routeHeld = new Promise((resolve) => { releaseRoute = resolve; });
+  const routeSeen = new Promise((resolve) => { markRouteSeen = resolve; });
+  await page.route('**/assets/easyBuild-*.js', async (route) => {
+    markRouteSeen();
+    await routeHeld;
+    await route.continue();
+  });
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/');
+
+  const panel = page.getByTestId('start-panel');
+  await expect(panel).toBeVisible({ timeout: 15_000 });
+  await routeSeen;
+
+  await panel.getByTestId('start-use-song-input').setInputFiles({
+    name: 'short.wav',
+    mimeType: 'audio/wav',
+    buffer: makeBeatGridWav(5),
+  });
+  releaseRoute();
+
+  await expect(panel).toHaveCount(0);
+  await expect(page.getByTestId('easy-build-panel')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('easy-kit-club')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('easy-song-status')).toBeVisible({ timeout: 15_000 });
 });
 
 test.describe('phone Use my song button', () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  test('Start panel Use my song on phone enters Watch view with no horizontal overflow', async ({ page }) => {
+    test.setTimeout(90_000);
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'webdriver', { get: () => false });
+    });
+    await page.goto('/');
+
+    const panel = page.getByTestId('start-panel');
+    await expect(panel).toBeVisible({ timeout: 15_000 });
+    await page.waitForLoadState('networkidle');
+
+    const songBuffer = makeBeatGridWav(128, (bar) =>
+      (bar >= 16 && bar <= 31) || (bar >= 48 && bar <= 63) ? 30000 : 6000,
+    );
+    await panel.getByTestId('start-use-song-input').setInputFiles({
+      name: 'club-phone.wav',
+      mimeType: 'audio/wav',
+      buffer: songBuffer,
+    });
+
+    await expect(panel).toHaveCount(0);
+    await expect(page.locator('.cinema-tools')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('easy-build-panel')).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await expect(page.getByText(/Lights follow your song: \d+ parts found/)).toBeVisible({ timeout: 30_000 });
+
+    await page.waitForTimeout(5_000);
+    await page.screenshot({ path: test.info().outputPath('sprint166-club-5s-390.png') });
+    await page.waitForTimeout(29_000);
+    await page.screenshot({ path: test.info().outputPath('sprint166-club-drop-390.png') });
+  });
 
   test('Use my song button is >= 40 px tall and does not overflow 390 px', async ({ page }) => {
     await page.goto('/?probe&no-sw&ui=focused');

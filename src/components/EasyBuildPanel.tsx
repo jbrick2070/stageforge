@@ -86,6 +86,7 @@ export interface EasyBuildPanelProps {
   onResumeAutoLights?: () => void;
   onUseMySong?: (file: File) => void;
   songStatus?: SongSectionsStatus;
+  startInPicker?: boolean;
   coach?: boolean;
   playing?: boolean;
   onCoachDone?: () => void;
@@ -220,6 +221,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   onResumeAutoLights,
   onUseMySong,
   songStatus,
+  startInPicker = false,
   coach = false,
   playing = false,
   onCoachDone,
@@ -349,7 +351,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     setPendingAiConfirm(null);
   }, [recipeKey, aiOpen]);
   const [shareOpen, setShareOpen] = useState(false);
-  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(() => Boolean(startInPicker));
   const [showLayouts, setShowLayouts] = useState(false);
   const [layoutPosition, setLayoutPosition] = useState({ query: '', category: '', page: 0 });
   const browseLayouts = () => {

@@ -16,6 +16,25 @@ import { formatDprLabel, useViewportResolution } from '../hooks/useViewportResol
 import type { RigConfig, ShowState } from '../types/show';
 import './StartPanel.css';
 
+export interface StartPanelSongStarter {
+  buildClub: () => {
+    rig: RigConfig;
+    look: Partial<ShowState>;
+    haze: number;
+    led: Partial<ShowState['led']>;
+  };
+  checkUntouched: (
+    pristinePreset: boolean,
+    fileDirty: boolean,
+    concertEdited: boolean,
+    concertActIndex: number | null,
+    hasDeskSnapshot: boolean,
+    localDesignMode: 'attached' | 'document' | 'preset',
+    hasCrowd: boolean,
+    hasCableBook: boolean,
+  ) => boolean;
+}
+
 export interface StartPanelRecentFile {
   id: string;
   displayName: string;
@@ -36,7 +55,7 @@ export interface StartPanelProps {
   onWatchDetroit: () => void;
   onPlaySignalTower: () => void;
   onBuildStage?: () => void;
-  onUseMySong?: (file: File) => void;
+  onUseMySong?: (file: File, starter?: StartPanelSongStarter) => void;
   onEmptyStage?: (rig: RigConfig, look: Partial<ShowState>, haze: number) => void;
   onNewShow: () => void;
   onOpenShow: (file?: File) => Promise<void> | void;
@@ -96,6 +115,47 @@ export const StartPanel: React.FC<StartPanelProps> = ({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const mountedRef = useRef(true);
+  const starterRef = useRef<StartPanelSongStarter | null>(null);
+
+  useEffect(() => {
+    if (!onUseMySong) return;
+    let alive = true;
+    void import('../data/easyBuild')
+      .then((m) => {
+        if (!alive) return;
+        starterRef.current = {
+          buildClub: () => ({
+            rig: m.buildRigFromRecipe(m.EASY_KITS.club),
+            look: m.easyLookPatch(m.EASY_KITS.club),
+            haze: m.EASY_KITS.club.haze,
+            led: m.easyNamePatch(m.EASY_KITS.club.name),
+          }),
+          checkUntouched: (
+            pristinePreset,
+            fileDirty,
+            concertEdited,
+            concertActIndex,
+            hasDeskSnapshot,
+            localDesignMode,
+            hasCrowd,
+            hasCableBook,
+          ) => m.isUntouchedVisit({
+            pristinePreset,
+            fileDirty,
+            concertEdited,
+            concertActIndex,
+            hasDeskSnapshot,
+            localDesignMode,
+            hasCrowd,
+            hasCableBook,
+          }),
+        };
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [Boolean(onUseMySong)]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -374,7 +434,10 @@ export const StartPanel: React.FC<StartPanelProps> = ({
               onChange={(e) => {
                 const file = e.target.files?.[0];
                 e.target.value = '';
-                if (file) onUseMySong(file);
+                if (!file) return;
+                const looksAudio = file.type.startsWith('audio/')
+                  || /\.(mp3|m4a|ogg|wav|aac|flac|opus|webm)$/i.test(file.name);
+                onUseMySong(file, looksAudio ? starterRef.current ?? undefined : undefined);
               }}
             />
           )}

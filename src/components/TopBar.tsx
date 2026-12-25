@@ -156,7 +156,7 @@ interface TopBarProps {
   onChangeUiDensity?: (density: UiDensity) => void;
   studioMode?: 'build' | 'light';
   onOpenEasyBuild?: () => void;
-  remixReady?: boolean;
+  buildLabel?: 'Build' | 'Remix' | 'Change stage';
   onSelectLightMode?: () => void;
   onWalkInVr?: () => void;
 }
@@ -183,7 +183,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onTogglePlay, onStartDemo, onStartDemoTrack, onJumpDemoSection, onUndo, onRedo, layerMenu, linkedViews, onDesignStage, onShowFiles, onUploadAudio, onToggleMic, onToggleSystemAudio, onVolumeChange, onBpmChange,
   onToggleAutoDirector, onToggleAudioReactive, onSelectCamera, onToggleRigDrawer,
   onToggleDmxDrawer, onTogglePsnPanel, onToggleShowControl, onToggleCostModal, onToggleCinemaMode, onToggleMeasure, onOpenPreflight, helpOpen = false, onToggleHelp, captureOpen = false, captureRecording = false, onToggleCapture, audioOpenRequest, displaySettings,
-  uiDensity = 'full', proAllowed = true, onChangeUiDensity, studioMode = 'light', onOpenEasyBuild, remixReady = false, onSelectLightMode, onWalkInVr,
+  uiDensity = 'full', proAllowed = true, onChangeUiDensity, studioMode = 'light', onOpenEasyBuild, buildLabel = 'Build', onSelectLightMode, onWalkInVr,
 }) => {
   const fps = useLive(fpsStore);
   const audio = useLive(audioStore);
@@ -611,12 +611,18 @@ export const TopBar: React.FC<TopBarProps> = ({
             type="button"
             data-testid="cinema-build"
             className="transport-btn cinema-build"
-            aria-label={remixReady ? 'Remix' : 'Build'}
-            title={remixReady ? 'Remix: change this stage and make it yours' : 'Build: make your own stage'}
+            aria-label={buildLabel}
+            title={
+              buildLabel === 'Remix'
+                ? 'Remix: change this stage and make it yours'
+                : buildLabel === 'Change stage'
+                  ? 'Change stage: pick another one, your song keeps playing'
+                  : 'Build: make your own stage'
+            }
             onClick={onOpenEasyBuild}
           >
             <DraftingCompass aria-hidden="true" />
-            <span className="cinema-build-label">{remixReady ? 'Remix' : 'Build'}</span>
+            <span className="cinema-build-label">{buildLabel}</span>
           </button>
         )}
       </>

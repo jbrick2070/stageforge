@@ -832,7 +832,13 @@ export const App: React.FC = () => {
     easyClip?: { dropMs: number | null; songMs: number | null };
   } | null>(null);
   const [easyBuildOpen, setEasyBuildOpen] = useState(false);
-  const [remixReady, setRemixReady] = useState(false);
+  const [easyBuildStartInPicker, setEasyBuildStartInPicker] = useState(false);
+  const [buildLabel, setBuildLabel] = useState<'Build' | 'Remix' | 'Change stage'>('Build');
+  const buildLabelRef = useRef<'Build' | 'Remix' | 'Change stage'>('Build');
+  const updateBuildLabel = (next: 'Build' | 'Remix' | 'Change stage') => {
+    buildLabelRef.current = next;
+    setBuildLabel(next);
+  };
   const closeEasyBuild = () => setEasyBuildOpen(false);
   const toggleCinemaMode = () => {
     setEasyBuildOpen(false);
@@ -5237,14 +5243,15 @@ export const App: React.FC = () => {
     requestExit: () => requestWebXrExitRef.current(),
   };
 
-  const handleUploadAudio = async (file: File) => {
-    if (!capabilitiesRef.current.edit) return;
+  const handleUploadAudio = async (file: File, opts?: { announce?: boolean }): Promise<boolean | null> => {
+    if (!capabilitiesRef.current.edit) return false;
     const ae = audioEngineRef.current;
-    if (!ae) return;
+    if (!ae) return false;
     if (timelineRef.current.mode === 'playing') {
       showToast('Stop the take first.');
-      return;
+      return false;
     }
+    const announce = Boolean(opts?.announce);
     const epoch = sessionEpochRef.current;
     cancelDemoLoads();
     beatGridAbortRef.current?.abort();
@@ -5254,9 +5261,9 @@ export const App: React.FC = () => {
       const loaded = await ae.loadFileSource(file);
       if (epoch !== sessionEpochRef.current || !capabilitiesRef.current.edit) {
         ae.stopSourceGeneration(loaded.generation);
-        return;
+        return null;
       }
-      if (!ae.isSourceGenerationActive(loaded.generation)) return;
+      if (!ae.isSourceGenerationActive(loaded.generation)) return null;
       const name = loaded.trackName;
       registerAsset('file', file);
       expectedMusic.current = { kind: 'file', name: file.name, playing: true };
@@ -5275,13 +5282,27 @@ export const App: React.FC = () => {
       const uploadBpm = bpmRef.current;
       const uploadDirtyRev = sessionDirtyMutationRevRef.current;
       const uploadedName = file.name;
+      const isLiveUpload = () =>
+        !abort.signal.aborted
+        && beatGridAbortRef.current === abort
+        && epoch === sessionEpochRef.current;
+      const loadSongSections = () => import('./audio/songSections');
+      const notFound = (reason: string) => {
+        const status = { state: 'not-found' as const, name, reason };
+        setSongSections(status);
+        if (announce) {
+          void loadSongSections()
+            .then(({ songStatusText }) => {
+              if (isLiveUpload()) showToast(songStatusText(status));
+            })
+            .catch(() => {});
+        }
+      };
       setBeatGridStatus({ state: 'analyzing', trackName: name });
       setSongSections({ state: 'reading', name });
       void analyzeFileSong(file, abort.signal).then(({ status: result, envelope, durationMs }) => {
         const stillCurrent = () =>
-          !abort.signal.aborted
-          && beatGridAbortRef.current === abort
-          && epoch === sessionEpochRef.current
+          isLiveUpload()
           && capabilitiesRef.current.edit
           && audioEngineRef.current?.timelineMusic().kind === 'file'
           && audioEngineRef.current?.timelineMusic().name === uploadedName;
@@ -5297,7 +5318,7 @@ export const App: React.FC = () => {
           }
           showToast(`Beat grid ready: ${result.grid.bpm} BPM`);
           if (envelope && durationMs !== undefined) {
-            void import('./audio/songSections').then(({ detectSongSections, formatSongSectionsToast }) => {
+            void loadSongSections().then(({ detectSongSections, formatSongSectionsToast }) => {
               if (!stillCurrent()) return;
               if (concertActIndexRef.current !== null) {
                 setSongSections(SONG_NONE);
@@ -5327,28 +5348,31 @@ export const App: React.FC = () => {
                   showToast(formatSongSectionsToast(map.sections.length));
                 }
               } else {
-                setSongSections({ state: 'not-found', name, reason: '' });
+                notFound('');
               }
             }).catch(() => {
               if (stillCurrent()) {
-                setSongSections({ state: 'not-found', name, reason: '' });
+                notFound('');
               }
             });
           } else {
-            setSongSections({ state: 'not-found', name, reason: '' });
+            notFound('');
           }
         } else {
-          setSongSections({ state: 'not-found', name, reason: 'reason' in result ? result.reason : "StageForge couldn't find clear parts in it." });
+          notFound('reason' in result ? result.reason : '');
         }
       }).catch(() => {
-        if (!abort.signal.aborted && beatGridAbortRef.current === abort && epoch === sessionEpochRef.current) {
-          setBeatGridStatus({ state: 'unavailable', reason: 'Beat grid analysis failed.' });
-          setSongSections({ state: 'not-found', name, reason: 'Beat grid analysis failed.' });
+        if (isLiveUpload()) {
+          const msg = 'Beat grid analysis failed.';
+          setBeatGridStatus({ state: 'unavailable', reason: msg });
+          notFound(msg);
         }
       });
+      return true;
     } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') return;
+      if (error instanceof DOMException && error.name === 'AbortError') return null;
       showToast('Could not play audio file');
+      return false;
     }
   };
 
@@ -6393,7 +6417,7 @@ export const App: React.FC = () => {
     apcResetRig.current(mode !== 'edit', mode === 'document' || mode === 'transient' ||
       ((mode === 'preset' || mode === 'concert') && isSignalTower(next)));
     const replacing = mode === 'document' || mode === 'preset' || mode === 'replace' || mode === 'concert';
-    if (replacing) setRemixReady(false);
+    if (replacing) updateBuildLabel('Build');
     if (replacing || !hasMainWall(next, nativeStage.current)) stopLiveWallRef.current();
     if (replacing) stopAllAvLiveRef.current();
     if (replacing) advanceInputDocument();
@@ -11039,7 +11063,8 @@ export const App: React.FC = () => {
     editDeskLook((s) => ({ ...s, atmo: { ...s.atmo, ...patch } }));
   };
   const openEasyBuild = () => {
-    setRemixReady(false);
+    setEasyBuildStartInPicker(buildLabelRef.current === 'Change stage');
+    updateBuildLabel('Build');
     setCinemaMode(false);
     setViewMode('perspective');
     setEasyBuildOpen(true);
@@ -11106,7 +11131,7 @@ export const App: React.FC = () => {
     setDesignerRig(null);
     setStartPanelOpen(false);
     setCinemaMode(true);
-    setRemixReady(true);
+    updateBuildLabel('Remix');
     showToast(openedMsg);
   });
   const openSharedBuild = React.useEffectEvent(async (raw: string) => {
@@ -11651,7 +11676,7 @@ export const App: React.FC = () => {
         proAllowed={proAllowed}
         onChangeUiDensity={handleChangeUiDensity}
         studioMode={easyBuildOpen || designerRig || linkedEnabled || rigDrawerOpen ? 'build' : 'light'}
-        remixReady={remixReady}
+        buildLabel={buildLabel}
         onOpenEasyBuild={openEasyBuild}
         onSelectLightMode={() => {
           setEasyBuildOpen(false);
@@ -12273,6 +12298,7 @@ export const App: React.FC = () => {
             autoLights={showState.autoDirector}
             onResumeAutoLights={resumeAutoLights}
             songStatus={songSections}
+            startInPicker={easyBuildStartInPicker}
             onUseMySong={(f) => { void handleUploadAudio(f); }}
             coach={guidedShow}
             playing={audioDiscrete.playing}
@@ -12363,7 +12389,40 @@ export const App: React.FC = () => {
               }
             }}
             onBuildStage={openEasyBuildFromStart}
-            onUseMySong={(file) => {
+            onUseMySong={(file, starter) => {
+              const canAutoClub =
+                starter
+                && capabilitiesRef.current.edit
+                && timelineRef.current.mode === 'idle'
+                && !timelineRef.current.isRecording()
+                && !liveDmxRef.current.hasOutputActivity()
+                && starter.checkUntouched(
+                  isPristinePreset(rigRef.current),
+                  fileDirtyRef.current,
+                  concertEditedRef.current,
+                  concertActIndexRef.current,
+                  Boolean(deskSnapshotRef.current),
+                  localDesignMode.current,
+                  Boolean(crowdRef.current),
+                  Boolean(cableBookRef.current),
+                );
+              if (canAutoClub) {
+                const club = starter.buildClub();
+                const kd = { keepDirector: true };
+                if (changeRigFromBuilder(club.rig, true, undefined, undefined, true, () => {
+                  patchDeskState(club.look, kd);
+                  patchDeskAtmo({ hazeLevel: club.haze }, kd);
+                  patchDeskLed(club.led, kd);
+                })) {
+                  dismissStartPanel();
+                  setCinemaMode(true);
+                  updateBuildLabel('Change stage');
+                  void handleUploadAudio(file, { announce: true }).then((res) => {
+                    if (res === false) openEasyBuild();
+                  });
+                  return;
+                }
+              }
               if (capabilitiesRef.current.edit && timelineRef.current.mode !== 'playing') {
                 openEasyBuildFromStart();
               }

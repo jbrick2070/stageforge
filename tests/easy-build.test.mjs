@@ -43,6 +43,7 @@ const {
   nearestSlot,
   easySlotsFor,
   movePart,
+  isUntouchedVisit,
 } = easyBuildMod;
 const { placeFixtures } = placementMod;
 const { buildDmxPatch } = dmxPatchMod;
@@ -596,4 +597,27 @@ test('Sprint 124: easyPartCount and trussChangeLoss match truss truncation rules
   });
   assert.equal(easyPartCount(fullRing), 12);
   assert.equal(trussChangeLoss(fullRing, 'straight'), 3);
+});
+
+test('Sprint 166: isUntouchedVisit requires every untouched condition', () => {
+  const clean = {
+    pristinePreset: true,
+    fileDirty: false,
+    concertEdited: false,
+    concertActIndex: null,
+    hasDeskSnapshot: false,
+    localDesignMode: 'preset',
+    hasCrowd: false,
+    hasCableBook: false,
+  };
+  assert.equal(isUntouchedVisit(clean), true);
+  assert.equal(isUntouchedVisit({ ...clean, pristinePreset: false }), false);
+  assert.equal(isUntouchedVisit({ ...clean, fileDirty: true }), false);
+  assert.equal(isUntouchedVisit({ ...clean, concertEdited: true }), false);
+  assert.equal(isUntouchedVisit({ ...clean, concertActIndex: 0 }), false);
+  assert.equal(isUntouchedVisit({ ...clean, hasDeskSnapshot: true }), false);
+  assert.equal(isUntouchedVisit({ ...clean, localDesignMode: 'attached' }), false);
+  assert.equal(isUntouchedVisit({ ...clean, localDesignMode: 'document' }), false);
+  assert.equal(isUntouchedVisit({ ...clean, hasCrowd: true }), false);
+  assert.equal(isUntouchedVisit({ ...clean, hasCableBook: true }), false);
 });
