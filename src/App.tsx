@@ -334,6 +334,7 @@ import {
 } from './data/concertSetlist';
 import { calculateProductionEstimate, formatUSD } from './data/productionEstimator';
 import { applyDeskPatch } from './data/movingGroups';
+import type { EasyLookPatches } from './data/easyLooks';
 import { ApcPerformance } from './components/ApcPerformance';
 import { PreviewSpotlight } from './components/PreviewSpotlight';
 import {
@@ -6225,6 +6226,23 @@ export const App: React.FC = () => {
   const invalidatePreflight = () => setPreflightAcks(prev => ({
     ...prev, checkedRevision: null, acknowledgedRows: {}, acknowledgedLasers: {},
   }));
+  const documentMediaBytes = (state: Partial<AuthoredDocument>) => {
+    const entries = new Map<string, number>();
+    const available = new Set(state.bundleAssets?.availableDigests);
+    for (const asset of state.bundleAssets?.entries ?? []) {
+      if (available.has(asset.sha256)) entries.set(asset.sha256, asset.bytes);
+    }
+    const fileId = state.wallMedia?.fileId;
+    if (fileId !== undefined) entries.set('wall:' + fileId, historyMedia.bytes(fileId));
+    return entries;
+  };
+  const recordDirectDocumentHistory = (before: AuthoredDocument, after: AuthoredDocument) => {
+    documentHistory.record(before, after, documentMediaBytes);
+    markHistoryMutated(true);
+    updateHistoryControls();
+    aiBridgeRef.current?.notifyDocumentChanged();
+    if (localDesignMode.current !== 'document') queueDesign(rigRef.current);
+  };
   const applyDocumentEdit = (
     reason: string, apply: () => void,
     { mode = 'edit', wallMedia, replaceLook, resetShowcaseLook, gesture, takeOnly, preserveSession }: {
@@ -6257,16 +6275,7 @@ export const App: React.FC = () => {
       }
       markHistoryMutated(mode === 'edit');
       if (before) {
-        recorded = documentHistory.record(before, readAuthoredDocument(wallMedia, replaceLook, resetShowcaseLook), state => {
-          const entries = new Map<string, number>();
-          const available = new Set(state.bundleAssets?.availableDigests);
-          for (const asset of state.bundleAssets?.entries ?? []) {
-            if (available.has(asset.sha256)) entries.set(asset.sha256, asset.bytes);
-          }
-          const fileId = state.wallMedia?.fileId;
-          if (fileId !== undefined) entries.set('wall:' + fileId, historyMedia.bytes(fileId));
-          return entries;
-        }, gesture);
+        recorded = documentHistory.record(before, readAuthoredDocument(wallMedia, replaceLook, resetShowcaseLook), documentMediaBytes, gesture);
       }
       if (mode !== 'restore') updateHistoryControls();
       return recorded;
@@ -6434,20 +6443,7 @@ export const App: React.FC = () => {
     engineRef.current?.setShowState(showStateRef.current);
     const after = readAuthoredDocument();
     if (deskSnapshotRef.current) return;
-    documentHistory.record(before, after, (state) => {
-      const entries = new Map<string, number>();
-      const available = new Set(state.bundleAssets?.availableDigests);
-      for (const asset of state.bundleAssets?.entries ?? []) {
-        if (available.has(asset.sha256)) entries.set(asset.sha256, asset.bytes);
-      }
-      const fileId = state.wallMedia?.fileId;
-      if (fileId !== undefined) entries.set('wall:' + fileId, historyMedia.bytes(fileId));
-      return entries;
-    });
-    markHistoryMutated(true);
-    updateHistoryControls();
-    aiBridgeRef.current?.notifyDocumentChanged();
-    if (localDesignMode.current !== 'document') queueDesign(rigRef.current);
+    recordDirectDocumentHistory(before, after);
   };
   const installMvrReport = (report: MvrReportRecord | null) => {
     lastMvrReportRef.current = report;
@@ -11166,6 +11162,16 @@ export const App: React.FC = () => {
         makeMyVersionBusyRef.current = false;
       });
   };
+  const applyEasyLook = (patches: EasyLookPatches): boolean => {
+    if (!capabilitiesRef.current.edit || deskSnapshotRef.current) return false;
+    const before = readAuthoredDocument(undefined, true);
+    patchDeskState(patches.state);
+    patchDeskAtmo(patches.atmo);
+    if (Object.keys(patches.led).length > 0 && !liveWallStream.current) patchDeskLed(patches.led);
+    engineRef.current?.setShowState(showStateRef.current);
+    recordDirectDocumentHistory(before, readAuthoredDocument(undefined, true));
+    return true;
+  };
   const patchDeskLed = (patch: Partial<ShowState['led']>, opts?: { keepDirector?: boolean }) => {
     if (!capabilitiesRef.current.edit) return;
     if (patch.brightness !== undefined) apcLevelHolds.current.commit('wall');
@@ -12363,6 +12369,7 @@ export const App: React.FC = () => {
             onPatchState={(p) => patchDeskState(p, { keepDirector: true })}
             onPatchAtmo={(p) => patchDeskAtmo(p, { keepDirector: true })}
             onPatchLed={(p) => patchDeskLed(p, { keepDirector: true })}
+            onApplyLook={applyEasyLook}
             autoLights={showState.autoDirector}
             onResumeAutoLights={resumeAutoLights}
             songStatus={songSections}

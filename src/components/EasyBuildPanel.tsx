@@ -69,6 +69,8 @@ import { EasyPieceLayer, type PieceDragPreview, type PieceEdgeSide } from './Eas
 import EasyPiecesTray from './EasyPiecesTray';
 import { EquipmentThumbnail } from './EquipmentThumbnail';
 import EasyCoach from './EasyCoach';
+import { EasyLooksPanel } from './EasyLooksPanel';
+import type { EasyLookPatches } from '../data/easyLooks';
 import { deferredComponent } from './deferred';
 import { ErrorBoundary } from './ErrorBoundary';
 import './EasyBuildPanel.css';
@@ -86,6 +88,7 @@ export interface EasyBuildPanelProps {
   onPatchState: (patch: Partial<ShowState>) => void;
   onPatchAtmo: (patch: Partial<ShowState['atmo']>) => void;
   onPatchLed?: (patch: Partial<ShowState['led']>) => void;
+  onApplyLook?: (patches: EasyLookPatches) => boolean;
   autoLights?: boolean;
   onResumeAutoLights?: () => void;
   onUseMySong?: (file: File) => void;
@@ -223,6 +226,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   onPatchState,
   onPatchAtmo,
   onPatchLed,
+  onApplyLook,
   autoLights = false,
   onResumeAutoLights,
   onUseMySong,
@@ -359,6 +363,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     setPendingAiConfirm(null);
   }, [recipeKey, aiOpen]);
   const [shareOpen, setShareOpen] = useState(false);
+  const [looksOpen, setLooksOpen] = useState(false);
   const [cueListOpen, setCueListOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(() => Boolean(startInPicker));
   const [showLayouts, setShowLayouts] = useState(false);
@@ -2655,6 +2660,31 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
           ))}
         </div>
       </div>
+
+      {onApplyLook && (
+        <>
+          <div className="easy-my-row">
+            <button
+              type="button"
+              data-testid="easy-looks"
+              className="easy-btn"
+              style={{ minHeight: 40 }}
+              aria-expanded={looksOpen}
+              onClick={() => setLooksOpen((v) => !v)}
+            >
+              Looks
+            </button>
+          </div>
+          {looksOpen && (
+            <EasyLooksPanel
+              look={look}
+              onApplyLook={onApplyLook}
+              onStatus={setStatus}
+              onClose={() => setLooksOpen(false)}
+            />
+          )}
+        </>
+      )}
 
       <label className="easy-slider-row">
         <span className="easy-slider-label">

@@ -1465,3 +1465,41 @@
   color: #fbbf24;
   font-weight: 600;
 }
+
+.easy-looks-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.easy-looks-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.easy-look-chip {
+  min-height: 40px;
+  justify-content: center;
+  padding: 6px;
+  text-align: left;
+}
+
+.easy-soon-heading {
+  margin: 4px 0 0;
+}
+
+.easy-soon-tile {
+  min-height: 40px;
+  justify-content: center;
+  padding: 6px;
+  text-align: left;
+  opacity: 0.55;
+  cursor: default;
+}
+
+.easy-soon-label {
+  font-size: 9px;
+  color: #94a3b8;
+}
