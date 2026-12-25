@@ -227,6 +227,7 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
   } | null>(null);
   const easyClipRef = useRef<EasyClipPanelHandle | null>(null);
   const easyExportedRef = useRef(false);
+  const getEasyStillHost = useCallback(() => getEngineBindingsRef.current()?.stillHost ?? null, []);
   const handleCloseModal = useCallback(() => {
     easyClipRef.current?.stopListen(true);
     easyClipRef.current?.restoreOnClose(!easyExportedRef.current);
@@ -1069,8 +1070,10 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
                 outputsLive={Boolean(outputsLive)}
                 stageDark={Boolean(stageDark)}
                 proAllowed={proAllowed ?? true}
-                getStillHost={() => getEngineBindingsRef.current()?.stillHost ?? null}
+                getStillHost={getEasyStillHost}
                 onMoreSettings={() => {
+                  easyClipRef.current?.stopListen(true);
+                  easyClipRef.current?.restoreOnClose(!easyExportedRef.current);
                   setOfflineStartMs(0);
                   setEasyView(false);
                 }}

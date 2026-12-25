@@ -301,9 +301,11 @@ export const EasyClipPanel = React.forwardRef<EasyClipPanelHandle, EasyClipPanel
     }
   }, [waitCameraSettle]);
 
+  const hasStillHost = Boolean(getStillHost);
+  const hasPreviewAudio = Boolean(onPreviewSeek && onPreviewPlay && getSongState);
   const firstPreviewRef = useRef(true);
   useEffect(() => {
-    if (!getStillHost) return;
+    if (!hasStillHost) return;
     if (stageDark || offlineExporting || listening) {
       setPreviewVisible(false);
       return;
@@ -319,13 +321,13 @@ export const EasyClipPanel = React.forwardRef<EasyClipPanelHandle, EasyClipPanel
       pendingStartRef.current = startMs;
       void runPreviewQueue();
     }, delay);
-  }, [startMs, stageDark, offlineExporting, listening, getStillHost, runPreviewQueue]);
+  }, [startMs, stageDark, offlineExporting, listening, hasStillHost, runPreviewQueue]);
 
   useEffect(() => {
-    if (outputsLive || !onPreviewSeek || !onPreviewPlay || !getSongState) {
+    if (outputsLive || !hasPreviewAudio) {
       stopListen(true);
     }
-  }, [outputsLive, onPreviewSeek, onPreviewPlay, getSongState, stopListen]);
+  }, [outputsLive, hasPreviewAudio, stopListen]);
 
   useEffect(() => {
     if (offlineExporting) {
@@ -419,7 +421,10 @@ export const EasyClipPanel = React.forwardRef<EasyClipPanelHandle, EasyClipPanel
               data-testid={`easy-clip-len-${len}`}
               style={{ minHeight: 44 }}
               onClick={() => {
-                if (listening) stopListen(true);
+                if (listening) {
+                  startedByListenRef.current = true;
+                  stopListen(true);
+                }
                 onLengthSecChange(len);
               }}
               className={optionClass(lengthSec === len)}
@@ -442,7 +447,10 @@ export const EasyClipPanel = React.forwardRef<EasyClipPanelHandle, EasyClipPanel
               data-testid="easy-clip-start-drop"
               style={{ minHeight: 44 }}
               onClick={() => {
-                if (listening) stopListen(true);
+                if (listening) {
+                  startedByListenRef.current = true;
+                  stopListen(true);
+                }
                 onStartMsChange(clampedDrop);
               }}
               className={optionClass(dropChecked)}
@@ -458,7 +466,10 @@ export const EasyClipPanel = React.forwardRef<EasyClipPanelHandle, EasyClipPanel
             data-testid="easy-clip-start-0"
             style={{ minHeight: 44 }}
             onClick={() => {
-              if (listening) stopListen(true);
+              if (listening) {
+                startedByListenRef.current = true;
+                stopListen(true);
+              }
               onStartMsChange(0);
             }}
             className={optionClass(startChecked)}
@@ -489,7 +500,10 @@ export const EasyClipPanel = React.forwardRef<EasyClipPanelHandle, EasyClipPanel
               aria-label="Start"
               aria-valuetext={formatSpokenTime(startMs)}
               onChange={(e) => {
-                if (listening) stopListen(true);
+                if (listening) {
+                  startedByListenRef.current = true;
+                  stopListen(true);
+                }
                 onStartMsChange(clampStart(Number(e.target.value), songMs, lengthMs));
               }}
               style={{ minHeight: 44, accentColor: '#ffffff' }}

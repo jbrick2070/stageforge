@@ -75,14 +75,15 @@ test('shouldIncludePosterQr, posterRoomSubtitle, and QR path match easyShareUrl'
   assert.ok(qr.d.length > 50);
 });
 
-test('waitForPosterHostReady waits 2 frames and adds 300ms settle when leaving standby', async () => {
+test('waitForPosterHostReady polls until out of standby, then waits 2 frames and adds 300ms settle', async () => {
   const calls = [];
+  let checks = 0;
   const wasStandby = await posterMod.waitForPosterHostReady(
-    { isViewportInStandby: () => true },
+    { isViewportInStandby: () => ++checks <= 3 },
     async (frames, extraMs) => { calls.push([frames, extraMs]); },
   );
   assert.equal(wasStandby, true);
-  assert.deepEqual(calls, [[2, 300]]);
+  assert.deepEqual(calls, [[1, 0], [1, 0], [2, 300]]);
 
   const calls2 = [];
   const wasStandby2 = await posterMod.waitForPosterHostReady(
@@ -91,4 +92,20 @@ test('waitForPosterHostReady waits 2 frames and adds 300ms settle when leaving s
   );
   assert.equal(wasStandby2, false);
   assert.deepEqual(calls2, [[2, 0]]);
+});
+
+test('qrPath produces identical output for the exact easyShareUrl string', () => {
+  const recipe = { ...easyBuildMod.EASY_KITS.club, name: 'Test Poster Stage' };
+  const exactUrl = easyShareMod.easyShareUrl(recipe, {
+    protocol: 'https:',
+    hostname: 'jbrick2070.github.io',
+    origin: 'https://jbrick2070.github.io',
+    pathname: '/stageforge/',
+  });
+  assert.equal(posterMod.shouldIncludePosterQr(exactUrl), true);
+  const qr1 = openOnQuestMod.qrPath(exactUrl);
+  const qr2 = openOnQuestMod.qrPath(exactUrl);
+  const qrDifferent = openOnQuestMod.qrPath(`${exactUrl}x`);
+  assert.deepEqual(qr1, qr2);
+  assert.notEqual(qr1.d, qrDifferent.d);
 });

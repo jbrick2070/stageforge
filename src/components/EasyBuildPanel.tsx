@@ -371,9 +371,14 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   };
   const handleSavePoster = async () => {
     if (!posterData) return;
-    const { saveCaptureBlob, sanitizeCaptureFilenameBase } = await import('../capture/captureSession');
-    const name = `${sanitizeCaptureFilenameBase(posterData.title)}-poster.png`;
-    await saveCaptureBlob(posterData.blob, name);
+    try {
+      const { saveCaptureBlob, sanitizeCaptureFilenameBase } = await import('../capture/captureSession');
+      const name = `${sanitizeCaptureFilenameBase(posterData.title)}-poster.png`;
+      const outcome = await saveCaptureBlob(posterData.blob, name);
+      if (outcome.status === 'canceled') return;
+    } catch {
+      if (mountedRef.current) setStatus("The poster couldn't be saved. Try again.");
+    }
   };
   const [nameDraft, setNameDraft] = useState(recipe?.name ?? '');
   const recipeKey = recipe ? JSON.stringify(recipe) : '';

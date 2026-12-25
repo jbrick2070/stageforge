@@ -109,6 +109,9 @@ export async function waitForPosterHostReady(
   waitFn: (frames: number, extraMs: number) => Promise<void> = defaultWaitFrames,
 ): Promise<boolean> {
   const wasStandby = host.isViewportInStandby();
+  for (let i = 0; i < 20 && host.isViewportInStandby(); i++) {
+    await waitFn(1, 0);
+  }
   await waitFn(2, wasStandby ? 300 : 0);
   return wasStandby;
 }

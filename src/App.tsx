@@ -12379,7 +12379,7 @@ export const App: React.FC = () => {
               if (isBlackout() || showStateRef.current.masterDimmer <= 0) return 'dark';
               const h = engineRef.current?.getCaptureBindings()?.stillHost;
               if (!h) return 'none';
-              previewRig();
+              if (!h.getCaptureBlockedReason?.()) previewRig();
               return h;
             }}
             autoLights={showState.autoDirector}
@@ -12878,10 +12878,10 @@ export const App: React.FC = () => {
           initialOfflineResolution={captureStart?.resolution}
           easyClip={captureStart?.easyClip}
           outputsLive={helpOutputActive || isShowControlBusy(showControl)}
-          stageDark={isBlackout() || showState.masterDimmer <= 0}
+          stageDark={effectiveBlackout || showState.masterDimmer <= 0}
           proAllowed={proAllowed}
-          onPreviewSeek={canClipPreview ? (ms) => { const a = audioEngineRef.current; if (a?.getStatus().source === 'file') a.seekTrack(ms / 1000); } : undefined}
-          onPreviewPlay={canClipPreview ? (w) => { const a = audioEngineRef.current; const s = a?.getStatus(); if (s?.source === 'file' && s.playing !== w) a?.togglePlayPause(); } : undefined}
+          onPreviewSeek={canClipPreview ? (ms) => { handleSeekTrackRef.current(ms / 1000); } : undefined}
+          onPreviewPlay={canClipPreview ? (w) => { const a = audioEngineRef.current; const s = a?.getStatus(); if (a && s?.source === 'file' && s.playing !== w) { const next = a.togglePlayPause(); setAudioDiscrete((p) => (p.playing === next ? p : { ...p, playing: next })); } } : undefined}
           getSongState={canClipPreview ? () => { const a = audioEngineRef.current; return { ms: a?.getPlaybackMs() ?? 0, playing: a?.getStatus().playing ?? false, file: a?.getOfflineAudioInfo().file ?? null }; } : undefined}
           onRecordingActiveChange={(active) => {
             if (active && !captureRecordingActiveRef.current) {
