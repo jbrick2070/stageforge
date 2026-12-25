@@ -4,7 +4,7 @@ import './WatchView.css';
 const IDLE_MS = 4000;
 const WAKING_MS = 400;
 const OPEN_OVERLAY_SELECTOR =
-  '.cinema-tools [aria-expanded="true"], .concert-dock[data-open="true"], [role="dialog"], dialog[open], [aria-modal="true"]';
+  '.cinema-tools [aria-expanded="true"], .concert-dock[data-open="true"], [role="dialog"], dialog[open], [aria-modal="true"], .cinema-tools:hover, .cinema-build:hover, .concert-dock:hover, .demo-progress:hover';
 
 export function WatchView({ playing }: { playing: boolean }) {
   useEffect(() => {

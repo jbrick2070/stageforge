@@ -43,7 +43,7 @@ test('watch view fades after 4s of playback, wakes on move, ignores paused/open 
   const boBtn = page.getByTestId('cinema-blackout');
   await boBtn.click();
   await expect(boBtn).toHaveAttribute('aria-pressed', 'true');
-  await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.operatorBlackout?.() ?? window.stageforgeProbe?.showStateSummary?.()?.blackout)).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.showStateSummary().operatorBlackout)).toBe(true);
   await boBtn.click();
   await expect(boBtn).toHaveAttribute('aria-pressed', 'false');
 

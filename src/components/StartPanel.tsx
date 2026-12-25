@@ -100,7 +100,7 @@ export const StartPanel: React.FC<StartPanelProps> = ({
   useEffect(() => {
     mountedRef.current = true;
     const prevActive = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    primaryBtnRef.current?.focus();
+    primaryBtnRef.current?.focus({ preventScroll: true });
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
