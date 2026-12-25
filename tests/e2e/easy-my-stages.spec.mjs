@@ -110,3 +110,55 @@ test('Sprint 163: My stages shows storage error without hiding saved stages and 
   await expect(page.getByTestId('easy-my-error')).toHaveCount(0);
   await expect(page.getByTestId(`easy-my-star-${stageId}`)).toHaveAttribute('aria-pressed', 'true');
 });
+
+test('Sprint 175: kept stage shows 256px picture, remove cleans key, picture quota error keeps stage, blackout skips picture', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/?probe&no-sw&ui=focused');
+  await page.getByTestId('mode-rail-build').click();
+  await page.getByTestId('easy-kit-club').click();
+  await page.getByTestId('easy-keep').click();
+  await expect(page.getByTestId('easy-build-status')).toHaveText('Kept in My stages, in this browser only.');
+  await page.getByTestId('easy-start-over').click();
+  const mySection = page.getByTestId('easy-my-stages');
+  const pic = mySection.locator('.easy-my-picture').first();
+  await expect(pic).toBeVisible({ timeout: 10_000 });
+  await expect.poll(() => pic.evaluate((img) => img.complete && img.naturalWidth)).toBe(256);
+
+  const openBtn = mySection.locator('[data-testid^="easy-my-open-"]').first();
+  const firstId = (await openBtn.getAttribute('data-testid')).replace('easy-my-open-', '');
+  expect(await page.evaluate((id) => Boolean(localStorage.getItem(`stageforge.easystagepics.v1.${id}`)), firstId)).toBe(true);
+
+  // Removing the stage removes its picture key too
+  await page.getByTestId(`easy-my-remove-${firstId}`).click();
+  await page.getByTestId(`easy-my-remove-yes-${firstId}`).click();
+  await expect(page.getByTestId('easy-my-stages')).toHaveCount(0);
+  expect(await page.evaluate((id) => localStorage.getItem(`stageforge.easystagepics.v1.${id}`), firstId)).toBeNull();
+
+  // Blocked picture writes never stop keeping the stage or change the status message
+  await page.getByTestId('easy-kit-catwalk').click();
+  await page.evaluate(() => {
+    const orig = Storage.prototype.setItem;
+    window.__origPicSetItem = orig;
+    Storage.prototype.setItem = function (k, v) {
+      if (String(k).startsWith('stageforge.easystagepics.v1.')) {
+        throw new DOMException('QuotaExceededError', 'QuotaExceededError');
+      }
+      return orig.call(this, k, v);
+    };
+  });
+  await page.getByTestId('easy-keep').click();
+  await expect(page.getByTestId('easy-build-status')).toHaveText('Kept in My stages, in this browser only.');
+  await page.evaluate(() => {
+    if (window.__origPicSetItem) Storage.prototype.setItem = window.__origPicSetItem;
+  });
+
+  // Keeping during operator blackout skips the picture with no error
+  await page.keyboard.press('k');
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.showStateSummary().operatorBlackout)).toBe(true);
+  await page.getByTestId('easy-keep').click();
+  await expect(page.getByTestId('easy-build-status')).toHaveText('Kept in My stages, in this browser only.');
+  await page.getByTestId('easy-start-over').click();
+  await expect(mySection.locator('.easy-my-picture')).toHaveCount(0);
+  const picKeys = await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('stageforge.easystagepics.v1.')));
+  expect(picKeys).toEqual([]);
+});

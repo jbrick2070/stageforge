@@ -10,6 +10,13 @@ import {
   type MyStageEntry,
   type MyStagesResult,
 } from '../data/myStages';
+import {
+  cleanStagePictures,
+  makeStagePicture,
+  readStagePicture,
+  removeStagePicture,
+  saveStagePicture,
+} from '../data/stagePictures';
 import { songStatusText, type SongSectionsStatus } from '../audio/songSections';
 import type { DemoTrackMap } from '../data/demoTrack';
 import type { HardwareType } from '../data/equipmentCatalog';
@@ -90,6 +97,7 @@ export interface EasyBuildPanelProps {
   onPatchAtmo: (patch: Partial<ShowState['atmo']>) => void;
   onPatchLed?: (patch: Partial<ShowState['led']>) => void;
   onApplyLook?: (patches: EasyLookPatches) => boolean;
+  captureThumb?: (opts: { maxWidth: number; quality: number; maxBytes: number }) => Promise<{ base64: string } | null> | null;
   autoLights?: boolean;
   onResumeAutoLights?: () => void;
   onUseMySong?: (file: File) => void;
@@ -228,6 +236,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   onPatchAtmo,
   onPatchLed,
   onApplyLook,
+  captureThumb,
   autoLights = false,
   onResumeAutoLights,
   onUseMySong,
@@ -376,17 +385,37 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     setPickerOpen(true);
   };
   const [myStages, setMyStages] = useState<MyStageEntry[]>(() => readMyStages(safeLocalStorage()).stages);
+  const [myPictures, setMyPictures] = useState<Record<string, string>>(() => {
+    const storage = safeLocalStorage();
+    const out: Record<string, string> = {};
+    for (const s of readMyStages(storage).stages) {
+      const pic = readStagePicture(storage, s.id);
+      if (pic) out[s.id] = pic;
+    }
+    return out;
+  });
+  const [brokenMyPictures, setBrokenMyPictures] = useState<ReadonlySet<string>>(() => new Set());
   const [myError, setMyError] = useState<string | null>(() => readMyStages(safeLocalStorage()).error ?? null);
   const [mySearch, setMySearch] = useState('');
   const [renamingMyId, setRenamingMyId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [confirmRemoveMyId, setConfirmRemoveMyId] = useState<string | null>(null);
+  const loadPicturesFor = (stages: readonly MyStageEntry[]) => {
+    const storage = safeLocalStorage();
+    const out: Record<string, string> = {};
+    for (const s of stages) {
+      const pic = readStagePicture(storage, s.id);
+      if (pic) out[s.id] = pic;
+    }
+    setMyPictures(out);
+  };
   const applyMyResult = (res: MyStagesResult) => {
     if (res.error) {
       setMyError(res.error);
       return;
     }
     setMyStages(res.stages);
+    loadPicturesFor(res.stages);
     setMyError(null);
   };
   const refreshMyStages = () => {
@@ -641,13 +670,48 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   const handleKeepMyStage = () => {
     const cur = recipeRef.current;
     if (!cur) return;
-    const res = addMyStage(safeLocalStorage(), cur);
+    const storage = safeLocalStorage();
+    const beforeIds = new Set(readMyStages(storage).stages.map((s) => s.id));
+    let res = addMyStage(storage, cur);
+    if (
+      !res.ok
+      && res.error === "This browser won't let StageForge save here. Use Share to keep a link."
+      && cleanStagePictures(storage, []) > 0
+    ) {
+      setMyPictures({});
+      res = addMyStage(storage, cur);
+    }
     applyMyResult(res);
     if (!res.ok) {
       setStatus(res.error ?? "This browser won't let StageForge save here. Use Share to keep a link.");
       return;
     }
     setStatus('Kept in My stages, in this browser only.');
+    cleanStagePictures(storage, res.stages.map((s) => s.id));
+    const added = res.stages.filter((s) => !beforeIds.has(s.id));
+    if (added.length === 1 && captureThumb) {
+      const newId = added[0].id;
+      let thumbPromise: Promise<{ base64: string } | null> | null = null;
+      try {
+        thumbPromise = captureThumb({ maxWidth: 512, quality: 0.8, maxBytes: 131072 });
+      } catch {
+        thumbPromise = null;
+      }
+      if (thumbPromise) {
+        void thumbPromise
+          .then((res) => (res?.base64 ? makeStagePicture(res.base64) : null))
+          .then((dataUrl) => {
+            if (!dataUrl) return;
+            const latest = readMyStages(safeLocalStorage());
+            if (!latest.ok || !latest.stages.some((s) => s.id === newId)) return;
+            if (!saveStagePicture(safeLocalStorage(), newId, dataUrl)) return;
+            if (mountedRef.current) {
+              setMyPictures((prev) => ({ ...prev, [newId]: dataUrl }));
+            }
+          })
+          .catch(() => {});
+      }
+    }
   };
 
   const handleShare = async () => {
@@ -1590,6 +1654,21 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
                   const pieceCount = s.recipe.pieces?.length ?? 0;
                   return (
                     <div key={s.id} className="easy-my-card">
+                      {myPictures[s.id] && !brokenMyPictures.has(s.id) && (
+                        <img
+                          className="easy-my-picture"
+                          src={myPictures[s.id]}
+                          alt=""
+                          width={256}
+                          height={144}
+                          onError={() => setBrokenMyPictures((prev) => {
+                            if (prev.has(s.id)) return prev;
+                            const next = new Set(prev);
+                            next.add(s.id);
+                            return next;
+                          })}
+                        />
+                      )}
                       {renamingMyId === s.id ? (
                         <form
                           className="easy-my-rename"
@@ -1624,8 +1703,19 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
                             data-testid={`easy-my-remove-yes-${s.id}`}
                             className="easy-btn easy-btn--danger"
                             onClick={() => {
-                              const res = removeMyStage(safeLocalStorage(), s.id);
+                              const storage = safeLocalStorage();
+                              const res = removeMyStage(storage, s.id);
                               applyMyResult(res);
+                              if (res.ok) {
+                                removeStagePicture(storage, s.id);
+                                cleanStagePictures(storage, res.stages.map((x) => x.id));
+                                setMyPictures((prev) => {
+                                  if (!(s.id in prev)) return prev;
+                                  const next = { ...prev };
+                                  delete next[s.id];
+                                  return next;
+                                });
+                              }
                               setConfirmRemoveMyId(null);
                             }}
                           >

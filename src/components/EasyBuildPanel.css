@@ -143,7 +143,8 @@
 }
 
 @media (max-height: 519px) {
-  .easy-kit-picture {
+  .easy-kit-picture,
+  .easy-my-picture {
     display: none;
   }
 }
@@ -207,6 +208,15 @@
   border: 1px solid #393e47;
   background: #1b1f26;
   color: #f1f4f8;
+}
+
+.easy-my-picture {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 5px;
+  display: block;
 }
 
 .easy-my-card strong {

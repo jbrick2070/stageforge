@@ -38,7 +38,7 @@ When the active rig was not made by Easy Build (or when you click **Starting sta
 
 ## My stages
 
-Click **Keep in My stages** (under Mood and Haze on desktop, or at the end of the Mood tab on a phone) to save up to **24** Easy Build recipes inside this browser (`stageforge.easystages.v1`). **My stages** appears above the starter kits when you open **Starting stages** (starred stages first, then newest, with a search box once you have more than 6), and lets you open, star, rename (card label only — never changes the LED wall text), or remove any entry. My stages live **in this browser only** and never hold songs or cues; use **Share** to move a stage to another device.
+Click **Keep in My stages** (under Mood and Haze on desktop, or at the end of the Mood tab on a phone) to save up to **24** Easy Build recipes inside this browser (`stageforge.easystages.v1`). **My stages** appears above the starter kits when you open **Starting stages** (starred stages first, then newest, with a search box once you have more than 6), and lets you open, star, rename (card label only — never changes the LED wall text), or remove any entry. A small picture of each stage is taken when you keep it and stays in this browser only (`stageforge.easystagepics.v1.*`; pictures are skipped during blackout and never block saving a stage). My stages live **in this browser only** and never hold songs or cues; use **Share** to move a stage to another device.
 
 ## Parts, Letters, Slots, and Mirror
 

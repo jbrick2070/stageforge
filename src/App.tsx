@@ -2139,6 +2139,7 @@ export const App: React.FC = () => {
       physU2: new Uint8Array(engine.physicalDmxU2),
     });
   }, [live]);
+  const isBlackout = () => showStateRef.current.blackout || (capabilitiesRef.current.edit && operatorBlackoutRef.current);
   const applyOperatorBlackout = useCallback((active?: boolean) => {
     if (capabilitiesRef.current.edit) {
       const next = active ?? !operatorBlackoutRef.current;
@@ -2151,7 +2152,7 @@ export const App: React.FC = () => {
       }
       setOperatorBlackout(next);
     }
-    return showStateRef.current.blackout || (capabilitiesRef.current.edit && operatorBlackoutRef.current);
+    return isBlackout();
   }, [publishDmxMonitor]);
 
   const showToast = useCallback((message: string, action?: { label: string; onClick: () => void }, durationMs?: number) => {
@@ -4215,7 +4216,7 @@ export const App: React.FC = () => {
       concertOptics: () => structuredClone(showStateRef.current.concertOptics),
       laserProjectorSettings: () => structuredClone(showStateRef.current.laser.projectors),
       showStateSummary: () => ({
-        blackout: showStateRef.current.blackout || (capabilitiesRef.current.edit && operatorBlackoutRef.current),
+        blackout: isBlackout(),
         authoredBlackout: showStateRef.current.blackout,
         operatorBlackout: capabilitiesRef.current.edit && operatorBlackoutRef.current,
         masterDimmer: showStateRef.current.masterDimmer,
@@ -12370,6 +12371,7 @@ export const App: React.FC = () => {
             onPatchAtmo={(p) => patchDeskAtmo(p, { keepDirector: true })}
             onPatchLed={(p) => patchDeskLed(p, { keepDirector: true })}
             onApplyLook={applyEasyLook}
+            captureThumb={(o) => (isBlackout() ? null : engineRef.current?.captureJpeg(o) ?? null)}
             autoLights={showState.autoDirector}
             onResumeAutoLights={resumeAutoLights}
             songStatus={songSections}
