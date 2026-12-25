@@ -29,6 +29,7 @@ export const EasyCueListPanel: React.FC<EasyCueListPanelProps> = ({
   const [parsed, setParsed] = useState<CueListResult | null>(null);
   const [previewMap, setPreviewMap] = useState<DemoTrackMap | null>(null);
   const [sourceMap, setSourceMap] = useState<DemoTrackMap | null>(null);
+  const [parseEpoch, setParseEpoch] = useState(0);
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -54,7 +55,7 @@ export const EasyCueListPanel: React.FC<EasyCueListPanelProps> = ({
     return () => {
       alive = false;
     };
-  }, [text]);
+  }, [text, parseEpoch]);
 
   const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -73,13 +74,16 @@ export const EasyCueListPanel: React.FC<EasyCueListPanelProps> = ({
   };
 
   const handleApply = () => {
-    const latest = readSongMap();
     if (!previewMap || !sourceMap) {
       setError("That didn't fit your song. Use at most 24 lines, inside the song's length.");
       return;
     }
+    const latest = readSongMap();
     if (latest !== sourceMap) {
+      setPreviewMap(null);
+      setParsed(null);
       setSourceMap(latest);
+      setParseEpoch((n) => n + 1);
       setError('Your song changed, check the list again.');
       return;
     }
