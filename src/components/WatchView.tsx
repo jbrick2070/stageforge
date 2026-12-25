@@ -4,7 +4,9 @@ import './WatchView.css';
 const IDLE_MS = 4000;
 const WAKING_MS = 400;
 const OPEN_OVERLAY_SELECTOR =
-  '.cinema-tools [aria-expanded="true"], .concert-dock[data-open="true"], [role="dialog"], dialog[open], [aria-modal="true"], .cinema-tools:hover, .cinema-build:hover, .concert-dock:hover, .demo-progress:hover';
+  '.cinema-tools [aria-expanded="true"], .concert-dock[data-open="true"], [role="dialog"], dialog[open], [aria-modal="true"]';
+const HOVER_CONTROLS_SELECTOR =
+  '.cinema-tools:hover, .cinema-build:hover, .concert-dock:hover, .demo-progress:hover';
 
 export function WatchView({ playing }: { playing: boolean }) {
   useEffect(() => {
@@ -43,7 +45,10 @@ export function WatchView({ playing }: { playing: boolean }) {
       idleTimer = window.setTimeout(() => {
         idleTimer = null;
         if (!playing) return;
-        if (document.querySelector(OPEN_OVERLAY_SELECTOR)) {
+        if (
+          document.querySelector(OPEN_OVERLAY_SELECTOR) ||
+          (window.matchMedia?.('(hover: hover)').matches && document.querySelector(HOVER_CONTROLS_SELECTOR))
+        ) {
           scheduleIdle();
           return;
         }

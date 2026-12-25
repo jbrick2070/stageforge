@@ -11506,7 +11506,7 @@ export const App: React.FC = () => {
         openingBeforeDownbeat={demoOpeningBlack ? audioDiscrete.openingBeforeDownbeat : undefined}
         blackout={effectiveBlackout}
         operatorBlackout={operatorBlackout}
-        onOperatorBlackout={() => applyOperatorBlackout()}
+        onOperatorBlackout={capabilities.edit ? () => applyOperatorBlackout() : undefined}
         autoDirector={showState.autoDirector}
         audioReactive={showState.audioReactive}
         activeCamera={activeCamera}
