@@ -36,6 +36,7 @@ test('first page shows 6 favourite pictures, search shows plans, and aborted ima
   await ui('layout-search').fill('gospel steps');
   await expect(page.locator('.layout-plan')).toHaveCount(1);
   await ui('layout-pick-gospel-steps').click();
+  await expect(ui('easy-lights-driver')).toBeVisible();
   await expect(ui('easy-haze-hint')).toHaveCount(0);
 
   await page.route('**/kits/layout-*.webp', (route) => route.abort());
@@ -53,13 +54,14 @@ test('gallery chunk failure shows retry button and recovers once connection retu
   const page = await context.newPage();
   try {
     let block = true;
-    await page.route('**/LayoutGallery*.js', (route) => (block ? route.abort() : route.continue()));
+    await page.route('**/LayoutGallery*.{js,tsx}', (route) => (block ? route.abort() : route.continue()));
     await page.goto('/?probe&no-sw&ui=focused');
     await page.getByTestId('mode-rail-build').click();
     await page.getByTestId('browse-layouts').click();
     await expect(page.getByTestId('layout-retry')).toBeVisible({ timeout: 15_000 });
     await page.getByRole('button', { name: 'Back to starters', exact: true }).click();
     await expect(page.getByTestId('browse-layouts')).toBeVisible();
+    await expect(page.getByTestId('easy-kit-club')).toBeVisible();
     await page.getByTestId('browse-layouts').click();
     await expect(page.getByTestId('layout-retry')).toBeVisible();
     block = false;

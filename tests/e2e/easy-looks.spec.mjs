@@ -109,10 +109,11 @@ test('Jade Tunnel applies atomically, stays open, supports single Undo/Redo, Man
   await ui('easy-redo').click();
   await expect.poll(readLook).toEqual(after);
 
-  // Resume restores automatic lights keeping look colours
+  // Resume restores automatic lights keeping look colours and haze
   await ui('easy-lights-driver').click();
   await expect(ui('easy-lights-driver')).toContainText('Lights follow the music');
   expect(await page.evaluate(() => window.stageforgeProbe.showStateSummary().primaryColor)).toBe(after.primary);
+  expect(Number(await ui('easy-haze').inputValue())).toBeCloseTo(0.7, 2);
 });
 
 test('Looks respect operator blackout and do not stop live mock DMX output', async ({ page }) => {

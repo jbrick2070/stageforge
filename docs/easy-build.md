@@ -34,7 +34,7 @@ When the active rig was not made by Easy Build (or when you click **Starting sta
 - **Deep sea** — 20 m festival thrust stage framed by giant tentacles around the DJ riser.
 - **Star gate** — 16 m arena thrust stage with an overhead ring truss, central arch, and stepped front blocks.
 
-**Browse 120 stage layouts** opens with two pages of twelve favourite layouts, each showing a picture of its lit stage (falling back to the drawn plan if the image can't load). Searching or filtering by category returns to the full library order.
+**Browse 120 stage layouts** opens with twelve favourite layouts across the first two pages (six per page), each showing a picture of its lit stage (falling back to the drawn plan if the image can't load). Searching or filtering by category returns to the full library order.
 
 ## My stages
 
@@ -60,7 +60,7 @@ Easy Build starts with a **Lights | Pieces** switch above the tray (opening on *
 
 ### Looks
 
-Press **Looks** right under **Mood colours** to open ten one-press stage looks (**Liquid Sky**, **Jade Tunnel**, **Ember Sweep**, **Warm Tungsten**, **Violet Waves**, **Crimson Matrix**, **Tidal Drift**, **Afterglow**, **Sky Burst**, and **Twin Cones**). Each look sets the mood colours, haze, beams, washes, zoom, movement, prism, laser (always keeping audience scanning off and strobe at zero), and screen pattern (leaving your custom stage name or uploaded picture intact) in one Undo step. Because a look takes manual control so automatic lights don't overwrite it right away, press **Manual lights · Resume** to let the lights follow the music again — resuming keeps the look's colours and haze and lets the music drive the rest. Below the looks are six upcoming effect ideas marked **Coming soon**.
+Press **Looks** right under **Mood colours** to open ten one-press stage looks (**Liquid Sky**, **Jade Tunnel**, **Ember Sweep**, **Warm Tungsten**, **Violet Waves**, **Crimson Matrix**, **Tidal Drift**, **Afterglow**, **Sky Burst**, and **Twin Cones**). Each look sets the mood colours, haze, beams, washes, zoom, movement, prism, laser (always keeping audience scanning off and strobe at zero), and screen pattern (leaving your custom stage name or uploaded picture intact) and resets per-group beam/wash overrides in one Undo step. Because a look takes manual control so automatic lights don't overwrite it right away, press **Manual lights · Resume** to let the lights follow the music again — resuming keeps the look's colours and haze and lets the music drive the rest. Below the looks are six upcoming effect ideas marked **Coming soon**.
 - **Pro edits:** Opening **Stage designer** or editing any non-Easy rig property in Pro tools (platforms, pods, fixture poses, props, LED wall curve/wings/cabinets, PA/monitors, power settings, or stage name) converts the rig beyond the Easy Build slot grid. Returning to Easy Build detects the custom rig (`recipeFromRig` returns `null`) and offers the starter kit picker or **Stage designer** without overwriting custom work unprompted.
 
 
