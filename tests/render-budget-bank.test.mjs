@@ -65,11 +65,54 @@ describe('B1 Verified 6-Draw/Eye Draw-Call Bank', () => {
       assert.equal(sky.visible, false, 'hidden during admission');
       restore();
       assert.equal(sky.visible, true);
+
+      // Sprint 170: ground fade & deterministic tree line children + star fog/size toggle
+      const groundFade = sky.getObjectByName('Festival ground fade');
+      const treeLine = sky.getObjectByName('Festival tree line');
+      assert.equal(sky.children.length, 2);
+      assert.ok(groundFade && treeLine);
+      assert.equal(groundFade.userData.exportRole, 'preview');
+      assert.equal(treeLine.userData.exportRole, 'preview');
+      assert.equal(groundFade.userData.noBatch, true);
+      assert.equal(treeLine.userData.noBatch, true);
+      assert.equal(stars.material.fog, false);
+      assert.equal(stars.material.size, 0.55);
+      stars.material.color.b = 0.35;
+      groundFade.onBeforeRender();
+      treeLine.onBeforeRender();
+      assert.equal(groundFade.material.color.b, 0.35);
+      assert.equal(treeLine.material.color.b, 0.35);
+      for (const m of [groundFade, treeLine]) {
+        const p = m.geometry.getAttribute('position');
+        for (let i = 0; i < p.count; i++) {
+          assert.ok(Math.hypot(p.getX(i), p.getZ(i)) < 107, `${m.name} vertex radius < 107`);
+        }
+      }
       stageDetail.updateVenueLook(group, rig, false);
       assert.equal(sky.visible, false, 'hidden while the immersive lease is active');
+      assert.equal(stars.material.fog, true, 'star fog restored when disabled');
+      assert.equal(stars.material.size, 0.35, 'star size restored when disabled');
       stageDetail.updateVenueLook(group, rig, true);
       assert.equal(group.getObjectByName('Festival horizon'), sky);
+      assert.equal(sky.children.length, 2, 'calling updateVenueLook again adds nothing');
       assert.equal(sky.visible, true);
+      assert.equal(stars.material.fog, false);
+
+      // Determinism across two builds
+      const { group: group2 } = geoBuildersMod.buildVenueArchitecture(rig.venue, 0, mats, rig.stageWidth, rig.stageDepth, rig.stageHeight);
+      try {
+        stageDetail.updateVenueLook(group2, rig, true);
+        const tree2 = group2.getObjectByName('Festival tree line');
+        assert.deepEqual(
+          Array.from(tree2.geometry.getAttribute('position').array),
+          Array.from(treeLine.geometry.getAttribute('position').array),
+        );
+      } finally {
+        group2.traverse(mesh => {
+          mesh.geometry?.dispose();
+          if (!mesh.material?.userData.sharedRigMaterial) mesh.material?.dispose();
+        });
+      }
     } finally {
       group.traverse(mesh => {
         mesh.geometry?.dispose();

@@ -16,6 +16,7 @@ import type { RigConfig } from '../types/show';
 import type { VenueArchitecture } from '../types/venueTypes';
 import { appendStairFlight, DEFAULT_GOING, Stock, type AccessEdge as Edge } from './deckAccessGeometry';
 import { withExportRole } from './exportRole';
+import { addFestivalSurround } from './festivalSurround';
 import { ARENA_SEAT_RISERS, attachVenuePbrAsync, buildTrussGeometry, buildVenueArchitecture, type SharedMaterials,
   type TrussDetail } from './geometryBuilders';
 import { HARDWARE_ATLAS_BAND_COUNT, HardwareAtlasBand } from './hardwareMaterials';
@@ -821,6 +822,28 @@ const HORIZON_NAME = 'Festival horizon';
 
 export function updateVenueLook(venue: THREE.Group, rig: RigConfig, enabled: boolean) {
   if (rig.venue === 'festival') {
+    const stars = venue.children.find((child): child is THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial> =>
+      child instanceof THREE.Points && child.material instanceof THREE.PointsMaterial);
+    if (stars) {
+      if (enabled) {
+        if (!stars.userData.__festivalStarOrig) {
+          stars.userData.__festivalStarOrig = { fog: stars.material.fog, size: stars.material.size };
+        }
+        stars.material.size = 0.55;
+        if (stars.material.fog !== false) {
+          stars.material.fog = false;
+          stars.material.needsUpdate = true;
+        }
+      } else if (stars.userData.__festivalStarOrig) {
+        const orig = stars.userData.__festivalStarOrig as { fog: boolean; size: number };
+        stars.material.size = orig.size;
+        if (stars.material.fog !== orig.fog) {
+          stars.material.fog = orig.fog;
+          stars.material.needsUpdate = true;
+        }
+        delete stars.userData.__festivalStarOrig;
+      }
+    }
     const sky = venue.getObjectByName(HORIZON_NAME);
     if (sky) sky.visible = enabled;
     else if (enabled) {
@@ -842,9 +865,8 @@ export function updateVenueLook(venue: THREE.Group, rig: RigConfig, enabled: boo
       const backdrop = withExportRole(new THREE.Mesh(geometry, material), 'preview');
       backdrop.name = HORIZON_NAME;
       backdrop.renderOrder = -1;
-      const stars = venue.children.find((child): child is THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial> =>
-        child instanceof THREE.Points && child.material instanceof THREE.PointsMaterial);
       if (stars) {
+        addFestivalSurround(backdrop, stars);
         // Inherit the sky mask from venue overrides and the house fade from the seeded stars.
         backdrop.onBeforeRender = () => { material.color.setScalar(stars.material.color.b); };
         stars.add(backdrop);
