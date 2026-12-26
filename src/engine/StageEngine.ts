@@ -931,6 +931,7 @@ export class StageEngine {
   private sideCam: import('./avCameraPip').AvSideScreenCamera | null = null;
   private sideCamLoading = false;
   private sideCamWing: THREE.ShaderMaterial | null = null;
+  private sideCamTarget: THREE.ShaderMaterial | null = null;
   private sideCamBaseY: number | null = null;
   private sideCamLive = false;
   private sideCamGraphicsMode = 0;
@@ -3080,7 +3081,7 @@ export class StageEngine {
         }
       }
     }
-    if (this.sideCam && this.sideCamWing && this.sideCam.shot >= 0 && this.sideCamEligible()) {
+    if (this.sideCam && this.sideCamTarget && this.sideCam.shot >= 0 && this.sideCamEligible()) {
       // The crowd stands behind the side camera, so hiding it saves most of the cost.
       const hide = this.sideCamHide;
       hide.length = 0;
@@ -3090,10 +3091,11 @@ export class StageEngine {
       this.sideCam.render({
         renderer: this.renderer,
         scene: this.scene,
-        wing: this.sideCamWing,
+        wing: this.sideCamTarget,
         blackout: this.operatorBlackout || Boolean(this.currentState.blackout),
         nowMs: performance.now(),
         hide,
+        large: this.sideCamTarget === this.ledWallMats[0],
       });
     }
   }
@@ -3104,10 +3106,23 @@ export class StageEngine {
       && !this.prefersReducedMotion && !this.disposed && this.opticsDirector.sideCamerasAllowed();
   }
 
-  private updateSideCamera(demo: import('./avCameraPip').SideCameraPosition | undefined, brightness: number) {
-    const wing = this.sideCamWing;
+  private updateSideCamera(demo: import('./avCameraPip').SideCameraPosition | undefined, brightness: number, ownStage = false) {
+    const target = ownStage
+      ? ((this.customTex || this.missingScreenTex)
+        ? null
+        : (this.sideCamWing ?? ((this.liveScreenTexture || this.mainBorrowedTex) ? null : (this.ledWallMats[0] ?? null))))
+      : this.sideCamWing;
+    if (target !== this.sideCamTarget) {
+      if (this.sideCam) {
+        this.sideCam.shot = -1;
+        this.sideCam.live = false;
+      }
+      this.sideCamLive = false;
+      this.bindScreenTexture();
+      this.sideCamTarget = target;
+    }
     const inAct = Boolean(demo?.lightingProfileId?.startsWith('detroit-act-'));
-    if (this.sideCamEligible() && inAct && wing && this.sideCamBaseY !== null) {
+    if (this.sideCamEligible() && (inAct || ownStage) && target && this.sideCamBaseY !== null) {
       if (!this.sideCam) {
         if (!this.sideCamLoading) {
           this.sideCamLoading = true;
@@ -3117,10 +3132,10 @@ export class StageEngine {
         }
         return;
       }
-      this.sideCamGraphicsMode = Number(wing.uniforms.uMode.value);
+      this.sideCamGraphicsMode = Number(target.uniforms.uMode.value);
       const live = this.sideCam.tick({
-        pos: demo, wing, baseY: this.sideCamBaseY, nowMs: performance.now(), brightness,
-        graphicsMode: this.sideCamGraphicsMode,
+        pos: demo, wing: target, baseY: this.sideCamBaseY, nowMs: performance.now(), brightness,
+        graphicsMode: this.sideCamGraphicsMode, ownStage,
       });
       if (this.sideCamLive && !live) this.bindScreenTexture();
       this.sideCamLive = live;
@@ -7079,6 +7094,12 @@ export class StageEngine {
     this.djLoading = false;
     this.djSilhouette = null;
     this.sideCamWing = null;
+    this.sideCamTarget = null;
+    this.sideCamLive = false;
+    if (this.sideCam) {
+      this.sideCam.shot = -1;
+      this.sideCam.live = false;
+    }
     this.sideCamBaseY = null;
 
     // 1. Venue architecture + animated arena crowd
@@ -10518,7 +10539,10 @@ export class StageEngine {
       if (m.uniforms.uFlashLimited) m.uniforms.uFlashLimited.value = ledFlashLimitedUniform;
     }
     this.ledWallGlow?.update(previewPrimaryColor, previewAccentColor, previewLedBright, blackoutActive || darkOpening || previewMaster <= 0.001 || !glareAllowed || !this.previewHasMainWall);
-    this.updateSideCamera(demo, previewLedBright);
+    const own = audio.playing && !this.xrShowLighting && audio.demo && !audio.demo.lightingProfileId && isEasyStageRig(this.currentRig)
+      ? audio.demo
+      : undefined;
+    this.updateSideCamera(own ?? demo, previewLedBright, Boolean(own));
     if ((this.liveScreenTexture || this.mainBorrowedTex) && this.ledWallMats[0]) {
       this.ledWallMats[0].uniforms.uMode.value = LED_MODE_INDEX.custom;
       if (this.mainBorrowedTex && !this.liveScreenTexture) {

@@ -279,3 +279,28 @@ test('AvSideScreenCamera holds shots for the dwell and backs off on slow frames'
   for (let i = 0; i < 200; i++) slow.tick(args(burst, (t += 16)));
   assert.ok(slow.shot >= 0);
 });
+
+test('Sprint 181: ownStage burst and main screen camera sizing', () => {
+  const ownDrop = (barInSection, sectionBars = 8, sectionId = 'drop') => ({
+    sectionId,
+    sectionIndex: 2,
+    barInSection,
+    sectionBars,
+  });
+  for (const bar of [4, 5, 6, 7]) {
+    assert.ok(sideCameraBurst(ownDrop(bar), true) >= 0, `expected shot at bar ${bar}`);
+  }
+  assert.equal(sideCameraBurst(ownDrop(3), true), -1);
+  assert.equal(sideCameraBurst(ownDrop(8, 16), true), -1);
+  assert.equal(sideCameraBurst(ownDrop(4, 7), true), -1);
+  assert.equal(sideCameraBurst(ownDrop(4, 8, 'groove'), true), -1);
+  assert.equal(sideCameraBurst({ ...ownDrop(4), lightingProfileId: 'detroit-act-5' }, true), -1);
+  assert.equal(sideCameraBurst(ownDrop(4), false), -1);
+
+  const mainSize = sideCameraSize(16 / 9, 230_400, 640);
+  assert.ok(mainSize.width <= 640 && mainSize.height <= 640);
+  assert.ok(mainSize.width * mainSize.height <= 230_400);
+  assert.equal(mainSize.width % 2, 0);
+  assert.equal(mainSize.height % 2, 0);
+  assert.ok(mainSize.width > 320);
+});

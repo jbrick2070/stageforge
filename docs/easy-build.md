@@ -66,6 +66,10 @@ Press **Looks** right under **Mood colours** to open ten one-press stage looks (
 ### Light patterns
 
 Next to **Looks**, **Light patterns** opens eight round pattern pictures (**Plain**, **Star**, **Rings**, **Window**, **Swirl**, **Sun rays**, **Dots**, and **Blinds**) that your hanging moving lights throw onto the stage floor (best seen from above with **See it from above**). While a pattern is on, hanging moving-light beams open wider and turn off prism splitting so the shape stays legible — looks cannot change beam width or prism while a pattern is on. The lights keep following the music, one **Undo** takes the pattern back, and share links and My stages do not carry light patterns yet.
+
+### Live DJ camera on the big screen
+
+On a stage built in Easy Build, the screen cuts to a live close-up of the DJ for four bars out of every sixteen during a drop or finale of at least eight bars, then switches back to its graphics (side screens when enabled, otherwise the main screen). A loaded picture or video on the screen always wins and keeps the camera off, and exported clips, light-tier phones, headsets, and reduced-motion mode do not include the live camera yet.
 - **Pro edits:** Opening **Stage designer** or editing any non-Easy rig property in Pro tools (platforms, pods, fixture poses, props, LED wall curve/wings/cabinets, PA/monitors, power settings, or stage name) converts the rig beyond the Easy Build slot grid. Returning to Easy Build detects the custom rig (`recipeFromRig` returns `null`) and offers the starter kit picker or **Stage designer** without overwriting custom work unprompted.
 
 

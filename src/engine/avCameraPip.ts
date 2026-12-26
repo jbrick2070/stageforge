@@ -376,6 +376,8 @@ export const SIDE_CAM_ACTS: readonly string[] = Object.freeze([
   'detroit-act-4', 'detroit-act-5', 'detroit-act-6', 'detroit-act-7',
 ]);
 export const SIDE_CAM_MAX_PIXELS = 57_600;
+export const MAIN_CAM_MAX_PIXELS = 230_400;
+export const MAIN_CAM_MAX_SIDE = 640;
 export const SIDE_CAM_THROTTLE_MS = 67; // about 15 Hz
 export const SIDE_CAM_MIN_DWELL_MS = 1500;
 
@@ -384,16 +386,20 @@ export interface SideCameraSize {
   readonly height: number;
 }
 
-/** Largest even width and height with the screen's shape: at most 57,600 pixels, 64 to 320 per side. */
-export function sideCameraSize(aspect: number): SideCameraSize {
+/** Largest even width and height with the screen's shape: at most `maxPixels` pixels, 64 to `maxSide` per side. */
+export function sideCameraSize(
+  aspect: number,
+  maxPixels = SIDE_CAM_MAX_PIXELS,
+  maxSide = 320,
+): SideCameraSize {
   const a = Number.isFinite(aspect) && aspect > 0 ? aspect : 1;
-  let w = Math.sqrt(SIDE_CAM_MAX_PIXELS * a);
+  let w = Math.sqrt(maxPixels * a);
   let h = w / a;
-  if (w > 320) { w = 320; h = w / a; }
-  if (h > 320) { h = 320; w = h * a; }
+  if (w > maxSide) { w = maxSide; h = w / a; }
+  if (h > maxSide) { h = maxSide; w = h * a; }
   const evenFloor = (n: number) => Math.floor(n / 2) * 2;
-  const width = Math.max(64, Math.min(320, evenFloor(w)));
-  const height = Math.max(64, Math.min(320, evenFloor(width / a)));
+  const width = Math.max(64, Math.min(maxSide, evenFloor(w)));
+  const height = Math.max(64, Math.min(maxSide, evenFloor(width / a)));
   return { width, height };
 }
 
@@ -408,10 +414,14 @@ export interface SideCameraPosition {
   readonly lightingProfileId?: string;
 }
 
-/** Shot 0, shot 1, or -1 (graphics). Bars 4 to 7 of each 16 bars of a drop or finale in Acts 4 to 7. */
-export function sideCameraBurst(pos: SideCameraPosition | null | undefined): number {
+/** Shot 0, shot 1, or -1 (graphics). Bars 4 to 7 of each 16 bars of a drop or finale in Acts 4 to 7 (or Easy stages when `ownStage`). */
+export function sideCameraBurst(pos: SideCameraPosition | null | undefined, ownStage = false): number {
   if (!pos || pos.beforeDownbeat || pos.finished) return -1;
-  if (!pos.lightingProfileId || !SIDE_CAM_ACTS.includes(pos.lightingProfileId)) return -1;
+  if (ownStage) {
+    if (pos.lightingProfileId) return -1;
+  } else if (!pos.lightingProfileId || !SIDE_CAM_ACTS.includes(pos.lightingProfileId)) {
+    return -1;
+  }
   if (pos.sectionId !== 'drop' && pos.sectionId !== 'finale') return -1;
   if (pos.sectionBars < 8) return -1;
   const bar = pos.barInSection % 16;
@@ -444,6 +454,7 @@ export interface SideCameraTickParams {
   readonly nowMs: number;
   readonly brightness: number;
   readonly graphicsMode: number;
+  readonly ownStage?: boolean;
 }
 
 export interface SideCameraRenderParams {
@@ -453,6 +464,7 @@ export interface SideCameraRenderParams {
   readonly blackout: boolean;
   readonly nowMs: number;
   readonly hide?: ReadonlyArray<THREE.Object3D | null | undefined>;
+  readonly large?: boolean;
 }
 
 export interface SideCameraDiagnostics {
@@ -508,7 +520,7 @@ export class AvSideScreenCamera {
     this.graphicsMode = p.graphicsMode;
     this.brightness = p.brightness;
 
-    const wanted = this.slow ? -1 : sideCameraBurst(p.pos);
+    const wanted = this.slow ? -1 : sideCameraBurst(p.pos, Boolean(p.ownStage));
     if (wanted !== this.shot && nowMs - this.lastChangeMs >= SIDE_CAM_MIN_DWELL_MS) {
       this.shot = wanted;
       this.lastChangeMs = nowMs;
@@ -534,7 +546,9 @@ export class AvSideScreenCamera {
 
     const u = wing.uniforms;
     const aspect = Number(u.uAspect?.value);
-    const size = sideCameraSize(aspect);
+    const size = p.large
+      ? sideCameraSize(aspect, MAIN_CAM_MAX_PIXELS, MAIN_CAM_MAX_SIDE)
+      : sideCameraSize(aspect);
     const target = this.ensureTarget(size);
 
     const prevTarget = renderer.getRenderTarget();
