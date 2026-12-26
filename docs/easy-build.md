@@ -58,6 +58,7 @@ Easy Build starts with a **Lights | Pieces** switch above the tray (opening on *
 
 - **Undo / Redo** covers structural rig changes: kits, parts, room, truss shape, stage shape, truss height, stage width, truss rows, and crowd density. Dragging a slider records a single Undo step per drag gesture.
 - **Mood colours** and **Haze** update the live desk look immediately (including a one-click haze hint whenever beams or lasers are placed with low haze), matching standard desk look edits outside document history.
+- **Pro edits:** Opening **Stage designer** or editing any non-Easy rig property in Pro tools (platforms, pods, fixture poses, props, LED wall curve/wings/cabinets, PA/monitors, power settings, or stage name) converts the rig beyond the Easy Build slot grid. Returning to Easy Build detects the custom rig (`recipeFromRig` returns `null`) and offers the starter kit picker or **Stage designer** without overwriting custom work unprompted.
 
 ### Looks
 
@@ -70,7 +71,6 @@ Next to **Looks**, **Light patterns** opens eight round pattern pictures (**Plai
 ### Live DJ camera on the big screen
 
 On a stage built in Easy Build, the screen cuts to a live close-up of the DJ for four bars out of every sixteen during a drop or finale of at least eight bars, then switches back to its graphics (side screens when enabled, otherwise the main screen). A loaded picture or video on the screen always wins and keeps the camera off, and exported clips, light-tier phones, headsets, and reduced-motion mode do not include the live camera yet.
-- **Pro edits:** Opening **Stage designer** or editing any non-Easy rig property in Pro tools (platforms, pods, fixture poses, props, LED wall curve/wings/cabinets, PA/monitors, power settings, or stage name) converts the rig beyond the Easy Build slot grid. Returning to Easy Build detects the custom rig (`recipeFromRig` returns `null`) and offers the starter kit picker or **Stage designer** without overwriting custom work unprompted.
 
 
 ## Snapping on the 3D Stage

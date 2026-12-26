@@ -97,18 +97,6 @@ function computeGlbBounds(gltf) {
   };
 }
 
-function countRoles(gltf) {
-  const nodes = gltf.nodes ?? [];
-  const names = nodes.map((n) => n.name ?? '');
-  return {
-    hasVenue: names.includes('Venue'),
-    trusses: names.filter((n) => /truss/i.test(n) && n !== 'Truss').length || names.filter((n) => /truss/i.test(n)).length,
-    movingLights: names.filter((n) => /^Fixture[_ ]/i.test(n) || /moving|beam|wash|spot/i.test(n) && n.startsWith('Fixture')).length,
-    screens: names.filter((n) => /LED|Screen/i.test(n)).length,
-    names,
-  };
-}
-
 function countByRigRoles(gltf, movingGroupIds) {
   const nodes = gltf.nodes ?? [];
   const idSet = new Set(movingGroupIds);
