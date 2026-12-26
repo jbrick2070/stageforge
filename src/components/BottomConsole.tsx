@@ -42,7 +42,6 @@ import { ErrorBoundary } from './ErrorBoundary';
 import { headLook } from '../data/movingGroups';
 import { COLOR_PALETTES } from '../data/showSeed';
 import { FOCUS_NUDGE_RANGE, focusMarks } from '../engine/focusAim';
-import { LaserProjectorControls } from './LaserProjectorControls';
 import { LaserSafetyChip, LaserSafetyPanel } from './LaserSafetyPanel';
 import { IldaLoader, type IldaControlProps } from './IldaLoader';
 import { evaluateLaserSafety } from '../data/laserSafety';
@@ -73,6 +72,7 @@ import {
 const LazyConsolePanel = React.lazy(() => import('./consolePanels'));
 const AudioMappingSection = deferredComponent(() => import('./AudioMappingSection').then((m) => m.AudioMappingSection));
 const SecondaryScreenCues = deferredComponent(() => import('./SecondaryScreenCues').then((m) => m.SecondaryScreenCues));
+const LaserProjectorControls = deferredComponent(() => import('./LaserProjectorControls').then((m) => m.LaserProjectorControls));
 
 type ConsoleTab = 'show' | 'dmx' | 'laser' | 'motors_fx' | 'cameras' | 'spectacle';
 
@@ -1165,7 +1165,16 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                     />
                     <InlineSlider label="BLANKING" value={state.laser.strobe} onChange={(v) => onPatchLaser({ strobe: v })} color="#f43f5e" />
                   </div>
-                  <LaserProjectorControls rig={rig} laser={state.laser} onPatch={onPatchLaser}/>
+                  <ErrorBoundary
+                    label="Laser projector controls"
+                    fallback={
+                      <div className="rounded border border-white/10 bg-black/30 px-2.5 py-2 text-[11px] text-zinc-400" data-testid="laser-projector-fallback">
+                        Laser projector controls failed to load. Reload to retry.
+                      </div>
+                    }
+                  >
+                    <LaserProjectorControls rig={rig} laser={state.laser} onPatch={onPatchLaser}/>
+                  </ErrorBoundary>
                 </div>
               </fieldset>
             )}

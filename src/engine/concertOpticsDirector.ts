@@ -615,6 +615,7 @@ export class ConcertOpticsDirector {
   private liveConfettiStartSec: number | null = null;
   private liveConfettiNeedsStart = false;
   private detroitConfettiSectionAge: number | null = null;
+  private ownStageSectionAge: number | null = null;
   private sectionEffects: DetroitSectionEffects | null = null;
   private timelineConfettiBurst: { active: boolean; ageSeconds: number; capturedAtTimeSec: number; running: boolean } | null = null;
   private readonly confettiFrameScratch = {
@@ -1967,6 +1968,10 @@ export class ConcertOpticsDirector {
     });
   }
 
+  public setOwnStageSection(ageSec: number | null): void {
+    this.ownStageSectionAge = ageSec;
+  }
+
   public updateEnvironmentAndEmitters(input: EnvironmentEmittersFrameInput): void {
     this.lastFrameTimeSec = input.timeSec;
     const inXr = this.host.hasWebXrLease() || this.host.renderer.xr.isPresenting;
@@ -2093,6 +2098,8 @@ export class ConcertOpticsDirector {
         enabled = true;
         if (this.activeDetroitActId !== null && this.detroitConfettiSectionAge !== null) {
           ageSeconds = Math.max(0.016, this.detroitConfettiSectionAge);
+        } else if (this.ownStageSectionAge !== null) {
+          ageSeconds = Math.max(0.016, this.ownStageSectionAge);
         } else {
           if (this.liveConfettiNeedsStart || this.liveConfettiStartSec === null) {
             this.liveConfettiStartSec = input.timeSec;

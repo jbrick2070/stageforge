@@ -252,4 +252,71 @@ describe('B3 Commit 5: Standalone lazy ConfettiSystem (4,000 / 1,200 / 800 XR, 0
     director.dispose();
     for (const m of Object.values(mats)) m.dispose();
   });
+
+  it('Sprint 182: setOwnStageSection overrides live confetti age for Easy stages', async () => {
+    const scene = new THREE.Scene();
+    const fog = new THREE.FogExp2(0x000000, 0.01);
+    const makeMat = () => new THREE.MeshStandardMaterial();
+    const mats = {
+      stageDeck: makeMat(), darkSteel: makeMat(), aluminumTruss: makeMat(),
+      fixtureBody: makeMat(), hardwareBody: makeMat(), speakerCabinet: makeMat(),
+      speakerGrille: makeMat(), chrome: makeMat(),
+    };
+    const host = {
+      scene,
+      renderer: { xr: { isPresenting: false }, getContext: () => ({}) },
+      fog,
+      renderTier: 'high',
+      mats,
+      isDisposed: () => false,
+      getCurrentRig: () => undefined,
+      getRoofY: () => 14,
+      getCrowdBaseTransforms: () => [],
+      isMainAppWebXrActive: () => false,
+      hasWebXrLease: () => false,
+      getMovingFixtures: () => [],
+      rebuildRigBatcher: () => {},
+      rebuildBeamPools: () => {},
+      getReflectionCaptureBaseExclusions: () => [],
+    };
+    const director = new directorMod.ConcertOpticsDirector(host);
+    const onOptics = opticsMod.normalizeConcertOptics({ ...opticsMod.DEFAULT_CONCERT_OPTICS, confetti: { enabled: true } });
+    director.applyAuthoredFromShowState(onOptics);
+    await director.preloadConfettiSystem();
+    await new Promise((r) => setTimeout(r, 20));
+
+    // Trigger live confetti at t=0 so by t=60 it would normally be long finished.
+    director.updateEnvironmentAndEmitters({
+      dt: 0.016, timeSec: 0, effHaze: 0.4, previewMaster: 1.0, blackout: false, beams: [],
+    });
+    director.updateEnvironmentAndEmitters({
+      dt: 0.016, timeSec: 60, effHaze: 0.4, previewMaster: 1.0, blackout: false, beams: [],
+    });
+    assert.equal(director.getDiagnostics().confetti.activeInstances, 0, 'live confetti finished after 60s');
+
+    // setOwnStageSection(1) restarts/holds a burst even 60s after enabling.
+    director.setOwnStageSection(1);
+    director.updateEnvironmentAndEmitters({
+      dt: 0.016, timeSec: 60.05, effHaze: 0.4, previewMaster: 1.0, blackout: false, beams: [],
+    });
+    assert.equal(director.getDiagnostics().confetti.activeInstances, 4_000);
+    assert.equal(director.getDiagnostics().confetti.ageSeconds, 1);
+
+    // setOwnStageSection(14) suppresses confetti even 1s after enabling.
+    director.setOwnStageSection(14);
+    director.updateEnvironmentAndEmitters({
+      dt: 0.016, timeSec: 1.0, effHaze: 0.4, previewMaster: 1.0, blackout: false, beams: [],
+    });
+    assert.equal(director.getDiagnostics().confetti.activeInstances, 0);
+
+    // Resetting to null restores live confetti behavior.
+    director.setOwnStageSection(null);
+    director.updateEnvironmentAndEmitters({
+      dt: 0.016, timeSec: 1.0, effHaze: 0.4, previewMaster: 1.0, blackout: false, beams: [],
+    });
+    assert.equal(director.getDiagnostics().confetti.activeInstances, 4_000);
+
+    director.dispose();
+    for (const m of Object.values(mats)) m.dispose();
+  });
 });

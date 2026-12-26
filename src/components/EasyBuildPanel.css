@@ -1571,3 +1571,9 @@
 .easy-pattern-disc--empty {
   border: 1px dashed #3b4250;
 }
+
+.easy-effect-note {
+  font-size: 10px;
+  color: #94a3b8;
+  line-height: 1.2;
+}

@@ -80,6 +80,7 @@ import { EquipmentThumbnail } from './EquipmentThumbnail';
 import EasyCoach from './EasyCoach';
 import { EasyLooksPanel } from './EasyLooksPanel';
 import { EASY_PATTERNS, EasyPatternsPanel } from './EasyPatternsPanel';
+import { EasyEffectsPanel, type EasySkyKind } from './EasyEffectsPanel';
 import type { ConcertOptics } from '../data/concertOptics';
 import type { EasyLookPatches } from '../data/easyLooks';
 import { deferredComponent } from './deferred';
@@ -101,6 +102,8 @@ export interface EasyBuildPanelProps {
   onPatchLed?: (patch: Partial<ShowState['led']>) => void;
   onApplyLook?: (patches: EasyLookPatches) => boolean;
   onChangeOptics?: (next: ConcertOptics) => void;
+  effects?: { readonly kinds: readonly string[]; readonly locked: boolean };
+  onToggleEffect?: (kind: EasySkyKind) => void;
   captureThumb?: (opts: { maxWidth: number; quality: number; maxBytes: number }) => Promise<{ base64: string } | null> | null;
   getPosterHost?: () => StillCaptureHost | 'rec' | 'dark' | 'none';
   autoLights?: boolean;
@@ -242,6 +245,8 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   onPatchLed,
   onApplyLook,
   onChangeOptics,
+  effects,
+  onToggleEffect,
   captureThumb,
   getPosterHost,
   autoLights = false,
@@ -481,8 +486,10 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   const [shareOpen, setShareOpen] = useState(false);
   const [looksOpen, setLooksOpen] = useState(false);
   const [patternsOpen, setPatternsOpen] = useState(false);
+  const [effectsOpen, setEffectsOpen] = useState(false);
   const looksPanelRef = useRef<HTMLDivElement>(null);
   const patternsPanelRef = useRef<HTMLDivElement>(null);
+  const effectsPanelRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!looksOpen) return;
     const raf = window.requestAnimationFrame(() => looksPanelRef.current?.scrollIntoView({ block: 'nearest' }));
@@ -493,6 +500,11 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     const raf = window.requestAnimationFrame(() => patternsPanelRef.current?.scrollIntoView({ block: 'nearest' }));
     return () => window.cancelAnimationFrame(raf);
   }, [patternsOpen]);
+  useEffect(() => {
+    if (!effectsOpen) return;
+    const raf = window.requestAnimationFrame(() => effectsPanelRef.current?.scrollIntoView({ block: 'nearest' }));
+    return () => window.cancelAnimationFrame(raf);
+  }, [effectsOpen]);
   const [cueListOpen, setCueListOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(() => Boolean(startInPicker));
   const [showLayouts, setShowLayouts] = useState(false);
@@ -2966,7 +2978,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
         </div>
       </div>
 
-      {(onApplyLook || onChangeOptics) && (() => {
+      {(onApplyLook || onChangeOptics || onToggleEffect) && (() => {
         const goboSlot = look.concertOptics?.gobo.slot ?? 0;
         const patternMatch = EASY_PATTERNS.find((p) => p.slot === goboSlot);
         const patternsLabel = goboSlot === 0
@@ -2975,6 +2987,10 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
             ? `Light patterns: ${patternMatch.name}`
             : 'Light patterns: another one';
         const hasMovingLights = recipe.rows.some((row) => row.includes('b'));
+        const activeKinds = effects?.locked ? [] : (effects?.kinds ?? []);
+        const effectsCount = (look.concertOptics?.confetti.enabled ? 1 : 0) + activeKinds.length;
+        const effectsLabel = effectsCount > 0 ? `Effects: ${effectsCount} on` : 'Effects';
+        const showEffectsBtn = Boolean(onToggleEffect || onChangeOptics);
         return (
           <>
             <div className="easy-my-row">
@@ -2987,6 +3003,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
                   aria-expanded={looksOpen}
                   onClick={() => {
                     setPatternsOpen(false);
+                    setEffectsOpen(false);
                     setLooksOpen((v) => !v);
                   }}
                 >
@@ -3002,10 +3019,27 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
                   aria-expanded={patternsOpen}
                   onClick={() => {
                     setLooksOpen(false);
+                    setEffectsOpen(false);
                     setPatternsOpen((v) => !v);
                   }}
                 >
                   {patternsLabel}
+                </button>
+              )}
+              {showEffectsBtn && (
+                <button
+                  type="button"
+                  data-testid="easy-effects"
+                  className="easy-btn"
+                  style={{ minHeight: 40 }}
+                  aria-expanded={effectsOpen}
+                  onClick={() => {
+                    setLooksOpen(false);
+                    setPatternsOpen(false);
+                    setEffectsOpen((v) => !v);
+                  }}
+                >
+                  {effectsLabel}
                 </button>
               )}
             </div>
@@ -3028,6 +3062,18 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
                 onSelectCamera={onSelectCamera}
                 onAddMovingLights={() => handleAddPart('b')}
                 onClose={() => setPatternsOpen(false)}
+              />
+            )}
+            {effectsOpen && showEffectsBtn && (
+              <EasyEffectsPanel
+                panelRef={effectsPanelRef}
+                venue={recipe.room}
+                look={look}
+                kinds={effects?.kinds ?? []}
+                locked={Boolean(effects?.locked)}
+                onChangeOptics={onChangeOptics}
+                onToggleEffect={onToggleEffect}
+                onClose={() => setEffectsOpen(false)}
               />
             )}
           </>

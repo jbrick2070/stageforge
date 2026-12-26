@@ -31,6 +31,8 @@ interface EngineSpectacleFields {
   readonly webXrMaxEyeCalls?: number;
   readonly webXrMaxEyeTriangles?: number;
   spectacleMaster?: number;
+  spectacleEasy?: boolean;
+  readonly currentState?: { readonly masterDimmer: number };
   spectacleShowClock?: { readonly current: { playhead(): number; readonly timeline?: ShowTimeline } };
   /** F2: App's cue-list ref (read-only; `cue.spectacle` bindings fired by timeline events). */
   readonly spectacleCues?: { readonly current: readonly ShowCue[] };
@@ -50,7 +52,14 @@ export function createSpectacleHostBridge(engine: object): SpectacleHostBridge {
     get scene() { return e.scene; },
     get camera() { return e.camera; },
     get previewFlashState() { return e.previewFlashState; },
-    get spectacleMaster() { return e.spectacleMaster; },
+    get spectacleMaster() {
+      if (e.spectacleEasy) {
+        if (e.webXrLease || e.xrShowLighting) return 0;
+        return (e.spectacleMaster ?? 1) * (e.currentState?.masterDimmer ?? 1);
+      }
+      return e.spectacleMaster;
+    },
+    get spectacleEasy() { return Boolean(e.spectacleEasy); },
     get renderTier() { return e.renderTier; },
     get webXrLease() { return Boolean(e.webXrLease); },
     get xrShowMode() { return Boolean(e.xrShowLighting || e.webXrLease); },

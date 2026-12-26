@@ -501,6 +501,7 @@ class SpectacleRuntimeImpl implements SpectacleRuntime {
 
   private rebuildMarkers() {
     for (const child of [...this.markerGroup.children]) this.markerGroup.remove(child);
+    if (this.host.spectacleEasy) return;
     for (const marker of placedMarkers(this.doc)) {
       const mesh = withExportRole(
         new THREE.Mesh(this.markerKit.geometry[marker.ref.kind], this.markerKit.material[marker.ref.kind]),

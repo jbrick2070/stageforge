@@ -68,6 +68,10 @@ Press **Looks** right under **Mood colours** to open ten one-press stage looks (
 
 Next to **Looks**, **Light patterns** opens eight round pattern pictures (**Plain**, **Star**, **Rings**, **Window**, **Swirl**, **Sun rays**, **Dots**, and **Blinds**) that your hanging moving lights throw onto the stage floor (best seen from above with **See it from above**). While a pattern is on, hanging moving-light beams open wider and turn off prism splitting so the shape stays legible — looks cannot change beam width or prism while a pattern is on. The lights keep following the music, one **Undo** takes the pattern back, and share links and My stages do not carry light patterns yet.
 
+### Effects
+
+Next to **Light patterns**, **Effects** lets you toggle **Confetti** (any room), **Flames** (Arena or Festival), **Fireworks** (Festival only), and **Drones** (Festival only). Effects fire automatically at the drops and the finale of your song (drops less than 12 seconds after the previous drop are skipped), follow blackout and the master level, and one **Undo** takes back each press. Known limits: a microphone or computer audio has no song parts (so no flames, fireworks, or drones, and confetti falls once when switched on); flames, fireworks, and drones stay off when the show has a recorded take or in the headset; while sky effects are on, fast strobes look softer for the whole show; saved shows carry effects, while share links and My stages do not.
+
 ### Live DJ camera on the big screen
 
 On a stage built in Easy Build, the screen cuts to a live close-up of the DJ for four bars out of every sixteen during a drop or finale of at least eight bars, then switches back to its graphics (side screens when enabled, otherwise the main screen). A loaded picture or video on the screen always wins and keeps the camera off, and exported clips, light-tier phones, headsets, and reduced-motion mode do not include the live camera yet.

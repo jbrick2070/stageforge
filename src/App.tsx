@@ -82,6 +82,8 @@ import {
   type ResolvedCuePreview,
 } from './data/cueFade';
 import { isEasyStageRig } from './data/concertLighting';
+import { isEasySky } from './data/easySkyId';
+import type { EasySkyClock, EasySkyKind } from './data/easySky';
 import { applyDemoLighting, isDemoOpeningBlack, detroitActCamera, signalTowerCamera, setDemoCalm } from './data/demoLighting';
 import { getDemoPosition } from './data/demoShow';
 import {
@@ -1417,6 +1419,10 @@ export const App: React.FC = () => {
   // Show v24 preview-only spectacle layer, authored in the lazy Spectacle console tab.
   // Ref only: every path that replaces it (panel edits via applyDocumentEdit, undo/redo, open/restore) re-renders App.
   const fxRef = useRef<SpectacleShowFields>({});
+  const [, setFxVersion] = useState(0);
+  const easySkyClockRef = useRef<EasySkyClock | null>(null);
+  const easySkyModRef = useRef<typeof import('./data/easySky') | null>(null);
+  const easySkyReadyRef = useRef<Promise<void> | null>(null);
   const [cableBook, setCableBook] = useState<CableBookDocument | undefined>(undefined);
   const cableBookRef = useRef<CableBookDocument | undefined>(cableBook);
   cableBookRef.current = cableBook;
@@ -2847,7 +2853,8 @@ export const App: React.FC = () => {
     omitCableBook = false,
   ): ShowFileArgs => [
     rig, cues, look, cues.some((c) => c.id === activeCueId) ? activeCueId : null, controls, take, media,
-    stageWithExportedIds(stage), interchangeRef.current, crowdRef.current, cameraShotsRef.current, fxRef.current,
+    stageWithExportedIds(stage), interchangeRef.current, crowdRef.current, cameraShotsRef.current,
+    omitCableBook && isEasySky(fxRef.current.spectacle) ? { ...fxRef.current, spectacle: undefined } : fxRef.current,
     omitCableBook ? undefined : cableBookRef.current,
   ];
   const deskShowFile = (
@@ -3951,7 +3958,7 @@ export const App: React.FC = () => {
     }
     if (probe && query.has('look-sheet')) engine.setPreviewFramesPausedForTest(true);
     engineRef.current = engine;
-    engine.spectacleShowClock = timelineRef;
+    engine.spectacleShowClock = { get current() { return easySkyClockRef.current ?? timelineRef.current; } };
     engine.spectacleCues = cuesRef;
     const rawDirectorBindings = engine.getCaptureBindings();
     directorBindingsRef.current = {
@@ -5824,10 +5831,41 @@ export const App: React.FC = () => {
     setCues(next);
   };
   // The spectacle runtime always gets the latest document AND the active bundle assets (drone trajectories).
-  const syncSpectacle = () => engineRef.current?.setSpectacleDocument(fxRef.current.spectacle, activeBundleAssets.current);
+  const syncSpectacle = () => {
+    const doc = fxRef.current.spectacle;
+    if (engineRef.current) engineRef.current.spectacleEasy = isEasySky(doc);
+    return engineRef.current?.setSpectacleDocument(doc, activeBundleAssets.current);
+  };
+  const loadEasySky = () => (easySkyModRef.current ? Promise.resolve(easySkyModRef.current) : import('./data/easySky').then((m) => (easySkyModRef.current = m)));
   const installFx = (next?: SpectacleShowFields) => {
     fxRef.current = { spectacle: next?.spectacle, audioLtc: next?.audioLtc };
+    setFxVersion((v) => v + 1);
     void syncSpectacle();
+    const spec = next?.spectacle;
+    if (!isEasySky(spec)) { easySkyClockRef.current = null; easySkyReadyRef.current = null; return; }
+    const p: Promise<void> = loadEasySky()
+      .then((m) => {
+        if (fxRef.current.spectacle !== spec) return;
+        m.syncLoadedEasySky(spec, {
+          getRig: () => rigRef.current,
+          getSpec: () => fxRef.current.spectacle,
+          setSpec: (s) => { fxRef.current = { ...fxRef.current, spectacle: s }; setFxVersion((v) => v + 1); },
+          sync: syncSpectacle,
+          clear: () => installFx({ ...fxRef.current, spectacle: undefined }),
+          setClock: (c) => { easySkyClockRef.current = c; },
+          readClockState: () => {
+            const ae = audioEngineRef.current, tm = ae?.timelineMusic();
+            return { map: ae?.getSongMap() ?? ae?.getActiveDemoTrackMap() ?? null, demoStep: tm?.kind === 'demo' ? tm.demoStep : null, bpm: showStateRef.current.bpm || 128, playbackMs: ae?.getPlaybackMs() ?? 0, liveInput: tm?.kind === 'live', hasTake: Boolean(timelineRef.current.read()?.events?.length), doc: fxRef.current.spectacle };
+          },
+        });
+      }).catch(() => { if (easySkyReadyRef.current === p) easySkyReadyRef.current = null; });
+    easySkyReadyRef.current = p;
+  };
+  const toggleEasySky = async (kind: EasySkyKind) => {
+    const m = await loadEasySky();
+    const cur = fxRef.current.spectacle;
+    if (cur && !isEasySky(cur)) return;
+    applyDocumentEdit('Effects changed', () => installFx({ ...fxRef.current, spectacle: m.toggleEasySkyDoc(rigRef.current, cur, kind) }));
   };
   const installCableBook = (next?: CableBookDocument) => {
     const copy = next ? structuredClone(next) : undefined;
@@ -6063,7 +6101,10 @@ export const App: React.FC = () => {
         };
       },
       // Wave F (FL11/FL15): runtime ready with the latest doc, LTC audio prep, governor prewarm, show-time map.
-      prepareSpectacleReady: syncSpectacle,
+      prepareSpectacleReady: async () => {
+        await easySkyReadyRef.current;
+        await syncSpectacle();
+      },
       getOfflineLtc: () => ({ config: fxRef.current.audioLtc, ...showControlRef.current.settings }),
       getAvOfflineExportVideos: (showSeconds) => engineRef.current?.getAvHost()?.getOfflineExportVideos(showSeconds) ?? [],
       getOwnShow: () => {
@@ -6260,9 +6301,15 @@ export const App: React.FC = () => {
     let recorded = false;
     try {
       const before = trackEdit ? readAuthoredDocument(wallMedia, replaceLook, resetShowcaseLook) : undefined;
+      const prevRig = rigRef.current;
+      const prevSpec = fxRef.current.spectacle;
       stopLiveOutputBeforeStructuralChange(`${reason} — re-run pre-flight.`, takeOnly);
       invalidatePreflight();
       apply();
+      if (mode !== 'restore' && rigRef.current !== prevRig && fxRef.current.spectacle === prevSpec && easySkyModRef.current && isEasySky(prevSpec)) {
+        const r = easySkyModRef.current.rebuildEasySkyOnRigChange(prevSpec, rigRef.current);
+        if (r.changed) installFx({ ...fxRef.current, spectacle: r.next });
+      }
       markMvrEdit();
       if (deskSnapshotRef.current) {
         markSessionDirtyRef.current();
@@ -6921,6 +6968,7 @@ export const App: React.FC = () => {
     replayScreen.current = wall;
     replayScreenClock.current = 0;
     replayMusicClock.current = 0;
+    rigRef.current = nextRig;
     setRig(nextRig);
     setCues(file.cues);
     installDocLayers(file);
@@ -12377,6 +12425,15 @@ export const App: React.FC = () => {
             onPatchLed={(p) => patchDeskLed(p, { keepDirector: true })}
             onApplyLook={applyEasyLook}
             onChangeOptics={(next) => commitAuthoredConcertOpticsRef.current(next, true, true)}
+            effects={(() => {
+              const sp = fxRef.current.spectacle;
+              const easy = isEasySky(sp);
+              return {
+                kinds: easy && sp.programs ? sp.programs.map((p) => p.id.slice(9)) : [],
+                locked: Boolean(sp && !easy),
+              };
+            })()}
+            onToggleEffect={(k) => { void toggleEasySky(k); }}
             captureThumb={(o) => (isBlackout() ? null : engineRef.current?.captureJpeg(o) ?? null)}
             getPosterHost={(): StillCaptureHost | 'rec' | 'dark' | 'none' => {
               if (captureRecordingActiveRef.current) return 'rec';

@@ -1202,6 +1202,7 @@ export class StageEngine {
   public declare spectacle?: SpectacleRuntime;
   /** Spectacle master fader `0..1`; unset means 1 (clamped by the runtime each frame). */
   public declare spectacleMaster?: number;
+  public spectacleEasy = false;
   /** Authoritative live show clock (App: its take ref; read via `.current.playhead()`). Offline frames use media time (`FL6`). */
   public declare spectacleShowClock?: { readonly current: { playhead(): number } };
   /** F2: App's cue-list ref; the lazy adapter reads `cue.spectacle` bindings through it (read-only, 0 B emitted). */
@@ -10764,13 +10765,19 @@ export class StageEngine {
     cf.ledZones = this.opticsDirector.getActiveLedZones(blackoutActive || darkOpening, previewMaster);
 
     // B5: Runtime-only Detroit section choreography (explicit Act 7 drop/finale confetti enable/disable).
+    let sectionElapsedSec = 0;
     if (audio.demo) {
       const bpm = audio.musicClock?.bpm && audio.musicClock.bpm > 0 ? audio.musicClock.bpm : 125;
-      const sectionElapsedSec = audio.demo.sectionProgress * audio.demo.sectionBars * (240 / bpm);
+      sectionElapsedSec = audio.demo.sectionProgress * audio.demo.sectionBars * (240 / bpm);
       this.opticsDirector.updateDetroitSectionDynamics(audio.demo.sectionId, sectionElapsedSec, audio.demo.label);
     } else if (audio.playing) {
       this.opticsDirector.clearDetroitSectionEffects(); // another source took over from the demo track
     }
+    this.opticsDirector.setOwnStageSection(
+      audio.demo && !audio.demo.lightingProfileId && isEasyStageRig(this.currentRig) && !this.xrShowLighting && !this.webXrLease
+        ? (audio.demo.sectionId === 'drop' || audio.demo.sectionId === 'finale' ? sectionElapsedSec : 14)
+        : null,
+    );
 
     // Sprint 5 height haze, ballad phones, confetti & beam-driven mirror ball updates (strictly blackout & main-app-VR gated).
     this.opticsDirector.updateEnvironmentAndEmitters({

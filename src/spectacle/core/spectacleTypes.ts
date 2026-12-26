@@ -163,6 +163,7 @@ export interface SpectacleHostBridge {
   readonly previewFlashState: PreviewFlashState;
   /** Master fader `0..1`; `undefined` = 1 (the engine declares it without an initializer). */
   readonly spectacleMaster?: number;
+  readonly spectacleEasy?: boolean;
   readonly renderTier?: string;
   readonly webXrLease?: boolean;
   readonly xrShowMode?: boolean;

@@ -536,7 +536,7 @@ export class DroneSwarmSystem implements SpectacleSubsystem {
       }
       for (let i = 0; i < g.count; i++) {
         vis[g.base + i] = i < n ? 1 : 0;
-        bright[g.base + i] = 1;
+        bright[g.base + i] = g.group.id === 'easy-drones' ? 0 : 1;
       }
     }
     // Program drone tracks: later programs / tracks win on overlapping ranges.
