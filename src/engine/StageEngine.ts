@@ -6248,34 +6248,44 @@ export class StageEngine {
     return this.runtime?.missingExportRoles?.(this.scene) ?? [];
   }
 
-  public async exportCurrentStageGlb(): Promise<Blob> {
+  public async exportCurrentStageGlb(withRoom = true): Promise<Blob> {
     if (!this.currentRig || this.disposed) throw new Error('There is no stage to export.');
-    while (this.pendingVenueShellLoad) {
-      const pending = this.pendingVenueShellLoad;
-      await pending;
-      if (this.pendingVenueShellLoad === pending) break;
-    }
-    if (this.lastRebuildStage?.venue && hasVenueContent(this.lastRebuildStage.venue) && !this.venueShellMod) {
-      try {
-        const mod = await import('./venueShellMesh');
-        this.venueShellMod = mod;
-        if (this.venueRoot && !this.venueRoot.children.some(c => c.userData.kind === 'authoredVenueShell')) {
-          const shellGroup = mod.buildAuthoredVenueShellGroup(this.lastRebuildStage.venue, {
-            xr: Boolean(this.xrShowLighting || this.webXrLease),
-            rig: this.currentRig,
-            mats: this.mats,
-          });
-          if (shellGroup) this.venueRoot.add(shellGroup);
+    if (withRoom) {
+      while (this.pendingVenueShellLoad) {
+        const pending = this.pendingVenueShellLoad;
+        await pending;
+        if (this.pendingVenueShellLoad === pending) break;
+      }
+      if (this.lastRebuildStage?.venue && hasVenueContent(this.lastRebuildStage.venue) && !this.venueShellMod) {
+        try {
+          const mod = await import('./venueShellMesh');
+          this.venueShellMod = mod;
+          if (this.venueRoot && !this.venueRoot.children.some(c => c.userData.kind === 'authoredVenueShell')) {
+            const shellGroup = mod.buildAuthoredVenueShellGroup(this.lastRebuildStage.venue, {
+              xr: Boolean(this.xrShowLighting || this.webXrLease),
+              rig: this.currentRig,
+              mats: this.mats,
+            });
+            if (shellGroup) this.venueRoot.add(shellGroup);
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Authored venue geometry failed to load.';
+          throw new Error(`Authored venue geometry failed to load before GLB export: ${msg}`);
         }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Authored venue geometry failed to load.';
-        throw new Error(`Authored venue geometry failed to load before GLB export: ${msg}`);
       }
     }
     const { exportStageGlb } = await import('./stageGlb');
     if (!this.currentRig || this.disposed) throw new Error('There is no stage to export.');
-    const roots = [...this.rigGroup.children, ...Array.from(this.scenicPieces.values(), piece => piece.root)];
-    return exportStageGlb(this.currentRig, roots, this.mats, this.activePsnProp ?? undefined, this.spotlight?.unit, this.lastRebuildStage?.venue);
+    const allRoots = [...this.rigGroup.children, ...Array.from(this.scenicPieces.values(), piece => piece.root)];
+    const roots = withRoom ? allRoots : allRoots.filter(r => r.userData?.kind !== 'venue');
+    return exportStageGlb(
+      this.currentRig,
+      roots,
+      this.mats,
+      this.activePsnProp ?? undefined,
+      this.spotlight?.unit,
+      withRoom ? this.lastRebuildStage?.venue : undefined,
+    );
   }
 
   private setStageScreens(walls?: StageScreen[]) {

@@ -21,6 +21,7 @@ export type FileAction =
   | 'svg'
   | 'fieldsCsv'
   | 'glb'
+  | 'glbStage'
   | 'csv'
   | 'inventoryCsv'
   | 'riggingPowerCsv'
@@ -362,9 +363,9 @@ export function ShowFiles({ name, media, stage, timeline, missing, bundleAssets,
     </label>
     <p>Scope applies to MVR, DXF, SVG and custom fields CSV.</p>
     {visibleOnly && <p>Visible-only MVR omits native StageForge show data and imported extras. Save a Show Bundle for full recovery.</p>}
-    <div className="file-formats">{([['mvr','Rig for consoles and visualizers','MVR'],['dxf','CAD plan','DXF'],['svg','Stage plan','SVG'],['fieldsCsv','Custom fields','CSV'],['glb','3D scene','GLB'],['csv','DMX channel patch','CSV'],['patchSheetCsv','Patch sheet (per unit)','CSV'],['instrumentScheduleCsv','Instrument schedule','CSV'],['channelHookupCsv','Channel hookup','CSV'],['cueSheetCsv','Cue sheet','CSV'],['cableScheduleCsv','Cable schedule','CSV'],['cableDiagramsSvg','Cable diagrams','SVG'],['inventoryCsv','Equipment list','CSV'],['riggingPowerCsv','Rigging & power report','CSV'],['rig','Rig only','JSON']] as const).map(([kind, label, extension]) =>
+    <div className="file-formats">{([['mvr','Rig for consoles and visualizers','MVR'],['dxf','CAD plan','DXF'],['svg','Stage plan','SVG'],['fieldsCsv','Custom fields','CSV'],['glb','3D scene','GLB'],['glbStage','3D stage, no room','GLB'],['csv','DMX channel patch','CSV'],['patchSheetCsv','Patch sheet (per unit)','CSV'],['instrumentScheduleCsv','Instrument schedule','CSV'],['channelHookupCsv','Channel hookup','CSV'],['cueSheetCsv','Cue sheet','CSV'],['cableScheduleCsv','Cable schedule','CSV'],['cableDiagramsSvg','Cable diagrams','SVG'],['inventoryCsv','Equipment list','CSV'],['riggingPowerCsv','Rigging & power report','CSV'],['rig','Rig only','JSON']] as const).map(([kind, label, extension]) =>
       <button key={kind} disabled={busy || (kind === 'rig' && Boolean(rigExportIssue))} onClick={() => void job(() => onSave(kind, visibleOnly))}>{label} <small>{extension}</small></button>)}</div>
-    <p>The GLB stage model contains the venue, rig, set and screens. Audience and lighting preview are excluded.</p>
+    <p>3D scene has the room, rig, set and screens. 3D stage leaves the room out, so other 3D apps see only the stage. Audience and lighting preview are excluded.</p>
     {rigExportIssue && <p>{rigExportIssue}</p>}
     {lastMvrSummary && onViewMvrReport && (
       <div className="file-actions mvr-last-report-row">

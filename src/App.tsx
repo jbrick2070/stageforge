@@ -8936,9 +8936,10 @@ export const App: React.FC = () => {
       // Browser `<a download>` provides no write completion acknowledgement (Finding 2):
       // retain `fileDirty`, D2 Undo/Redo history, and recovery checkpoints until an acknowledged save completes.
       return;
-    } else if (action === 'glb') {
+    } else if (action === 'glb' || action === 'glbStage') {
       if (!engineRef.current) throw new Error('The 3D stage is still loading.');
-      downloadStageFile(rig.name, 'glb', await engineRef.current.exportCurrentStageGlb());
+      const withRoom = action === 'glb';
+      downloadStageFile(rig.name, withRoom ? 'glb' : 'stage.glb', await engineRef.current.exportCurrentStageGlb(withRoom));
     } else if (action === 'dxf' || action === 'svg' || action === 'fieldsCsv' || (action === 'mvr' && visibleOnly)) {
       const { stageDrawingDownload } = await import('./data/stageDrawingDownload');
       if (rigRef.current !== rig || !capabilitiesRef.current.save) return;
