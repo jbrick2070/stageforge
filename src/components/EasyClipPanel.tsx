@@ -98,6 +98,8 @@ export interface EasyClipPanelProps {
   readonly outputsLive: boolean;
   readonly stageDark?: boolean;
   readonly proAllowed: boolean;
+  readonly filmLook?: boolean;
+  readonly onFilmLookChange?: (on: boolean) => void;
   readonly getStillHost?: () => StillCaptureHost | null;
   readonly onMoreSettings: () => void;
   readonly onExport: (startMs: number) => void;
@@ -125,6 +127,8 @@ export const EasyClipPanel = React.forwardRef<EasyClipPanelHandle, EasyClipPanel
   outputsLive,
   stageDark = false,
   proAllowed,
+  filmLook = false,
+  onFilmLookChange,
   getStillHost,
   onMoreSettings,
   onExport,
@@ -516,6 +520,42 @@ export const EasyClipPanel = React.forwardRef<EasyClipPanelHandle, EasyClipPanel
       <p data-testid="easy-clip-sound" className="text-xs text-zinc-300">
         Sound: {offlineAudioSummary}
       </p>
+
+      {onFilmLookChange && (
+        <button
+          type="button"
+          role="switch"
+          aria-checked={Boolean(filmLook)}
+          data-testid="easy-clip-film"
+          disabled={offlineExporting}
+          style={{ minHeight: 44, borderColor: filmLook ? '#34d399' : undefined, background: filmLook ? 'rgba(16,185,129,0.14)' : undefined }}
+          onClick={() => onFilmLookChange(!filmLook)}
+          className="w-full flex items-center justify-between gap-2 rounded-lg border border-white/20 bg-white/10 hover:bg-white/20 px-3 py-2 text-left text-zinc-100 cursor-pointer disabled:opacity-45"
+        >
+          <span className="min-w-0">
+            <span className="block text-xs font-medium">Film look</span>
+            <span className="block text-xs text-zinc-400">
+              Fast lights sweep smoothly, like in a filmed concert. Making the clip takes about four times as long.
+            </span>
+          </span>
+          <span
+            aria-hidden="true"
+            style={{
+              width: 40,
+              height: 22,
+              padding: 2,
+              borderRadius: 999,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: filmLook ? 'flex-end' : 'flex-start',
+              background: filmLook ? '#10b981' : 'rgba(255,255,255,0.2)',
+              flexShrink: 0,
+            }}
+          >
+            <span style={{ width: 18, height: 18, borderRadius: 999, background: '#fff' }} />
+          </span>
+        </button>
+      )}
 
       {!offlineProbing && !codecAvailable && (
         <p className="rounded-lg bg-amber-950/50 border border-amber-500/40 px-3 py-2 text-xs text-amber-200">

@@ -201,6 +201,7 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
   );
   const [offlineStartMs, setOfflineStartMs] = useState<number>(0);
   const [easyView, setEasyView] = useState<boolean>(Boolean(easyClip));
+  const [filmLook, setFilmLook] = useState<boolean>(false);
   const [easyLengthSec, setEasyLengthSec] = useState<number>(15);
   const easySongMs = easyClip?.songMs ?? null;
   const easyDropMs = easyClip?.dropMs ?? null;
@@ -214,6 +215,7 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
     const nextKey = easyClip ? `${easyDropMs ?? 'n'}:${easySongMs ?? 'n'}` : null;
     if (nextKey !== easyInitKeyRef.current) {
       easyInitKeyRef.current = nextKey;
+      setFilmLook(false);
       setEasyStartMs(clampStart(easyDropMs ?? 0, easySongMs, easyLengthSec * 1000));
     }
   }, [easyClip, easyDropMs, easySongMs]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -799,6 +801,7 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
         showTitle,
         includeAudio: offlineIncludeAudio,
         useShowCameraTrack: offlineUseCameraTrack,
+        filmLook: exportedFromEasy && filmLook,
         webWritableStream,
         webDisplayName,
         webExpectedContainer,
@@ -856,6 +859,7 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
     offlineUseCameraTrack,
     showTitle,
     easyView,
+    filmLook,
     ensureSession,
     onToast,
   ]);
@@ -1070,6 +1074,8 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
                 outputsLive={Boolean(outputsLive)}
                 stageDark={Boolean(stageDark)}
                 proAllowed={proAllowed ?? true}
+                filmLook={filmLook}
+                onFilmLookChange={setFilmLook}
                 getStillHost={getEasyStillHost}
                 onMoreSettings={() => {
                   easyClipRef.current?.stopListen(true);

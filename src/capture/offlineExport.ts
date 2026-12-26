@@ -155,6 +155,8 @@ export interface OfflineExportOptions {
   readonly showTitle?: string;
   readonly includeAudio?: boolean;
   readonly useShowCameraTrack?: boolean;
+  /** Optional linear-light sub-frame motion blur accumulation for smooth fast beams. */
+  readonly filmLook?: boolean;
   readonly signal?: AbortSignal;
   readonly onProgress?: (progress: OfflineExportProgress) => void;
   /** Optional synchronous pre-encode readback hook invoked immediately before `new VideoFrame(srcCanvas)` (`H2`). */
@@ -2765,6 +2767,8 @@ interface SharedOfflineFramePumpParams {
   readonly sessionHost: OfflineSessionHost;
   readonly camBindings: EngineCaptureBindingsLike | null;
   readonly useShowCameraTrack?: boolean;
+  readonly filmLook?: boolean;
+  readonly notices?: string[];
   readonly width: number;
   readonly height: number;
   readonly ledger: Pick<OfflineResolutionLedgerCheck, 'bloomMode' | 'disableCinematicDepth'>;
@@ -2808,6 +2812,8 @@ async function executeOfflineFramePump(params: SharedOfflineFramePumpParams): Pr
   let ownShow: ReturnType<NonNullable<OfflineExportHost['getOwnShow']>> = null;
   let ownShowPick: ((pos: NonNullable<AudioMetrics['demo']>, rig: RigConfig, still: boolean) => CameraPreset) | null = null;
   let ownShowLastPreset: CameraPreset | null = null;
+  let filmAcc: import('./motionBlurAccumulator').MotionBlurAccumulator | null = null;
+  let filmSteps: readonly number[] | null = null;
 
   try {
     if (!spectacleReadyAlready) {
@@ -2834,6 +2840,18 @@ async function executeOfflineFramePump(params: SharedOfflineFramePumpParams): Pr
     const visualsInput = host.getTakeVisuals?.();
     if (visualsInput) takeVisuals = beginOfflineTakeVisuals(visualsInput);
     restoreCtx = configureExportViewportAndCamera(stillHost, camBindings, width, height, ledger, useCameraTrack);
+
+    if (params.filmLook) {
+      try {
+        const mod = await import('./motionBlurAccumulator');
+        filmAcc = mod.createMotionBlurAccumulator(stillHost.renderer, width, height);
+        filmSteps = mod.FILM_STEPS;
+      } catch {
+        filmAcc = null;
+        filmSteps = null;
+        params.notices?.push('Film look is off: graphics memory setup failed.');
+      }
+    }
 
     if (effectiveTimeMapHook && isSpectacleActive()) {
       spectacle()?.setTimeMapHook?.(effectiveTimeMapHook);
@@ -2872,6 +2890,7 @@ async function executeOfflineFramePump(params: SharedOfflineFramePumpParams): Pr
     const audioSegments = preparedAudio.audioSegments;
     let segCursor = 0;
     let prevShowMs = initialShowMs;
+    let prevMusicClock: AudioMetrics['musicClock'] | undefined;
     let frameCount = 0;
     await sessionHost.avHost?.waitForRecordedFallbacksReady?.(2000, signal);
     while (!clock.done) {
@@ -3014,7 +3033,59 @@ async function executeOfflineFramePump(params: SharedOfflineFramePumpParams): Pr
         }
       }
 
-      offlineSession.renderFrame(tick.nowMs, frameAudio, renderDtSec);
+      const curClock = frameAudio.musicClock;
+      const bothNoClock = !prevMusicClock && !curClock;
+      const bothValidClocks = Boolean(
+        prevMusicClock &&
+        curClock &&
+        curClock.revision === prevMusicClock.revision &&
+        curClock.beat >= prevMusicClock.beat &&
+        (curClock.beat - prevMusicClock.beat) <= 1,
+      );
+      if (
+        filmAcc &&
+        filmSteps &&
+        frameCount > 0 &&
+        targetOutputFlashClockMs === null &&
+        renderDtSec > 0 &&
+        (bothNoClock || bothValidClocks)
+      ) {
+        const steps = filmSteps;
+        const stepCount = steps.length;
+        const weight = 1 / stepCount;
+        let done = 0;
+        filmAcc.begin();
+        for (let s = 0; s < stepCount; s++) {
+          const fraction = steps[s];
+          const isLast = s === stepCount - 1;
+          done = isLast ? 1 : done + fraction;
+          const stepNowMs = tick.nowMs - (1 - done) * renderDtSec * 1000;
+          const stepDtSec = fraction * renderDtSec;
+          const audioForStep: AudioMetrics = {
+            ...frameAudio,
+            beat: s === 0 ? frameAudio.beat : false,
+            ...(bothValidClocks && prevMusicClock && curClock
+              ? {
+                musicClock: {
+                  ...curClock,
+                  beat: isLast
+                    ? curClock.beat
+                    : prevMusicClock.beat + (curClock.beat - prevMusicClock.beat) * done,
+                },
+              }
+              : {}),
+          };
+          const ok = offlineSession.renderFrame(stepNowMs, audioForStep, stepDtSec);
+          if (!ok && stillHost.isContextLost()) {
+            throw new Error('WebGL graphics context was lost during offline export.');
+          }
+          filmAcc.add(weight);
+        }
+        filmAcc.resolve();
+      } else {
+        offlineSession.renderFrame(tick.nowMs, frameAudio, renderDtSec);
+      }
+      prevMusicClock = curClock ? { ...curClock } : undefined;
       if (targetOutputFlashClockMs !== null) {
         sessionHost.previewFlashState.clockMs = targetOutputFlashClockMs;
         sessionHost.previewFlashState.budgetClock.clockMs = targetOutputFlashClockMs;
@@ -3040,6 +3111,10 @@ async function executeOfflineFramePump(params: SharedOfflineFramePumpParams): Pr
     return { frameCount, boomMixReport };
   } finally {
     // M1: outer finally guarantees `offlineSession.end()` ALWAYS executes even if viewport/post restore throws.
+    if (filmAcc) {
+      try { filmAcc.dispose(); } catch { /* ignore */ }
+      filmAcc = null;
+    }
     try {
       if (timeMapInstalled) {
         try { sessionHost.spectacle?.setTimeMapHook?.(null); } catch { /* ignore */ }
@@ -3513,12 +3588,23 @@ export async function runOfflineExport(
       }
     };
 
+    let useFilmLook = Boolean(options.filmLook);
+    if (useFilmLook) {
+      const { filmLookFits } = await import('./motionBlurAccumulator');
+      if (!filmLookFits(ledger.estimatedRtBytes, codecCap.width, codecCap.height)) {
+        useFilmLook = false;
+        notices.push('Film look is off: this size needs too much graphics memory.');
+      }
+    }
+
     const pumpResult = await executeOfflineFramePump({
       host,
       stillHost,
       sessionHost,
       camBindings,
       useShowCameraTrack: options.useShowCameraTrack,
+      filmLook: useFilmLook,
+      notices,
       width: codecCap.width,
       height: codecCap.height,
       ledger,
@@ -3697,6 +3783,7 @@ export interface OfflineQualificationOptions {
   /** Default `true` so qualification exercises the exact production audio + boom-mix + analyzer loop (`H2`). */
   readonly includeAudio?: boolean;
   readonly useShowCameraTrack?: boolean;
+  readonly filmLook?: boolean;
   readonly signal?: AbortSignal;
   readonly onPreEncodeFrame: OfflinePreEncodeFrameHook;
 }
@@ -3786,12 +3873,22 @@ export async function qualifyOfflineFrameSequence(
   const camBindings = host.getCameraBindings?.() ?? null;
   const { effectiveAudioOffsetMs, effectiveAudioKind } = preparedAudio;
   const clock = new OfflineClock(durationMs, fpsSpec);
+  let useFilmLook = Boolean(options.filmLook);
+  if (useFilmLook) {
+    const { filmLookFits } = await import('./motionBlurAccumulator');
+    if (!filmLookFits(ledger.estimatedRtBytes, width, height)) {
+      useFilmLook = false;
+      notices.push('Film look is off: this size needs too much graphics memory.');
+    }
+  }
   const pumpResult = await executeOfflineFramePump({
     host,
     stillHost,
     sessionHost,
     camBindings,
     useShowCameraTrack: options.useShowCameraTrack,
+    filmLook: useFilmLook,
+    notices,
     width,
     height,
     ledger,

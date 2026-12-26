@@ -134,6 +134,8 @@ Open **Display and safety settings** and tick **Calm lights** (right under **Red
 
 Clicking **Make a phone clip** in Easy Build opens a plain-language 9:16 phone clip box with an upright preview of how your clip begins: pick **10**, **15**, or **30 seconds** (15 by default), drag the **Start** slider (or tap **From the drop** / **From the start**) to pick where in your song the clip begins, and press **Listen** to preview that moment (available for an uploaded song when live output is off). When live output is on, the window warns that exporting turns off lights and timecode until you turn them back on. Press **Export clip** to save the video; on browsers that support sharing files, **Share clip** appears next to the result. **More settings** is shown on tablets and computers where Pro controls are available.
 
+Turn on **Film look** under the **Sound** line to blend four sub-frames per clip frame in linear light so fast moving lights sweep smoothly instead of stepping from frame to frame. It starts off each time you open the clip box, keeps the exact same clip length, frame count, and sound, and makes exporting take about four times as long (automatically turning off with a notice when the chosen size would need too much graphics memory). Film look applies to Easy phone clips only and is not on the normal export tab, live recording, or still pictures.
+
 ## Share menu
 
 Clicking **Share** in Easy Build opens five choices:
