@@ -79,6 +79,8 @@ import EasyPiecesTray from './EasyPiecesTray';
 import { EquipmentThumbnail } from './EquipmentThumbnail';
 import EasyCoach from './EasyCoach';
 import { EasyLooksPanel } from './EasyLooksPanel';
+import { EASY_PATTERNS, EasyPatternsPanel } from './EasyPatternsPanel';
+import type { ConcertOptics } from '../data/concertOptics';
 import type { EasyLookPatches } from '../data/easyLooks';
 import { deferredComponent } from './deferred';
 import { ErrorBoundary } from './ErrorBoundary';
@@ -98,6 +100,7 @@ export interface EasyBuildPanelProps {
   onPatchAtmo: (patch: Partial<ShowState['atmo']>) => void;
   onPatchLed?: (patch: Partial<ShowState['led']>) => void;
   onApplyLook?: (patches: EasyLookPatches) => boolean;
+  onChangeOptics?: (next: ConcertOptics) => void;
   captureThumb?: (opts: { maxWidth: number; quality: number; maxBytes: number }) => Promise<{ base64: string } | null> | null;
   getPosterHost?: () => StillCaptureHost | 'rec' | 'dark' | 'none';
   autoLights?: boolean;
@@ -238,6 +241,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   onPatchAtmo,
   onPatchLed,
   onApplyLook,
+  onChangeOptics,
   captureThumb,
   getPosterHost,
   autoLights = false,
@@ -476,6 +480,19 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   }, [recipeKey, aiOpen]);
   const [shareOpen, setShareOpen] = useState(false);
   const [looksOpen, setLooksOpen] = useState(false);
+  const [patternsOpen, setPatternsOpen] = useState(false);
+  const looksPanelRef = useRef<HTMLDivElement>(null);
+  const patternsPanelRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!looksOpen) return;
+    const raf = window.requestAnimationFrame(() => looksPanelRef.current?.scrollIntoView({ block: 'nearest' }));
+    return () => window.cancelAnimationFrame(raf);
+  }, [looksOpen]);
+  useEffect(() => {
+    if (!patternsOpen) return;
+    const raf = window.requestAnimationFrame(() => patternsPanelRef.current?.scrollIntoView({ block: 'nearest' }));
+    return () => window.cancelAnimationFrame(raf);
+  }, [patternsOpen]);
   const [cueListOpen, setCueListOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(() => Boolean(startInPicker));
   const [showLayouts, setShowLayouts] = useState(false);
@@ -2949,30 +2966,73 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
         </div>
       </div>
 
-      {onApplyLook && (
-        <>
-          <div className="easy-my-row">
-            <button
-              type="button"
-              data-testid="easy-looks"
-              className="easy-btn"
-              style={{ minHeight: 40 }}
-              aria-expanded={looksOpen}
-              onClick={() => setLooksOpen((v) => !v)}
-            >
-              Looks
-            </button>
-          </div>
-          {looksOpen && (
-            <EasyLooksPanel
-              look={look}
-              onApplyLook={onApplyLook}
-              onStatus={setStatus}
-              onClose={() => setLooksOpen(false)}
-            />
-          )}
-        </>
-      )}
+      {(onApplyLook || onChangeOptics) && (() => {
+        const goboSlot = look.concertOptics?.gobo.slot ?? 0;
+        const patternMatch = EASY_PATTERNS.find((p) => p.slot === goboSlot);
+        const patternsLabel = goboSlot === 0
+          ? 'Light patterns'
+          : patternMatch
+            ? `Light patterns: ${patternMatch.name}`
+            : 'Light patterns: another one';
+        const hasMovingLights = recipe.rows.some((row) => row.includes('b'));
+        return (
+          <>
+            <div className="easy-my-row">
+              {onApplyLook && (
+                <button
+                  type="button"
+                  data-testid="easy-looks"
+                  className="easy-btn"
+                  style={{ minHeight: 40 }}
+                  aria-expanded={looksOpen}
+                  onClick={() => {
+                    setPatternsOpen(false);
+                    setLooksOpen((v) => !v);
+                  }}
+                >
+                  Looks
+                </button>
+              )}
+              {onChangeOptics && (
+                <button
+                  type="button"
+                  data-testid="easy-patterns"
+                  className="easy-btn"
+                  style={{ minHeight: 40 }}
+                  aria-expanded={patternsOpen}
+                  onClick={() => {
+                    setLooksOpen(false);
+                    setPatternsOpen((v) => !v);
+                  }}
+                >
+                  {patternsLabel}
+                </button>
+              )}
+            </div>
+            {looksOpen && onApplyLook && (
+              <div ref={looksPanelRef}>
+                <EasyLooksPanel
+                  look={look}
+                  onApplyLook={onApplyLook}
+                  onStatus={setStatus}
+                  onClose={() => setLooksOpen(false)}
+                />
+              </div>
+            )}
+            {patternsOpen && onChangeOptics && (
+              <EasyPatternsPanel
+                panelRef={patternsPanelRef}
+                look={look}
+                hasMovingLights={hasMovingLights}
+                onChangeOptics={onChangeOptics}
+                onSelectCamera={onSelectCamera}
+                onAddMovingLights={() => handleAddPart('b')}
+                onClose={() => setPatternsOpen(false)}
+              />
+            )}
+          </>
+        );
+      })()}
 
       <label className="easy-slider-row">
         <span className="easy-slider-label">

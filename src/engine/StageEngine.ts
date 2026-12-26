@@ -9345,6 +9345,10 @@ export class StageEngine {
     let demoBeamCount = 0;
     let demoWashWeightSum = 0;
     let demoWashCount = 0;
+    const patternZoom = !xrRenderClampActive && isEasyStageRig(this.currentRig) &&
+      this.opticsDirector.isGoboActive() && this.opticsDirector.getDefaultGoboSlot() > 0
+      ? 0.85
+      : 0;
     for (const fx of this.movingFixtures) {
       const {
         look, focus: explicitFocus, movePhase, effSpeedNorm, spread, effZoom, colorMix, previewColorMix, tiltOffset,
@@ -9551,14 +9555,15 @@ export class StageEngine {
       fx.beamMat.uniforms.uColor.value.copy(previewTempCol);
       const { calibration } = fx.opticalSetup;
       const frustum = fx.frustum;
-      const visualZoom = gdtf ? 0.5 : effZoom;
+      const widenPattern = patternZoom > 0 && fx.type === 'beam' && !fx.isFloor && !gdtf && !gMod?.zoomMapped;
+      const visualZoom = gdtf ? 0.5 : (widenPattern ? Math.max(effZoom, patternZoom) : effZoom);
       if (calibration && frustum) evaluateCalibratedZoom(calibration, fx.optics, visualZoom, frustum);
       const zoomScale = frustum ? 1 : beamZoomScale(fx.type, visualZoom);
       fx.lastZoomScale = zoomScale;
       const clampedFinalInt = THREE.MathUtils.clamp(finalInt, 0, 1);
       fx.appliedDimmer = clampedFinalInt;
       const emitted = previewFinalInt * (frustum?.gain ?? aerialGain(fx.optics, zoomScale));
-      const previewPrismMix = !gdtf && fx.type === 'beam' ? previewFlash.prismMix : 0;
+      const previewPrismMix = !gdtf && !widenPattern && fx.type === 'beam' ? previewFlash.prismMix : 0;
       const fxSeed = Number(fx.beamMat.uniforms.uSeed.value);
       fx.beamMat.uniforms.uIntensity.value = emitted;
       fx.beamMat.uniforms.uHaze.value = effHaze;

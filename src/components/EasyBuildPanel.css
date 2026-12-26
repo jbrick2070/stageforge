@@ -1550,3 +1550,24 @@
   font-size: 9px;
   color: #94a3b8;
 }
+
+.easy-pattern-chip {
+  min-height: 56px;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 4px;
+  gap: 4px;
+}
+
+.easy-pattern-disc {
+  display: block;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: #0d1015;
+  flex: none;
+}
+
+.easy-pattern-disc--empty {
+  border: 1px dashed #3b4250;
+}

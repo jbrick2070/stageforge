@@ -1639,7 +1639,7 @@ export const App: React.FC = () => {
   const [concertActIndex, setConcertActIndex] = useState<number | null>(null);
   const concertActIndexRef = useRef<number | null>(null);
   concertActIndexRef.current = concertActIndex;
-  const commitAuthoredConcertOpticsRef = useRef<(next: ConcertOptics | undefined, releaseDetroitOverride: boolean) => void>(() => {});
+  const commitAuthoredConcertOpticsRef = useRef<(next: ConcertOptics | undefined, releaseDetroitOverride: boolean, keepDirector?: boolean) => void>(() => {});
   const handleCommitAuthoredConcertOptics = useCallback((next: ConcertOptics | undefined, releaseDetroitOverride: boolean) => {
     commitAuthoredConcertOpticsRef.current(next, releaseDetroitOverride);
   }, []);
@@ -3822,7 +3822,9 @@ export const App: React.FC = () => {
             if (now - lastAutoSwitchRef.current > intervalMs && (!metrics.playing || metrics.beat || now - lastAutoSwitchRef.current > intervalMs + 2000)) {
               lastAutoSwitchRef.current = now;
               autoCueIndexRef.current = (autoCueIndexRef.current + 1) % cuesRef.current.length;
-              triggerCue(cuesRef.current[autoCueIndexRef.current], true);
+              const cue = cuesRef.current[autoCueIndexRef.current];
+              const keepOptics = isEasyStageRig(rigRef.current) && !cue.state.concertOptics && showStateRef.current.concertOptics;
+              triggerCue(keepOptics ? { ...cue, state: { ...cue.state, concertOptics: showStateRef.current.concertOptics } } : cue, true);
             }
           }
         },
@@ -6426,10 +6428,10 @@ export const App: React.FC = () => {
     return stepped;
   };
   historyActionRef.current = stepDocumentHistory;
-  commitAuthoredConcertOpticsRef.current = (nextOptics, releaseDetroitOverride) => {
+  commitAuthoredConcertOpticsRef.current = (nextOptics, releaseDetroitOverride, keepDirector) => {
     if (!capabilitiesRef.current.edit) return;
     const before = readAuthoredDocument();
-    takeDesk();
+    if (!(keepDirector && autoDirRef.current && isEasyStageRig(rigRef.current))) takeDesk();
     if (releaseDetroitOverride) engineRef.current?.releaseDetroitOpticsOverride(false);
     const applyNext = (s: ShowState): ShowState => {
       const copy = { ...s };
@@ -12373,6 +12375,7 @@ export const App: React.FC = () => {
             onPatchAtmo={(p) => patchDeskAtmo(p, { keepDirector: true })}
             onPatchLed={(p) => patchDeskLed(p, { keepDirector: true })}
             onApplyLook={applyEasyLook}
+            onChangeOptics={(next) => commitAuthoredConcertOpticsRef.current(next, true, true)}
             captureThumb={(o) => (isBlackout() ? null : engineRef.current?.captureJpeg(o) ?? null)}
             getPosterHost={(): StillCaptureHost | 'rec' | 'dark' | 'none' => {
               if (captureRecordingActiveRef.current) return 'rec';
