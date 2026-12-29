@@ -4,7 +4,7 @@ import { clampXrShowState } from '../data/demoLooks';
 import { LIVE_WALL_URL } from '../data/liveWall';
 import type { DemoPosition } from '../data/demoShow';
 import type { RigConfig, ShowCue, ShowState } from '../types/show';
-import { applyXrShowChoreography } from './xrShowChoreography';
+import { applyXrShowChoreography, clampXrNonTowerLaser } from './xrShowChoreography';
 
 export interface XrLookEntry {
   id: string;
@@ -70,7 +70,13 @@ export function buildXrLookDeck(
   for (const extra of extraLooks) {
     looks.push(
       extra.mode === 'static' && extra.state
-        ? { ...extra, state: sanitizeXrLookState(extra.state) }
+        ? {
+            ...extra,
+            state: sanitizeXrLookState({
+              ...extra.state,
+              laser: clampXrNonTowerLaser(extra.state.laser),
+            }),
+          }
         : { ...extra },
     );
   }

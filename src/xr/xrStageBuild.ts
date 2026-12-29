@@ -448,9 +448,12 @@ export class XrStageBuild {
       this.dragOffPlane = false;
       const dist = Math.hypot(planeHit.x - this.dragStartX, planeHit.z - this.dragStartZ);
       if (!this.dragMoved && dist < DRAG_START_M) {
-        if (this.dragEdited && (wasOffPlane || !this.previewTuple)) {
+        if (this.dragEdited) {
           this.previewTuple = this.dragTuple;
           this.previewOk = this.validateCandidate(this.dragTuple, this.dragId);
+          this.syncVisuals();
+        } else if (wasOffPlane) {
+          this.previewOk = true;
           this.syncVisuals();
         }
         return this.previewOk;
@@ -727,7 +730,7 @@ export class XrStageBuild {
         }
       }
       if (turn !== 0) this.armedTurn += turn;
-      if (deck && lift !== 0) this.armedUpCm = Math.max(0, this.armedUpCm + lift * 20);
+      if (deck && lift !== 0) this.armedUpCm += lift * 20;
       this.previewTuple = next;
       this.previewOk = this.validateCandidate(next, null);
       if (!this.previewOk) this.showError();

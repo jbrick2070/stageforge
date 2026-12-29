@@ -41,13 +41,15 @@ export default function OpenOnQuest({
   useEffect(() => () => window.clearTimeout(timer.current), []);
   const hasBuildProp = buildEncoded !== undefined && buildEncoded !== null && buildEncoded !== '';
   const cleanBuild = hasBuildProp && /^[A-Za-z0-9_-]+$/.test(buildEncoded) ? buildEncoded : null;
-  if (hasBuildProp && !cleanBuild) return null;
-  const showUrl = cleanBuild
-    ? questBuildUrl(location, cleanBuild)
-    : questShowUrl(location, showId, actIndex);
+  const invalidBuild = hasBuildProp && !cleanBuild;
+  const showUrl = invalidBuild
+    ? ''
+    : cleanBuild
+      ? questBuildUrl(location, cleanBuild)
+      : questShowUrl(location, showId, actIndex);
   // The desktop app does not open outside addresses from here, so it only gets the copy button and the code.
   const inApp = location.protocol === 'stageforge:';
-  const showQr = questQrMatchesPage(location) && (!cleanBuild || showUrl.length <= 900);
+  const showQr = !invalidBuild && questQrMatchesPage(location) && (!cleanBuild || showUrl.length <= 900);
   const qr = useMemo(() => {
     if (!showQr) return null;
     try {
@@ -56,6 +58,7 @@ export default function OpenOnQuest({
       return null;
     }
   }, [showQr, showUrl]);
+  if (invalidBuild) return null;
   const destLabel = cleanBuild
     ? 'Opens: your stage'
     : showId === 'detroit-concert'

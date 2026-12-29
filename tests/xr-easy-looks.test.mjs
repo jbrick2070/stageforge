@@ -90,6 +90,8 @@ test('Sprint 185: buildXrLookDeck appends sanitized extraLooks, preserves 4-arg 
   hostile[0].state.strobeRate = 1;
   hostile[0].state.laser.audienceScan = true;
   hostile[0].state.laser.strobe = 0.8;
+  hostile[0].state.laser.tilt = 0.1;
+  hostile[0].state.laser.spreadY = 0.9;
   hostile[0].state.led.visualMode = 'custom';
   hostile[0].state.led.customMediaUrl = 'https://evil.example/live.mp4';
 
@@ -102,6 +104,8 @@ test('Sprint 185: buildXrLookDeck appends sanitized extraLooks, preserves 4-arg 
   assert.equal(deck.looks[2].state.strobeRate, 0);
   assert.equal(deck.looks[2].state.laser.audienceScan, false);
   assert.equal(deck.looks[2].state.laser.strobe, 0);
+  assert.ok(deck.looks[2].state.laser.tilt >= 0.66);
+  assert.ok(deck.looks[2].state.laser.spreadY <= 0.34);
   assert.equal(deck.looks[2].state.led.visualMode, 'spectrum');
   assert.equal(deck.looks[2].state.led.customMediaUrl, null);
 

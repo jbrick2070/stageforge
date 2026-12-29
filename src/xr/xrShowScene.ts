@@ -480,6 +480,9 @@ export class WebXrShowScene {
   }
 
   private readonly handleInputSourcesChange = (event: XRInputSourcesChangeEvent) => {
+    for (const removed of event.removed) {
+      this.selectDown.delete(removed);
+    }
     if (this.buildHoldSource && event.removed.includes(this.buildHoldSource)) {
       this.cancelBuildHold();
     }

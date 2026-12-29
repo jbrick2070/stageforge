@@ -27,6 +27,19 @@ import type { XrShowViewpointId } from './xrShowInput';
 export type { XrShowViewpointId } from './xrShowInput';
 export { clampXrShowState, XR_SHOW_MAX_BLINDER };
 
+export const XR_NON_TOWER_MIN_LASER_TILT = 0.66;
+export const XR_NON_TOWER_MAX_LASER_SPREAD_Y = 0.34;
+
+export function clampXrNonTowerLaser(laser: ShowState['laser']): ShowState['laser'] {
+  return {
+    ...laser,
+    tilt: Math.max(XR_NON_TOWER_MIN_LASER_TILT, laser.tilt),
+    spreadY: Math.min(XR_NON_TOWER_MAX_LASER_SPREAD_Y, laser.spreadY),
+    strobe: 0,
+    audienceScan: false,
+  };
+}
+
 /**
  * Author stage looks from the shared real-LD timeline and enforce the extracted XR safety clamp.
  * Signal Tower-specific pod IDs, focus marks, and laser presets are gated strictly behind `isSignalTower`.
@@ -62,15 +75,11 @@ export function applyXrShowChoreography(
       spreadY: Math.min(0.34, base.laser.spreadY),
       strobe: 0,
     })
-    : {
+    : clampXrNonTowerLaser({
       ...base.laser,
       enabled: laserIntensity > 0,
       intensity: laserIntensity,
-      tilt: Math.max(0.66, base.laser.tilt),
-      spreadY: Math.min(0.34, base.laser.spreadY),
-      strobe: 0,
-      audienceScan: false,
-    };
+    });
 
   return clampXrShowState({
     ...base,

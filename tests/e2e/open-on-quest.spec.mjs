@@ -134,15 +134,13 @@ test('Sprint 186: valid ?build= shows Open on Quest with QR and clean back link;
     .toHaveAttribute('href', `https://www.oculus.com/open_url/?url=${encodeURIComponent(expectedUrl)}`);
   await expect(page.locator('.xr-back-link')).toHaveAttribute('href', `/?build=${VALID_BUILD}`);
 
-  // Broken ?build= falls back to Signal Tower, hides OpenOnQuest? No — Signal Tower fallback is NOT custom,
-  // so it shows Signal Tower's OpenOnQuest, and MUST NOT leak ?build=invalid into QR or .xr-back-link!
+  // Broken ?build= falls back to Signal Tower (non-custom) and MUST NOT leak ?build=invalid into QR or .xr-back-link
   await page.goto('/xr-show.html?probe&no-sw&build=not-valid-base64!!!');
   await page.waitForFunction(() => window.stageforgeXrShowProbe?.read().ready, null, { timeout: 60_000 });
   await expect(page.locator('.xr-back-link')).not.toHaveAttribute('href', /build=/);
   const qr = page.getByTestId('xr-quest-qr');
-  if (await qr.count()) {
-    await expect(qr).toHaveAttribute('data-url', `${PUBLIC}?show=signal-tower`);
-  }
+  await expect(qr).toBeVisible();
+  await expect(qr).toHaveAttribute('data-url', `${PUBLIC}?show=signal-tower`);
 });
 
 test('Sprint 186: ?walk= custom stage hides OpenOnQuest and missing clipboard falls back cleanly', async ({ page }) => {

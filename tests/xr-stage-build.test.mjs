@@ -267,6 +267,34 @@ test('Sprint 184: off-plane drag fails closed, stick nudge cannot resurrect stal
     assert.equal(tool.press(odFinal, ddFinal), true);
     assert.equal(tool.release(odFinal, ddFinal), false);
     assert.equal(tool.lastOutcome, 'select');
+
+    // 7. Unedited off-plane reacquire restores ok=true; stationary stick edit re-checks head clearance on release
+    assert.equal(tool.press(odFinal, ddFinal), true);
+    assert.equal(tool.aim(odSky, ddSky), false);
+    assert.equal(tool.status().ok, false);
+    const [odReacq, ddReacq] = aim([-9, 6, 4], [-9.05, 1.2, 0]);
+    assert.equal(tool.aim(odReacq, ddReacq), true);
+    assert.equal(tool.status().ok, true);
+    assert.equal(tool.release(odReacq, ddReacq), false);
+    assert.equal(tool.lastOutcome, 'select');
+
+    // Lean head onto the wing after a stationary stick edit -> release must reject
+    assert.equal(tool.press(odFinal, ddFinal), true);
+    assert.equal(tool.nudgeHeld(1, 0), true);
+    tool.setHeadPosition(-9, 0);
+    assert.equal(tool.release(odFinal, ddFinal), false);
+    assert.equal(tool.lastOutcome, 'invalid');
+    tool.setHeadPosition(20, 20);
+
+    // 8. Armed DJ riser lowered from 40 cm to 20 cm keeps 20 cm on release(o, d)
+    tool.arm('r');
+    const [oriser, driser] = aim([0, 6, 8], [0, 1.6, 5]);
+    tool.press(oriser, driser);
+    assert.equal(tool.nudgeHeld(0, -1), true);
+    assert.equal(tool.release(oriser, driser), true);
+    const riser = tool.result().pieces.find((p) => p[1] === 'r');
+    assert.ok(riser);
+    assert.equal(riser[6], 20);
   } finally {
     tool.dispose();
   }
