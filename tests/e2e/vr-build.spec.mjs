@@ -802,6 +802,14 @@ test('Sprint 192: destructive Build commands wait for completed select, cancel o
     expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.menuPage)).toBe('build');
     expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().build.count)).toBe(1);
 
+    // 2b. Transient-pointer slide-off from CANCEL into empty space (null hit) also cancels cleanly
+    await page.evaluate(() => {
+      window.stageforgeXrShowProbe.transientPointer('build:cancel', 'transient-pointer', { releaseOffMenu: true });
+    });
+    await waitFrames(page, 2);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.menuPage)).toBe('build');
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().build.count)).toBe(1);
+
     // 3. With NO controller connected, gaze dwell on CANCEL does NOT trigger cancel
     await page.evaluate(() => window.__fakeWebXr.disconnectController(0));
     await waitFrames(page, 2);

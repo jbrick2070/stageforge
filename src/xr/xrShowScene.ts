@@ -705,7 +705,7 @@ export class WebXrShowScene {
         if (rehit?.id !== pending.id) return;
       } else if (pose) {
         const rehit = this.menuRayHit(pose.position, xrRayForward(pose.orientation, this.pointerDirection));
-        if (rehit && rehit.id !== pending.id) return;
+        if (rehit?.id !== pending.id) return;
       }
       this.lastActivateSource = source;
       this.lastActivateInvalid = false;
@@ -1597,10 +1597,15 @@ export class WebXrShowScene {
   public transientPointerForTest(
     id: XrShowControlId,
     mode: 'transient-pointer' | 'tracked-pointer' | 'gaze' = 'transient-pointer',
-    options?: { cancel?: boolean; releaseId?: XrShowControlId },
+    options?: { cancel?: boolean; releaseId?: XrShowControlId; releaseOffMenu?: boolean },
   ) {
     const startTransform = this.testRay(id);
-    const releaseTransform = options?.releaseId ? this.testRay(options.releaseId) : startTransform;
+    const releaseTransform = options?.releaseOffMenu
+      ? new XRRigidTransform(
+          this.menu.localToWorld(new THREE.Vector3(2, 2, HUD_DISTANCE_M)),
+          this.menu.quaternion,
+        )
+      : options?.releaseId ? this.testRay(options.releaseId) : startTransform;
     let currentTransform = startTransform;
     const targetRaySpace = {};
     const inputSource = { targetRayMode: mode, targetRaySpace };
