@@ -713,6 +713,7 @@ export function XrShowApp() {
           return;
         }
         let banner = 'Ready';
+        const prevNotice = buildSaveNotice;
         try {
           if (state.commitFinish) {
             const result = state.commitFinish(
@@ -732,8 +733,20 @@ export function XrShowApp() {
               }
             }
           } else {
-            applyOwnStage(mod.buildRigFromRecipe(targetRecipe), true);
-            buildSaveNotice = '';
+            try {
+              applyOwnStage(mod.buildRigFromRecipe(targetRecipe), true);
+              buildSaveNotice = '';
+            } catch {
+              try {
+                applyOwnStage(mod.buildRigFromRecipe(state.before), true);
+              } catch { /* keep watchdog reveal */ }
+              if (save && state.changed) {
+                restoreBuildSnapshot(state, true);
+                if (!builtStage) commitDraftToUrl(state.draft, false);
+                buildSaveNotice = 'Your new stage couldn\u2019t load in VR. Your previous stage is still shown, and your draft is saved below.';
+                banner = 'Restored';
+              }
+            }
           }
         } finally {
           activeScene.setBuildTool(null);
@@ -741,7 +754,7 @@ export function XrShowApp() {
           state.tool = null;
           buildState = null;
           currentViewpoint = activeScene.finishIntermission(viewpoints, banner);
-          if (buildSaveNotice) publish();
+          if (buildSaveNotice || prevNotice !== buildSaveNotice) publish();
         }
       });
     }

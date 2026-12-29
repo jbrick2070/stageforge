@@ -199,9 +199,16 @@ export function createXrLivePicture(
     begin(timeMs, frame, camera) {
       targetMs = 1000 / (session.frameRate || 72);
       const space = frame ? renderer.xr.getReferenceSpace() : null;
-      const pose = frame && space ? frame.getViewerPose(space) : null;
+      let pose: XRViewerPose | null = null;
+      if (frame && space) {
+        try {
+          pose = frame.getViewerPose(space) ?? null;
+        } catch {
+          pose = null;
+        }
+      }
       const hasPose = Boolean(pose && (!('transform' in pose) || pose.transform));
-      if (frame && !hasPose) {
+      if (frame && space && !hasPose) {
         // First pose-less frame after a tracking drop must not count as a stall or expire checkFrames.
         lastTime = NaN;
         return;

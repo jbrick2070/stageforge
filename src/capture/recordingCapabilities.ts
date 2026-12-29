@@ -279,7 +279,10 @@ async function runBrowserShortEncodeProbe(mimeType: string | null): Promise<Real
           chunks.push(ev.data);
           totalBytes += ev.data.size;
           if (ev.data.type) resolvedMime = ev.data.type;
-          if (minPaintDone) scheduleStop(totalBytes >= 128 ? 60 : 250);
+          // Wait past header/init-only or tiny audio slices before stopping early.
+          if (minPaintDone && (totalBytes >= 2048 || (totalBytes >= 1024 && chunks.length >= 2))) {
+            scheduleStop(80);
+          }
         }
       };
       recorder!.onerror = () => done({ ok: false, actualMimeType: resolvedMime, bytes: 0, blob: null });
@@ -308,8 +311,7 @@ async function runBrowserShortEncodeProbe(mimeType: string | null): Promise<Real
     paintTimer = setTimeout(() => {
       paintFrame();
       minPaintDone = true;
-      if (totalBytes >= 128) scheduleStop(60);
-      else if (totalBytes > 0) scheduleStop(250);
+      if (totalBytes >= 2048 || (totalBytes >= 1024 && chunks.length >= 2)) scheduleStop(80);
       else {
         paintInterval = setInterval(() => {
           if (recorder && recorder.state === 'recording') paintFrame();
