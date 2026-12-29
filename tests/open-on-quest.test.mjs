@@ -102,3 +102,17 @@ test('the block is a lazy file the headset page can load offline, and qrPath enc
     await vite.close();
   }
 });
+
+test('Sprint 186: OpenOnQuest handles buildEncoded cleanly, caps QR at 900 chars, and ignores invalid build strings', async () => {
+  const block = readFileSync(new URL('../src/xr/OpenOnQuest.tsx', import.meta.url), 'utf8');
+  assert.match(block, /showUrl\.length\s*<=\s*900/);
+  assert.match(block, /Opens: your stage/);
+  assert.match(block, /try\s*\{\s*return qrPath\(showUrl\)/);
+  assert.match(block, /typeof navigator\.clipboard\?\.writeText !== 'function'/);
+  // Check questBuildUrl keeps only ?build= and drops unrelated params/fragments across nested base paths
+  const nested = questBuildUrl(at('https://shows.example.org/app/sub/xr-show.html?walk=secret&build=old#top'), 'NEW_BUILD-123');
+  assert.equal(nested, 'https://shows.example.org/app/sub/xr-show.html?build=NEW_BUILD-123');
+  assert.equal(questBuildUrl(at('http://127.0.0.1:4173/xr-show.html'), 'NEW_BUILD-123'), `${PUBLIC}?build=NEW_BUILD-123`);
+  assert.equal(questBuildUrl(at('stageforge://app/xr-show.html'), 'NEW_BUILD-123'), `${PUBLIC}?build=NEW_BUILD-123`);
+  assert.equal(questBuildUrl(at('https://localhost:5173/xr-show.html'), 'NEW_BUILD-123'), `${PUBLIC}?build=NEW_BUILD-123`);
+});

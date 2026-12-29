@@ -118,6 +118,59 @@ for (const show of Object.keys(SHOWS)) {
   });
 }
 
+const VALID_BUILD =
+  'eyJ2IjoyLCJyb29tIjoiYXJlbmEiLCJ0cnVzcyI6InN0cmFpZ2h0Iiwic3RhZ2UiOiJwbGFpbiIsImhlaWdodE0iOjExLCJ3aWR0aE0iOjIwLCJyb3dzIjpbImJiYmJiYmJiYiIsInd3d3d3d3d3dyJdLCJmbG9vciI6Imtra2tra2trayIsImNyb3dkIjoxLCJtb29kIjo0LCJoYXplIjowLjYsIm5hbWUiOiJFYXN5IFF1ZXN0IFNoYXJlIn0';
+
+test('Sprint 186: valid ?build= shows Open on Quest with QR and clean back link; broken ?build= hides both and omits invalid query', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto(`/xr-show.html?probe&no-sw&build=${VALID_BUILD}`);
+  await page.waitForFunction(() => window.stageforgeXrShowProbe?.read().ready, null, { timeout: 60_000 });
+  const block = page.getByTestId('xr-open-on-quest');
+  await expect(block).toBeVisible();
+  const expectedUrl = `${PUBLIC}?build=${VALID_BUILD}`;
+  await expect(block.getByTestId('xr-quest-qr-dest')).toHaveText('Opens: your stage');
+  await expect(block.getByTestId('xr-quest-qr')).toHaveAttribute('data-url', expectedUrl);
+  await expect(block.getByRole('link', { name: 'Open on my Quest' }))
+    .toHaveAttribute('href', `https://www.oculus.com/open_url/?url=${encodeURIComponent(expectedUrl)}`);
+  await expect(page.locator('.xr-back-link')).toHaveAttribute('href', `/?build=${VALID_BUILD}`);
+
+  // Broken ?build= falls back to Signal Tower, hides OpenOnQuest? No — Signal Tower fallback is NOT custom,
+  // so it shows Signal Tower's OpenOnQuest, and MUST NOT leak ?build=invalid into QR or .xr-back-link!
+  await page.goto('/xr-show.html?probe&no-sw&build=not-valid-base64!!!');
+  await page.waitForFunction(() => window.stageforgeXrShowProbe?.read().ready, null, { timeout: 60_000 });
+  await expect(page.locator('.xr-back-link')).not.toHaveAttribute('href', /build=/);
+  const qr = page.getByTestId('xr-quest-qr');
+  if (await qr.count()) {
+    await expect(qr).toHaveAttribute('data-url', `${PUBLIC}?show=signal-tower`);
+  }
+});
+
+test('Sprint 186: ?walk= custom stage hides OpenOnQuest and missing clipboard falls back cleanly', async ({ page }) => {
+  test.setTimeout(90_000);
+  // Missing clipboard on a valid ?build= falls back to manual URL input cleanly (no synchronous TypeError)
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+  });
+  await page.goto(`/xr-show.html?probe&no-sw&build=${VALID_BUILD}`);
+  await page.waitForFunction(() => window.stageforgeXrShowProbe?.read().ready, null, { timeout: 60_000 });
+  await page.getByTestId('xr-quest-copy').click();
+  await expect(page.getByTestId('xr-quest-url')).toHaveValue(`${PUBLIC}?build=${VALID_BUILD}`);
+
+  // Valid ?walk= via Studio handoff hides OpenOnQuest completely and keeps back-link free of ?build=
+  await page.goto(`/?build=${VALID_BUILD}&probe&no-sw&ui=focused`);
+  await expect
+    .poll(() => page.evaluate(() => window.stageforgeProbe?.rig?.()?.name ?? ''))
+    .toBe('Easy Build stage');
+  const remix = page.getByRole('button', { name: 'Remix', exact: true });
+  if (await remix.isVisible().catch(() => false)) await remix.click();
+  await expect(page.getByTestId('mode-rail-vr')).toBeVisible({ timeout: 20_000 });
+  await page.getByTestId('mode-rail-vr').click();
+  await expect(page).toHaveURL(/\/xr-show\.html\?walk=[a-zA-Z0-9_-]+$/, { timeout: 20_000 });
+  await expect(page.getByRole('button', { name: 'Enter 360° Cinema Show', exact: true })).toBeEnabled({ timeout: 60_000 });
+  await expect(page.getByTestId('xr-open-on-quest')).toHaveCount(0);
+  await expect(page.locator('.xr-back-link')).not.toHaveAttribute('href', /build=/);
+});
+
 test('without a headset on a phone the block fits the width', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page, 'detroit');

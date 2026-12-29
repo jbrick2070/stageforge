@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import qrcode from 'qrcode-generator';
-import { questOpenLink, questQrMatchesPage, questShowUrl } from './questShowUrl';
+import { questBuildUrl, questOpenLink, questQrMatchesPage, questShowUrl } from './questShowUrl';
 import './openOnQuest.css';
 
 export function qrPath(text: string): { size: number; d: string } {
@@ -26,22 +26,47 @@ export function qrPath(text: string): { size: number; d: string } {
   return { size, d: parts.join('') };
 }
 
-export default function OpenOnQuest({ showId, actIndex }: { showId: string; actIndex: number }): ReactElement | null {
+export default function OpenOnQuest({
+  showId,
+  actIndex,
+  buildEncoded,
+}: {
+  showId: string;
+  actIndex: number;
+  buildEncoded?: string | null;
+}): ReactElement | null {
   const [copied, setCopied] = useState(false);
   const [manual, setManual] = useState(false);
   const timer = useRef(0);
   useEffect(() => () => window.clearTimeout(timer.current), []);
-  const showUrl = questShowUrl(location, showId, actIndex);
+  const hasBuildProp = buildEncoded !== undefined && buildEncoded !== null && buildEncoded !== '';
+  const cleanBuild = hasBuildProp && /^[A-Za-z0-9_-]+$/.test(buildEncoded) ? buildEncoded : null;
+  if (hasBuildProp && !cleanBuild) return null;
+  const showUrl = cleanBuild
+    ? questBuildUrl(location, cleanBuild)
+    : questShowUrl(location, showId, actIndex);
   // The desktop app does not open outside addresses from here, so it only gets the copy button and the code.
   const inApp = location.protocol === 'stageforge:';
-  const showQr = questQrMatchesPage(location);
-  const qr = useMemo(() => (showQr ? qrPath(showUrl) : null), [showQr, showUrl]);
-  const destLabel = showId === 'detroit-concert'
-    ? `Opens: Detroit · Act ${Math.max(1, Math.min(7, actIndex + 1))}`
-    : 'Opens: Signal Tower';
+  const showQr = questQrMatchesPage(location) && (!cleanBuild || showUrl.length <= 900);
+  const qr = useMemo(() => {
+    if (!showQr) return null;
+    try {
+      return qrPath(showUrl);
+    } catch {
+      return null;
+    }
+  }, [showQr, showUrl]);
+  const destLabel = cleanBuild
+    ? 'Opens: your stage'
+    : showId === 'detroit-concert'
+      ? `Opens: Detroit · Act ${Math.max(1, Math.min(7, actIndex + 1))}`
+      : 'Opens: Signal Tower';
 
   async function copy() {
     try {
+      if (typeof navigator === 'undefined' || typeof navigator.clipboard?.writeText !== 'function') {
+        throw new Error('Clipboard unavailable');
+      }
       await navigator.clipboard.writeText(showUrl);
       setManual(false);
       setCopied(true);

@@ -158,7 +158,7 @@ export function XrShowApp() {
   useEffect(() => () => window.clearTimeout(keepCopyTimer.current), []);
   const [view, setView] = useState({
     mode: 'landing' as ShowMode, phase: 'loading' as ShowPhase, immersive: false, xrCapable: false, notice: '',
-    isCustom: false, hasTake: false, title: 'Signal Tower',
+    isCustom: false, isEasyBuild: false, hasTake: false, title: 'Signal Tower',
     builtRecipe: null as EasyRecipe | null,
     builtEncoded: '',
     builtPublicUrl: '',
@@ -207,6 +207,7 @@ export function XrShowApp() {
     let activeRig: RigConfig = SIGNAL_TOWER;
     let activeStage: NativeStage | undefined = SIGNAL_TOWER_STAGE;
     let isCustom = false;
+    let isEasyBuild = false;
     let canBuild = false;
     let easyBuildMod: typeof import('../data/easyBuild') | null = null;
     let easyShareMod: typeof import('../data/easyShare') | null = null;
@@ -908,12 +909,12 @@ export function XrShowApp() {
       setView({
         mode, phase, immersive: canEnterXr(), xrCapable: xrSupported,
         notice: [notice, xrAdmissionDecision?.notice].filter(Boolean).join(' '),
-        isCustom, hasTake, title,
+        isCustom, isEasyBuild, hasTake, title,
         builtRecipe: builtStage?.recipe ?? null,
         builtEncoded: builtStage?.encoded ?? '',
         builtPublicUrl: builtStage?.publicUrl ?? '',
         urlWriteFailed,
-        initialBuildEncoded: isCustom ? initialBuildEncoded : '',
+        initialBuildEncoded: isEasyBuild ? initialBuildEncoded : '',
         lookMode: activeLookEntry?.mode ?? 'auto',
         takeDurationSeconds,
         bundleLoading,
@@ -1772,6 +1773,7 @@ export function XrShowApp() {
         }
         walkSpectacleAssets = walk.spectacleAssets ?? null;
         isCustom = walk.isCustom;
+        isEasyBuild = Boolean(walk.isEasyBuild);
         hasTake = Boolean(walk.isCustom && walk.timeline && (walk.timeline.events.length > 0 || walk.timeline.durationMs > 0));
         const door = resolveFrontDoor(location.search, walk.isCustom);
         const actSaved = door.plain ? await isDetroitAct1Saved(import.meta.env.BASE_URL, location.href, door.actIndex) : false;
@@ -2502,6 +2504,9 @@ export function XrShowApp() {
     );
   };
 
+  const shareableBuildEncoded = view.builtEncoded || (view.isEasyBuild ? view.initialBuildEncoded : '');
+  const cleanShareableBuild = /^[A-Za-z0-9_-]+$/.test(shareableBuildEncoded) ? shareableBuildEncoded : '';
+
   return (
     <main ref={shell} className={`xr-show${cinema ? ' is-cinema' : ''}`} aria-label="StageForge XR Show">
       <div ref={viewport} className="xr-viewport" aria-hidden="true" />
@@ -2612,8 +2617,10 @@ export function XrShowApp() {
                 {visit && (
                   <Suspense fallback={null}><VisitReportBlock data={visit} /></Suspense>
                 )}
-                {!view.xrCapable && !view.isCustom && (
-                  <Suspense fallback={null}><OpenOnQuest showId={view.showId} actIndex={view.actIndex} /></Suspense>
+                {!view.xrCapable && (!view.isCustom || Boolean(cleanShareableBuild)) && (
+                  <Suspense fallback={null}>
+                    <OpenOnQuest showId={view.showId} actIndex={view.actIndex} buildEncoded={cleanShareableBuild || null} />
+                  </Suspense>
                 )}
                 {concertActive && (
                   <div className="xr-act-list" role="group" aria-label="Detroit concert acts">
@@ -2713,12 +2720,20 @@ export function XrShowApp() {
                         data-testid="xr-keep-copy"
                         aria-live="polite"
                         onClick={() => {
-                          void navigator.clipboard.writeText(view.builtPublicUrl).then(() => {
-                            setKeepManual(false);
-                            setKeepCopied(true);
-                            window.clearTimeout(keepCopyTimer.current);
-                            keepCopyTimer.current = window.setTimeout(() => setKeepCopied(false), 2000);
-                          }).catch(() => setKeepManual(true));
+                          if (typeof navigator === 'undefined' || typeof navigator.clipboard?.writeText !== 'function') {
+                            setKeepManual(true);
+                            return;
+                          }
+                          try {
+                            void navigator.clipboard.writeText(view.builtPublicUrl).then(() => {
+                              setKeepManual(false);
+                              setKeepCopied(true);
+                              window.clearTimeout(keepCopyTimer.current);
+                              keepCopyTimer.current = window.setTimeout(() => setKeepCopied(false), 2000);
+                            }).catch(() => setKeepManual(true));
+                          } catch {
+                            setKeepManual(true);
+                          }
                         }}
                       >
                         {keepCopied ? 'Copied' : 'Copy the link'}
@@ -2741,13 +2756,11 @@ export function XrShowApp() {
             <a
               className="xr-back-link"
               href={
-                view.builtEncoded
-                  ? `${import.meta.env.BASE_URL}?build=${view.builtEncoded}`
-                  : view.initialBuildEncoded
-                    ? `${import.meta.env.BASE_URL}?build=${encodeURIComponent(view.initialBuildEncoded)}`
-                    : concertActive
-                      ? `${import.meta.env.BASE_URL}?concert=detroit&act=${view.actIndex + 1}`
-                      : `${import.meta.env.BASE_URL}`
+                cleanShareableBuild
+                  ? `${import.meta.env.BASE_URL}?build=${cleanShareableBuild}`
+                  : concertActive
+                    ? `${import.meta.env.BASE_URL}?concert=detroit&act=${view.actIndex + 1}`
+                    : `${import.meta.env.BASE_URL}`
               }
             >
               {concertActive ? `← Back to StageForge Studio · Detroit Act ${activeAct.actNumber}` : '← Back to StageForge Studio'}
