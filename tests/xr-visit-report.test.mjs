@@ -247,4 +247,27 @@ test('Sprint 197: buildReportText accepts -dirty builds and sanitizes untrusted 
   for (const bad of ['Injected:', 'Secret Laptop', 'evil token', 'secret-sound', 'secret-device', 'client-vip-box', 'function Object', '\u202e', '\u2028', '\u2066', '\u0085']) {
     assert.ok(!hostileText.includes(bad), `unexpected token leaked: ${bad}`);
   }
+
+  // Long vrscale decimals round-trip from parseXrLinkSettings verbatim
+  const longLink = parseXrLinkSettings('?vrscale=0.6666667&vrhz=90&vrlook=light').label;
+  assert.match(buildReportText({ ...dirtyData, linkSettings: longLink }), /\nLink settings: vrscale 0\.6666667, vrhz 90, vrlook light$/);
+
+  // Continuous 84-section concert reports worst drop in Act 7 (beyond 64-section cap)
+  const manySections = Array.from({ length: 84 }, (_, idx) => ({
+    place: `Act ${Math.floor(idx / 12) + 1}`,
+    label: `Part ${idx + 1}`,
+    frames: 100,
+    late: idx === 83 ? 60 : 5,
+  }));
+  const lateDropText = buildReportText({ ...dirtyData, sections: manySections });
+  assert.match(lateDropText, /\nHardest moment: Act 7, Part 84, 40% on time\n/);
+
+  // Non-array sections and zero-width / bidi mark characters are sanitized safely
+  const zwText = buildReportText({
+    ...dirtyData,
+    places: ['Signal\u200bTower\u061c\ufeff'],
+    sections: null,
+  });
+  assert.match(zwText, /\nVisit: 1 s, SignalTower\n/);
+  assert.match(zwText, /\nHardest moment: none\n/);
 });

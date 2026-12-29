@@ -185,11 +185,14 @@ test('Sprint 196: resolveVerifiedCustomWalk isolates bad trajectory manifests (b
 
   // 1b. Non-portable & overlong ids fail closed at parseShowFileAsync (safe fallback to Signal Tower)
   for (const [label, badAlias] of [['overlong-id', badOverlong], ['traversal-id', badTraversal]]) {
+    let rejectedIdReads = 0;
     const badRec = await makeRec({ ...proSpec, assets: [badAlias] }, undefined, [encodedSha]);
     const badWalk = await resolveVerifiedCustomWalk('s196-bad', badRec, [encodedSha], [], emptyPool, async () => {
-      assert.fail(`${label}: must never read cache for schema-rejected trajectory id`);
+      rejectedIdReads++;
+      return null;
     });
     assert.equal(badWalk.isCustom, false, `${label}: falls back safely to Signal Tower`);
+    assert.equal(rejectedIdReads, 0, `${label}: must never read cache for schema-rejected trajectory id`);
     assert.equal(badWalk.spectacleAssets, undefined, label);
   }
 
@@ -220,11 +223,13 @@ test('Sprint 196: resolveVerifiedCustomWalk isolates bad trajectory manifests (b
   assert.match(rejectWalk.fallbackNotice ?? '', /1 drone trajectory asset was unavailable in local cache/);
 
   // 3. Unavailable/throwing crypto.subtle fails closed (never admits unverified bytes) and keeps walkthrough alive
-  const origDigest = globalThis.crypto.subtle.digest.bind(globalThis.crypto.subtle);
+  const subtle = globalThis.crypto.subtle;
+  const hadOwnDigest = Object.hasOwn(subtle, 'digest');
+  const origDigestDesc = hadOwnDigest ? Object.getOwnPropertyDescriptor(subtle, 'digest') : undefined;
   try {
     let subtleReads = 0;
     const cryptoRec = await makeRec({ ...proSpec, assets: [goodAlias, { ...goodAlias, id: 'good-alias-2' }] }, sharedStage, [glbSha, encodedSha]);
-    globalThis.crypto.subtle.digest = async () => { throw new Error('subtle unavailable'); };
+    subtle.digest = async () => { throw new Error('subtle unavailable'); };
     const cryptoWalk = await resolveVerifiedCustomWalk('s196-walk', cryptoRec, [glbSha, encodedSha], [], emptyPool, async (d) => {
       subtleReads++;
       return d === glbSha ? { bytes: glbBytes } : d === encodedSha ? { bytes: encoded } : null;
@@ -235,6 +240,7 @@ test('Sprint 196: resolveVerifiedCustomWalk isolates bad trajectory manifests (b
     assert.equal(subtleReads, 2, 'memoized failure prevents sibling alias re-read');
     assert.match(cryptoWalk.fallbackNotice ?? '', /failed VR binary\/metadata verification/);
   } finally {
-    globalThis.crypto.subtle.digest = origDigest;
+    if (hadOwnDigest && origDigestDesc) Object.defineProperty(subtle, 'digest', origDigestDesc);
+    else delete subtle.digest;
   }
 });

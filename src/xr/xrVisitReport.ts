@@ -18,8 +18,8 @@ const LIVE_SCALE_LABELS: Record<string, string> = {
 };
 const SAFE_BUILD_RE = /^(?:[0-9a-f]{4,40}(?:-dirty)?|dev)$/i;
 const SAFE_HEADSET_RE = /^(?:Quest(?: [0-9A-Za-z_]{1,16}(?: or 3S)?)?, browser \d{1,6}|(?:Chrome|Edge|Firefox) \d{1,6}|unknown browser)$/;
-const SAFE_LINK_TOKEN_RE = /^(?:vrscale (?:1|0\.\d{1,6})|vrhz (?:72|80|90|120)|vrlook (?:light|full))$/;
-const UNSAFE_TEXT_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
+const SAFE_LINK_TOKEN_RE = /^(?:vrscale (?:1|0\.\d{1,20})|vrhz (?:72|80|90|120)|vrlook (?:light|full))$/;
+const UNSAFE_TEXT_RE = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/g;
 
 function stripUnsafeText(value: unknown, maxLen = 64): string {
   if (typeof value !== 'string') return '';
@@ -229,7 +229,7 @@ function hardestMoment(sections: readonly VisitSection[]): string {
   if (!Array.isArray(sections)) return 'none';
   let hardest: VisitSection | null = null;
   let lowest = 100;
-  const limit = Math.min(sections.length, 64);
+  const limit = Math.min(sections.length, 256);
   for (let i = 0; i < limit; i++) {
     const section = sections[i];
     if (!section || section.frames < MIN_HARD_FRAMES || !section.late) continue;
