@@ -56,7 +56,7 @@ test('the report shows after a visit, copies its text, and sends and saves nothi
     'Drawing, most per eye', 'Looks held back to keep up', 'Hardest moment', 'Sound',
   ]);
   expect(reportKeys.at(-1)).toBe('Link settings');
-  expect(text).toMatch(/\nBuild: (?:[0-9a-f]{4,40}|dev)\n/i);
+  expect(text).toMatch(/\nBuild: (?:[0-9a-f]{4,40}(?:-dirty)?|dev)\n/i);
   expect(text).not.toMatch(/Mozilla|Windows|undefined|NaN/);
   expect(requests).toEqual([]);
   expect(await page.evaluate(() => Object.keys(localStorage).sort())).toEqual(keys);

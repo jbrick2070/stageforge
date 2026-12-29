@@ -206,3 +206,45 @@ test('Sprint 191: audio source history, sticky needed-tap, active headset time, 
   assert.match(shortText, /\nVisit: 1 s, Signal Tower\n/);
   assert.match(shortText, /\nSound: on \(synth\)\n/);
 });
+
+test('Sprint 197: buildReportText accepts -dirty builds and sanitizes untrusted direct inputs without breaking valid reports', () => {
+  const dirty = createVisitRecorder(QUEST, '', '15b397a-dirty');
+  dirty.sample(diagnostics(pacing(100, 5)), 0, 'Signal Tower', 'Opening', 'on', 1000, { audioSource: 'file' });
+  const dirtyData = dirty.finish(2000);
+  assert.equal(dirtyData.build, '15b397a-dirty');
+  assert.match(buildReportText(dirtyData), /\nBuild: 15b397a-dirty\n/);
+
+  // Model-less Quest header remains accepted
+  const modelLess = buildReportText({ ...dirtyData, headset: 'Quest, browser 41' });
+  assert.match(modelLess, /\nHeadset: Quest, browser 41\n/);
+
+  // Hostile direct caller input cannot forge lines, leak names, or hit prototype keys
+  const hostileText = buildReportText({
+    build: '15b397a\nInjected: yes',
+    headset: 'Secret Laptop Name\nBuild: evil',
+    linkSettings: 'vrscale 0.65, evil token, vrhz 90, vrlook light',
+    durationMs: 2000,
+    places: ['Signal Tower\r\nFake: 1\u202e\u2028X'],
+    pacing: { ...pacing(100, 50), liveScale: 'constructor' },
+    peakCalls: 120,
+    peakTriangles: 200_000,
+    fallbackStep: 0,
+    sound: 'secret-sound\nInjected: 2',
+    audioSources: ['file', 'evil', 'silent', 'file'],
+    inputTiers: ['tracked-pointer', 'secret-device', 'tracked-pointer'],
+    seats: ['foh', 'client-vip-box'],
+    sections: [{ place: 'Act 1\nSpoof: 1', label: 'Intro\u2066\u0085End', frames: 100, late: 50 }],
+  });
+  assert.match(hostileText, /\nBuild: dev\n/);
+  assert.match(hostileText, /\nHeadset: unknown browser\n/);
+  assert.match(hostileText, /\nVisit: 2 s, Signal TowerFake: 1X\n/);
+  assert.match(hostileText, /changes by itself: no\n/);
+  assert.match(hostileText, /\nHardest moment: Act 1Spoof: 1, IntroEnd, 50% on time\n/);
+  assert.match(hostileText, /\nSound: unknown \(file, then silent, then file\)\n/);
+  assert.match(hostileText, /\nInput: tracked-pointer\n/);
+  assert.match(hostileText, /\nSeats: foh\n/);
+  assert.match(hostileText, /\nLink settings: vrscale 0\.65, vrhz 90, vrlook light$/);
+  for (const bad of ['Injected:', 'Secret Laptop', 'evil token', 'secret-sound', 'secret-device', 'client-vip-box', 'function Object', '\u202e', '\u2028', '\u2066', '\u0085']) {
+    assert.ok(!hostileText.includes(bad), `unexpected token leaked: ${bad}`);
+  }
+});

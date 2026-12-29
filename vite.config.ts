@@ -1,9 +1,9 @@
-import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import { resolveBuildProvenance } from './scripts/build-provenance.mjs';
 import { stageForgePwa } from './scripts/xr2-pwa.mjs';
 import { htmlAssetReferences } from './src/pwa/swLogic.ts';
 import { SHOW_SCHEMA_FILES } from './src/schemas/registry.ts';
@@ -11,16 +11,7 @@ import { compactSharedShaderSources } from './scripts/compact-shared-shaders.mjs
 
 const schemaDir = new URL('./src/schemas/', import.meta.url);
 
-let buildSha = 'dev';
-try {
-  const out = execFileSync('git', ['rev-parse', '--short', 'HEAD'], {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'ignore'],
-  }).trim();
-  if (/^[0-9a-f]{4,40}$/i.test(out)) buildSha = out;
-} catch {
-  buildSha = 'dev';
-}
+const buildSha = resolveBuildProvenance();
 
 /** Skip emitting Three's default Emscripten build, which needs JS eval. */
 function localBasisTranscoder(): Plugin {

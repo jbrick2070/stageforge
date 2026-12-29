@@ -9,7 +9,28 @@ const MIN_HARD_FRAMES = 30;
 const ALLOWED_AUDIO_SOURCES = new Set(['file', 'authored-file', 'synth', 'silent'] as const);
 const ALLOWED_INPUT_TIERS = new Set(['gaze-dwell', 'transient-pointer', 'tracked-pointer', 'host'] as const);
 const ALLOWED_SEATS = new Set(['front-row', 'foh', 'on-stage', 'balcony', 'crowd', 'spot'] as const);
-const SAFE_BUILD_RE = /^(?:[0-9a-f]{4,40}|dev)$/i;
+const ALLOWED_SOUNDS = new Set(['on', 'muted', 'needs a tap', 'silent'] as const);
+const LIVE_SCALE_LABELS: Record<string, string> = {
+  on: 'yes',
+  checking: 'not needed yet',
+  unsupported: 'no, this browser ignores it',
+  off: 'no',
+};
+const SAFE_BUILD_RE = /^(?:[0-9a-f]{4,40}(?:-dirty)?|dev)$/i;
+const SAFE_HEADSET_RE = /^(?:Quest(?: [0-9A-Za-z_]{1,16}(?: or 3S)?)?, browser \d{1,6}|(?:Chrome|Edge|Firefox) \d{1,6}|unknown browser)$/;
+const SAFE_LINK_TOKEN_RE = /^(?:vrscale (?:1|0\.\d{1,6})|vrhz (?:72|80|90|120)|vrlook (?:light|full))$/;
+const UNSAFE_TEXT_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
+
+function stripUnsafeText(value: unknown, maxLen = 64): string {
+  if (typeof value !== 'string') return '';
+  return value.replace(UNSAFE_TEXT_RE, '').trim().slice(0, maxLen);
+}
+
+function sanitizeLinkSettings(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim()) return 'none';
+  const valid = value.split(', ').map(t => t.trim()).filter(t => SAFE_LINK_TOKEN_RE.test(t));
+  return valid.length > 0 ? valid.slice(0, 3).join(', ') : 'none';
+}
 
 function defaultBuildSha(): string {
   try {
@@ -205,31 +226,55 @@ export function reportSummary({ durationMs, activeDurationMs, pacing }: VisitDat
 }
 
 function hardestMoment(sections: readonly VisitSection[]): string {
+  if (!Array.isArray(sections)) return 'none';
   let hardest: VisitSection | null = null;
   let lowest = 100;
-  for (const section of sections) {
-    if (section.frames < MIN_HARD_FRAMES || !section.late) continue;
+  const limit = Math.min(sections.length, 64);
+  for (let i = 0; i < limit; i++) {
+    const section = sections[i];
+    if (!section || section.frames < MIN_HARD_FRAMES || !section.late) continue;
     const share = onTime(section.frames, section.late);
     if (share < lowest) { hardest = section; lowest = share; }
   }
-  return hardest ? `${[hardest.place, hardest.label].filter(Boolean).join(', ')}, ${lowest}% on time` : 'none';
+  if (!hardest) return 'none';
+  const place = stripUnsafeText(hardest.place);
+  const label = stripUnsafeText(hardest.label);
+  return `${[place, label].filter(Boolean).join(', ') || 'unknown'}, ${lowest}% on time`;
 }
 
 /** The whole report, one fact per line. */
 export function buildReportText(visit: VisitData): string {
   const { pacing } = visit;
   const off = SWITCHED_OFF.slice(0, visit.fallbackStep).filter(Boolean);
-  const resizes = { on: 'yes', checking: 'not needed yet', unsupported: 'no, this browser ignores it', off: 'no' }[pacing.liveScale];
+  const resizes = Object.prototype.hasOwnProperty.call(LIVE_SCALE_LABELS, pacing.liveScale)
+    ? LIVE_SCALE_LABELS[pacing.liveScale]
+    : 'no';
   const slowPage = pacing.late ? `, cause of ${percent(pacing.lateByWork / pacing.late)} of the late frames` : '';
-  const sources = visit.audioSources?.length ? visit.audioSources : (visit.audioSource ? [visit.audioSource] : []);
+  const sources = Array.isArray(visit.audioSources)
+    ? visit.audioSources.filter((s): s is VisitAudioSource => ALLOWED_AUDIO_SOURCES.has(s)).slice(0, 6)
+    : (visit.audioSource && ALLOWED_AUDIO_SOURCES.has(visit.audioSource) ? [visit.audioSource] : []);
   const hasNonSilent = sources.some(s => s !== 'silent');
   const sourcesText = sources.join(', then ');
-  const tapSuffix = visit.neededTap && visit.sound !== 'needs a tap' ? ', needed a tap' : '';
-  const soundLine = visit.sound === 'silent'
+  const safeSound = ALLOWED_SOUNDS.has(visit.sound) ? visit.sound : 'unknown';
+  const tapSuffix = visit.neededTap && safeSound !== 'needs a tap' ? ', needed a tap' : '';
+  const soundLine = safeSound === 'silent'
     ? (hasNonSilent ? `Sound: silent (${sourcesText})${tapSuffix}` : `Sound: silent${tapSuffix}`)
     : sourcesText
-      ? `Sound: ${visit.sound} (${sourcesText})${tapSuffix}`
-      : `Sound: ${visit.sound}${tapSuffix}`;
+      ? `Sound: ${safeSound} (${sourcesText})${tapSuffix}`
+      : `Sound: ${safeSound}${tapSuffix}`;
+  const safeInputTiers = Array.isArray(visit.inputTiers)
+    ? [...new Set(visit.inputTiers.filter((t): t is string => ALLOWED_INPUT_TIERS.has(t as 'gaze-dwell' | 'transient-pointer' | 'tracked-pointer' | 'host')))]
+    : [];
+  const safeSeats = Array.isArray(visit.seats)
+    ? [...new Set(visit.seats.filter((s): s is string => ALLOWED_SEATS.has(s as 'front-row' | 'foh' | 'on-stage' | 'balcony' | 'crowd' | 'spot')))]
+    : [];
+  const safePlaces = Array.isArray(visit.places)
+    ? visit.places.slice(0, 32).map(p => stripUnsafeText(p)).filter(Boolean)
+    : [];
+  const safeHeadset = typeof visit.headset === 'string' && SAFE_HEADSET_RE.test(visit.headset)
+    ? visit.headset
+    : 'unknown browser';
+  const safeLinkSettings = sanitizeLinkSettings(visit.linkSettings);
   const totalDurationMs = Math.max(0, visit.durationMs);
   const visitTiming = typeof visit.activeDurationMs === 'number' && totalDurationMs - visit.activeDurationMs > 5000
     ? `${duration(visit.activeDurationMs)} in headset (${duration(totalDurationMs)} total)`
@@ -237,8 +282,8 @@ export function buildReportText(visit: VisitData): string {
   const lines = [
     'StageForge headset report',
     `Build: ${visit.build && SAFE_BUILD_RE.test(visit.build) ? visit.build : defaultBuildSha()}`,
-    `Headset: ${visit.headset}`,
-    `Visit: ${visitTiming}, ${visit.places.join(', ')}`,
+    `Headset: ${safeHeadset}`,
+    `Visit: ${visitTiming}, ${safePlaces.join(', ')}`,
     `Speed: ${pacing.targetHz} pictures a second asked, ${onTime(pacing.frames, pacing.late)}% on time, longest wait ${Math.round(pacing.worstMs)} ms`,
     `Page's own work: ${pacing.workMs.toFixed(1)} of ${(1000 / pacing.targetHz).toFixed(1)} ms a frame${slowPage}`,
     `Sharpness: ${percent(pacing.scale)} now, ${percent(pacing.lowestScale)} lowest, changes by itself: ${resizes}`,
@@ -248,8 +293,8 @@ export function buildReportText(visit: VisitData): string {
     `Hardest moment: ${hardestMoment(visit.sections)}`,
     soundLine,
   ];
-  if (visit.inputTiers?.length) lines.push(`Input: ${visit.inputTiers.join(', ')}`);
-  if (visit.seats?.length) lines.push(`Seats: ${visit.seats.join(', ')}`);
-  lines.push(`Link settings: ${visit.linkSettings || 'none'}`);
+  if (safeInputTiers.length) lines.push(`Input: ${safeInputTiers.join(', ')}`);
+  if (safeSeats.length) lines.push(`Seats: ${safeSeats.join(', ')}`);
+  lines.push(`Link settings: ${safeLinkSettings}`);
   return lines.join('\n');
 }
