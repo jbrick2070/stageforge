@@ -689,10 +689,17 @@ export async function installFakeWebXr(page, options = {}) {
       disconnectController(index = 0) {
         const session = state.activeSession;
         if (!session || index < 0 || index >= session.inputSources.length) return false;
-        session.inputSources.splice(index, 1);
+        const [removed] = session.inputSources.splice(index, 1);
+        const event = new Event('inputsourceschange');
+        Object.defineProperties(event, { added: { value: [] }, removed: { value: [removed] } });
+        session.dispatchEvent(event);
         return true;
       },
       dispatchInput(type, index = 0) { state.activeSession?.dispatchInput(type, index); },
+      dispatchPrimary(index = 0) {
+        state.activeSession?.dispatchInput('select', index);
+        state.activeSession?.dispatchInput('selectend', index);
+      },
       // Gives a controller a Quest-style gamepad. `pressed` lists button numbers (4 is A or X, 5 is B or Y).
       // Every pulse the app asks for is recorded; `rejectPulse` makes the motor fail the way a busy one does.
       setGamepad(index = 0, { axes = [0, 0, 0, 0], pressed = [], haptics = true, rejectPulse = false } = {}) {

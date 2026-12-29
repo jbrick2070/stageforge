@@ -179,3 +179,95 @@ test('Sprint 155: drag threshold, red revert, turn/raise/size/copy, 1 undo per d
     tool.dispose();
   }
 });
+
+test('Sprint 184: off-plane drag fails closed, stick nudge cannot resurrect stale preview, reacquire restores, and release re-evaluates final ray', () => {
+  const arena = { ...EASY_KITS.empty, room: 'arena' };
+  const changes = [];
+  const tool = new XrStageBuild(arena, (next) => changes.push(next));
+  try {
+    // Seed a wing at x=9, z=0
+    tool.arm('w');
+    const [o1, d1] = aim([9, 6, 4], [9, 1.6, 0]);
+    tool.press(o1, d1);
+    assert.equal(tool.release(o1, d1), true);
+    assert.equal(changes.length, 1);
+
+    // 1. Valid drag -> aim off-plane (up at sky) -> release fails closed with zero undo/change
+    const [od1, dd1] = aim([9, 6, 4], [9, 1.2, 0]);
+    assert.equal(tool.press(od1, dd1), true);
+    const [odValid, ddValid] = aim([-9, 6, 4], [-9, 1.2, 0]);
+    assert.equal(tool.aim(odValid, ddValid), true);
+    const [odSky, ddSky] = aim([0, 2, 0], [0, 8, -1]);
+    assert.equal(tool.aim(odSky, ddSky), false);
+    assert.equal(tool.status().ok, false);
+    assert.equal(tool.release(), false);
+    assert.equal(tool.lastOutcome, 'invalid');
+    assert.equal(tool.result().pieces[0][2], 900);
+    assert.equal(changes.length, 1);
+    assert.equal(tool.undo(), true); // pops initial placement, not a bogus drag
+    assert.equal(tool.status().count, 0);
+
+    // Re-place wing at x=9, z=0 for remaining checks
+    tool.arm('w');
+    tool.press(o1, d1);
+    assert.equal(tool.release(o1, d1), true);
+    const changesAfterSeed = changes.length;
+
+    // 2. Stationary stick edit -> aim off-plane -> nudgeHeld stays invalid -> reacquire inside threshold restores & commits
+    assert.equal(tool.press(od1, dd1), true);
+    assert.equal(tool.nudgeHeld(1, 0), true);
+    const editedW = tool.result().pieces[0][5];
+    assert.equal(tool.aim(odSky, ddSky), false);
+    assert.equal(tool.nudgeHeld(0, 1), false);
+    assert.equal(tool.status().ok, false);
+    // Reacquire within DRAG_START_M (0.05 m from start)
+    const [odBack, ddBack] = aim([9, 6, 4], [9.05, 1.2, 0]);
+    assert.equal(tool.aim(odBack, ddBack), true);
+    assert.equal(tool.status().ok, true);
+    assert.equal(tool.release(odBack, ddBack), true);
+    assert.equal(tool.result().pieces[0][4], editedW);
+    assert.equal(tool.result().pieces[0][6], 20);
+    assert.equal(changes.length, changesAfterSeed + 1);
+
+    // 3. Stick edit -> aim off-plane -> release fails closed
+    const prevZ = tool.result().pieces[0][3];
+    assert.equal(tool.press(od1, dd1), true);
+    assert.equal(tool.nudgeHeld(0, 1), true);
+    assert.equal(tool.aim(odSky, ddSky), false);
+    assert.equal(tool.release(odSky, ddSky), false);
+    assert.equal(tool.lastOutcome, 'invalid');
+    assert.equal(tool.result().pieces[0][6], 20);
+    assert.equal(tool.result().pieces[0][3], prevZ);
+
+    // 4. Final release ray wins over earlier valid aim (no intervening aim call)
+    assert.equal(tool.press(od1, dd1), true);
+    assert.equal(tool.aim(odValid, ddValid), true);
+    assert.equal(tool.release(odSky, ddSky), false);
+    assert.equal(tool.lastOutcome, 'invalid');
+    assert.equal(tool.result().pieces[0][2], 900);
+
+    // Valid final release ray moves directly to the final spot
+    assert.equal(tool.press(od1, dd1), true);
+    const [odFinal, ddFinal] = aim([-9, 6, 4], [-9, 1.2, 0]);
+    assert.equal(tool.release(odFinal, ddFinal), true);
+    assert.equal(tool.result().pieces[0][2], -900);
+
+    // 5. Armed placement re-evaluates final release pose
+    tool.arm('b');
+    const [obValid, dbValid] = aim([9, 6, 4], [9, 1.6, 0]);
+    tool.press(obValid, dbValid);
+    assert.equal(tool.status().ok, true);
+    assert.equal(tool.release(odSky, ddSky), false);
+    assert.equal(tool.lastOutcome, 'invalid');
+    assert.equal(tool.status().count, 1);
+    assert.equal(tool.status().armed, 'b');
+    tool.disarm();
+
+    // 6. Stationary click-to-select still works
+    assert.equal(tool.press(odFinal, ddFinal), true);
+    assert.equal(tool.release(odFinal, ddFinal), false);
+    assert.equal(tool.lastOutcome, 'select');
+  } finally {
+    tool.dispose();
+  }
+});

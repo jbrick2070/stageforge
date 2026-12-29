@@ -229,6 +229,7 @@ export class WebXrShowScene {
   private readonly buildControls: readonly XrShowButton[] = buildStageBuildControls();
   private buildTool: XrStageBuild | null = null;
   private buildHoldSource: XRInputSource | null = null;
+  private buildSelectSource: XRInputSource | null = null;
   private buildLookAwaySince = NaN;
   private buildHeadX = NaN;
   private buildHeadZ = NaN;
@@ -366,6 +367,7 @@ export class WebXrShowScene {
     session.addEventListener('selectend', this.handleSelectEnd);
     session.addEventListener('squeezestart', this.handleSqueezeStart);
     session.addEventListener('squeezeend', this.handleSqueezeEnd);
+    session.addEventListener('inputsourceschange', this.handleInputSourcesChange);
     session.addEventListener('end', this.handleSessionEnd);
   }
 
@@ -407,6 +409,7 @@ export class WebXrShowScene {
   public setBuildTool(tool: XrStageBuild | null) {
     this.cancelSpot();
     this.buildHoldSource = null;
+    this.buildSelectSource = null;
     this.buildLookAwaySince = NaN;
     if (this.buildTool && this.buildTool !== tool) {
       this.buildTool.cancelHold();
@@ -469,11 +472,21 @@ export class WebXrShowScene {
   private cancelBuildHold() {
     if (!this.buildHoldSource) return;
     this.buildHoldSource = null;
+    this.buildSelectSource = null;
     this.heldStick.latchedX = false;
     this.heldStick.latchedY = false;
     this.buildTool?.cancelHold();
     this.dirty = true;
   }
+
+  private readonly handleInputSourcesChange = (event: XRInputSourcesChangeEvent) => {
+    if (this.buildHoldSource && event.removed.includes(this.buildHoldSource)) {
+      this.cancelBuildHold();
+    }
+    if (this.squeezeSource && event.removed.includes(this.squeezeSource)) {
+      this.cancelSpot();
+    }
+  };
 
   private readonly handleSessionEnd = () => {
     this.cancelSpot();
@@ -595,6 +608,7 @@ export class WebXrShowScene {
           this.buildTool.press(pose.position, xrRayForward(pose.orientation, this.spotRayDirection));
           if (this.buildTool.status().holding) {
             this.buildHoldSource = source;
+            this.buildSelectSource = null;
             this.heldStick.latchedX = false;
             this.heldStick.latchedY = false;
           } else if (this.buildTool.lastOutcome === 'placed') {
@@ -638,6 +652,10 @@ export class WebXrShowScene {
   };
 
   private readonly handleSelect = (event: XRInputSourceEvent) => {
+    if (this.buildHoldSource && event.inputSource === this.buildHoldSource) {
+      this.buildSelectSource = event.inputSource;
+      return;
+    }
     const id = this.selectDown.get(event.inputSource);
     if (!id || !this.inputEnabled) return;
     this.selectDown.set(event.inputSource, null);
@@ -648,14 +666,16 @@ export class WebXrShowScene {
     this.selectDown.delete(event.inputSource);
     if (event.inputSource === this.buildHoldSource) {
       const source = event.inputSource;
+      const completed = this.buildSelectSource === source;
       this.buildHoldSource = null;
+      this.buildSelectSource = null;
       this.heldStick.latchedX = false;
       this.heldStick.latchedY = false;
       const pose = event.frame?.getPose(source.targetRaySpace, this.referenceSpace)?.transform;
-      if (!pose || !this.inputEnabled || !this.buildTool) {
+      if (!completed || !pose || !this.inputEnabled || !this.buildTool) {
         this.buildTool?.cancelHold();
       } else {
-        this.buildTool.release();
+        this.buildTool.release(pose.position, xrRayForward(pose.orientation, this.spotRayDirection));
         if (this.buildTool.lastOutcome === 'placed') {
           pulseXrShowHaptic(source, true);
         } else if (this.buildTool.lastOutcome === 'invalid') {
@@ -1586,6 +1606,7 @@ export class WebXrShowScene {
     this.session.removeEventListener('selectend', this.handleSelectEnd);
     this.session.removeEventListener('squeezestart', this.handleSqueezeStart);
     this.session.removeEventListener('squeezeend', this.handleSqueezeEnd);
+    this.session.removeEventListener('inputsourceschange', this.handleInputSourcesChange);
     this.session.removeEventListener('end', this.handleSessionEnd);
     this.root.removeFromParent();
     this.menu.geometry.dispose();

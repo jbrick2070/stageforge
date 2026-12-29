@@ -225,6 +225,7 @@ export class XrStageBuild {
   private dragOffsetZ = 0;
   private dragMoved = false;
   private dragEdited = false;
+  private dragOffPlane = false;
   private dragTuple: EasyPieceTuple | null = null;
   private previewTuple: EasyPieceTuple | null = null;
   private previewOk = false;
@@ -303,6 +304,7 @@ export class XrStageBuild {
     this.dragId = null;
     this.dragMoved = false;
     this.dragEdited = false;
+    this.dragOffPlane = false;
     this.dragTuple = null;
   }
 
@@ -435,9 +437,24 @@ export class XrStageBuild {
   public aim(origin: XrPoint3, direction: XrPoint3): boolean {
     if (this.holding && this.dragId !== null && this.dragTuple) {
       const planeHit = this.rayToPlaneY(origin, direction, this.dragPlaneY);
-      if (!planeHit) return false;
+      if (!planeHit) {
+        this.dragOffPlane = true;
+        this.previewTuple = null;
+        this.previewOk = false;
+        this.syncVisuals();
+        return false;
+      }
+      const wasOffPlane = this.dragOffPlane;
+      this.dragOffPlane = false;
       const dist = Math.hypot(planeHit.x - this.dragStartX, planeHit.z - this.dragStartZ);
-      if (!this.dragMoved && dist < DRAG_START_M) return this.previewOk;
+      if (!this.dragMoved && dist < DRAG_START_M) {
+        if (this.dragEdited && (wasOffPlane || !this.previewTuple)) {
+          this.previewTuple = this.dragTuple;
+          this.previewOk = this.validateCandidate(this.dragTuple, this.dragId);
+          this.syncVisuals();
+        }
+        return this.previewOk;
+      }
       this.dragMoved = true;
       const targetX = planeHit.x + this.dragOffsetX;
       const targetZ = planeHit.z + this.dragOffsetZ;
@@ -515,6 +532,7 @@ export class XrStageBuild {
         this.dragOffsetZ = piece[3] / 100 - hit.point.z;
         this.dragMoved = false;
         this.dragEdited = false;
+        this.dragOffPlane = false;
         this.dragTuple = [...piece] as EasyPieceTuple;
         this.previewTuple = null;
         this.previewOk = true;
@@ -556,10 +574,13 @@ export class XrStageBuild {
     return false;
   }
 
-  public release(): boolean {
+  public release(origin?: XrPoint3, direction?: XrPoint3): boolean {
     if (!this.holding) {
       this.lastOutcome = 'none';
       return false;
+    }
+    if (origin && direction) {
+      this.aim(origin, direction);
     }
     this.holding = false;
     if (this.dragId !== null) {
@@ -668,6 +689,13 @@ export class XrStageBuild {
       }
       this.dragEdited = true;
       this.dragTuple = next;
+      if (this.dragOffPlane) {
+        this.previewTuple = null;
+        this.previewOk = false;
+        this.showError();
+        this.syncVisuals();
+        return false;
+      }
       this.previewTuple = next;
       this.previewOk = this.validateCandidate(next, this.dragId);
       if (!this.previewOk) this.showError();

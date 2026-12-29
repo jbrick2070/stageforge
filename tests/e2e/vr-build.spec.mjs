@@ -97,7 +97,7 @@ test('Sprint 154: BUILD -> Wing -> DONE rebuilds twice, CANCEL restores, and sys
     });
     await waitFrames(page, 3);
     await page.screenshot({ path: info.outputPath('s154-build-view.png') });
-    await page.evaluate(() => window.__fakeWebXr.dispatchInput('selectend', 0));
+    await page.evaluate(() => window.__fakeWebXr.dispatchPrimary(0));
     await waitFrames(page, 3);
     expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().build.count)).toBe(1);
 
@@ -129,7 +129,7 @@ test('Sprint 154: BUILD -> Wing -> DONE rebuilds twice, CANCEL restores, and sys
       window.__fakeWebXr.dispatchInput('selectstart', 0);
     });
     await waitFrames(page, 2);
-    await page.evaluate(() => window.__fakeWebXr.dispatchInput('selectend', 0));
+    await page.evaluate(() => window.__fakeWebXr.dispatchPrimary(0));
     await waitFrames(page, 2);
     expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().build.count)).toBe(2);
     await finishBuildMode(page, 'build:cancel');
@@ -146,7 +146,7 @@ test('Sprint 154: BUILD -> Wing -> DONE rebuilds twice, CANCEL restores, and sys
       window.__fakeWebXr.dispatchInput('selectstart', 0);
     });
     await waitFrames(page, 2);
-    await page.evaluate(() => window.__fakeWebXr.dispatchInput('selectend', 0));
+    await page.evaluate(() => window.__fakeWebXr.dispatchPrimary(0));
     await waitFrames(page, 2);
     // Start a hold that won't be finished
     await page.evaluate(() => {
@@ -252,7 +252,7 @@ test('Sprint 154: controller connected blocks gaze dwell from pressing CANCEL on
       window.__fakeWebXr.dispatchInput('selectstart', 0);
     });
     await waitFrames(page, 2);
-    await page.evaluate(() => window.__fakeWebXr.dispatchInput('selectend', 0));
+    await page.evaluate(() => window.__fakeWebXr.dispatchPrimary(0));
     await waitFrames(page, 2);
     expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().build.count)).toBe(1);
 
@@ -298,7 +298,7 @@ test('Sprint 155: drag, held-stick turn without viewer snap-turn, second-press m
       window.__fakeWebXr.dispatchInput('selectstart', 0);
     });
     await waitFrames(page, 2);
-    await page.evaluate(() => window.__fakeWebXr.dispatchInput('selectend', 0));
+    await page.evaluate(() => window.__fakeWebXr.dispatchPrimary(0));
     await waitFrames(page, 3);
     expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().build.count)).toBe(1);
     const pulsesBefore = await page.evaluate(() => window.__fakeWebXr.pulses().length);
@@ -321,7 +321,7 @@ test('Sprint 155: drag, held-stick turn without viewer snap-turn, second-press m
     await waitFrames(page, 3);
     expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.yawOffsetDeg)).toBe(yawBefore);
     // Release trigger while stick is still pushed -> piece commits, viewer does NOT turn
-    await page.evaluate(() => window.__fakeWebXr.dispatchInput('selectend', 0));
+    await page.evaluate(() => window.__fakeWebXr.dispatchPrimary(0));
     await waitFrames(page, 3);
     expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.yawOffsetDeg)).toBe(yawBefore);
     const movedPiece = await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.buildToolStatus.hint);
@@ -351,7 +351,7 @@ test('Sprint 155: drag, held-stick turn without viewer snap-turn, second-press m
     await page.evaluate(() => {
       window.__fakeWebXr.aimControllerFrom([9, 5, 4], [9, 1.6, 0], 0);
       window.__fakeWebXr.dispatchInput('selectstart', 0);
-      window.__fakeWebXr.dispatchInput('selectend', 0);
+      window.__fakeWebXr.dispatchPrimary(0);
     });
     await waitFrames(page, 3);
 
@@ -397,7 +397,7 @@ test('Sprint 156: keep VR-built stage across DONE, reload, mid-build reload, CAN
       window.__fakeWebXr.dispatchInput('selectstart', 0);
     });
     await waitFrames(page, 2);
-    await page.evaluate(() => window.__fakeWebXr.dispatchInput('selectend', 0));
+    await page.evaluate(() => window.__fakeWebXr.dispatchPrimary(0));
     await waitFrames(page, 2);
     const midBuildUrl = page.url();
     expect(midBuildUrl).toContain('build=');
@@ -429,7 +429,7 @@ test('Sprint 156: keep VR-built stage across DONE, reload, mid-build reload, CAN
       window.__fakeWebXr.dispatchInput('selectstart', 0);
     });
     await waitFrames(page, 2);
-    await page.evaluate(() => window.__fakeWebXr.dispatchInput('selectend', 0));
+    await page.evaluate(() => window.__fakeWebXr.dispatchPrimary(0));
     await waitFrames(page, 2);
     expect(page.url()).not.toBe(preCancelUrl);
     await finishBuildMode(page, 'build:cancel');
@@ -444,7 +444,7 @@ test('Sprint 156: keep VR-built stage across DONE, reload, mid-build reload, CAN
       window.__fakeWebXr.dispatchInput('selectstart', 0);
     });
     await waitFrames(page, 2);
-    await page.evaluate(() => window.__fakeWebXr.dispatchInput('selectend', 0));
+    await page.evaluate(() => window.__fakeWebXr.dispatchPrimary(0));
     await waitFrames(page, 2);
     await page.evaluate(() => window.__fakeWebXr.systemExit());
     await page.waitForFunction(() => window.stageforgeXrShowProbe.read().mode === 'landing', undefined, { timeout: 15_000 });
@@ -482,7 +482,7 @@ test('Sprint 156: keep VR-built stage across DONE, reload, mid-build reload, CAN
       window.__fakeWebXr.dispatchInput('selectstart', 0);
     });
     await waitFrames(page, 2);
-    await page.evaluate(() => window.__fakeWebXr.dispatchInput('selectend', 0));
+    await page.evaluate(() => window.__fakeWebXr.dispatchPrimary(0));
     await waitFrames(page, 2);
     expect(page.url()).toContain('build=');
     expect(page.url()).not.toContain('walk=');
@@ -514,7 +514,7 @@ test('Sprint 156: keep VR-built stage across DONE, reload, mid-build reload, CAN
       window.__fakeWebXr.dispatchInput('selectstart', 0);
     });
     await waitFrames(page, 2);
-    await page.evaluate(() => window.__fakeWebXr.dispatchInput('selectend', 0));
+    await page.evaluate(() => window.__fakeWebXr.dispatchPrimary(0));
     await waitFrames(page, 2);
     await finishBuildMode(page, 'build:done');
     await page.evaluate(() => window.__fakeWebXr.systemExit());
@@ -535,6 +535,92 @@ test('Sprint 156: keep VR-built stage across DONE, reload, mid-build reload, CAN
     await page.getByTestId('easy-undo').click();
     await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.rig()?.venue)).toBe('club');
     await expect.poll(() => page.evaluate(() => window.stageforgeProbe?.rig()?.platforms?.length ?? 0)).toBe(1);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('Sprint 184: off-plane release, cancel-only selectend, unrelated select, disconnect, and visibility hide cancel without mutating URL', async ({ browser }) => {
+  test.setTimeout(180_000);
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await ctx.newPage();
+  try {
+    await enterBuildUrl(page, `/xr-show.html?build=${EMPTY_ARENA}&probe&no-sw`);
+    await startBuildMode(page);
+    await page.evaluate(() => window.__fakeWebXr.connectController(1));
+    const initialUrl = page.url();
+
+    // 1. Cancel-only selectend (no select) on armed Wing -> cancels without placing or mutating URL
+    await page.evaluate(() => window.stageforgeXrShowProbe.transientPointer('build:add-w', 'transient-pointer'));
+    await waitFrames(page, 2);
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([9, 5, 4], [9, 1.6, 0], 0);
+      window.__fakeWebXr.dispatchInput('selectstart', 0);
+    });
+    await waitFrames(page, 2);
+    // Unrelated controller 1 firing select must NOT complete controller 0's hold
+    await page.evaluate(() => {
+      window.__fakeWebXr.dispatchInput('select', 1);
+      window.__fakeWebXr.dispatchInput('selectend', 0);
+    });
+    await waitFrames(page, 2);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().build.count)).toBe(0);
+    expect(page.url()).toBe(initialUrl);
+
+    // 2. Place one Wing legitimately via select + selectend
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([9, 5, 4], [9, 1.6, 0], 0);
+      window.__fakeWebXr.dispatchInput('selectstart', 0);
+    });
+    await waitFrames(page, 2);
+    await page.evaluate(() => window.__fakeWebXr.dispatchPrimary(0));
+    await waitFrames(page, 2);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().build.count)).toBe(1);
+    const urlAfterPlace = page.url();
+
+    // 3. Valid drag -> aim off-plane at sky -> select + selectend fails closed, no move or URL change
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([9, 5, 4], [9, 1.2, 0], 0);
+      window.__fakeWebXr.dispatchInput('selectstart', 0);
+    });
+    await waitFrames(page, 2);
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([-9, 5, 4], [-9, 1.2, 0], 0);
+    });
+    await waitFrames(page, 2);
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([0, 2, 0], [0, 8, -1], 0);
+      window.__fakeWebXr.dispatchPrimary(0);
+    });
+    await waitFrames(page, 2);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().build.count)).toBe(1);
+    expect(page.url()).toBe(urlAfterPlace);
+
+    // 4. Controller disconnect mid-hold cancels via inputsourceschange
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([9, 5, 4], [9, 1.2, 0], 0);
+      window.__fakeWebXr.dispatchInput('selectstart', 0);
+    });
+    await waitFrames(page, 2);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.buildHoldActive)).toBe(true);
+    await page.evaluate(() => window.__fakeWebXr.disconnectController(0));
+    await waitFrames(page, 2);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.buildHoldActive)).toBe(false);
+    expect(page.url()).toBe(urlAfterPlace);
+
+    // 5. Visibility hidden mid-hold cancels cleanly
+    await page.evaluate(() => window.__fakeWebXr.connectController(0));
+    await waitFrames(page, 2);
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([9, 5, 4], [9, 1.2, 0], 0);
+      window.__fakeWebXr.dispatchInput('selectstart', 0);
+    });
+    await waitFrames(page, 2);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.buildHoldActive)).toBe(true);
+    await page.evaluate(() => window.__fakeWebXr.setVisibility('hidden'));
+    await waitFrames(page, 2);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.buildHoldActive)).toBe(false);
+    expect(page.url()).toBe(urlAfterPlace);
   } finally {
     await ctx.close();
   }
