@@ -1301,6 +1301,7 @@ export class WebXrShowScene {
     // eye and can keep its previous pose when the runtime loses tracking.
     const head = frame.getViewerPose(this.referenceSpace)?.transform;
     if (!head) {
+      this.pacing.pause();
       this.inputEnabled = false;
       this.cancelSpot();
       this.cancelBuildHold();

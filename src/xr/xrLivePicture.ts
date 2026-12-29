@@ -123,11 +123,29 @@ export function createXrLivePicture(
     foveation = edges[step];
     renderer.xr.setFoveation(foveation);
   };
+  const fallBackToEdges = () => {
+    if (live === 'unsupported') return;
+    // The browser ignored, lacked, or rejected viewport scaling, so every pixel is being drawn.
+    live = 'unsupported';
+    scale = lowest = wanted = 1;
+    checkFrames = 0;
+    pace = createPaceState(picture.start < 1 ? 0 : edges.length - 1, edges.length - 1);
+    softenEdges(pace.step);
+  };
   const askForSize = (frame: XRFrame): boolean => {
     const space = renderer.xr.getReferenceSpace();
     const views = space && frame.getViewerPose(space)?.views;
-    if (!views) return false;
-    for (const view of views) view.requestViewportScale?.(wanted);
+    if (!views || views.length === 0) return false;
+    if (!views.every(v => typeof v.requestViewportScale === 'function')) {
+      fallBackToEdges();
+      return false;
+    }
+    try {
+      for (const view of views) view.requestViewportScale!(wanted);
+    } catch {
+      fallBackToEdges();
+      return false;
+    }
     return true;
   };
   const followSize = (frame: XRFrame, width: number) => {
@@ -144,10 +162,7 @@ export function createXrLivePicture(
         checkFrames = 0;
       } else if (--checkFrames === 0) {
         // The browser ignored the request, so every pixel is being drawn. Soften the edges to win some time back.
-        live = 'unsupported';
-        scale = lowest = 1;
-        pace = createPaceState(picture.start < 1 ? 0 : edges.length - 1, edges.length - 1);
-        softenEdges(pace.step);
+        fallBackToEdges();
       }
     }
   };

@@ -155,3 +155,106 @@ test('the size is only changed where the browser can do it', () => {
     if (had) Object.defineProperty(globalThis, 'XRView', had); else delete globalThis.XRView;
   }
 });
+
+test('Sprint 189: missing requestViewportScale on one or all views latches unsupported and softens edges once', () => {
+  for (const views of [[{}, {}], [{ requestViewportScale() { assert.fail('must not call partial view'); } }, {}]]) {
+    const foveation = [];
+    const renderer = { xr: { getReferenceSpace: () => ({}), setFoveation: value => foveation.push(value) } };
+    const pacing = createXrLivePicture(renderer, { frameRate: 72 }, QUEST, () => true);
+    const frame = { getViewerPose: () => ({ views }) };
+    const eye = { viewport: { width: 1000 } };
+    for (let i = 1; i <= 20; i++) {
+      pacing.begin(i * FRAME, frame, { cameras: [eye, eye] });
+      pacing.end(2);
+    }
+    const diag = pacing.diagnostics();
+    assert.equal(diag.liveScale, 'unsupported');
+    assert.equal(diag.scale, 1);
+    assert.equal(diag.lowestScale, 1);
+    assert.deepEqual(foveation, [1]);
+  }
+});
+
+test('Sprint 189: empty views wait without latching unsupported', () => {
+  const foveation = [];
+  const asked = [];
+  const view = { requestViewportScale: value => asked.push(value) };
+  const renderer = { xr: { getReferenceSpace: () => ({}), setFoveation: value => foveation.push(value) } };
+  const pacing = createXrLivePicture(renderer, { frameRate: 72 }, QUEST, () => true);
+  const eye = { viewport: { width: 1000 } };
+  pacing.begin(FRAME, { getViewerPose: () => ({ views: [] }) }, { cameras: [eye, eye] });
+  assert.equal(pacing.diagnostics().liveScale, 'checking');
+  assert.deepEqual(foveation, []);
+  eye.viewport.width = 750;
+  for (let i = 2; i <= 5; i++) {
+    pacing.begin(i * FRAME, { getViewerPose: () => ({ views: [view, view] }) }, { cameras: [eye, eye] });
+    pacing.end(2);
+  }
+  assert.equal(pacing.diagnostics().liveScale, 'on');
+  assert.deepEqual(asked, [0.75, 0.75]);
+});
+
+test('Sprint 189: throwing requestViewportScale latches unsupported cleanly on first frame and mid-session', () => {
+  let calls = 0;
+  const foveation = [];
+  const view = { requestViewportScale() { calls++; throw new Error('rejected'); } };
+  const renderer = { xr: { getReferenceSpace: () => ({}), setFoveation: value => foveation.push(value) } };
+  const pacing = createXrLivePicture(renderer, { frameRate: 72 }, QUEST, () => true);
+  const frame = { getViewerPose: () => ({ views: [view, view] }) };
+  const eye = { viewport: { width: 1000 } };
+  for (let i = 1; i <= 20; i++) {
+    pacing.begin(i * FRAME, frame, { cameras: [eye, eye] });
+    pacing.end(2);
+  }
+  assert.equal(calls, 1);
+  assert.equal(pacing.diagnostics().liveScale, 'unsupported');
+  assert.equal(pacing.diagnostics().scale, 1);
+  assert.equal(pacing.diagnostics().lowestScale, 1);
+  assert.deepEqual(foveation, [1]);
+
+  // Mid-session throw after liveScale === 'on'
+  let shouldThrow = false;
+  let midCalls = 0;
+  const midFoveation = [];
+  const midView = {
+    requestViewportScale(value) {
+      midCalls++;
+      if (shouldThrow) throw new Error('late rejection');
+      midEye.viewport.width = 1000 * value;
+    },
+  };
+  const midEye = { viewport: { width: 1000 } };
+  const midRenderer = { xr: { getReferenceSpace: () => ({}), setFoveation: value => midFoveation.push(value) } };
+  const midPacing = createXrLivePicture(midRenderer, { frameRate: 72 }, QUEST, () => true);
+  const midFrame = { getViewerPose: () => ({ views: [midView, midView] }) };
+  let now = 0;
+  for (let i = 0; i < 20; i++) {
+    now += FRAME;
+    midPacing.begin(now, midFrame, { cameras: [midEye, midEye] });
+    midPacing.end(2);
+  }
+  assert.equal(midPacing.diagnostics().liveScale, 'on');
+  shouldThrow = true;
+  const before = midCalls;
+  for (let i = 0; i < 10; i++) {
+    now += FRAME * 2;
+    midPacing.begin(now, midFrame, { cameras: [midEye, midEye] });
+    midPacing.end(2);
+  }
+  assert.equal(midCalls, before + 1);
+  assert.equal(midPacing.diagnostics().liveScale, 'unsupported');
+  assert.equal(midPacing.diagnostics().scale, 1);
+  assert.deepEqual(midFoveation, [1]);
+});
+
+test('Sprint 189: consecutive pause() calls during tracking loss are idempotent and prevent stall spikes', () => {
+  const visit = headset(QUEST);
+  visit.run(20);
+  visit.pacing.pause();
+  visit.now += 20_000;
+  visit.pacing.pause();
+  visit.now += 20_000;
+  const back = visit.run(10);
+  assert.equal(back.late, 0);
+  assert.ok(back.worstMs < 100);
+});

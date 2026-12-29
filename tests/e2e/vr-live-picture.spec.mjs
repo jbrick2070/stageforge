@@ -68,3 +68,50 @@ test('a browser that ignores the request gets softer edges, and the next visit r
   expect(await pacing(page)).toMatchObject({ liveScale: 'off', scale: 0.75 });
   expect((await headset(page)).scaleFactor).toBe(0.75);
 });
+
+test('Sprint 189: a runtime that throws from requestViewportScale falls back to softer edges without errors @serial-perf', async ({ page }) => {
+  test.setTimeout(120_000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await installFakeWebXr(page, { viewportScaling: true, minFrameMs: 13 });
+  await page.addInitScript(() => {
+    let calls = 0;
+    window.__throwingScaleCalls = () => calls;
+    const origRequestSession = navigator.xr.requestSession.bind(navigator.xr);
+    navigator.xr.requestSession = async (...args) => {
+      const session = await origRequestSession(...args);
+      const origRaf = session.requestAnimationFrame.bind(session);
+      session.requestAnimationFrame = cb => origRaf((time, frame) => {
+        if (frame) {
+          const origGetPose = frame.getViewerPose.bind(frame);
+          frame.getViewerPose = space => {
+            const pose = origGetPose(space);
+            if (pose?.views) {
+              for (const view of pose.views) {
+                view.requestViewportScale = () => {
+                  calls++;
+                  throw new DOMException('Viewport scaling rejected', 'NotSupportedError');
+                };
+              }
+            }
+            return pose;
+          };
+        }
+        return cb(time, frame);
+      });
+      return session;
+    };
+  });
+  await page.goto('/xr-show.html?show=signal-tower&probe&no-sw');
+  await enter(page);
+  const state = await pacing(page);
+  expect(state).toMatchObject({ liveScale: 'unsupported', scale: 1, lowestScale: 1 });
+  expect(state.foveation).toBeGreaterThan(0.65);
+  expect(state.frames).toBeGreaterThan(5);
+  const callsAfterEnter = await page.evaluate(() => window.__throwingScaleCalls());
+  expect(callsAfterEnter).toBe(1);
+  await page.waitForTimeout(400);
+  expect(await page.evaluate(() => window.__throwingScaleCalls())).toBe(1);
+  expect((await pacing(page)).frames).toBeGreaterThan(state.frames);
+  expect(errors).toEqual([]);
+});
