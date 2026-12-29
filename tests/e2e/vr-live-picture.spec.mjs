@@ -39,7 +39,17 @@ test('the picture starts at three quarters and gets smaller when frames come lat
   // Both eyes are really drawn smaller, each in its own half of the full-size picture.
   const drawn = await page.evaluate(() => new Promise(resolve => {
     window.__watchViewports = true;
-    setTimeout(() => { window.__watchViewports = false; resolve([...window.__viewports]); }, 300);
+    const started = performance.now();
+    const check = () => {
+      const elapsed = performance.now() - started;
+      if (elapsed >= 300 && (window.__viewports.size >= 2 || elapsed >= 2000)) {
+        window.__watchViewports = false;
+        resolve([...window.__viewports]);
+        return;
+      }
+      setTimeout(check, 50);
+    };
+    setTimeout(check, 300);
   }));
   expect(drawn).toEqual(expect.arrayContaining(['0,0,384,384', '512,0,384,384']));
   expect(drawn).not.toContain('0,0,512,512');

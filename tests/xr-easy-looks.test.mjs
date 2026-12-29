@@ -123,3 +123,21 @@ test('Sprint 185: buildXrLookDeck appends sanitized extraLooks, preserves 4-arg 
   assert.equal(midFade.laser.audienceScan, false);
   assert.equal(midFade.atmo.co2Active, false);
 });
+
+test('Wave 1B (M1): only built-in looks set builtIn provenance, never user cues with spoofed ids', () => {
+  const base = structuredClone(INITIAL_SHOW_STATE);
+  const easyEntries = buildEasyXrLookEntries(base);
+  const spoofedCues = [
+    { id: 'auto', name: 'Secret Club Show', fadeSeconds: 1, state: base },
+    { id: 'stage-look', name: 'Private Client Venue', fadeSeconds: 1, state: base },
+    { id: 'recorded-take', name: 'Unreleased Song', fadeSeconds: 1, state: base },
+    { id: 'easy-look:custom', name: 'NDA Festival', fadeSeconds: 1, state: base },
+  ];
+  const deck = buildXrLookDeck(true, base, spoofedCues, true, easyEntries);
+  const builtIns = deck.filter((entry) => entry.builtIn === true);
+  assert.equal(builtIns.length, 3 + easyEntries.length);
+  const cueEntries = deck.slice(-spoofedCues.length);
+  for (const entry of cueEntries) {
+    assert.equal(entry.builtIn, undefined, `cue ${entry.id} must not be marked builtIn`);
+  }
+});

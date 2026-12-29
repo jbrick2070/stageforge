@@ -89,8 +89,13 @@ export function createVisitRecorder(userAgent: string, linkSettings = '', build?
   let startedAt = NaN;
   let lastSampleAt = -Infinity;
   let pacing: XrPacingDiagnostics | null = null;
+  let totalFrames = 0;
+  let totalLate = 0;
+  let totalLateByWork = 0;
+  let worstMs = 0;
   let prevFrames = 0;
   let prevLate = 0;
+  let prevLateByWork = 0;
   let peakCalls = 0;
   let peakTriangles = 0;
   let step = 0;
@@ -122,20 +127,27 @@ export function createVisitRecorder(userAgent: string, linkSettings = '', build?
       const key = `${place}|${label}`;
       let section = sections.get(key);
       if (!section) sections.set(key, section = { place, label, frames: 0, late: 0 });
-      const deltaFrames = next.frames >= prevFrames ? next.frames - prevFrames : next.frames;
-      const deltaLate = next.late >= prevLate ? next.late - prevLate : next.late;
+      const deltaFrames = Math.max(0, next.frames >= prevFrames ? next.frames - prevFrames : next.frames);
+      const deltaLate = Math.max(0, next.late >= prevLate ? next.late - prevLate : next.late);
+      const deltaLateByWork = Math.max(0, next.lateByWork >= prevLateByWork ? next.lateByWork - prevLateByWork : next.lateByWork);
       prevFrames = next.frames;
       prevLate = next.late;
-      section.frames += Math.max(0, deltaFrames);
-      section.late += Math.max(0, deltaLate);
+      prevLateByWork = next.lateByWork;
+      totalFrames += deltaFrames;
+      totalLate += deltaLate;
+      totalLateByWork += deltaLateByWork;
+      worstMs = Math.max(worstMs, next.worstMs);
+      section.frames += deltaFrames;
+      section.late += deltaLate;
       pacing = next;
     },
     /** Null when the headset never showed a frame. */
     finish(now = performance.now()): VisitData | null {
-      return pacing && pacing.frames > 0 ? {
+      return pacing && totalFrames > 0 ? {
         build: cleanBuild,
         headset: describeHeadset(userAgent), linkSettings, durationMs: now - startedAt, places: [...places],
-        pacing, peakCalls, peakTriangles, fallbackStep: step,
+        pacing: { ...pacing, frames: totalFrames, late: totalLate, lateByWork: totalLateByWork, worstMs },
+        peakCalls, peakTriangles, fallbackStep: step,
         sound: audioSource === 'silent' ? 'silent' : sound,
         ...(audioSource ? { audioSource } : {}),
         ...(inputTiers.size > 0 ? { inputTiers: [...inputTiers] } : {}),

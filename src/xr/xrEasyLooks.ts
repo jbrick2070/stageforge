@@ -35,6 +35,7 @@ export function buildEasyXrLookEntries(baseState: ShowState): XrLookEntry[] {
       mode: 'static',
       state: sanitizeXrLookState(merged),
       fadeMs: EASY_XR_LOOK_FADE_MS,
+      builtIn: true,
     };
   });
 }

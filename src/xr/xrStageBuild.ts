@@ -1010,3 +1010,43 @@ export class XrStageBuild {
     this.outlineMat.dispose();
   }
 }
+
+export interface XrBuildFinishResult {
+  readonly saved: boolean;
+  readonly saveFailed: boolean;
+  readonly preserveDraft: boolean;
+  readonly restorePreviousUrl: boolean;
+  readonly notice: string;
+  readonly banner: string;
+}
+
+/**
+ * Commit a finished VR Build edit while keeping the live stage safe and preserving
+ * the visitor's edited recipe as a recoverable draft if rebuilding the new stage throws.
+ */
+export function commitXrBuildFinish(
+  save: boolean,
+  changed: boolean,
+  applyTarget: () => void,
+  restorePrevious: () => void,
+): XrBuildFinishResult {
+  try {
+    applyTarget();
+    return { saved: save, saveFailed: false, preserveDraft: save && changed, restorePreviousUrl: false, notice: '', banner: 'Ready' };
+  } catch {
+    try {
+      restorePrevious();
+    } catch { /* keep watchdog reveal */ }
+    if (save && changed) {
+      return {
+        saved: false,
+        saveFailed: true,
+        preserveDraft: true,
+        restorePreviousUrl: true,
+        notice: 'Your new stage couldn\u2019t load in VR. Your previous stage is still shown, and your draft is saved below.',
+        banner: 'Restored',
+      };
+    }
+    return { saved: false, saveFailed: save, preserveDraft: false, restorePreviousUrl: save, notice: '', banner: 'Ready' };
+  }
+}

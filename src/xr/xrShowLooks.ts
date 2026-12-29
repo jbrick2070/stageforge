@@ -12,6 +12,8 @@ export interface XrLookEntry {
   mode: 'take' | 'auto' | 'static';
   state?: ShowState;
   fadeMs: number;
+  /** True only for StageForge-authored built-in looks (safe to include in copied visit reports). */
+  builtIn?: true;
 }
 
 export interface XrLookDeckState {
@@ -55,9 +57,9 @@ export function buildXrLookDeck(
 ): XrLookEntry[] {
   const looks: XrLookEntry[] = [];
   if (hasTake) {
-    looks.push({ id: 'recorded-take', label: 'Recorded take', mode: 'take', fadeMs: 300 });
+    looks.push({ id: 'recorded-take', label: 'Recorded take', mode: 'take', fadeMs: 300, builtIn: true });
   }
-  looks.push({ id: 'auto', label: 'Auto Show', mode: 'auto', fadeMs: 900 });
+  looks.push({ id: 'auto', label: 'Auto Show', mode: 'auto', fadeMs: 900, builtIn: true });
   if (isCustom) {
     looks.push({
       id: 'stage-look',
@@ -65,6 +67,7 @@ export function buildXrLookDeck(
       mode: 'static',
       state: sanitizeXrLookState(initialState),
       fadeMs: 900,
+      builtIn: true,
     });
   }
   for (const extra of extraLooks) {

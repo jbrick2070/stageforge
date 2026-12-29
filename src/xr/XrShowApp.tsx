@@ -219,12 +219,14 @@ export function XrShowApp() {
     const initialBuildEncoded = initialSearch.get('build') ?? '';
     type BuiltStageRef = { recipe: EasyRecipe; encoded: string; publicUrl: string };
     let builtStage: BuiltStageRef | null = null;
+    let buildSaveNotice = '';
     let urlWriteFailed = false;
     type XrBuildState = {
       phase: 'loading' | 'on' | 'leaving';
       before: EasyRecipe;
       draft: EasyRecipe;
       tool: XrStageBuild | null;
+      commitFinish: typeof import('./xrStageBuild').commitXrBuildFinish | null;
       sessionGen: number;
       urlBeforeBuild: string;
       builtBefore: BuiltStageRef | null;
@@ -244,7 +246,7 @@ export function XrShowApp() {
       return `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`;
     }
 
-    function commitDraftToUrl(recipe: EasyRecipe) {
+    function commitDraftToUrl(recipe: EasyRecipe, writeHistory = true) {
       if (!easyShareMod) {
         builtStage = { recipe, encoded: '', publicUrl: '' };
         urlWriteFailed = true;
@@ -254,6 +256,10 @@ export function XrShowApp() {
         const encoded = easyShareMod.encodeEasyRecipe(recipe);
         const publicUrl = easyShareMod.easyShareUrl(recipe, location);
         builtStage = { recipe, encoded, publicUrl };
+        if (!writeHistory) {
+          urlWriteFailed = true;
+          return;
+        }
         try {
           history.replaceState(null, '', buildKeepSearch(encoded));
           urlWriteFailed = false;
@@ -610,6 +616,7 @@ export function XrShowApp() {
         before,
         draft: structuredClone(before),
         tool: null,
+        commitFinish: null,
         sessionGen,
         urlBeforeBuild: location.href,
         builtBefore: builtStage,
@@ -625,7 +632,9 @@ export function XrShowApp() {
         }).catch(() => null);
       const modPromise = stageBuildModPromise ?? (stageBuildModPromise = import('./xrStageBuild'));
       void Promise.all([modPromise, shareReady])
-        .then(([{ XrStageBuild: BuildTool }]) => {
+        .then(([buildMod]) => {
+          const BuildTool = buildMod.XrStageBuild;
+          state.commitFinish = buildMod.commitXrBuildFinish;
           if (buildState !== state || state.sessionGen !== xrSessionGen || !scene || !engine || !easyBuildMod) return;
           const activeScene = scene;
           const mod = easyBuildMod;
@@ -669,9 +678,13 @@ export function XrShowApp() {
         });
     }
 
-    function restoreBuildSnapshot(state: XrBuildState) {
-      builtStage = state.builtBefore;
-      urlWriteFailed = state.urlWriteFailedBefore;
+    function restoreBuildSnapshot(state: XrBuildState, preserveBuilt = false) {
+      if (!preserveBuilt) {
+        builtStage = state.builtBefore;
+        urlWriteFailed = state.urlWriteFailedBefore;
+      } else {
+        urlWriteFailed = true;
+      }
       try {
         history.replaceState(null, '', state.urlBeforeBuild);
       } catch {
@@ -687,6 +700,7 @@ export function XrShowApp() {
       if (!save) {
         state.draft = state.before;
         state.changed = false;
+        buildSaveNotice = '';
         restoreBuildSnapshot(state);
       } else if (state.tool) {
         state.draft = state.tool.result();
@@ -698,23 +712,36 @@ export function XrShowApp() {
         if (buildState !== state || state.sessionGen !== xrSessionGen || !engine || scene !== activeScene) {
           return;
         }
+        let banner = 'Ready';
         try {
-          applyOwnStage(mod.buildRigFromRecipe(targetRecipe), true);
-        } catch {
-          if (save) {
-            state.draft = state.before;
-            state.changed = false;
-            restoreBuildSnapshot(state);
+          if (state.commitFinish) {
+            const result = state.commitFinish(
+              save,
+              state.changed,
+              () => applyOwnStage(mod.buildRigFromRecipe(targetRecipe), true),
+              () => applyOwnStage(mod.buildRigFromRecipe(state.before), true),
+            );
+            banner = result.banner;
+            buildSaveNotice = result.notice;
+            if (result.restorePreviousUrl) {
+              restoreBuildSnapshot(state, result.preserveDraft);
+              if (result.preserveDraft && !builtStage) commitDraftToUrl(state.draft, false);
+              else if (!result.preserveDraft) {
+                state.draft = state.before;
+                state.changed = false;
+              }
+            }
+          } else {
+            applyOwnStage(mod.buildRigFromRecipe(targetRecipe), true);
+            buildSaveNotice = '';
           }
-          try {
-            applyOwnStage(mod.buildRigFromRecipe(state.before), true);
-          } catch { /* keep watchdog reveal */ }
         } finally {
           activeScene.setBuildTool(null);
           state.tool?.dispose();
           state.tool = null;
           buildState = null;
-          currentViewpoint = activeScene.finishIntermission(viewpoints, 'Ready');
+          currentViewpoint = activeScene.finishIntermission(viewpoints, banner);
+          if (buildSaveNotice) publish();
         }
       });
     }
@@ -918,7 +945,7 @@ export function XrShowApp() {
       const takeDurationSeconds = takePlayer ? takePlayer.getStatus().durationMs / 1000 : 0;
       setView({
         mode, phase, immersive: canEnterXr(), xrCapable: xrSupported,
-        notice: [notice, xrAdmissionDecision?.notice].filter(Boolean).join(' '),
+        notice: [notice, buildSaveNotice, xrAdmissionDecision?.notice].filter(Boolean).join(' '),
         isCustom, isEasyBuild, hasTake, title,
         builtRecipe: builtStage?.recipe ?? null,
         builtEncoded: builtStage?.encoded ?? '',
@@ -952,12 +979,7 @@ export function XrShowApp() {
       lastUpdate = now;
       const { concertActive, actNumber, sectionLabel, audioRetryNeeded, muted } = status();
       const activeLookEntry = lookDeck?.looks[lookDeck.index];
-      const ownStageLabel = activeLookEntry && (
-        activeLookEntry.id === 'auto'
-        || activeLookEntry.id === 'stage-look'
-        || activeLookEntry.id === 'recorded-take'
-        || activeLookEntry.id.startsWith('easy-look:')
-      ) ? activeLookEntry.label : '';
+      const ownStageLabel = activeLookEntry?.builtIn === true ? activeLookEntry.label : '';
       const audioSource = audio?.source;
       visitRec.sample(
         engine.webXrDiagnostics(),

@@ -123,46 +123,74 @@ export function createXrLivePicture(
     foveation = edges[step];
     renderer.xr.setFoveation(foveation);
   };
-  const fallBackToEdges = () => {
+  const fallBackToEdges = (reason: 'ignored' | 'missing' | 'error', views?: ArrayLike<XRView>, resetCount = 0) => {
     if (live === 'unsupported') return;
-    // The browser ignored, lacked, or rejected viewport scaling, so every pixel is being drawn.
+    const wasOn = live === 'on';
+    // The browser ignored, lacked, or rejected viewport scaling, so switch to edge softening.
     live = 'unsupported';
-    scale = lowest = wanted = 1;
     checkFrames = 0;
+    if (reason === 'ignored' || reason === 'missing') {
+      scale = lowest = wanted = 1;
+    } else {
+      let resetOk = true;
+      const limit = views ? (wasOn ? views.length : Math.min(resetCount, views.length)) : 0;
+      for (let i = 0; i < limit; i++) {
+        const view = views![i];
+        if (typeof view.requestViewportScale === 'function') {
+          try {
+            view.requestViewportScale(1);
+          } catch {
+            resetOk = false;
+          }
+        }
+      }
+      if (!wasOn) {
+        scale = lowest = wanted = 1;
+      } else if (resetOk) {
+        scale = wanted = 1;
+      } else {
+        wanted = scale;
+      }
+    }
     pace = createPaceState(picture.start < 1 ? 0 : edges.length - 1, edges.length - 1);
     softenEdges(pace.step);
   };
-  const askForSize = (frame: XRFrame): boolean => {
-    const space = renderer.xr.getReferenceSpace();
-    const views = space && frame.getViewerPose(space)?.views;
+  const askForSize = (views: ArrayLike<XRView> | undefined): boolean => {
     if (!views || views.length === 0) return false;
-    if (!views.every(v => typeof v.requestViewportScale === 'function')) {
-      fallBackToEdges();
-      return false;
+    for (let i = 0; i < views.length; i++) {
+      if (typeof views[i].requestViewportScale !== 'function') {
+        fallBackToEdges('missing', views, 0);
+        return false;
+      }
     }
+    let applied = 0;
     try {
-      for (const view of views) view.requestViewportScale!(wanted);
+      for (let i = 0; i < views.length; i++) {
+        views[i].requestViewportScale!(wanted);
+        applied = i + 1;
+      }
     } catch {
-      fallBackToEdges();
+      fallBackToEdges('error', views, applied);
       return false;
     }
     return true;
   };
-  const followSize = (frame: XRFrame, width: number) => {
+  const followSize = (views: ArrayLike<XRView> | undefined, width: number) => {
     if (!width) return;
     if (!full) full = width;
     if (wanted !== scale) {
       // The browser uses the new size from the next frame on.
-      if (!askForSize(frame)) return;
+      if (!askForSize(views)) return;
       scale = wanted;
+      if (scale < lowest) lowest = scale;
       checkFrames = live === 'checking' && scale < 1 ? CHECK_FRAMES : 0;
-    } else if (checkFrames) {
+    } else if (checkFrames && views && views.length > 0) {
       if (width <= full * (scale + 0.04)) {
         live = 'on';
         checkFrames = 0;
       } else if (--checkFrames === 0) {
         // The browser ignored the request, so every pixel is being drawn. Soften the edges to win some time back.
-        fallBackToEdges();
+        fallBackToEdges('ignored');
       }
     }
   };
@@ -170,6 +198,14 @@ export function createXrLivePicture(
   return {
     begin(timeMs, frame, camera) {
       targetMs = 1000 / (session.frameRate || 72);
+      const space = frame ? renderer.xr.getReferenceSpace() : null;
+      const pose = frame && space ? frame.getViewerPose(space) : null;
+      const hasPose = Boolean(pose && (!('transform' in pose) || pose.transform));
+      if (frame && !hasPose) {
+        // First pose-less frame after a tracking drop must not count as a stall or expire checkFrames.
+        lastTime = NaN;
+        return;
+      }
       const gap = timeMs - lastTime;
       lastTime = timeMs;
       const isLate = gap > targetMs * LATE;
@@ -182,7 +218,7 @@ export function createXrLivePicture(
           if (busy) lateByWork++;
         }
       }
-      if (frame && (live === 'checking' || live === 'on')) followSize(frame, camera.cameras[0]?.viewport?.width ?? 0);
+      if (frame && (live === 'checking' || live === 'on')) followSize(pose?.views, camera.cameras[0]?.viewport?.width ?? 0);
       const wasSteady = steady;
       steady = isSteady();
       if (steady && !wasSteady) freshenPace(pace, timeMs);
@@ -192,7 +228,6 @@ export function createXrLivePicture(
       if (!stepPace(pace, gap, targetMs, timeMs, resizing ? 2 : 1)) return;
       if (resizing) {
         wanted = SIZES[pace.step];
-        if (wanted < lowest) lowest = wanted;
       } else {
         softenEdges(pace.step);
       }

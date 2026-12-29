@@ -95,5 +95,6 @@ test('Sprint 188: entering a second visit clears the previous report on landing 
   // Deny next VR request so the second attempt shows 0 frames and leaves us on landing with NO stale report
   await page.evaluate(() => window.__fakeWebXr.denyNext());
   await enterButton(page).click();
-  await expect(page.getByTestId('xr-visit-report')).toHaveCount(0, { timeout: 15_000 });
+  await expect(enterButton(page)).toBeEnabled({ timeout: 15_000 });
+  await expect(page.getByTestId('xr-visit-report')).toHaveCount(0);
 });

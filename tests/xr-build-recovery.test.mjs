@@ -16,6 +16,7 @@ const { INITIAL_SHOW_STATE } = await compiler.ssrLoadModule('/src/data/showSeed.
 const { makeShowFileAsync } = await compiler.ssrLoadModule('/src/data/showFile.ts');
 const { sha256 } = await compiler.ssrLoadModule('/src/data/bundleAssets.ts');
 const { resolveVerifiedCustomWalk, XR_EASY_SKY_NOTICE, XR_SPECTACLE_NOTICE } = await compiler.ssrLoadModule('/src/xr/xrHandoffVerify.ts');
+const { commitXrBuildFinish } = await compiler.ssrLoadModule('/src/xr/xrStageBuild.ts');
 
 test('Sprint 187: resolveVerifiedCustomWalk strips Easy Sky defensively and keeps Pro spectacles intact', async () => {
   const rig = buildRigFromRecipe({ ...EASY_KITS.empty, room: 'festival' });
@@ -58,4 +59,36 @@ test('Sprint 187: resolveVerifiedCustomWalk strips Easy Sky defensively and keep
   assert.ok(proWalk.spectacle, 'Pro spectacle document must be preserved');
   assert.ok(proWalk.takeNotices.includes(XR_SPECTACLE_NOTICE));
   assert.ok(!proWalk.takeNotices.includes(XR_EASY_SKY_NOTICE));
+});
+
+test('Wave 1B (B1): commitXrBuildFinish restores previous rig and preserves edited draft on rebuild failure', () => {
+  const calls = [];
+  const failed = commitXrBuildFinish(
+    true,
+    true,
+    () => { calls.push('target'); throw new Error('rig rebuild failed'); },
+    () => { calls.push('restore'); },
+  );
+  assert.deepEqual(calls, ['target', 'restore']);
+  assert.equal(failed.saved, false);
+  assert.equal(failed.saveFailed, true);
+  assert.equal(failed.preserveDraft, true);
+  assert.equal(failed.restorePreviousUrl, true);
+  assert.equal(failed.banner, 'Restored');
+  assert.match(failed.notice, /draft is saved below/i);
+
+  // Clean save clears notice and keeps Ready banner
+  const ok = commitXrBuildFinish(true, true, () => {}, () => { assert.fail('must not restore'); });
+  assert.equal(ok.saved, true);
+  assert.equal(ok.saveFailed, false);
+  assert.equal(ok.preserveDraft, true);
+  assert.equal(ok.restorePreviousUrl, false);
+  assert.equal(ok.notice, '');
+  assert.equal(ok.banner, 'Ready');
+
+  // Unchanged save failure does not falsely claim a draft edit
+  const unchanged = commitXrBuildFinish(true, false, () => { throw new Error('boom'); }, () => {});
+  assert.equal(unchanged.preserveDraft, false);
+  assert.equal(unchanged.restorePreviousUrl, true);
+  assert.equal(unchanged.notice, '');
 });

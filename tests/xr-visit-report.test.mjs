@@ -145,6 +145,8 @@ test('Sprint 188: build stamp, silent audio source, non-negative counter reset, 
   assert.ok(data.sections[0].late >= 0);
   assert.equal(data.sections[0].frames, 140);
   assert.equal(data.sections[0].late, 14);
+  assert.equal(data.pacing.frames, 140, 'visit-wide frames must stay consistent with section sum after reset');
+  assert.equal(data.pacing.late, 14, 'visit-wide late must stay consistent with section sum after reset');
   const text = buildReportText(data);
   assert.match(text, /\nBuild: 4724da8\n/);
   assert.match(text, /\nSound: silent\n/);
@@ -153,4 +155,13 @@ test('Sprint 188: build stamp, silent audio source, non-negative counter reset, 
   assert.ok(!text.includes('evil-source'));
   assert.ok(!text.includes('my-secret-controller'));
   assert.ok(!text.includes('secret-seat-name'));
+
+  // A final zero-frame reset must not discard the earlier visit
+  const r2 = createVisitRecorder('OculusBrowser/41.0.0.0', { scale: null, hz: null, look: null }, '4724da8');
+  r2.sample(diagnostics(pacing(100, 10)), 0, 'Signal Tower', 'Opening', 'on', 1000);
+  r2.sample(diagnostics(pacing(0, 0)), 0, 'Signal Tower', 'Finale', 'on', 2000);
+  const d2 = r2.finish(3000);
+  assert.ok(d2);
+  assert.equal(d2.pacing.frames, 100);
+  assert.equal(d2.pacing.late, 10);
 });

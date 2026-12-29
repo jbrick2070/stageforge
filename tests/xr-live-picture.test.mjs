@@ -241,10 +241,75 @@ test('Sprint 189: throwing requestViewportScale latches unsupported cleanly on f
     midPacing.begin(now, midFrame, { cameras: [midEye, midEye] });
     midPacing.end(2);
   }
-  assert.equal(midCalls, before + 1);
+  assert.equal(midCalls, before + 3);
   assert.equal(midPacing.diagnostics().liveScale, 'unsupported');
-  assert.equal(midPacing.diagnostics().scale, 1);
+  // Since reset also throws, scale must stay at last known 0.75 (not falsely report 1) and preserve lowestScale.
+  assert.equal(midPacing.diagnostics().scale, 0.75);
+  assert.equal(midPacing.diagnostics().lowestScale, 0.75);
   assert.deepEqual(midFoveation, [1]);
+
+  // Mid-session throw where reset to 1 succeeds restores scale=1 while still preserving lowestScale=0.75.
+  let throwSmallOnly = false;
+  const okResetFoveation = [];
+  const okResetEye = { viewport: { width: 1000 } };
+  const okResetView = {
+    requestViewportScale(value) {
+      if (throwSmallOnly && value < 1) throw new Error('smaller rejected');
+      okResetEye.viewport.width = 1000 * value;
+    },
+  };
+  const okResetRenderer = { xr: { getReferenceSpace: () => ({}), setFoveation: value => okResetFoveation.push(value) } };
+  const okResetPacing = createXrLivePicture(okResetRenderer, { frameRate: 72 }, QUEST, () => true);
+  const okResetFrame = { getViewerPose: () => ({ transform: {}, views: [okResetView, okResetView] }) };
+  let t = 0;
+  for (let i = 0; i < 20; i++) {
+    t += FRAME;
+    okResetPacing.begin(t, okResetFrame, { cameras: [okResetEye, okResetEye] });
+    okResetPacing.end(2);
+  }
+  assert.equal(okResetPacing.diagnostics().liveScale, 'on');
+  throwSmallOnly = true;
+  for (let i = 0; i < 10; i++) {
+    t += FRAME * 2;
+    okResetPacing.begin(t, okResetFrame, { cameras: [okResetEye, okResetEye] });
+    okResetPacing.end(2);
+  }
+  assert.equal(okResetPacing.diagnostics().liveScale, 'unsupported');
+  assert.equal(okResetPacing.diagnostics().scale, 1);
+  assert.equal(okResetPacing.diagnostics().lowestScale, 0.75);
+  assert.deepEqual(okResetFoveation, [1]);
+
+  // Partial view failure restores the first eye back to 1.
+  const eye0Calls = [];
+  const eye0 = { requestViewportScale(value) { eye0Calls.push(value); } };
+  const eye1 = { requestViewportScale() { throw new Error('eye1 rejected'); } };
+  const partialPacing = createXrLivePicture({ xr: { getReferenceSpace: () => ({}), setFoveation() {} } }, { frameRate: 72 }, QUEST, () => true);
+  const partialFrame = { getViewerPose: () => ({ transform: {}, views: [eye0, eye1] }) };
+  partialPacing.begin(FRAME, partialFrame, { cameras: [{ viewport: { width: 1000 } }, { viewport: { width: 1000 } }] });
+  assert.deepEqual(eye0Calls, [0.75, 1]);
+  assert.equal(partialPacing.diagnostics().liveScale, 'unsupported');
+  assert.equal(partialPacing.diagnostics().scale, 1);
+});
+
+test('Sprint 189: pose-less frames (StageEngine call order) pause before gap accounting and freeze checkFrames', () => {
+  const visit = headset(QUEST, { listens: false });
+  visit.run(5); // liveScale is 'checking', checkFrames counting down
+  const nullPoseFrame = { getViewerPose: () => null };
+  const eye = { viewport: { width: 1000 } };
+  // First pose-less frame after a 20s tracking drop must NOT record a stall or expire checkFrames.
+  visit.now += 20_000;
+  for (let i = 0; i < 15; i++) {
+    visit.pacing.begin(visit.now + i * FRAME, nullPoseFrame, { cameras: [eye, eye] });
+  }
+  const duringDrop = visit.pacing.diagnostics();
+  assert.equal(duringDrop.liveScale, 'checking', 'checkFrames must not expire while pose is null');
+  assert.equal(duringDrop.late, 0);
+  assert.ok(duringDrop.worstMs < 100, `expected no tracking-loss spike, got ${duringDrop.worstMs}`);
+  // Resuming with valid pose also records no stall.
+  visit.now += 15 * FRAME;
+  const back = visit.run(10);
+  assert.equal(back.late, 0);
+  assert.ok(back.worstMs < 100);
 });
 
 test('Sprint 189: consecutive pause() calls during tracking loss are idempotent and prevent stall spikes', () => {
