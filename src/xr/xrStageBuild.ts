@@ -82,6 +82,7 @@ export interface XrStageBuildStatus {
   readonly canBigger: boolean;
   readonly canCopy: boolean;
   readonly canDelete: boolean;
+  readonly revision: number;
 }
 
 function makeShadedBoxGeometry(): THREE.BoxGeometry {
@@ -233,6 +234,7 @@ export class XrStageBuild {
   private previewOk = false;
   private errorUntilMs = 0;
   private history: EasyPieceTuple[][] = [];
+  private editRev = 0;
   private headX = 0;
   private headZ = 0;
   private hasHead = false;
@@ -884,6 +886,7 @@ export class XrStageBuild {
   public undo(): boolean {
     const prev = this.history.pop();
     if (!prev) return false;
+    this.editRev++;
     this.pieces = prev;
     if (this.selectedId !== null && !this.pieces.some((p) => p[0] === this.selectedId)) {
       this.selectedId = null;
@@ -962,10 +965,12 @@ export class XrStageBuild {
       canBigger: sel !== null && (selDeck ? sel[4] <= 750 && sel[5] <= 750 : sel[4] <= 190),
       canCopy: sel !== null && this.pieces.length < EASY_PIECE_MAX,
       canDelete: sel !== null,
+      revision: this.editRev,
     };
   }
 
   private pushUndo() {
+    this.editRev++;
     this.history.push(this.pieces.map((p) => [...p] as EasyPieceTuple));
     if (this.history.length > UNDO_CAP) this.history.shift();
   }

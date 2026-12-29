@@ -767,10 +767,10 @@ test('Sprint 192: destructive Build commands wait for completed select, cancel o
     await enterBuildUrl(page, `/xr-show.html?build=${EMPTY_ARENA}&probe&no-sw`);
     await startBuildMode(page);
 
-    // Disabled DELETE on empty build emits ZERO haptics on press
+    // Disabled DELETE on empty build emits ZERO haptics on press (using controller 0's real fake haptic actuator)
     await page.evaluate(() => window.__fakeWebXr.setGamepad(0, { axes: [0, 0, 0, 0], haptics: true }));
     const pulsesBeforeDisabled = await page.evaluate(() => window.__fakeWebXr.pulses().length);
-    await page.evaluate(() => window.stageforgeXrShowProbe.transientPointer('build:delete', 'tracked-pointer'));
+    await page.evaluate(() => window.stageforgeXrShowProbe.transientPointer('build:delete', 'tracked-pointer', { gamepadIndex: 0 }));
     await waitFrames(page, 2);
     expect(await page.evaluate(() => window.__fakeWebXr.pulses().length)).toBe(pulsesBeforeDisabled);
 
@@ -824,10 +824,29 @@ test('Sprint 192: destructive Build commands wait for completed select, cancel o
     expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.menuPage)).toBe('build');
     expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().build.count)).toBe(1);
 
-    // 4. Completed DELETE removes the wing
-    await page.evaluate(() => window.stageforgeXrShowProbe.transientPointer('build:delete', 'transient-pointer'));
+    // 3b. Reconnect controller 0 with haptics; dual-controller / mid-hold race across frames cancels DELETE
+    await page.evaluate(() => window.__fakeWebXr.setGamepad(0, { axes: [0, 0, 0, 0], haptics: true }));
+    await waitFrames(page, 2);
+    await page.evaluate(() => window.stageforgeXrShowProbe.transientPointer('build:delete', 'transient-pointer', { hold: true }));
+    await waitFrames(page, 2);
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([9, 5, 4], [9, 1.6, 0], 0);
+      window.__fakeWebXr.dispatchInput('selectstart', 0);
+    });
+    await waitFrames(page, 2);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.buildHoldActive)).toBe(true);
+    await page.evaluate(() => window.stageforgeXrShowProbe.transientPointer('build:delete', 'transient-pointer', { finishHold: true }));
+    await waitFrames(page, 2);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().build.count)).toBe(1);
+    await page.evaluate(() => window.__fakeWebXr.dispatchInput('selectend', 0));
+    await waitFrames(page, 2);
+
+    // 4. Completed DELETE removes the wing and fires exactly one confirmation haptic pulse
+    const pulsesBeforeDelete = await page.evaluate(() => window.__fakeWebXr.pulses().length);
+    await page.evaluate(() => window.stageforgeXrShowProbe.transientPointer('build:delete', 'transient-pointer', { gamepadIndex: 0 }));
     await waitFrames(page, 2);
     expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().build.count)).toBe(0);
+    expect(await page.evaluate(() => window.__fakeWebXr.pulses().length)).toBe(pulsesBeforeDelete + 1);
   } finally {
     await ctx.close();
   }
@@ -871,7 +890,8 @@ test('Sprint 193: moving a wing carrying scenery previews and commits cleanly wi
     await waitFrames(page, 2);
     await page.evaluate(() => window.__fakeWebXr.dispatchPrimary(0));
     await waitFrames(page, 2);
-    const beforeCalls = await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.maxEyeCalls ?? window.stageforgeXrShowProbe.read().xr.budgetPeak?.maxEyeCalls ?? 0);
+    const beforePeak = await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.budgetPeak);
+    expect(beforePeak?.maxEyeCalls ?? 0).toBeGreaterThan(0);
 
     await page.evaluate(() => {
       window.__fakeWebXr.aimControllerFrom([-9, 5, 4], [-9, 1.6, 0], 0);
@@ -879,9 +899,12 @@ test('Sprint 193: moving a wing carrying scenery previews and commits cleanly wi
     });
     await waitFrames(page, 3);
     expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.buildHoldActive)).toBe(true);
-    const duringCalls = await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.maxEyeCalls ?? window.stageforgeXrShowProbe.read().xr.budgetPeak?.maxEyeCalls ?? 0);
-    expect(duringCalls).toBeLessThanOrEqual(165);
-    expect(duringCalls).toBeLessThanOrEqual(beforeCalls + 2);
+    const duringPeak = await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.budgetPeak);
+    expect(duringPeak?.maxEyeCalls ?? 0).toBeGreaterThan(0);
+    expect(duringPeak.maxEyeCalls).toBeLessThanOrEqual(165);
+    expect(duringPeak.maxEyeCalls).toBeLessThanOrEqual(beforePeak.maxEyeCalls + 2);
+    expect(duringPeak?.maxEyeTriangles ?? 0).toBeGreaterThan(0);
+    expect(duringPeak.maxEyeTriangles).toBeLessThanOrEqual(420_000);
 
     await page.evaluate(() => window.__fakeWebXr.dispatchPrimary(0));
     await waitFrames(page, 3);

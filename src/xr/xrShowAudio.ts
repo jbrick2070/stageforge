@@ -276,13 +276,16 @@ export class XrShowAudio {
     this.pendingExtension = undefined;
     this.pendingExtensionOnResult = undefined;
     if (pending !== undefined && !this.disposed) {
+      let ok = false;
+      let err: unknown;
       try {
         this.commitOutputExtension(pending);
-        cb?.(true);
-      } catch (err) {
+        ok = true;
+      } catch (caught) {
         // commitOutputExtension already restores the direct analyser -> gain path on error.
-        cb?.(false, err);
+        err = caught;
       }
+      cb?.(ok, err);
     } else if (pending !== undefined) {
       cb?.(false);
     }
@@ -334,6 +337,7 @@ export class XrShowAudio {
    * passing `null` disconnects the extension and restores the single direct `analyser -> gain` edge.
    * When audio is running at steady-state outside an in-flight gain ramp, dips gain to 0 over 10 ms,
    * defers rewiring until silence (~12 ms), and ramps cleanly back up to `gainTarget`.
+   * @param onResult Called once when attachment commits or fails; not invoked if superseded or disposed before commit.
    */
   attachOutputExtension(
     extension: XrAudioOutputExtension | null,

@@ -445,9 +445,73 @@ test('Sprint 193: carried scenery previews live during wing moves, enforces ride
     assert.ok(wingAfter[2] < -800);
     assert.equal(riderAfter[2], wingAfter[2]);
 
-    // Deleting the wing fails cleanly with errorActive + invalid outcome while rider sits on it (if refused), or succeeds
-    // Verify remove() with no selection leaves state intact, and refused removePiece sets errorActive.
+    // Deleting the wing fails cleanly with errorActive + invalid outcome if refused; remove() with no selection is a no-op
     assert.equal(tool.undo(), true); // wing back at 9
+    assert.equal(tool.status().count, 2);
+  } finally {
+    tool.dispose();
+  }
+});
+
+test('Wave 3 polish: rider-only head clearance isolates carried scenery from the wing footprint', () => {
+  const recipe = {
+    ...EASY_KITS.empty,
+    room: 'festival',
+    widthM: 26,
+    heightM: 8,
+    pieces: [
+      [1, 'w', 900, 800, 400, 200, 0],
+      [2, 'w', 495, 800, 400, 200, 0],
+      [3, 'w', 1305, 800, 400, 200, 0],
+      [4, 'a', 900, 800, 100, 0, 0],
+      [5, 'w', -495, 800, 400, 200, 0],
+      [6, 'w', -1305, 800, 400, 200, 0],
+    ],
+  };
+  const tool = new XrStageBuild(recipe, () => {});
+  try {
+    assert.equal(tool.result().pieces.length, 6);
+    const wingOrig = tool.result().pieces.find((p) => p[0] === 1);
+    const archOrig = tool.result().pieces.find((p) => p[0] === 4);
+    assert.ok(wingOrig && archOrig);
+
+    // Removing support wing 2 leaves the arch's left foot unsupported, so remove() refuses cleanly with errorActive
+    const [oSup, dSup] = aim([4.95, 2, 12], [4.95, 0.5, 8]);
+    assert.equal(tool.press(oSup, dSup), true);
+    assert.equal(tool.release(oSup, dSup), false);
+    assert.equal(tool.status().selected, 2);
+    assert.equal(tool.remove(), false);
+    assert.equal(tool.status().errorActive, true);
+    assert.equal(tool.status().count, 6);
+
+    // Select wing 1 at (9, 8) (center is clear of arch feet at x=5.5 / x=12.5)
+    const [os, ds] = aim([9, 2, 12], [9, 0.5, 8]);
+    assert.equal(tool.press(os, ds), true);
+    assert.equal(tool.release(os, ds), false);
+    assert.equal(tool.status().selected, wingOrig[0]);
+
+    // First verify the move is valid with head far away (so the next rejection isolates head clearance)
+    const [oMove, dMove] = aim([-9, 6, 8], [-9, 0, 8]);
+    tool.setHeadPosition(20, 20);
+    assert.equal(tool.press(oMove, dMove), true);
+    assert.equal(tool.status().ok, true);
+    tool.cancelHold();
+
+    // Stand at (-12.5, 8): strictly OUTSIDE moved wing's padded box [-11.3, -6.7], strictly INSIDE carried arch's box
+    tool.setHeadPosition(-12.5, 8);
+    assert.equal(tool.press(oMove, dMove), true);
+    assert.equal(tool.status().ok, false);
+    assert.equal(tool.release(oMove, dMove), false);
+
+    // Stepping clear lets the exact same wing + carried arch move commit cleanly
+    tool.setHeadPosition(20, 20);
+    assert.equal(tool.press(oMove, dMove), true);
+    assert.equal(tool.status().ok, true);
+    assert.equal(tool.release(oMove, dMove), true);
+    const wingAfter = tool.result().pieces.find((p) => p[0] === 1);
+    const archAfter = tool.result().pieces.find((p) => p[0] === 4);
+    assert.ok(Math.abs(wingAfter[2] - (-900)) <= 25);
+    assert.equal(archAfter[2], wingAfter[2]);
   } finally {
     tool.dispose();
   }

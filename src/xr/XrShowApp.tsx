@@ -972,7 +972,7 @@ export function XrShowApp() {
       const takeDurationSeconds = takePlayer ? takePlayer.getStatus().durationMs / 1000 : 0;
       setView({
         mode, phase, immersive: canEnterXr(), xrCapable: xrSupported,
-        notice: [notice, buildSaveNotice, spatialAudioNotice, xrAdmissionDecision?.notice].filter(Boolean).join(' '),
+        notice: [notice, buildSaveNotice, xrAdmissionDecision?.notice].filter(Boolean).join(' '),
         isCustom, isEasyBuild, hasTake, title,
         builtRecipe: builtStage?.recipe ?? null,
         builtEncoded: builtStage?.encoded ?? '',

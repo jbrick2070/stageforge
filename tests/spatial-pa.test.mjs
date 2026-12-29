@@ -572,7 +572,20 @@ it('Sprint 194: attachOutputExtension reports immediate, deferred, and flushed f
     assert.equal(showAudio.hasOutputExtension(), false);
     assert.equal(analyser.connections[0].dest, masterGain);
 
-    // 5. Disposing while an extension is pending cancels it without invoking onResult
+    // 5. Throwing onResult during flushPendingExtension is called only once (no double invocation)
+    showAudio.toggleMute();
+    ctx.currentTime += 1.0;
+    const throwResults = [];
+    const throwGood = { input: {}, output: { connect() {} }, disconnect() {} };
+    showAudio.attachOutputExtension(throwGood, (ok) => {
+      throwResults.push(ok);
+      throw new Error('cb boom');
+    });
+    assert.deepEqual(throwResults, []);
+    assert.throws(() => showAudio.toggleMute(), /cb boom/);
+    assert.deepEqual(throwResults, [true]);
+
+    // 6. Disposing while an extension is pending cancels it without invoking onResult
     showAudio.toggleMute();
     ctx.currentTime += 1.0;
     const disposedResults = [];
