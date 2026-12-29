@@ -16,6 +16,7 @@ import { SIGNAL_TOWER, SIGNAL_TOWER_STAGE } from '../data/signalTower';
 import type { CrowdLayout } from '../data/crowdPlacement';
 import type { RigConfig, ShowCue, ShowState } from '../types/show';
 import type { SpectacleDocument } from '../types/spectacleTypes';
+import type { XrLookEntry } from './xrShowLooks';
 
 export { XR_TAKE_PLAYBACK_ENABLED } from './xrTakeFlag';
 export const XR_WALK_PARAM = 'walk';
@@ -42,12 +43,14 @@ export interface HydratedXrAudioAsset {
 
 export interface ResolvedXrWalk {
   isCustom: boolean;
+  isEasyBuild?: boolean;
   title: string;
   rig: RigConfig;
   stage?: NativeStage;
   crowd?: CrowdLayout;
   showState: ShowState;
   cues: ShowCue[];
+  extraLooks?: readonly XrLookEntry[];
   timeline?: ShowTimeline;
   spectacle?: SpectacleDocument;
   spectacleAssets?: AssetBundleReference;
@@ -482,19 +485,29 @@ export async function loadCustomStageForXrWalk(search: string): Promise<Resolved
       const title = prepared.recipe.name
         ? prepared.recipe.name.replace(/ \/\/ /g, ' ')
         : 'Your stage';
+      const showState: ShowState = {
+        ...INITIAL_SHOW_STATE,
+        ...prepared.look,
+        atmo: { ...INITIAL_SHOW_STATE.atmo, hazeLevel: prepared.haze },
+        led: { ...INITIAL_SHOW_STATE.led, ...prepared.led },
+      };
+      let extraLooks: readonly XrLookEntry[] | undefined;
+      try {
+        const { buildEasyXrLookEntries } = await import('./xrEasyLooks');
+        extraLooks = buildEasyXrLookEntries(showState);
+      } catch {
+        // Keep the existing two-entry deck if the optional Easy looks chunk fails offline.
+      }
       return {
         ...defaultSignalTowerWalk(),
         isCustom: true,
+        isEasyBuild: true,
         title,
         rig: prepared.rig,
         stage: undefined,
         cues: [],
-        showState: {
-          ...INITIAL_SHOW_STATE,
-          ...prepared.look,
-          atmo: { ...INITIAL_SHOW_STATE.atmo, hazeLevel: prepared.haze },
-          led: { ...INITIAL_SHOW_STATE.led, ...prepared.led },
-        },
+        extraLooks,
+        showState,
       };
     } catch {
       return defaultSignalTowerWalk('That stage link did not work. Loaded Signal Tower instead.');

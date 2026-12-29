@@ -245,4 +245,10 @@ export const XR_LAZY_PRECACHE_MODULES = Object.freeze([
     chunkPattern: /(?:^|\/)xrStageBuild-[^/]+\.js$/,
     requireDeferredSchema: false,
   }),
+  Object.freeze({
+    id: 'xrEasyLooks',
+    facadeSuffix: '/src/xr/xrEasyLooks.ts',
+    chunkPattern: /(?:^|\/)xrEasyLooks-[^/]+\.js$/,
+    requireDeferredSchema: false,
+  }),
 ]);

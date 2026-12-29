@@ -1806,7 +1806,7 @@ export function XrShowApp() {
         if (walk.fallbackNotice) notice = walk.fallbackNotice;
         else if (offlineFallback) notice = OFFLINE_SIGNAL_TOWER_NOTICE;
         else if (unreachableFallback) notice = UNREACHABLE_SIGNAL_TOWER_NOTICE;
-        lookDeck = createXrLookDeckState(walk.isCustom, walk.showState, walk.cues, hasTake);
+        lookDeck = createXrLookDeckState(walk.isCustom, walk.showState, walk.cues, hasTake, walk.extraLooks);
         publish();
         const activeDeck = lookDeck;
 

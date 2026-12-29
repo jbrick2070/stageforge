@@ -51,6 +51,7 @@ export function buildXrLookDeck(
   initialState: ShowState,
   cues: readonly ShowCue[],
   hasTake = false,
+  extraLooks: readonly XrLookEntry[] = [],
 ): XrLookEntry[] {
   const looks: XrLookEntry[] = [];
   if (hasTake) {
@@ -65,6 +66,13 @@ export function buildXrLookDeck(
       state: sanitizeXrLookState(initialState),
       fadeMs: 900,
     });
+  }
+  for (const extra of extraLooks) {
+    looks.push(
+      extra.mode === 'static' && extra.state
+        ? { ...extra, state: sanitizeXrLookState(extra.state) }
+        : { ...extra },
+    );
   }
   for (const cue of cues) {
     const merged = cueLook(initialState, cue, false);
@@ -85,8 +93,9 @@ export function createXrLookDeckState(
   initialState: ShowState,
   cues: readonly ShowCue[],
   hasTake = false,
+  extraLooks: readonly XrLookEntry[] = [],
 ): XrLookDeckState {
-  const looks = buildXrLookDeck(isCustom, initialState, cues, hasTake);
+  const looks = buildXrLookDeck(isCustom, initialState, cues, hasTake, extraLooks);
   return {
     looks,
     index: 0,
