@@ -119,7 +119,7 @@ async function verifyBlobDecodesInVideo(blob: Blob): Promise<boolean> {
       };
       video.onloadedmetadata = () => finish(video.videoWidth > 0 && video.videoHeight > 0);
       video.onerror = () => finish(false);
-      timer = setTimeout(() => finish(false), 450);
+      timer = setTimeout(() => finish(false), 1000);
       video.src = url;
     });
   } finally {
@@ -206,7 +206,41 @@ async function runBrowserShortEncodeProbe(mimeType: string | null): Promise<Real
   let safetyTimer: ReturnType<typeof setTimeout> | null = null;
   let hardFailTimer: ReturnType<typeof setTimeout> | null = null;
   let paintTimer: ReturnType<typeof setTimeout> | null = null;
+  let paintInterval: ReturnType<typeof setInterval> | null = null;
   let stopTimer: ReturnType<typeof setTimeout> | null = null;
+  let totalBytes = 0;
+  let stopScheduled = false;
+  let minPaintDone = false;
+  let paintFlip = false;
+
+  const paintFrame = () => {
+    paintFlip = !paintFlip;
+    ctx.fillStyle = paintFlip ? '#f472b6' : '#38bdf8';
+    ctx.fillRect(20, 20, 24, 24);
+    try {
+      const vt = videoStream?.getVideoTracks()[0] as (MediaStreamTrack & { requestFrame?: () => void }) | undefined;
+      vt?.requestFrame?.();
+    } catch { /* ignore */ }
+  };
+
+  const scheduleStop = (delayMs: number) => {
+    if (stopScheduled) return;
+    stopScheduled = true;
+    if (paintInterval) {
+      clearInterval(paintInterval);
+      paintInterval = null;
+    }
+    stopTimer = setTimeout(() => {
+      try {
+        if (recorder && recorder.state !== 'inactive') {
+          recorder.requestData();
+          recorder.stop();
+        }
+      } catch {
+        // Handled by safety/hardFail timers or onerror.
+      }
+    }, delayMs);
+  };
 
   try {
     videoStream = canvas.captureStream(10);
@@ -234,23 +268,29 @@ async function runBrowserShortEncodeProbe(mimeType: string | null): Promise<Real
       const done = (outcome: { ok: boolean; actualMimeType: string; bytes: number; blob: Blob | null }) => {
         if (settled) return;
         settled = true;
+        if (paintInterval) {
+          clearInterval(paintInterval);
+          paintInterval = null;
+        }
         resolve(outcome);
       };
       recorder!.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) {
           chunks.push(ev.data);
+          totalBytes += ev.data.size;
           if (ev.data.type) resolvedMime = ev.data.type;
+          if (minPaintDone) scheduleStop(totalBytes >= 128 ? 60 : 250);
         }
       };
       recorder!.onerror = () => done({ ok: false, actualMimeType: resolvedMime, bytes: 0, blob: null });
       recorder!.onstop = () => {
-        const totalBytes = chunks.reduce((sum, b) => sum + b.size, 0);
+        const finalBytes = chunks.reduce((sum, b) => sum + b.size, 0);
         const firstType = chunks.find((c) => c.type)?.type ?? '';
         const finalMime = firstType || recorder!.mimeType || resolvedMime;
-        const blob = totalBytes > 0 ? new Blob(chunks, { type: finalMime || undefined }) : null;
-        done({ ok: totalBytes > 0, actualMimeType: finalMime, bytes: totalBytes, blob });
+        const blob = finalBytes > 0 ? new Blob(chunks, { type: finalMime || undefined }) : null;
+        done({ ok: finalBytes > 0, actualMimeType: finalMime, bytes: finalBytes, blob });
       };
-      // Safety ceiling: request stop at 650 ms, and guarantee settle at 850 ms if `onstop` never fires (L1).
+      // Safety ceiling: allow Chrome captureStream warm-up (~1.2s when display is idle) before forcing stop.
       safetyTimer = setTimeout(() => {
         try {
           if (recorder && recorder.state !== 'inactive') recorder.stop();
@@ -259,25 +299,22 @@ async function runBrowserShortEncodeProbe(mimeType: string | null): Promise<Real
         }
         hardFailTimer = setTimeout(() => {
           done({ ok: false, actualMimeType: resolvedMime, bytes: 0, blob: null });
-        }, 200);
-      }, 650);
+        }, 300);
+      }, 2200);
     });
 
     recorder.start(40);
     // Paint a second frame so encoders flush at least one video packet.
     paintTimer = setTimeout(() => {
-      ctx.fillStyle = '#f472b6';
-      ctx.fillRect(20, 20, 24, 24);
-      stopTimer = setTimeout(() => {
-        try {
-          if (recorder && recorder.state !== 'inactive') {
-            recorder.requestData();
-            recorder.stop();
-          }
-        } catch {
-          // Handled by safety/hardFail timers or onerror.
-        }
-      }, 60);
+      paintFrame();
+      minPaintDone = true;
+      if (totalBytes >= 128) scheduleStop(60);
+      else if (totalBytes > 0) scheduleStop(250);
+      else {
+        paintInterval = setInterval(() => {
+          if (recorder && recorder.state === 'recording') paintFrame();
+        }, 120);
+      }
     }, 45);
 
     const encoded = await stopped;
@@ -296,6 +333,7 @@ async function runBrowserShortEncodeProbe(mimeType: string | null): Promise<Real
     return { ok: false, actualMimeType: '', bytes: 0, decodedOk: false };
   } finally {
     if (paintTimer) clearTimeout(paintTimer);
+    if (paintInterval) clearInterval(paintInterval);
     if (stopTimer) clearTimeout(stopTimer);
     if (safetyTimer) clearTimeout(safetyTimer);
     if (hardFailTimer) clearTimeout(hardFailTimer);
