@@ -299,3 +299,72 @@ test('Sprint 184: off-plane drag fails closed, stick nudge cannot resurrect stal
     tool.dispose();
   }
 });
+
+test('Sprint 190: second-press move waits for release, previews cleanly, and cancels without mutating recipe or undo', () => {
+  const arena = { ...EASY_KITS.empty, room: 'arena' };
+  const changes = [];
+  const tool = new XrStageBuild(arena, (next) => changes.push(next));
+  try {
+    // Seed and select a wing at x=9, z=0
+    tool.arm('w');
+    const [o1, d1] = aim([9, 6, 4], [9, 1.6, 0]);
+    tool.press(o1, d1);
+    assert.equal(tool.release(o1, d1), true);
+    assert.equal(tool.status().selected, 1);
+    assert.equal(changes.length, 1);
+    const origTuple = [...tool.result().pieces[0]];
+
+    // 1. Second press on free spot (-9, 0) enters move-hold with ZERO mutation and ZERO onChanged call
+    const [oMove, dMove] = aim([-9, 6, 4], [-9, 1.6, 0]);
+    assert.equal(tool.press(oMove, dMove), true);
+    assert.equal(tool.lastOutcome, 'hold');
+    assert.equal(tool.status().holding, true);
+    assert.equal(tool.status().ok, true);
+    assert.deepEqual(tool.result().pieces[0], origTuple);
+    assert.equal(changes.length, 1);
+
+    // 2. cancelHold leaves piece, URL/callback count, and undo stack untouched
+    tool.cancelHold();
+    assert.equal(tool.status().holding, false);
+    assert.deepEqual(tool.result().pieces[0], origTuple);
+    assert.equal(changes.length, 1);
+
+    // 3. Off-surface release fails closed
+    const [oSky, dSky] = aim([0, 2, 0], [0, 8, -1]);
+    assert.equal(tool.press(oMove, dMove), true);
+    assert.equal(tool.release(oSky, dSky), false);
+    assert.equal(tool.lastOutcome, 'invalid');
+    assert.deepEqual(tool.result().pieces[0], origTuple);
+    assert.equal(changes.length, 1);
+
+    // 4. arm() during move-hold clears the pending move without mutating
+    assert.equal(tool.press(oMove, dMove), true);
+    tool.arm('b');
+    assert.equal(tool.status().holding, false);
+    assert.equal(tool.status().armed, 'b');
+    assert.deepEqual(tool.result().pieces[0], origTuple);
+    assert.equal(changes.length, 1);
+    tool.disarm();
+
+    // 5. Valid head obstruction on release rejects cleanly
+    tool.setHeadPosition(-9, 0);
+    assert.equal(tool.press(oMove, dMove), true);
+    assert.equal(tool.release(oMove, dMove), false);
+    assert.equal(tool.lastOutcome, 'invalid');
+    assert.deepEqual(tool.result().pieces[0], origTuple);
+    tool.setHeadPosition(20, 20);
+
+    // 6. Completed second-press move commits once and single undo restores exact original tuple
+    assert.equal(tool.press(oMove, dMove), true);
+    assert.equal(tool.release(oMove, dMove), true);
+    assert.equal(tool.lastOutcome, 'placed');
+    assert.equal(tool.result().pieces[0][2], -900);
+    assert.equal(changes.length, 2);
+    assert.equal(tool.undo(), true);
+    assert.deepEqual(tool.result().pieces[0], origTuple);
+    assert.equal(tool.undo(), true); // pops original wing placement
+    assert.equal(tool.status().count, 0);
+  } finally {
+    tool.dispose();
+  }
+});

@@ -226,6 +226,7 @@ export class XrStageBuild {
   private dragMoved = false;
   private dragEdited = false;
   private dragOffPlane = false;
+  private moveToSurface = false;
   private dragTuple: EasyPieceTuple | null = null;
   private previewTuple: EasyPieceTuple | null = null;
   private previewOk = false;
@@ -305,6 +306,7 @@ export class XrStageBuild {
     this.dragMoved = false;
     this.dragEdited = false;
     this.dragOffPlane = false;
+    this.moveToSurface = false;
     this.dragTuple = null;
   }
 
@@ -436,7 +438,9 @@ export class XrStageBuild {
 
   public aim(origin: XrPoint3, direction: XrPoint3): boolean {
     if (this.holding && this.dragId !== null && this.dragTuple) {
-      const planeHit = this.rayToPlaneY(origin, direction, this.dragPlaneY);
+      const planeHit = this.moveToSurface
+        ? this.rayToSurface(origin, direction)
+        : this.rayToPlaneY(origin, direction, this.dragPlaneY);
       if (!planeHit) {
         this.dragOffPlane = true;
         this.previewTuple = null;
@@ -544,33 +548,29 @@ export class XrStageBuild {
       this.syncVisuals();
       return true;
     }
-    // Second press on a free spot moves the selected piece there (gaze / tap-friendly).
+    // Second press on a free spot starts a previewed move-hold and commits only on release().
     if (this.selectedId !== null) {
       const sel = this.pieces.find((p) => p[0] === this.selectedId);
       const surface = this.rayToSurface(origin, direction);
       if (sel && surface) {
-        const candidateRaw: EasyPieceTuple = [
-          sel[0], sel[1],
-          Math.round(surface.x * 100), Math.round(surface.z * 100),
-          sel[4], sel[5], sel[6],
-        ];
-        const others = this.pieces.filter((p) => p[0] !== sel[0]);
-        const snapped = snapPiece(candidateRaw, others, this.space, true);
-        if (this.validateCandidate(snapped, sel[0])) {
-          const edited = applyPieceEdit(this.pieces, sel[0], snapped, this.space, false);
-          if (edited) {
-            this.pushUndo();
-            this.pieces = edited.pieces;
-            this.lastOutcome = 'placed';
-            this.syncVisuals();
-            this.onChanged(this.result());
-            return true;
-          }
-        }
-        this.showError();
-        this.lastOutcome = 'invalid';
+        this.holding = true;
+        this.dragId = sel[0];
+        this.dragStartX = surface.x;
+        this.dragStartZ = surface.z;
+        this.dragPlaneY = this.space.stageHeight;
+        this.dragOffsetX = 0;
+        this.dragOffsetZ = 0;
+        this.dragMoved = true;
+        this.dragEdited = false;
+        this.dragOffPlane = false;
+        this.moveToSurface = true;
+        this.dragTuple = [...sel] as EasyPieceTuple;
+        this.previewTuple = null;
+        this.previewOk = false;
+        this.lastOutcome = 'hold';
+        this.aim(origin, direction);
         this.syncVisuals();
-        return false;
+        return true;
       }
     }
     this.lastOutcome = 'none';

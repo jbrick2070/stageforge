@@ -347,13 +347,17 @@ test('Sprint 155: drag, held-stick turn without viewer snap-turn, second-press m
     await page.evaluate(() => window.__fakeWebXr.setGamepad(0, { axes: [0, 0, 0, 0], haptics: true }));
     await waitFrames(page, 2);
 
-    // Second press on a free spot moves the selected wing to x=9, z=0
+    // Second press on a free spot previews a move-hold and commits on release (select+selectend)
     await page.evaluate(() => {
       window.__fakeWebXr.aimControllerFrom([9, 5, 4], [9, 1.6, 0], 0);
       window.__fakeWebXr.dispatchInput('selectstart', 0);
-      window.__fakeWebXr.dispatchPrimary(0);
     });
+    await waitFrames(page, 2);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.buildHoldActive)).toBe(true);
+    await page.evaluate(() => window.__fakeWebXr.dispatchPrimary(0));
     await waitFrames(page, 3);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.buildHoldActive)).toBe(false);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.buildToolStatus.hint)).toContain('Wing · ');
 
     // Panel button edits: HIGHER, LOWER, TURN, BIGGER, SMALLER, COPY
     await page.evaluate(() => window.stageforgeXrShowProbe.transientPointer('build:higher', 'transient-pointer'));
@@ -674,6 +678,82 @@ test('Sprint 187: CANCEL history error keeps urlWriteFailed warning accurate and
       { timeout: 60_000 },
     );
     expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().intermissionActive)).toBe(false);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('Sprint 190: cancelled second-press move (selectend, disconnect, visibility hide) leaves piece and URL unchanged, then valid move succeeds', async ({ browser }) => {
+  test.setTimeout(180_000);
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await ctx.newPage();
+  try {
+    await enterBuildUrl(page, `/xr-show.html?build=${EMPTY_ARENA}&probe&no-sw`);
+    await startBuildMode(page);
+
+    // Place and select a Wing at x=9, z=0
+    await page.evaluate(() => window.stageforgeXrShowProbe.transientPointer('build:add-w', 'transient-pointer'));
+    await waitFrames(page, 2);
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([9, 5, 4], [9, 1.6, 0], 0);
+      window.__fakeWebXr.dispatchInput('selectstart', 0);
+    });
+    await waitFrames(page, 2);
+    await page.evaluate(() => window.__fakeWebXr.dispatchPrimary(0));
+    await waitFrames(page, 3);
+    const urlSeeded = page.url();
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().build.count)).toBe(1);
+
+    // 1. selectstart on free spot (-9, 0) -> selectend without select cancels cleanly
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([-9, 5, 4], [-9, 1.6, 0], 0);
+      window.__fakeWebXr.dispatchInput('selectstart', 0);
+    });
+    await waitFrames(page, 2);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.buildHoldActive)).toBe(true);
+    expect(page.url()).toBe(urlSeeded);
+    await page.evaluate(() => window.__fakeWebXr.dispatchInput('selectend', 0));
+    await waitFrames(page, 2);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.buildHoldActive)).toBe(false);
+    expect(page.url()).toBe(urlSeeded);
+
+    // 2. Controller disconnect cancels pending second-press move
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([-9, 5, 4], [-9, 1.6, 0], 0);
+      window.__fakeWebXr.dispatchInput('selectstart', 0);
+    });
+    await waitFrames(page, 2);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.buildHoldActive)).toBe(true);
+    await page.evaluate(() => window.__fakeWebXr.disconnectController(0));
+    await waitFrames(page, 2);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.buildHoldActive)).toBe(false);
+    expect(page.url()).toBe(urlSeeded);
+
+    // 3. Visibility hide cancels pending second-press move
+    await page.evaluate(() => window.__fakeWebXr.connectController(0));
+    await waitFrames(page, 2);
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([-9, 5, 4], [-9, 1.6, 0], 0);
+      window.__fakeWebXr.dispatchInput('selectstart', 0);
+    });
+    await waitFrames(page, 2);
+    await page.evaluate(() => window.__fakeWebXr.setVisibility('hidden'));
+    await waitFrames(page, 2);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.buildHoldActive)).toBe(false);
+    expect(page.url()).toBe(urlSeeded);
+
+    // 4. Subsequent valid second-press move commits and updates the URL
+    await page.evaluate(() => window.__fakeWebXr.setVisibility('visible'));
+    await waitFrames(page, 2);
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([-9, 5, 4], [-9, 1.6, 0], 0);
+      window.__fakeWebXr.dispatchInput('selectstart', 0);
+    });
+    await waitFrames(page, 2);
+    await page.evaluate(() => window.__fakeWebXr.dispatchPrimary(0));
+    await waitFrames(page, 3);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.buildHoldActive)).toBe(false);
+    expect(page.url()).not.toBe(urlSeeded);
   } finally {
     await ctx.close();
   }
