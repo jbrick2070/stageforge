@@ -38,6 +38,7 @@ test('a smooth visit gives the full report', () => {
   assert.deepEqual(reportSummary(data), ['How long: 4 min 12 s', 'How smooth: Smooth, 98% of frames on time', 'How sharp: 85% of full size']);
   assert.equal(buildReportText(data), [
     'StageForge headset report',
+    'Build: dev',
     'Headset: Quest 3 or 3S, browser 41',
     'Visit: 4 min 12 s, Act 1, Act 2, Act 4',
     'Speed: 72 pictures a second asked, 98% on time, longest wait 48 ms',
@@ -118,4 +119,38 @@ test('a frame rate is only asked for when the headset lists it, and synchronous 
     updateTargetFrameRate: () => { throw new Error('InvalidStateError'); },
   }, 90));
   assert.deepEqual(asked, [90]);
+});
+
+test('Sprint 188: build stamp, silent audio source, non-negative counter reset, and strict metadata allowlists', () => {
+  const recorder = createVisitRecorder(QUEST, '', '4724da8');
+  recorder.sample(diagnostics(pacing(100, 10)), 0, 'own stage', 'Liquid Sky', 'on', 1000, {
+    audioSource: 'silent',
+    inputTier: 'tracked-pointer',
+    seatId: 'foh',
+  });
+  // Simulated counter reset (frames dropped from 100 -> 40, late from 10 -> 4)
+  recorder.sample(diagnostics(pacing(40, 4)), 0, 'own stage', 'Liquid Sky', 'on', 1400, {
+    audioSource: 'evil-source',
+    inputTier: 'my-secret-controller',
+    seatId: 'secret-seat-name',
+  });
+  const data = recorder.finish(2400);
+  assert.ok(data);
+  assert.equal(data.build, '4724da8');
+  assert.equal(data.audioSource, 'silent');
+  assert.equal(data.sound, 'silent');
+  assert.deepEqual(data.inputTiers, ['tracked-pointer']);
+  assert.deepEqual(data.seats, ['foh']);
+  assert.ok(data.sections[0].frames >= 0);
+  assert.ok(data.sections[0].late >= 0);
+  assert.equal(data.sections[0].frames, 140);
+  assert.equal(data.sections[0].late, 14);
+  const text = buildReportText(data);
+  assert.match(text, /\nBuild: 4724da8\n/);
+  assert.match(text, /\nSound: silent\n/);
+  assert.match(text, /\nInput: tracked-pointer\n/);
+  assert.match(text, /\nSeats: foh\n/);
+  assert.ok(!text.includes('evil-source'));
+  assert.ok(!text.includes('my-secret-controller'));
+  assert.ok(!text.includes('secret-seat-name'));
 });

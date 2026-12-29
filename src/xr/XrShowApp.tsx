@@ -336,6 +336,7 @@ export function XrShowApp() {
     } | null = null;
     let actTrackSwapPending = false;
     let visitRec: VisitRecorder | null = null;
+    let visitEntryGen = 0;
     let lastUpdate = 0;
     let updateQueued = false;
     let animationFrame = 0;
@@ -950,9 +951,27 @@ export function XrShowApp() {
       if (!visitRec || !engine || now - lastUpdate < 250) return;
       lastUpdate = now;
       const { concertActive, actNumber, sectionLabel, audioRetryNeeded, muted } = status();
-      visitRec.sample(engine.webXrDiagnostics(), engine.xrFallbackStep(),
-        concertActive ? `Act ${actNumber}` : isCustom ? 'own stage' : 'Signal Tower', isCustom ? '' : sectionLabel,
-        audioRetryNeeded ? 'needs a tap' : muted ? 'muted' : 'on');
+      const activeLookEntry = lookDeck?.looks[lookDeck.index];
+      const ownStageLabel = activeLookEntry && (
+        activeLookEntry.id === 'auto'
+        || activeLookEntry.id === 'stage-look'
+        || activeLookEntry.id === 'recorded-take'
+        || activeLookEntry.id.startsWith('easy-look:')
+      ) ? activeLookEntry.label : '';
+      const audioSource = audio?.source;
+      visitRec.sample(
+        engine.webXrDiagnostics(),
+        engine.xrFallbackStep(),
+        concertActive ? `Act ${actNumber}` : isCustom ? 'own stage' : 'Signal Tower',
+        isCustom ? ownStageLabel : sectionLabel,
+        audioSource === 'silent' ? 'silent' : audioRetryNeeded ? 'needs a tap' : muted ? 'muted' : 'on',
+        undefined,
+        {
+          audioSource,
+          inputTier: scene?.diagnostics().inputTier ?? null,
+          seatId: scene?.currentSeat?.id ?? null,
+        },
+      );
     }
 
     function setCinemaPose() {
@@ -979,6 +998,7 @@ export function XrShowApp() {
     }
 
     function resetLanding(message = '') {
+      visitEntryGen++;
       const finished = visitRec?.finish() ?? null;
       visitRec = null;
       if (finished) setVisit(finished);
@@ -1478,7 +1498,15 @@ export function XrShowApp() {
           sbsMode = 'off';
           void engine.setSbsMode('off').catch(() => {});
         }
-        void loadVisitReport().then((m) => { if (mode === 'xr' && !visitRec) visitRec = m.createVisitRecorder(navigator.userAgent, XR_LINK.label); }).catch(() => {});
+        setVisit(null);
+        const entryGen = ++visitEntryGen;
+        void loadVisitReport()
+          .then((m) => {
+            if (!unmounted && mode === 'xr' && visitEntryGen === entryGen && !visitRec) {
+              visitRec = m.createVisitRecorder(navigator.userAgent, XR_LINK.label);
+            }
+          })
+          .catch(() => {});
         try {
           void attachSession(requestAudienceSession());
         } catch (error) {
@@ -2700,7 +2728,7 @@ export function XrShowApp() {
             )}
             {!view.builtRecipe && view.urlWriteFailed && (
               <p className="xr-keep-warn" role="status" data-testid="xr-url-warn">
-                This browser couldn&apos;t restore the address bar. Reload before sharing this page.
+                This browser couldn&apos;t restore the address bar. Don&apos;t share this page&apos;s address; open it fresh from your saved link.
               </p>
             )}
             {view.builtRecipe && (() => {

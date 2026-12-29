@@ -50,10 +50,13 @@ test('the report shows after a visit, copies its text, and sends and saves nothi
   const [text] = await page.evaluate(() => window.__copied);
   await block.locator('summary').click();
   expect(await page.getByTestId('xr-visit-text').textContent()).toBe(text);
-  expect(text.split('\n').map(line => line.split(':')[0])).toEqual([
-    'StageForge headset report', 'Headset', 'Visit', 'Speed', "Page's own work", 'Sharpness', 'Edge softening',
-    'Drawing, most per eye', 'Looks held back to keep up', 'Hardest moment', 'Sound', 'Link settings',
+  const reportKeys = text.split('\n').map(line => line.split(':')[0]);
+  expect(reportKeys.slice(0, 12)).toEqual([
+    'StageForge headset report', 'Build', 'Headset', 'Visit', 'Speed', "Page's own work", 'Sharpness', 'Edge softening',
+    'Drawing, most per eye', 'Looks held back to keep up', 'Hardest moment', 'Sound',
   ]);
+  expect(reportKeys.at(-1)).toBe('Link settings');
+  expect(text).toMatch(/\nBuild: (?:[0-9a-f]{4,40}|dev)\n/i);
   expect(text).not.toMatch(/Mozilla|Windows|undefined|NaN/);
   expect(requests).toEqual([]);
   expect(await page.evaluate(() => Object.keys(localStorage).sort())).toEqual(keys);
@@ -83,4 +86,14 @@ test('settings in the address reach the headset for that visit only', async ({ p
   await page.goto('/xr-show.html?show=signal-tower&probe&no-sw');
   await expect(enterButton(page)).toBeEnabled({ timeout: 60_000 });
   await expect(page.getByTestId('xr-visit-report')).toHaveCount(0);
+});
+
+test('Sprint 188: entering a second visit clears the previous report on landing even with zero frames', async ({ page }) => {
+  test.setTimeout(120_000);
+  await visitAndLeave(page, '');
+  await expect(page.getByTestId('xr-visit-report')).toBeVisible();
+  // Deny next VR request so the second attempt shows 0 frames and leaves us on landing with NO stale report
+  await page.evaluate(() => window.__fakeWebXr.denyNext());
+  await enterButton(page).click();
+  await expect(page.getByTestId('xr-visit-report')).toHaveCount(0, { timeout: 15_000 });
 });

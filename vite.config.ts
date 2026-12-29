@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
@@ -9,6 +10,17 @@ import { SHOW_SCHEMA_FILES } from './src/schemas/registry.ts';
 import { compactSharedShaderSources } from './scripts/compact-shared-shaders.mjs';
 
 const schemaDir = new URL('./src/schemas/', import.meta.url);
+
+let buildSha = 'dev';
+try {
+  const out = execFileSync('git', ['rev-parse', '--short', 'HEAD'], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+  }).trim();
+  if (/^[0-9a-f]{4,40}$/i.test(out)) buildSha = out;
+} catch {
+  buildSha = 'dev';
+}
 
 /** Skip emitting Three's default Emscripten build, which needs JS eval. */
 function localBasisTranscoder(): Plugin {
@@ -57,6 +69,9 @@ function showSchemas(): Plugin {
 }
 
 export default defineConfig({
+  define: {
+    __STAGEFORGE_BUILD__: JSON.stringify(buildSha),
+  },
   plugins: [compactSharedShaderSources(), localBasisTranscoder(), react(), tailwindcss(), showSchemas(), stageForgePwa(htmlAssetReferences)],
   server: {
     port: 5173,
