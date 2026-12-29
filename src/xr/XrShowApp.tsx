@@ -1533,7 +1533,6 @@ export function XrShowApp() {
           sbsMode = 'off';
           void engine.setSbsMode('off').catch(() => {});
         }
-        setVisit(null);
         const entryGen = ++visitEntryGen;
         void loadVisitReport()
           .then((m) => {

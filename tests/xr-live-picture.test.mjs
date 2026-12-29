@@ -289,6 +289,16 @@ test('Sprint 189: throwing requestViewportScale latches unsupported cleanly on f
   assert.deepEqual(eye0Calls, [0.75, 1]);
   assert.equal(partialPacing.diagnostics().liveScale, 'unsupported');
   assert.equal(partialPacing.diagnostics().scale, 1);
+
+  // Sprint 191 double-fault (!wasOn): eye 0 accepts 0.75, eye 1 throws, eye 0 reset also throws -> do NOT falsely report 1.
+  const df0 = { requestViewportScale(value) { if (value === 1) throw new Error('reset rejected'); } };
+  const df1 = { requestViewportScale() { throw new Error('eye1 rejected'); } };
+  const dfPacing = createXrLivePicture({ xr: { getReferenceSpace: () => ({}), setFoveation() {} } }, { frameRate: 72 }, QUEST, () => true);
+  const dfFrame = { getViewerPose: () => ({ transform: {}, views: [df0, df1] }) };
+  dfPacing.begin(FRAME, dfFrame, { cameras: [{ viewport: { width: 1000 } }, { viewport: { width: 1000 } }] });
+  assert.equal(dfPacing.diagnostics().liveScale, 'unsupported');
+  assert.equal(dfPacing.diagnostics().scale, 0.75);
+  assert.equal(dfPacing.diagnostics().lowestScale, 0.75);
 });
 
 test('Sprint 189: pose-less frames (StageEngine call order) pause before gap accounting and freeze checkFrames', () => {

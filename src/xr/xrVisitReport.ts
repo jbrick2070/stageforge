@@ -46,6 +46,7 @@ export interface VisitData {
   readonly headset: string;
   readonly linkSettings: string;
   readonly durationMs: number;
+  readonly activeDurationMs?: number;
   readonly places: readonly string[];
   readonly pacing: XrPacingDiagnostics;
   readonly peakCalls: number;
@@ -53,6 +54,8 @@ export interface VisitData {
   readonly fallbackStep: number;
   readonly sound: 'on' | 'muted' | 'needs a tap' | 'silent';
   readonly audioSource?: VisitAudioSource;
+  readonly audioSources?: readonly VisitAudioSource[];
+  readonly neededTap?: boolean;
   readonly inputTiers?: readonly string[];
   readonly seats?: readonly string[];
   readonly sections: readonly VisitSection[];
@@ -86,8 +89,10 @@ export function createVisitRecorder(userAgent: string, linkSettings = '', build?
   const sections = new Map<string, VisitSection>();
   const inputTiers = new Set<string>();
   const seats = new Set<string>();
+  const audioSources = new Set<VisitAudioSource>();
   let startedAt = NaN;
   let lastSampleAt = -Infinity;
+  let activeDurationMs = 0;
   let pacing: XrPacingDiagnostics | null = null;
   let totalFrames = 0;
   let totalLate = 0;
@@ -101,6 +106,7 @@ export function createVisitRecorder(userAgent: string, linkSettings = '', build?
   let step = 0;
   let sound: VisitData['sound'] = 'on';
   let audioSource: VisitAudioSource | undefined;
+  let neededTap = false;
   return {
     sample(
       diagnostics: VisitDiagnostics, fallbackStep: number, place: string, label: string,
@@ -108,13 +114,17 @@ export function createVisitRecorder(userAgent: string, linkSettings = '', build?
     ): void {
       const next = diagnostics.pacing;
       if (!diagnostics.active || !next || now - lastSampleAt < MIN_SAMPLE_GAP_MS) return;
-      lastSampleAt = now;
       if (!pacing) startedAt = now;
+      else activeDurationMs += Math.min(1000, Math.max(0, now - lastSampleAt));
+      lastSampleAt = now;
       places.add(place);
       step = Math.max(step, fallbackStep);
       sound = audio;
+      if (audio === 'needs a tap') neededTap = true;
       if (meta?.audioSource && ALLOWED_AUDIO_SOURCES.has(meta.audioSource as VisitAudioSource)) {
-        audioSource = meta.audioSource as VisitAudioSource;
+        const src = meta.audioSource as VisitAudioSource;
+        audioSource = src;
+        audioSources.add(src);
       }
       if (meta?.inputTier && ALLOWED_INPUT_TIERS.has(meta.inputTier as 'gaze-dwell' | 'transient-pointer' | 'tracked-pointer' | 'host')) {
         inputTiers.add(meta.inputTier);
@@ -143,17 +153,25 @@ export function createVisitRecorder(userAgent: string, linkSettings = '', build?
     },
     /** Null when the headset never showed a frame. */
     finish(now = performance.now()): VisitData | null {
-      return pacing && totalFrames > 0 ? {
+      if (!pacing || totalFrames <= 0) return null;
+      const seenSources = [...audioSources];
+      const allSilent = seenSources.length > 0 && seenSources.every(s => s === 'silent');
+      const finalActiveMs = activeDurationMs + Math.min(1000, Math.max(0, now - lastSampleAt));
+      return {
         build: cleanBuild,
-        headset: describeHeadset(userAgent), linkSettings, durationMs: now - startedAt, places: [...places],
+        headset: describeHeadset(userAgent), linkSettings, durationMs: Math.max(0, now - startedAt),
+        activeDurationMs: finalActiveMs,
+        places: [...places],
         pacing: { ...pacing, frames: totalFrames, late: totalLate, lateByWork: totalLateByWork, worstMs },
         peakCalls, peakTriangles, fallbackStep: step,
-        sound: audioSource === 'silent' ? 'silent' : sound,
+        sound: allSilent ? 'silent' : sound,
         ...(audioSource ? { audioSource } : {}),
+        ...(seenSources.length > 0 ? { audioSources: seenSources } : {}),
+        ...(neededTap ? { neededTap: true } : {}),
         ...(inputTiers.size > 0 ? { inputTiers: [...inputTiers] } : {}),
         ...(seats.size > 0 ? { seats: [...seats] } : {}),
         sections: [...sections.values()],
-      } : null;
+      };
     },
   };
 }
@@ -197,16 +215,22 @@ export function buildReportText(visit: VisitData): string {
   const off = SWITCHED_OFF.slice(0, visit.fallbackStep).filter(Boolean);
   const resizes = { on: 'yes', checking: 'not needed yet', unsupported: 'no, this browser ignores it', off: 'no' }[pacing.liveScale];
   const slowPage = pacing.late ? `, cause of ${percent(pacing.lateByWork / pacing.late)} of the late frames` : '';
-  const soundLine = visit.audioSource === 'silent'
-    ? 'Sound: silent'
-    : visit.audioSource
-      ? `Sound: ${visit.sound} (${visit.audioSource})`
-      : `Sound: ${visit.sound}`;
+  const sourcesText = visit.audioSources?.length ? visit.audioSources.join(', then ') : (visit.audioSource ?? '');
+  const tapSuffix = visit.neededTap && visit.sound !== 'needs a tap' ? ', needed a tap' : '';
+  const soundLine = visit.sound === 'silent'
+    ? `Sound: silent${tapSuffix}`
+    : sourcesText
+      ? `Sound: ${visit.sound} (${sourcesText})${tapSuffix}`
+      : `Sound: ${visit.sound}${tapSuffix}`;
+  const totalDurationMs = Math.max(0, visit.durationMs);
+  const visitTiming = typeof visit.activeDurationMs === 'number' && totalDurationMs - visit.activeDurationMs > 5000
+    ? `${duration(visit.activeDurationMs)} in headset (${duration(totalDurationMs)} total)`
+    : duration(totalDurationMs);
   const lines = [
     'StageForge headset report',
     `Build: ${visit.build && SAFE_BUILD_RE.test(visit.build) ? visit.build : defaultBuildSha()}`,
     `Headset: ${visit.headset}`,
-    `Visit: ${duration(visit.durationMs)}, ${visit.places.join(', ')}`,
+    `Visit: ${visitTiming}, ${visit.places.join(', ')}`,
     `Speed: ${pacing.targetHz} pictures a second asked, ${onTime(pacing.frames, pacing.late)}% on time, longest wait ${Math.round(pacing.worstMs)} ms`,
     `Page's own work: ${pacing.workMs.toFixed(1)} of ${(1000 / pacing.targetHz).toFixed(1)} ms a frame${slowPage}`,
     `Sharpness: ${percent(pacing.scale)} now, ${percent(pacing.lowestScale)} lowest, changes by itself: ${resizes}`,

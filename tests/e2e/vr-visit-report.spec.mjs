@@ -88,13 +88,35 @@ test('settings in the address reach the headset for that visit only', async ({ p
   await expect(page.getByTestId('xr-visit-report')).toHaveCount(0);
 });
 
-test('Sprint 188: entering a second visit clears the previous report on landing even with zero frames', async ({ page }) => {
+test('Sprint 191: failed re-entry preserves last completed report, and a subsequent populated visit replaces it cleanly', async ({ page }) => {
   test.setTimeout(120_000);
   await visitAndLeave(page, '');
-  await expect(page.getByTestId('xr-visit-report')).toBeVisible();
-  // Deny next VR request so the second attempt shows 0 frames and leaves us on landing with NO stale report
+  const report = page.getByTestId('xr-visit-report');
+  await expect(report).toBeVisible();
+  await report.locator('summary').click();
+  const firstText = await page.getByTestId('xr-visit-text').textContent();
+  expect(firstText).toContain('Seats:');
+
+  // Deny next VR request -> previous completed report MUST remain visible and copyable
   await page.evaluate(() => window.__fakeWebXr.denyNext());
   await enterButton(page).click();
   await expect(enterButton(page)).toBeEnabled({ timeout: 15_000 });
-  await expect(page.getByTestId('xr-visit-report')).toHaveCount(0);
+  await expect(report).toBeVisible();
+  await report.getByRole('button', { name: 'Copy report' }).click();
+  await expect(report.getByRole('status')).toHaveText('Copied.');
+  expect(await page.evaluate(() => window.__copied.at(-1))).toBe(firstText);
+
+  // Entering and completing a new populated visit replaces the earlier report without merging
+  await enterButton(page).click();
+  await page.waitForFunction(() => {
+    const show = window.stageforgeXrShowProbe?.read();
+    return show?.mode === 'xr' && show.xr?.pacing?.frames > 30 && show.xr.audience?.inputEnabled;
+  }, undefined, { timeout: 60_000 });
+  await page.waitForTimeout(400);
+  await page.evaluate(() => window.__fakeWebXr.systemExit());
+  await expect(enterButton(page)).toBeEnabled({ timeout: 20_000 });
+  await expect(report).toBeVisible();
+  const secondText = await page.getByTestId('xr-visit-text').textContent();
+  expect(secondText).toContain('Build:');
+  expect(secondText).toContain('Seats:');
 });

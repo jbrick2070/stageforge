@@ -40,7 +40,7 @@ test('a smooth visit gives the full report', () => {
     'StageForge headset report',
     'Build: dev',
     'Headset: Quest 3 or 3S, browser 41',
-    'Visit: 4 min 12 s, Act 1, Act 2, Act 4',
+    'Visit: 2 s in headset (4 min 12 s total), Act 1, Act 2, Act 4',
     'Speed: 72 pictures a second asked, 98% on time, longest wait 48 ms',
     "Page's own work: 6.1 of 13.9 ms a frame, cause of 0% of the late frames",
     'Sharpness: 85% now, 70% lowest, changes by itself: yes',
@@ -69,7 +69,7 @@ test('a choppy visit says so, and names the cause, the looks switched off and th
 
 test("a visitor's own stage is only called that", () => {
   const text = buildReportText(visit([[pacing(100, 2), 0, 'own stage', ''], [pacing(300, 90), 0, 'own stage', '']]));
-  assert.match(text, /\nVisit: 4 min 12 s, own stage\n/);
+  assert.match(text, /\nVisit: 1 s in headset \(4 min 12 s total\), own stage\n/);
   assert.match(text, /\nHardest moment: own stage, 70% on time\n/);
 });
 
@@ -164,4 +164,37 @@ test('Sprint 188: build stamp, silent audio source, non-negative counter reset, 
   assert.ok(d2);
   assert.equal(d2.pacing.frames, 100);
   assert.equal(d2.pacing.late, 10);
+});
+
+test('Sprint 191: audio source history, sticky needed-tap, active headset time, and zero-frame null finish', () => {
+  // Zero-frame recorder returns null
+  const empty = createVisitRecorder(QUEST, '', '4bdcfd7');
+  assert.equal(empty.finish(5000), null);
+  empty.sample(diagnostics(pacing(0, 0)), 0, 'Signal Tower', 'Opening', 'on', 1000);
+  assert.equal(empty.finish(5000), null);
+
+  // Audio switches file -> silent after an initial "needs a tap"; headset is taken off for 10 s
+  const r = createVisitRecorder(QUEST, '', '4bdcfd7');
+  r.sample(diagnostics(pacing(20, 0)), 0, 'Signal Tower', 'Opening', 'needs a tap', 1000, { audioSource: 'file' });
+  r.sample(diagnostics(pacing(40, 0)), 0, 'Signal Tower', 'Opening', 'on', 1250, { audioSource: 'file' });
+  r.sample(diagnostics(pacing(60, 0)), 0, 'Signal Tower', 'Drop', 'on', 11_500, { audioSource: 'silent' });
+  r.sample(diagnostics(pacing(80, 0)), 0, 'Signal Tower', 'Drop', 'on', 11_750, { audioSource: 'bad-source' });
+  const data = r.finish(12_000);
+  assert.ok(data);
+  assert.deepEqual(data.audioSources, ['file', 'silent']);
+  assert.equal(data.sound, 'on', 'mixed file + silent must not falsely claim silent-only');
+  assert.equal(data.neededTap, true);
+  assert.equal(data.durationMs, 11_000);
+  assert.equal(data.activeDurationMs, 1750);
+  const text = buildReportText(data);
+  assert.match(text, /\nVisit: 2 s in headset \(11 s total\), Signal Tower\n/);
+  assert.match(text, /\nSound: on \(file, then silent\), needed a tap\n/);
+
+  // Normal short visit without headset-off gap keeps simple Visit: duration line
+  const short = createVisitRecorder(QUEST, '', '4bdcfd7');
+  short.sample(diagnostics(pacing(20, 0)), 0, 'Signal Tower', 'Opening', 'on', 1000, { audioSource: 'synth' });
+  short.sample(diagnostics(pacing(40, 0)), 0, 'Signal Tower', 'Opening', 'on', 1500, { audioSource: 'synth' });
+  const shortText = buildReportText(short.finish(1750));
+  assert.match(shortText, /\nVisit: 1 s, Signal Tower\n/);
+  assert.match(shortText, /\nSound: on \(synth\)\n/);
 });

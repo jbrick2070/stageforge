@@ -145,7 +145,12 @@ export function createXrLivePicture(
         }
       }
       if (!wasOn) {
-        scale = lowest = wanted = 1;
+        if (resetCount > 0 && !resetOk) {
+          scale = wanted;
+          lowest = Math.min(lowest, wanted);
+        } else {
+          scale = lowest = wanted = 1;
+        }
       } else if (resetOk) {
         scale = wanted = 1;
       } else {
