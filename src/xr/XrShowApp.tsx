@@ -629,8 +629,7 @@ export function XrShowApp() {
           const activeScene = scene;
           const mod = easyBuildMod;
           activeScene.beginIntermission('YOUR STAGE', 'Build', 'Point and pull the trigger', () => {
-            if (buildState !== state || state.sessionGen !== xrSessionGen || !engine || !scene) {
-              scene?.finishIntermission(viewpoints, 'Ready');
+            if (buildState !== state || state.sessionGen !== xrSessionGen || !engine || scene !== activeScene) {
               return;
             }
             try {
@@ -669,6 +668,16 @@ export function XrShowApp() {
         });
     }
 
+    function restoreBuildSnapshot(state: XrBuildState) {
+      builtStage = state.builtBefore;
+      urlWriteFailed = state.urlWriteFailedBefore;
+      try {
+        history.replaceState(null, '', state.urlBeforeBuild);
+      } catch {
+        urlWriteFailed = true;
+      }
+    }
+
     function finishBuild(save: boolean) {
       if (!scene || !engine || !easyBuildMod || !buildState || buildState.phase !== 'on' || mode !== 'xr') return;
       const state = buildState;
@@ -677,11 +686,7 @@ export function XrShowApp() {
       if (!save) {
         state.draft = state.before;
         state.changed = false;
-        builtStage = state.builtBefore;
-        urlWriteFailed = state.urlWriteFailedBefore;
-        try {
-          history.replaceState(null, '', state.urlBeforeBuild);
-        } catch { /* ignore history restrictions */ }
+        restoreBuildSnapshot(state);
       } else if (state.tool) {
         state.draft = state.tool.result();
         if (state.changed) commitDraftToUrl(state.draft);
@@ -689,13 +694,17 @@ export function XrShowApp() {
       const targetRecipe = save ? state.draft : state.before;
       const activeScene = scene;
       activeScene.beginIntermission('YOUR STAGE', 'Building', 'Setting up your stage…', () => {
-        if (buildState !== state || state.sessionGen !== xrSessionGen || !engine || !scene) {
-          scene?.finishIntermission(viewpoints, 'Ready');
+        if (buildState !== state || state.sessionGen !== xrSessionGen || !engine || scene !== activeScene) {
           return;
         }
         try {
           applyOwnStage(mod.buildRigFromRecipe(targetRecipe), true);
         } catch {
+          if (save) {
+            state.draft = state.before;
+            state.changed = false;
+            restoreBuildSnapshot(state);
+          }
           try {
             applyOwnStage(mod.buildRigFromRecipe(state.before), true);
           } catch { /* keep watchdog reveal */ }
@@ -2688,6 +2697,11 @@ export function XrShowApp() {
                   {view.bundleLoading ? 'Opening…' : 'Open a show file'}
                 </button>
               </div>
+            )}
+            {!view.builtRecipe && view.urlWriteFailed && (
+              <p className="xr-keep-warn" role="status" data-testid="xr-url-warn">
+                This browser couldn&apos;t restore the address bar. Reload before sharing this page.
+              </p>
             )}
             {view.builtRecipe && (() => {
               const count = view.builtRecipe.pieces?.length ?? 0;

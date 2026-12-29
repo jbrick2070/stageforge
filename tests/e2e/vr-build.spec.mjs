@@ -625,3 +625,56 @@ test('Sprint 184: off-plane release, cancel-only selectend, unrelated select, di
     await ctx.close();
   }
 });
+
+test('Sprint 187: CANCEL history error keeps urlWriteFailed warning accurate and mid-intermission exit recovers cleanly for re-entry', async ({ browser }) => {
+  test.setTimeout(180_000);
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await ctx.newPage();
+  try {
+    await enterBuildUrl(page, `/xr-show.html?build=${EMPTY_ARENA}&probe&no-sw`);
+    await startBuildMode(page);
+
+    // Place one piece so URL updates to a changed draft
+    await page.evaluate(() => window.stageforgeXrShowProbe.transientPointer('build:add-w', 'transient-pointer'));
+    await waitFrames(page, 2);
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([9, 5, 4], [9, 1.6, 0], 0);
+      window.__fakeWebXr.dispatchInput('selectstart', 0);
+    });
+    await waitFrames(page, 2);
+    await page.evaluate(() => window.__fakeWebXr.dispatchPrimary(0));
+    await waitFrames(page, 2);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().build.count)).toBe(1);
+
+    // Force history.replaceState to throw when CANCEL attempts rollback
+    await page.evaluate(() => {
+      window.__origReplaceState = history.replaceState.bind(history);
+      history.replaceState = () => { throw new Error('blocked history'); };
+    });
+    await page.evaluate(() => window.stageforgeXrShowProbe.transientPointer('build:cancel', 'transient-pointer'));
+    await waitFrames(page, 2);
+    // Exit VR right during the Building intermission
+    await page.evaluate(() => window.__fakeWebXr.systemExit());
+    await page.waitForFunction(() => window.stageforgeXrShowProbe.read().mode === 'landing', undefined, { timeout: 15_000 });
+    await expect(page.getByTestId('xr-url-warn')).toBeVisible();
+
+    // Restore history.replaceState and confirm clean re-entry into VR
+    await page.evaluate(() => {
+      if (window.__origReplaceState) history.replaceState = window.__origReplaceState;
+    });
+    const enterBtn = page.getByRole('button', { name: 'Enter XR Show', exact: true });
+    await expect(enterBtn).toBeEnabled({ timeout: 30_000 });
+    await enterBtn.click();
+    await page.waitForFunction(
+      () => {
+        const show = window.stageforgeXrShowProbe?.read();
+        return show?.mode === 'xr' && show.xr?.lastViews === 2 && show.orientationFadeComplete;
+      },
+      undefined,
+      { timeout: 60_000 },
+    );
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().intermissionActive)).toBe(false);
+  } finally {
+    await ctx.close();
+  }
+});

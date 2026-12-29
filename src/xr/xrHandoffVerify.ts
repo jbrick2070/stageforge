@@ -14,6 +14,7 @@ import {
   type BundleAssetManifestEntry,
 } from '../data/bundleAssets';
 import { clampXrShowState } from '../data/demoLooks';
+import { isEasySky } from '../data/easySkyId';
 import { LIVE_WALL_URL } from '../data/liveWall';
 import { defaultMediaPool, type MediaPool } from '../data/mediaPool';
 import { isShowSchemaLoadingError, parseShowFileAsync, type StageForgeShowFile } from '../data/showFile';
@@ -33,6 +34,7 @@ export const XR_LIVE_AUDIO_NOTICE = 'Live audio is disabled in VR; playing silen
 export const XR_CUSTOM_WALL_NOTICE = 'Image, video, and live LED walls play as procedural spectrum in VR.';
 export const XR_AUDIO_LTC_NOTICE = 'Audio LTC chase is Studio/Desktop only and inactive in VR.';
 export const XR_SPECTACLE_NOTICE = 'Spectacle effects use XR-lite preview caps in VR.';
+export const XR_EASY_SKY_NOTICE = 'Sky effects stay in the Studio for now.';
 
 const SAFE_AUDIO_MIME_RE = /^audio\/[\w.+-]+$/i;
 
@@ -43,6 +45,7 @@ function isPlayableTimeline(timeline: StageForgeShowFile['timeline']): boolean {
 function collectUnsupportedNotices(
   parsed: StageForgeShowFile,
   hydratedAudio: ReadonlyMap<string, HydratedXrAudioAsset>,
+  droppedEasySky = false,
 ): string[] {
   const notices: string[] = [];
   const hasTake = isPlayableTimeline(parsed.timeline);
@@ -98,7 +101,8 @@ function collectUnsupportedNotices(
   if (hasLiveAudio) notices.push(XR_LIVE_AUDIO_NOTICE);
   if (hasCustomWall) notices.push(XR_CUSTOM_WALL_NOTICE);
   if (parsed.audioLtc) notices.push(XR_AUDIO_LTC_NOTICE);
-  if (hasMeaningfulSpectacle(parsed.spectacle)) notices.push(XR_SPECTACLE_NOTICE);
+  if (droppedEasySky) notices.push(XR_EASY_SKY_NOTICE);
+  else if (hasMeaningfulSpectacle(parsed.spectacle)) notices.push(XR_SPECTACLE_NOTICE);
   return notices;
 }
 
@@ -157,7 +161,9 @@ export async function resolveVerifiedCustomWalk(
     return defaultSignalTowerWalk('The custom stage walkthrough could not be verified. Loaded Signal Tower instead.');
   }
 
-  const trajSpecs = (parsed.spectacle?.assets ?? []).filter((a) => a.role === 'drone-trajectory');
+  const droppedEasySky = isEasySky(parsed.spectacle);
+  const effectiveSpectacle = droppedEasySky ? undefined : parsed.spectacle;
+  const trajSpecs = (effectiveSpectacle?.assets ?? []).filter((a) => a.role === 'drone-trajectory');
   const trajDigests = new Set<string>(trajSpecs.map((t) => t.sha256));
   const models = parsed.stage?.layout?.models ?? [];
   const stageModelDigests = new Set(models.filter(model => model.role !== 'performer').map(model => model.assetSha256));
@@ -249,7 +255,7 @@ export async function resolveVerifiedCustomWalk(
       { readonly bytes: number; readonly droneCount: number; readonly durationMs: number } | 'missing' | 'invalid' | 'oversized'
     >();
     const chargedDigests = new Set<string>();
-    const droneGroups = parsed.spectacle?.droneGroups ?? [];
+    const droneGroups = effectiveSpectacle?.droneGroups ?? [];
     let aggregateTrajBytes = 0;
     let store: BundleAssetStore | null = null;
     const tempLeases: AssetBundleReference[] = [];
@@ -468,7 +474,7 @@ export async function resolveVerifiedCustomWalk(
         `… and ${rawHandoffWarnings.length - 16} more handoff ${rawHandoffWarnings.length - 16 === 1 ? 'warning' : 'warnings'} omitted.`,
       ]
     : rawHandoffWarnings;
-  const takeNotices = [...handoffWarnings, ...collectUnsupportedNotices(parsed, audioAssets)];
+  const takeNotices = [...handoffWarnings, ...collectUnsupportedNotices(parsed, audioAssets, droppedEasySky)];
   const combinedNotices = [missingNotice, trajNotice, ...takeNotices].filter((msg): msg is string => Boolean(msg));
 
   return {
@@ -480,8 +486,8 @@ export async function resolveVerifiedCustomWalk(
     showState: safeShowState,
     cues: parsed.cues,
     timeline: parsed.timeline,
-    spectacle: parsed.spectacle,
-    spectacleAssets,
+    spectacle: effectiveSpectacle,
+    spectacleAssets: droppedEasySky ? undefined : spectacleAssets,
     media: parsed.media,
     controls: parsed.controls,
     activeCueId: parsed.activeCueId,
