@@ -758,3 +758,69 @@ test('Sprint 190: cancelled second-press move (selectend, disconnect, visibility
     await ctx.close();
   }
 });
+
+test('Sprint 192: destructive Build commands wait for completed select, cancel on slide-off, stay silent when disabled, and ignore gaze dwell without controller', async ({ browser }) => {
+  test.setTimeout(180_000);
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await ctx.newPage();
+  try {
+    await enterBuildUrl(page, `/xr-show.html?build=${EMPTY_ARENA}&probe&no-sw`);
+    await startBuildMode(page);
+
+    // Disabled DELETE on empty build emits ZERO haptics on press
+    await page.evaluate(() => window.__fakeWebXr.setGamepad(0, { axes: [0, 0, 0, 0], haptics: true }));
+    const pulsesBeforeDisabled = await page.evaluate(() => window.__fakeWebXr.pulses().length);
+    await page.evaluate(() => window.stageforgeXrShowProbe.transientPointer('build:delete', 'tracked-pointer'));
+    await waitFrames(page, 2);
+    expect(await page.evaluate(() => window.__fakeWebXr.pulses().length)).toBe(pulsesBeforeDisabled);
+
+    // Place a Wing at x=9, z=0 so CANCEL, UNDO, DELETE, and DONE are active
+    await page.evaluate(() => window.stageforgeXrShowProbe.transientPointer('build:add-w', 'transient-pointer'));
+    await waitFrames(page, 2);
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([9, 5, 4], [9, 1.6, 0], 0);
+      window.__fakeWebXr.dispatchInput('selectstart', 0);
+    });
+    await waitFrames(page, 2);
+    await page.evaluate(() => window.__fakeWebXr.dispatchPrimary(0));
+    await waitFrames(page, 2);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().build.count)).toBe(1);
+
+    // 1. Cancelled select (no `select` event) on CANCEL, UNDO, DELETE, and DONE keeps build mode & piece intact
+    for (const id of ['build:cancel', 'build:undo', 'build:delete', 'build:done']) {
+      await page.evaluate((cmd) => window.stageforgeXrShowProbe.transientPointer(cmd, 'transient-pointer', { cancel: true }), id);
+      await waitFrames(page, 2);
+      expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.menuPage)).toBe('build');
+      expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().build.count)).toBe(1);
+    }
+
+    // 2. Tracked-pointer slide-off from CANCEL onto DONE cancels cleanly
+    await page.evaluate(() => {
+      window.stageforgeXrShowProbe.transientPointer('build:cancel', 'tracked-pointer', { releaseId: 'build:done' });
+    });
+    await waitFrames(page, 2);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.menuPage)).toBe('build');
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().build.count)).toBe(1);
+
+    // 3. With NO controller connected, gaze dwell on CANCEL does NOT trigger cancel
+    await page.evaluate(() => window.__fakeWebXr.disconnectController(0));
+    await waitFrames(page, 2);
+    const dwellEnd = await page.evaluate(() => {
+      const p = window.stageforgeXrShowProbe;
+      const start = performance.now();
+      p.gaze('build:cancel', start);
+      p.gaze('build:cancel', start + 700);
+      return p.gaze('build:cancel', start + 1500);
+    });
+    expect(dwellEnd).toBe(0);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.menuPage)).toBe('build');
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().build.count)).toBe(1);
+
+    // 4. Completed DELETE removes the wing
+    await page.evaluate(() => window.stageforgeXrShowProbe.transientPointer('build:delete', 'transient-pointer'));
+    await waitFrames(page, 2);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().build.count)).toBe(0);
+  } finally {
+    await ctx.close();
+  }
+});

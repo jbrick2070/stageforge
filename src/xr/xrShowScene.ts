@@ -44,6 +44,9 @@ import {
 import {
   buildQuickControls,
   buildStageBuildControls,
+  isDeferredAudioControl,
+  isDeferredConfirmControl,
+  isDwellBlockedBuildControl,
   quickButtonLabel,
   XR_SHOW_BUILD_BOUNDS,
   XR_SHOW_CLOSED_OFFSET_Y_M,
@@ -250,7 +253,11 @@ export class WebXrShowScene {
   private readonly overlayPosition = new THREE.Vector3();
   private readonly pointerDirection = new THREE.Vector3();
   private readonly dwell = createGazeDwellState();
-  private selectDown = new WeakMap<XRInputSource, XrShowControlId | null>();
+  private selectDown = new WeakMap<
+    XRInputSource,
+    { id: XrShowControlId; page: 'closed' | 'quick' | 'full' | 'build'; tool: XrStageBuild | null; confirm: boolean } | null
+  >();
+  private lastActivateInvalid = false;
   private readonly allControls: readonly XrShowButton[];
   private viewpoints: readonly XrShowViewpoint[];
   private blockedButtons: ReadonlySet<string>;
@@ -407,6 +414,7 @@ export class WebXrShowScene {
   }
 
   public setBuildTool(tool: XrStageBuild | null) {
+    this.selectDown = new WeakMap();
     this.cancelSpot();
     this.buildHoldSource = null;
     this.buildSelectSource = null;
@@ -460,7 +468,24 @@ export class WebXrShowScene {
     this.spotRing.visible = false;
   }
 
+  private isControlBlocked(id: XrShowControlId): boolean {
+    if (this.blockedButtons.has(id)) return true;
+    const buildStatus = this.page === 'build' ? this.buildTool?.status() : null;
+    if (!buildStatus) return false;
+    return (
+      (id === 'build:undo' && !buildStatus.canUndo)
+      || (id === 'build:turn' && !buildStatus.canTurn)
+      || (id === 'build:lower' && !buildStatus.canLower)
+      || (id === 'build:higher' && !buildStatus.canHigher)
+      || (id === 'build:smaller' && !buildStatus.canSmaller)
+      || (id === 'build:bigger' && !buildStatus.canBigger)
+      || (id === 'build:copy' && !buildStatus.canCopy)
+      || (id === 'build:delete' && !buildStatus.canDelete)
+    );
+  }
+
   private pulseBuildInvalid(source: XRInputSource | null | undefined) {
+    this.lastActivateInvalid = true;
     pulseXrShowHaptic(source, false);
     if (this.buildHapticTimer) window.clearTimeout(this.buildHapticTimer);
     this.buildHapticTimer = window.setTimeout(() => {
@@ -635,17 +660,23 @@ export class WebXrShowScene {
     if (this.lastGazeActivation === hit.id && nowMs - this.lastGazeActivationMs < 350) return;
     this.claimedFrame = this.frameSerial;
     this.inputTier = source.targetRayMode === 'tracked-pointer' ? 'tracked-pointer' : 'transient-pointer';
-    pulseXrShowHaptic(source, true);
-    finishGazeDwell(this.dwell, hit.id, nowMs);
     const id = hit.id as XrShowControlId;
+    if (this.isControlBlocked(id)) return;
+    finishGazeDwell(this.dwell, hit.id, nowMs);
     if (this.spotPick && id === 'show-hud') {
       this.cancelSpot();
     }
-    if (id === 'retry-audio' || id === 'play-pause' || id === 'restart' || id === 'spatial-audio') {
+    if (isDeferredAudioControl(id)) {
+      pulseXrShowHaptic(source, true);
       // WebXR grants transient user activation on the completed primary action.
-      this.selectDown.set(source, id);
+      this.selectDown.set(source, { id, page: this.page, tool: this.buildTool, confirm: false });
+    } else if (isDeferredConfirmControl(id)) {
+      // Wait for completed `select` (and slide-off check) before haptics or destructive commit.
+      this.selectDown.set(source, { id, page: this.page, tool: this.buildTool, confirm: true });
     } else {
+      pulseXrShowHaptic(source, true);
       this.lastActivateSource = source;
+      this.lastActivateInvalid = false;
       try {
         this.activate(id);
       } finally {
@@ -659,10 +690,40 @@ export class WebXrShowScene {
       this.buildSelectSource = event.inputSource;
       return;
     }
-    const id = this.selectDown.get(event.inputSource);
-    if (!id || !this.inputEnabled) return;
+    const pending = this.selectDown.get(event.inputSource);
+    if (!pending || !this.inputEnabled) return;
     this.selectDown.set(event.inputSource, null);
-    this.activate(id);
+    if (pending.confirm) {
+      if (pending.page !== this.page || pending.tool !== this.buildTool || this.isControlBlocked(pending.id)) {
+        return;
+      }
+      const source = event.inputSource;
+      const pose = event.frame?.getPose(source.targetRaySpace, this.referenceSpace)?.transform;
+      if (source.targetRayMode === 'tracked-pointer') {
+        if (!pose) return;
+        const rehit = this.menuRayHit(pose.position, xrRayForward(pose.orientation, this.pointerDirection));
+        if (rehit?.id !== pending.id) return;
+      } else if (pose) {
+        const rehit = this.menuRayHit(pose.position, xrRayForward(pose.orientation, this.pointerDirection));
+        if (rehit && rehit.id !== pending.id) return;
+      }
+      this.lastActivateSource = source;
+      this.lastActivateInvalid = false;
+      try {
+        this.activate(pending.id);
+      } finally {
+        this.lastActivateSource = null;
+      }
+      if (!this.lastActivateInvalid) pulseXrShowHaptic(source, true);
+      return;
+    }
+    this.lastActivateSource = event.inputSource;
+    this.lastActivateInvalid = false;
+    try {
+      this.activate(pending.id);
+    } finally {
+      this.lastActivateSource = null;
+    }
   };
 
   private readonly handleSelectEnd = (event: XRInputSourceEvent) => {
@@ -740,6 +801,7 @@ export class WebXrShowScene {
    * once fully dark so the caller can swap venues + load audio, then hold until `finishIntermission`.
    */
   public beginIntermission(kicker: string, title: string, subtitle: string, onBlackout: () => void) {
+    this.selectDown = new WeakMap();
     this.cancelSpot();
     this.cancelBuildHold();
     this.blink = null;
@@ -966,23 +1028,13 @@ export class WebXrShowScene {
     const ctx = this.context;
     const buildStatus = this.page === 'build' ? this.buildTool?.status() : null;
     const armedKind = buildStatus?.armed ?? null;
-    const buildDisabled = Boolean(buildStatus && (
-      (button.id === 'build:undo' && !buildStatus.canUndo)
-      || (button.id === 'build:turn' && !buildStatus.canTurn)
-      || (button.id === 'build:lower' && !buildStatus.canLower)
-      || (button.id === 'build:higher' && !buildStatus.canHigher)
-      || (button.id === 'build:smaller' && !buildStatus.canSmaller)
-      || (button.id === 'build:bigger' && !buildStatus.canBigger)
-      || (button.id === 'build:copy' && !buildStatus.canCopy)
-      || (button.id === 'build:delete' && !buildStatus.canDelete)
-    ));
     const selected = button.id === `seat:${this.currentViewpoint.id}` || button.id === `eye:${this.eyeMode}`
       || button.id === 'vignette' && this.vignette.visible
       || button.id === 'spatial-audio' && Boolean(status.spatialAudioEnabled)
       || button.id === 'crowd-bed' && Boolean(status.crowdBedEnabled)
       || (Boolean(armedKind) && button.id === `build:add-${armedKind}`)
       || (button.id.startsWith('act:') && status.actNumber !== undefined && button.id === `act:${status.actNumber}`);
-    const blocked = this.blockedButtons.has(button.id) || buildDisabled;
+    const blocked = this.isControlBlocked(button.id);
     const retry = button.id === 'retry-audio';
     const label = button.quick ? quickButtonLabel(button, status, this.seatLabel())
       : button.id === 'play-pause' ? (status.playing ? 'PAUSE' : 'PLAY')
@@ -1261,12 +1313,17 @@ export class WebXrShowScene {
   }
 
   private advanceDwell(hit: XrMenuHit | null, nowMs: number) {
-    // On the Build page, don't let a glance press CANCEL, DELETE or DONE while a controller is connected.
+    // On the Build page, don't let a glance press destructive controls, or any button while a controller is connected.
     const buildControllerMode = this.page === 'build' && !this.spotPick && this.hasTrackedPointer();
-    const target = buildControllerMode ? null : (hit?.id ?? null);
-    const action = stepGazeDwell(this.dwell, target, nowMs, this.trackedPointerAiming || buildControllerMode);
+    const hitId = hit?.id as XrShowControlId | undefined;
+    const hitSuppressed = Boolean(hitId && (
+      this.isControlBlocked(hitId)
+      || (this.page === 'build' && !this.spotPick && isDwellBlockedBuildControl(hitId))
+    ));
+    const target = buildControllerMode || hitSuppressed ? null : (hitId ?? null);
+    const action = stepGazeDwell(this.dwell, target, nowMs, this.trackedPointerAiming || buildControllerMode || hitSuppressed);
     if (this.trackedPointerAiming) this.inputTier = 'tracked-pointer';
-    this.gazeRig.visible = Boolean(hit) && !this.trackedPointerAiming && !buildControllerMode;
+    this.gazeRig.visible = Boolean(hit) && !this.trackedPointerAiming && !buildControllerMode && !hitSuppressed;
     if (hit && this.gazeRig.visible) {
       this.gazeRig.position.copy(this.headOrigin).addScaledVector(this.headDirection, hit.distance - 0.009);
       this.gazeRig.quaternion.copy(this.menu.quaternion);
@@ -1302,6 +1359,7 @@ export class WebXrShowScene {
     const head = frame.getViewerPose(this.referenceSpace)?.transform;
     if (!head) {
       this.pacing.pause();
+      this.selectDown = new WeakMap();
       this.inputEnabled = false;
       this.cancelSpot();
       this.cancelBuildHold();
@@ -1536,17 +1594,26 @@ export class WebXrShowScene {
     return this.dwell.progress;
   }
 
-  public transientPointerForTest(id: XrShowControlId, mode: 'transient-pointer' | 'gaze' = 'transient-pointer') {
-    const transform = this.testRay(id);
+  public transientPointerForTest(
+    id: XrShowControlId,
+    mode: 'transient-pointer' | 'tracked-pointer' | 'gaze' = 'transient-pointer',
+    options?: { cancel?: boolean; releaseId?: XrShowControlId },
+  ) {
+    const startTransform = this.testRay(id);
+    const releaseTransform = options?.releaseId ? this.testRay(options.releaseId) : startTransform;
+    let currentTransform = startTransform;
     const targetRaySpace = {};
     const inputSource = { targetRayMode: mode, targetRaySpace };
     const frame = {
       getPose: (space: XRSpace, referenceSpace: XRReferenceSpace) =>
-        space === targetRaySpace && referenceSpace === this.referenceSpace ? { transform } : null,
+        space === targetRaySpace && referenceSpace === this.referenceSpace ? { transform: currentTransform } : null,
     };
-    for (const type of ['selectstart', 'select', 'selectend']) {
-      this.session.dispatchEvent(Object.assign(new Event(type), { inputSource, frame }));
+    this.session.dispatchEvent(Object.assign(new Event('selectstart'), { inputSource, frame }));
+    if (!options?.cancel) {
+      currentTransform = releaseTransform;
+      this.session.dispatchEvent(Object.assign(new Event('select'), { inputSource, frame }));
     }
+    this.session.dispatchEvent(Object.assign(new Event('selectend'), { inputSource, frame }));
   }
 
   public get currentSeat(): XrShowViewpoint {
@@ -1597,6 +1664,7 @@ export class WebXrShowScene {
   }
 
   public dispose() {
+    this.selectDown = new WeakMap();
     if (this.buildHapticTimer) {
       window.clearTimeout(this.buildHapticTimer);
       this.buildHapticTimer = 0;

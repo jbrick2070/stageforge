@@ -108,3 +108,22 @@ export function quickButtonLabel(
     default: return button.label;
   }
 }
+
+const DEFERRED_AUDIO_CONTROLS = new Set<string>(['retry-audio', 'play-pause', 'restart', 'spatial-audio']);
+const DEFERRED_CONFIRM_CONTROLS = new Set<string>(['build:delete', 'build:undo', 'build:done', 'build:cancel', 'exit']);
+const DWELL_BLOCKED_BUILD_CONTROLS = new Set<string>(['build:cancel', 'build:delete']);
+
+/** Audio controls that need WebXR transient activation from the completed `select` event. */
+export function isDeferredAudioControl(id: string): boolean {
+  return DEFERRED_AUDIO_CONTROLS.has(id);
+}
+
+/** Destructive or committing controls that wait for completed `select` instead of firing on `selectstart`. */
+export function isDeferredConfirmControl(id: string): boolean {
+  return DEFERRED_CONFIRM_CONTROLS.has(id);
+}
+
+/** Build controls excluded from gaze dwell even without a connected controller. */
+export function isDwellBlockedBuildControl(id: string): boolean {
+  return DWELL_BLOCKED_BUILD_CONTROLS.has(id);
+}
