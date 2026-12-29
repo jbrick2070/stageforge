@@ -602,3 +602,139 @@ it('Sprint 194: attachOutputExtension reports immediate, deferred, and flushed f
     globalThis.Audio = origAudio;
   }
 });
+
+it('Sprint 195: CinemaLookInput preserves 2-finger pinch across pointer capture loss, 3->2 re-anchor, 2->1 inert finger, blur, HUD primary reset, and mixed mouse/touch', async () => {
+  const lookMod = await server.ssrLoadModule('/src/xr/cinemaLookInput.ts');
+  const origWin = globalThis.window;
+  const winListeners = new Map();
+  globalThis.window = {
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, new Set());
+      winListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      winListeners.get(type)?.delete(fn);
+    },
+  };
+  try {
+    const runScenario = (asyncCaptureLoss) => {
+      const listeners = new Map();
+      const captured = new Set();
+      const pendingLoss = [];
+      const fakeTarget = {
+        addEventListener(type, fn) {
+          if (!listeners.has(type)) listeners.set(type, new Set());
+          listeners.get(type).add(fn);
+        },
+        removeEventListener(type, fn) { listeners.get(type)?.delete(fn); },
+        setPointerCapture(id) { captured.add(id); },
+        hasPointerCapture(id) { return captured.has(id); },
+        releasePointerCapture(id) {
+          if (!captured.delete(id)) return;
+          const fire = () => emit('lostpointercapture', { pointerId: id, target: fakeTarget });
+          if (asyncCaptureLoss) pendingLoss.push(fire);
+          else fire();
+        },
+      };
+      const emit = (type, event) => {
+        for (const fn of listeners.get(type) ?? []) fn(event);
+      };
+      const flushLoss = () => {
+        while (pendingLoss.length > 0) pendingLoss.shift()();
+      };
+      const stageEl = { closest: () => null };
+      const hudEl = { closest: (sel) => (sel.includes('[data-xr-hud]') ? {} : null) };
+      let active = true;
+      let xrActive = false;
+      let yaw = 0;
+      let pitch = 0;
+      let move = { x: 0, y: 0, z: 0 };
+      const ctrl = new lookMod.CinemaLookInput({
+        target: fakeTarget,
+        isActive: () => active,
+        isXrActive: () => xrActive,
+        onLookChange: (y, p) => { yaw = y; pitch = p; },
+        onMoveChange: (m) => { move = { ...m }; },
+      });
+
+      // 1. Touch 1 -> Touch 2 -> spread/contract moves smoothly even if lostpointercapture fires
+      emit('pointerdown', { pointerType: 'touch', isPrimary: true, button: 0, pointerId: 1, clientX: 100, clientY: 200, target: stageEl });
+      assert.equal(captured.has(1), true);
+      emit('pointerdown', { pointerType: 'touch', isPrimary: false, button: 0, pointerId: 2, clientX: 200, clientY: 200, target: stageEl });
+      assert.equal(ctrl.isDragging(), false);
+      // Even a descendant or stray lostpointercapture must not erase activeTouches
+      emit('lostpointercapture', { pointerType: 'touch', pointerId: 1, target: stageEl });
+      emit('lostpointercapture', { pointerType: 'touch', pointerId: 1, target: fakeTarget });
+      emit('pointermove', { pointerType: 'touch', pointerId: 2, clientX: 260, clientY: 200, target: stageEl });
+      assert.ok(move.z < -1.5, `spread pinch must dolly forward (negative z), got ${move.z}`);
+      const zAfterSpread = move.z;
+      emit('pointermove', { pointerType: 'touch', pointerId: 2, clientX: 180, clientY: 200, target: stageEl });
+      assert.ok(move.z > zAfterSpread, 'contracting pinch must dolly backward');
+
+      // 2. 2 -> 1 finger lift leaves surviving finger inert (no look jump)
+      const yawBeforeLift = yaw;
+      const pitchBeforeLift = pitch;
+      emit('pointerup', { pointerType: 'touch', pointerId: 2, clientX: 180, clientY: 200, target: stageEl });
+      flushLoss();
+      emit('pointermove', { pointerType: 'touch', pointerId: 1, clientX: 300, clientY: 400, target: stageEl });
+      assert.equal(yaw, yawBeforeLift);
+      assert.equal(pitch, pitchBeforeLift);
+      emit('pointerup', { pointerType: 'touch', pointerId: 1, clientX: 300, clientY: 400, target: stageEl });
+      flushLoss();
+      assert.equal(captured.has(1), false);
+
+      // 3. 3 -> 2 finger lift re-anchors cleanly without lurching
+      ctrl.reset();
+      emit('pointerdown', { pointerType: 'touch', isPrimary: true, button: 0, pointerId: 10, clientX: 0, clientY: 0, target: stageEl });
+      emit('pointerdown', { pointerType: 'touch', isPrimary: false, button: 0, pointerId: 11, clientX: 100, clientY: 0, target: stageEl });
+      emit('pointerdown', { pointerType: 'touch', isPrimary: false, button: 0, pointerId: 12, clientX: 500, clientY: 0, target: stageEl });
+      emit('pointercancel', { pointerType: 'touch', pointerId: 10, clientX: 0, clientY: 0, target: stageEl });
+      flushLoss();
+      const zAfter3to2 = move.z;
+      // Touch 11 and 12 are now 400 px apart; moving by 0 px must NOT lurch using old 100 px baseline
+      emit('pointermove', { pointerType: 'touch', pointerId: 11, clientX: 100, clientY: 0, target: stageEl });
+      assert.equal(move.z, zAfter3to2, '3->2 re-anchor must not jump');
+      emit('pointermove', { pointerType: 'touch', pointerId: 12, clientX: 540, clientY: 0, target: stageEl });
+      assert.ok(move.z < zAfter3to2, 'pinch continues smoothly after 3->2');
+
+      // 4. isAllowed() flipping false mid-pinch clears gesture state so resume does not jump
+      xrActive = true;
+      const zBeforeXr = move.z;
+      emit('pointermove', { pointerType: 'touch', pointerId: 12, clientX: 700, clientY: 0, target: stageEl });
+      assert.equal(move.z, zBeforeXr);
+      xrActive = false;
+      emit('pointermove', { pointerType: 'touch', pointerId: 12, clientX: 720, clientY: 0, target: stageEl });
+      assert.equal(move.z, zBeforeXr, 'resume after XR disable requires fresh pointerdown');
+
+      // 5. Mouse drag cancelled by 2-finger touch, and mouse ignored while touch active
+      emit('pointerdown', { pointerType: 'mouse', button: 0, pointerId: 20, clientX: 50, clientY: 50, target: stageEl });
+      assert.equal(ctrl.isDragging(), true);
+      assert.equal(captured.has(20), true);
+      emit('pointerdown', { pointerType: 'touch', isPrimary: true, button: 0, pointerId: 21, clientX: 100, clientY: 100, target: stageEl });
+      emit('pointerdown', { pointerType: 'touch', isPrimary: false, button: 0, pointerId: 22, clientX: 200, clientY: 100, target: stageEl });
+      flushLoss();
+      assert.equal(ctrl.isDragging(), false);
+      assert.equal(captured.has(20), false);
+      emit('pointerdown', { pointerType: 'mouse', button: 0, pointerId: 23, clientX: 10, clientY: 10, target: stageEl });
+      assert.equal(ctrl.isDragging(), false, 'mouse drag ignored while touch is active');
+
+      // 6. Primary touch landing on HUD still clears stale touch state so mouse works again
+      emit('pointerdown', { pointerType: 'touch', isPrimary: true, button: 0, pointerId: 30, clientX: 10, clientY: 10, target: hudEl });
+      flushLoss();
+      emit('pointerdown', { pointerType: 'mouse', button: 0, pointerId: 31, clientX: 10, clientY: 10, target: stageEl });
+      assert.equal(ctrl.isDragging(), true, 'stale touches cleared by primary touch on HUD');
+
+      // 7. Window blur releases active drag and clears touches
+      for (const fn of winListeners.get('blur') ?? []) fn();
+      flushLoss();
+      assert.equal(ctrl.isDragging(), false);
+      assert.equal(captured.has(31), false);
+
+      ctrl.dispose();
+    };
+    runScenario(false);
+    runScenario(true);
+  } finally {
+    globalThis.window = origWin;
+  }
+});

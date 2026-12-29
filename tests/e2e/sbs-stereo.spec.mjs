@@ -502,3 +502,51 @@ test('Sprint 194: deferred Spatial PA connection failure clears HUD state with z
   await expect(page.getByTestId('xr-spatial-notice')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test('Sprint 195: real multi-touch CDP pinch on Cinema canvas dollies forward without losing Touch 1', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+
+  await bootCinemaShow(page);
+  const canvasBox = await page.locator('.xr-show.is-cinema .xr-viewport canvas').boundingBox();
+  expect(canvasBox).toBeTruthy();
+  const cx = canvasBox.x + canvasBox.width * 0.5;
+  const cy = canvasBox.y + canvasBox.height * 0.35;
+
+  const before = await page.evaluate(() => window.stageforgeXrShowProbe.read().cinemaLook.walkOffset);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [{ x: cx - 40, y: cy, id: 1 }],
+  });
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [
+      { x: cx - 40, y: cy, id: 1 },
+      { x: cx + 40, y: cy, id: 2 },
+    ],
+  });
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchMove',
+    touchPoints: [
+      { x: cx - 120, y: cy, id: 1 },
+      { x: cx + 120, y: cy, id: 2 },
+    ],
+  });
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchEnd',
+    touchPoints: [],
+  });
+  await cdp.detach();
+
+  await expect.poll(
+    () => page.evaluate(() => {
+      const w = window.stageforgeXrShowProbe.read().cinemaLook.walkOffset;
+      return Math.hypot(w.x, w.y, w.z);
+    }),
+    pollOpts,
+  ).toBeGreaterThan(1);
+  const after = await page.evaluate(() => window.stageforgeXrShowProbe.read().cinemaLook.walkOffset);
+  expect(after.z).toBeLessThan(before.z - 0.5);
+  expect(errors).toEqual([]);
+});

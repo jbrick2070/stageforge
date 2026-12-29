@@ -126,6 +126,7 @@ export class CinemaLookInput {
   private moveY = 0;
   private moveZ = 0;
   private activePointerId: number | null = null;
+  private activePointerType: string | null = null;
   private dragMode: 'look' | 'pan' | 'lift' = 'look';
   private lastClientX = 0;
   private lastClientY = 0;
@@ -145,6 +146,7 @@ export class CinemaLookInput {
   private readonly onPointerDownBound: (event: PointerEvent) => void;
   private readonly onPointerMoveBound: (event: PointerEvent) => void;
   private readonly onPointerEndBound: (event: PointerEvent) => void;
+  private readonly onLostPointerCaptureBound: (event: PointerEvent) => void;
   private readonly onWheelBound: (event: WheelEvent) => void;
   private readonly onMouseDownBound: (event: MouseEvent) => void;
   private readonly onAuxClickBound: (event: MouseEvent) => void;
@@ -164,6 +166,7 @@ export class CinemaLookInput {
     this.onPointerDownBound = (e) => this.handlePointerDown(e);
     this.onPointerMoveBound = (e) => this.handlePointerMove(e);
     this.onPointerEndBound = (e) => this.handlePointerEnd(e);
+    this.onLostPointerCaptureBound = (e) => this.handleLostPointerCapture(e);
     this.onWheelBound = (e) => this.handleWheel(e);
     this.onMouseDownBound = (e) => {
       if (this.isAllowed() && e.button === 1 && !isHudEventTarget(e.target)) e.preventDefault();
@@ -179,8 +182,7 @@ export class CinemaLookInput {
     this.onWindowBlurBound = () => {
       this.heldKeys.clear();
       this.shiftHeld = false;
-      this.activeTouches.clear();
-      this.lastPinchDistance = null;
+      this.clearGestureState();
     };
 
     const el = options.target;
@@ -188,7 +190,7 @@ export class CinemaLookInput {
     el.addEventListener('pointermove', this.onPointerMoveBound);
     el.addEventListener('pointerup', this.onPointerEndBound);
     el.addEventListener('pointercancel', this.onPointerEndBound);
-    el.addEventListener('lostpointercapture', this.onPointerEndBound);
+    el.addEventListener('lostpointercapture', this.onLostPointerCaptureBound);
     el.addEventListener('wheel', this.onWheelBound, { passive: false });
     el.addEventListener('mousedown', this.onMouseDownBound);
     el.addEventListener('auxclick', this.onAuxClickBound);
@@ -241,24 +243,66 @@ export class CinemaLookInput {
     return Math.hypot(b.x - a.x, b.y - a.y);
   }
 
+  private clearGestureState(): void {
+    if (this.activePointerId !== null) this.releasePointer(this.activePointerId);
+    this.activePointerId = null;
+    this.activePointerType = null;
+    this.dragMode = 'look';
+    this.activeTouches.clear();
+    this.lastPinchDistance = null;
+  }
+
+  private handleLostPointerCapture(event: PointerEvent): void {
+    if (event.target !== this.options.target || this.activePointerId === null || event.pointerId !== this.activePointerId) {
+      return;
+    }
+    this.activePointerId = null;
+    this.activePointerType = null;
+    this.dragMode = 'look';
+  }
+
   private handlePointerDown(event: PointerEvent): void {
-    if (!this.isAllowed()) return;
+    if (!this.isAllowed()) {
+      this.clearGestureState();
+      return;
+    }
+    // Primary touch means no other finger is down: purge stale touch entries even when landing on HUD.
+    if (
+      event.pointerType === 'touch'
+      && event.isPrimary
+      && !this.activeTouches.has(event.pointerId)
+      && (this.activeTouches.size > 0 || this.activePointerType === 'touch')
+    ) {
+      this.clearGestureState();
+    }
     if (isHudEventTarget(event.target)) return;
 
     if (event.pointerType === 'touch') {
       this.activeTouches.set(event.pointerId, { x: event.clientX, y: event.clientY });
       if (this.activeTouches.size >= 2) {
         // Transition cleanly from 1-finger look to 2-finger pinch dolly.
-        if (this.activePointerId !== null) this.releasePointer(this.activePointerId);
+        // Keep touch pointer capture so Touch 1 keeps receiving terminal events; release non-touch drags cleanly.
+        if (this.activePointerId !== null) {
+          if (this.activePointerType === 'touch') {
+            this.activePointerId = null;
+            this.activePointerType = null;
+            this.dragMode = 'look';
+          } else {
+            this.releasePointer(this.activePointerId);
+          }
+        }
         this.lastPinchDistance = this.computeTouchDistance();
         return;
       }
+    } else if (this.activeTouches.size > 0) {
+      return;
     }
 
     if (event.pointerType === 'mouse' && event.button !== 0 && event.button !== 1 && event.button !== 2) return;
     if (this.activePointerId !== null) return;
 
     this.activePointerId = event.pointerId;
+    this.activePointerType = event.pointerType;
     if (event.pointerType === 'mouse' && (event.button === 1 || event.button === 2)) {
       this.dragMode = event.shiftKey ? 'lift' : 'pan';
     } else {
@@ -275,11 +319,19 @@ export class CinemaLookInput {
 
   private handlePointerMove(event: PointerEvent): void {
     if (event.pointerType === 'touch' && this.activeTouches.has(event.pointerId)) {
+      if (!this.isAllowed()) {
+        this.clearGestureState();
+        return;
+      }
       this.activeTouches.set(event.pointerId, { x: event.clientX, y: event.clientY });
       if (this.activeTouches.size >= 2) {
-        if (!this.isAllowed()) return;
         const dist = this.computeTouchDistance();
-        if (dist !== null && this.lastPinchDistance !== null) {
+        if (
+          dist !== null
+          && this.lastPinchDistance !== null
+          && Number.isFinite(dist)
+          && Number.isFinite(this.lastPinchDistance)
+        ) {
           const deltaPx = dist - this.lastPinchDistance;
           if (Math.abs(deltaPx) > 0.25) {
             this.applyLocalMove(deltaPx * CINEMA_PINCH_METERS_PER_PX, 0, 0);
@@ -292,7 +344,7 @@ export class CinemaLookInput {
 
     if (this.activePointerId === null || event.pointerId !== this.activePointerId) return;
     if (!this.isAllowed()) {
-      this.releasePointer(event.pointerId);
+      this.clearGestureState();
       return;
     }
     const dx = event.clientX - this.lastClientX;
@@ -320,7 +372,16 @@ export class CinemaLookInput {
   private handlePointerEnd(event: PointerEvent): void {
     if (event.pointerType === 'touch') {
       this.activeTouches.delete(event.pointerId);
-      if (this.activeTouches.size < 2) {
+      try {
+        if (this.options.target.hasPointerCapture?.(event.pointerId)) {
+          this.options.target.releasePointerCapture(event.pointerId);
+        }
+      } catch {
+        // Ignore release errors on detached elements.
+      }
+      if (this.activeTouches.size >= 2) {
+        this.lastPinchDistance = this.computeTouchDistance();
+      } else {
         this.lastPinchDistance = null;
       }
     }
@@ -368,6 +429,7 @@ export class CinemaLookInput {
 
   private releasePointer(pointerId: number): void {
     this.activePointerId = null;
+    this.activePointerType = null;
     this.dragMode = 'look';
     try {
       if (this.options.target.hasPointerCapture?.(pointerId)) {
@@ -465,9 +527,7 @@ export class CinemaLookInput {
   }
 
   public reset(notify = true): void {
-    if (this.activePointerId !== null) this.releasePointer(this.activePointerId);
-    this.activeTouches.clear();
-    this.lastPinchDistance = null;
+    this.clearGestureState();
     this.heldKeys.clear();
     this.shiftHeld = false;
     this.yawRad = 0;
@@ -488,9 +548,7 @@ export class CinemaLookInput {
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    if (this.activePointerId !== null) this.releasePointer(this.activePointerId);
-    this.activeTouches.clear();
-    this.lastPinchDistance = null;
+    this.clearGestureState();
     this.heldKeys.clear();
     this.shiftHeld = false;
     const el = this.options.target;
@@ -498,7 +556,7 @@ export class CinemaLookInput {
     el.removeEventListener('pointermove', this.onPointerMoveBound);
     el.removeEventListener('pointerup', this.onPointerEndBound);
     el.removeEventListener('pointercancel', this.onPointerEndBound);
-    el.removeEventListener('lostpointercapture', this.onPointerEndBound);
+    el.removeEventListener('lostpointercapture', this.onLostPointerCaptureBound);
     el.removeEventListener('wheel', this.onWheelBound);
     el.removeEventListener('mousedown', this.onMouseDownBound);
     el.removeEventListener('auxclick', this.onAuxClickBound);
