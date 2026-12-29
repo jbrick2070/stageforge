@@ -141,3 +141,21 @@ test('Wave 1B (M1): only built-in looks set builtIn provenance, never user cues 
     assert.equal(entry.builtIn, undefined, `cue ${entry.id} must not be marked builtIn`);
   }
 });
+
+test('Sprint 196: loadCustomStageForXrWalk ?build= stays usable with the 2-entry base deck when extraLooks are absent or valid', async () => {
+  const { EASY_KITS } = await compiler.ssrLoadModule('/src/data/easyBuild.ts');
+  const { encodeEasyRecipe } = await compiler.ssrLoadModule('/src/data/easyShare.ts');
+  const { loadCustomStageForXrWalk } = await compiler.ssrLoadModule('/src/xr/xrHandoff.ts');
+  const encoded = encodeEasyRecipe(EASY_KITS.empty);
+  const walk = await loadCustomStageForXrWalk(`?build=${encoded}`);
+  assert.equal(walk.isCustom, true);
+  assert.equal(walk.isEasyBuild, true);
+  assert.ok(Array.isArray(walk.extraLooks) && walk.extraLooks.length === 10);
+  // Base deck without extraLooks still yields a safe two-entry fallback deck
+  const fallbackDeck = buildXrLookDeck(true, walk.showState, walk.cues, false, undefined);
+  assert.deepEqual(fallbackDeck.map((l) => l.id), ['auto', 'stage-look']);
+  // Corrupt ?build= falls back cleanly to Signal Tower with a user-facing notice
+  const badWalk = await loadCustomStageForXrWalk('?build=not-a-valid-recipe!!!');
+  assert.equal(badWalk.isCustom, false);
+  assert.ok(badWalk.fallbackNotice && badWalk.fallbackNotice.length > 0);
+});

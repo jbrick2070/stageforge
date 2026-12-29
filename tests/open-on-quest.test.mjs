@@ -116,3 +116,45 @@ test('Sprint 186: OpenOnQuest handles buildEncoded cleanly, caps QR at 900 chars
   assert.equal(questBuildUrl(at('stageforge://app/xr-show.html'), 'NEW_BUILD-123'), `${PUBLIC}?build=NEW_BUILD-123`);
   assert.equal(questBuildUrl(at('https://localhost:5173/xr-show.html'), 'NEW_BUILD-123'), `${PUBLIC}?build=NEW_BUILD-123`);
 });
+
+test('Sprint 196: OpenOnQuest renders QR at exact 900-char URL boundary, omits at 901, and handles invalid build / qrPath errors', async () => {
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { createServer } = await import('vite');
+  const vite = await createServer({
+    configFile: false,
+    server: { middlewareMode: true, hmr: false, ws: false },
+    appType: 'custom',
+    optimizeDeps: { noDiscovery: true },
+  });
+  const origWindow = globalThis.window;
+  const origLocationDesc = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  const loc = at(PUBLIC);
+  globalThis.window = { location: loc };
+  Object.defineProperty(globalThis, 'location', { value: loc, configurable: true, writable: true });
+  try {
+    const { default: OpenOnQuest, qrPath } = await vite.ssrLoadModule('/src/xr/OpenOnQuest.tsx');
+    const prefix = `${PUBLIC}?build=`;
+    const enc900 = 'a'.repeat(900 - prefix.length);
+    const enc901 = 'a'.repeat(901 - prefix.length);
+
+    const html900 = renderToStaticMarkup(createElement(OpenOnQuest, { showId: 'signal-tower', actIndex: 0, buildEncoded: enc900 }));
+    assert.ok(html900.includes('<svg'), 'exact 900-char build URL must render QR svg');
+    assert.ok(html900.includes('Opens: your stage'));
+
+    const html901 = renderToStaticMarkup(createElement(OpenOnQuest, { showId: 'signal-tower', actIndex: 0, buildEncoded: enc901 }));
+    assert.ok(!html901.includes('<svg'), '901-char build URL must omit QR svg');
+    assert.ok(html901.includes('Copy link'), '901-char build URL must still render Copy link');
+    assert.ok(html901.includes('Open on my Quest'), '901-char build URL must still render Quest link');
+
+    assert.throws(() => qrPath('a'.repeat(5000)), 'oversized QR payload throws (guarded by try/catch in OpenOnQuest)');
+
+    const htmlInvalid = renderToStaticMarkup(createElement(OpenOnQuest, { showId: 'signal-tower', actIndex: 0, buildEncoded: 'bad!build' }));
+    assert.equal(htmlInvalid, '', 'invalid buildEncoded renders nothing');
+  } finally {
+    globalThis.window = origWindow;
+    if (origLocationDesc) Object.defineProperty(globalThis, 'location', origLocationDesc);
+    else delete globalThis.location;
+    await vite.close();
+  }
+});

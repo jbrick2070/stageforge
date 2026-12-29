@@ -8,6 +8,7 @@ import {
   BundleAssetStore,
   bundleAssetPath,
   isBundleDigest,
+  parseBundleAssetEntries,
   sha256,
   verifyBundleAssetInputs,
   type AssetBundleReference,
@@ -182,6 +183,25 @@ export async function resolveVerifiedCustomWalk(
     && bytes[2] === 0x54
     && bytes[3] === 0x46
   );
+  const safeReadCachedAsset = async (
+    digest: string,
+    skipVerify: boolean,
+  ): Promise<{ bytes: Uint8Array } | null> => {
+    try {
+      return readCachedAsset === getCachedAsset
+        ? await getCachedAsset(digest, skipVerify)
+        : await readCachedAsset(digest);
+    } catch {
+      return null;
+    }
+  };
+  const safeSha256Matches = async (bytes: Uint8Array, digest: string): Promise<boolean> => {
+    try {
+      return await sha256(bytes) === digest;
+    } catch {
+      return false;
+    }
+  };
   // R15-M5 / R15-L1: Load model-only digests now; defer digests shared with `trajDigests` into the bounded 64 MiB
   // trajectory loop so shared non-GLB binaries are NEVER buffered outside the 64 MiB store (0 extra retention),
   // read at most ONCE, and any shared GLB is ALWAYS SHA-256 verified once (even with an injected cache reader!).
@@ -193,8 +213,8 @@ export async function resolveVerifiedCustomWalk(
       sharedModelDigests.add(digest);
       continue;
     }
-    const cached = await readCachedAsset(digest);
-    if (cached && hasGlbMagic(cached.bytes) && (readCachedAsset === getCachedAsset || await sha256(cached.bytes) === digest)) {
+    const cached = await safeReadCachedAsset(digest, false);
+    if (cached && hasGlbMagic(cached.bytes) && (readCachedAsset === getCachedAsset || await safeSha256Matches(cached.bytes, digest))) {
       cachedModels.set(digest, cached.bytes);
     } else if (stageModelDigests.has(digest)) {
       missingModelCount++;
@@ -313,6 +333,14 @@ export async function resolveVerifiedCustomWalk(
             originalName: `${traj.id}.sf-trajectory`,
           },
         };
+        // Validate every alias manifest BEFORE the cached-digest fast path or any cache read,
+        // so one non-portable / overlong id cannot escape into `store.retainEntries` or poison a valid sibling.
+        try {
+          parseBundleAssetEntries([manifestEntry]);
+        } catch {
+          invalidTrajCount++;
+          continue;
+        }
         if (cachedState !== undefined) {
           if (!aliasMatchesMeta(traj, cachedState.bytes, cachedState.droneCount, cachedState.durationMs)) {
             invalidTrajCount++;
@@ -324,14 +352,12 @@ export async function resolveVerifiedCustomWalk(
         // R5-M6 / R13-L2 / R15-M5 / R15-L1: Fetch directly inside the bounded 64 MiB loop (never buffering shared
         // entries ahead of time!). If this digest is also referenced as a stage model, inspect GLB magic & verify
         // SHA-256 ONCE here (including injected cache readers) before admitting to `cachedModels` or falling through.
-        const cached = readCachedAsset === getCachedAsset
-          ? await getCachedAsset(traj.sha256, true)
-          : await readCachedAsset(traj.sha256);
+        const cached = await safeReadCachedAsset(traj.sha256, true);
         const isSharedModel = sharedModelDigests.has(traj.sha256);
         if (isSharedModel && !resolvedSharedModels.has(traj.sha256)) {
           resolvedSharedModels.add(traj.sha256);
           if (cached && hasGlbMagic(cached.bytes)) {
-            const validGlb = await sha256(cached.bytes) === traj.sha256;
+            const validGlb = await safeSha256Matches(cached.bytes, traj.sha256);
             if (validGlb) {
               cachedModels.set(traj.sha256, cached.bytes);
             } else if (stageModelDigests.has(traj.sha256)) {
@@ -374,11 +400,19 @@ export async function resolveVerifiedCustomWalk(
         const verifyEntry: BundleAssetManifestEntry = cached.bytes.byteLength === traj.bytes
           ? manifestEntry
           : { ...manifestEntry, bytes: cached.bytes.byteLength };
-        const [verifiedInput] = await verifyBundleAssetInputs(
-          [verifyEntry],
-          () => cached.bytes,
-          new Set([traj.sha256]),
-        );
+        let verifiedInput: Awaited<ReturnType<typeof verifyBundleAssetInputs>>[number] | undefined;
+        try {
+          [verifiedInput] = await verifyBundleAssetInputs(
+            [verifyEntry],
+            () => cached.bytes,
+            new Set([traj.sha256]),
+          );
+        } catch {
+          // Digest-level failure (e.g. unavailable crypto.subtle): memoize so siblings do not re-read/re-hash.
+          fetchedByDigest.set(traj.sha256, 'invalid');
+          invalidTrajCount++;
+          continue;
+        }
         if (!verifiedInput || verifiedInput.corrupt) {
           fetchedByDigest.set(traj.sha256, 'invalid');
           invalidTrajCount++;
@@ -442,10 +476,8 @@ export async function resolveVerifiedCustomWalk(
   for (const digest of sharedModelDigests) {
     if (resolvedSharedModels.has(digest)) continue;
     resolvedSharedModels.add(digest);
-    const cached = readCachedAsset === getCachedAsset
-      ? await getCachedAsset(digest, true)
-      : await readCachedAsset(digest);
-    if (cached && hasGlbMagic(cached.bytes) && await sha256(cached.bytes) === digest) {
+    const cached = await safeReadCachedAsset(digest, true);
+    if (cached && hasGlbMagic(cached.bytes) && await safeSha256Matches(cached.bytes, digest)) {
       cachedModels.set(digest, cached.bytes);
     } else if (stageModelDigests.has(digest)) {
       missingModelCount++;
