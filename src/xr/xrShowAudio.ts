@@ -78,6 +78,7 @@ export class XrShowAudio {
   private readonly analyser: AnalyserNode;
   private outputExtension: XrAudioOutputExtension | null = null;
   private pendingExtension: XrAudioOutputExtension | null | undefined = undefined;
+  private pendingExtensionOnResult: ((ok: boolean, error?: unknown) => void) | undefined = undefined;
   private pendingExtensionTimer: ReturnType<typeof setTimeout> | null = null;
   private gainTarget = 0;
   private gainRampEndTime = 0;
@@ -256,6 +257,7 @@ export class XrShowAudio {
     }
     const pending = this.pendingExtension;
     this.pendingExtension = undefined;
+    this.pendingExtensionOnResult = undefined;
     if (pending && pending !== keepExtension && pending !== this.outputExtension) {
       try {
         pending.disconnect();
@@ -270,13 +272,19 @@ export class XrShowAudio {
     clearTimeout(this.pendingExtensionTimer);
     this.pendingExtensionTimer = null;
     const pending = this.pendingExtension;
+    const cb = this.pendingExtensionOnResult;
     this.pendingExtension = undefined;
+    this.pendingExtensionOnResult = undefined;
     if (pending !== undefined && !this.disposed) {
       try {
         this.commitOutputExtension(pending);
-      } catch {
+        cb?.(true);
+      } catch (err) {
         // commitOutputExtension already restores the direct analyser -> gain path on error.
+        cb?.(false, err);
       }
+    } else if (pending !== undefined) {
+      cb?.(false);
     }
   }
 
@@ -327,16 +335,24 @@ export class XrShowAudio {
    * When audio is running at steady-state outside an in-flight gain ramp, dips gain to 0 over 10 ms,
    * defers rewiring until silence (~12 ms), and ramps cleanly back up to `gainTarget`.
    */
-  attachOutputExtension(extension: XrAudioOutputExtension | null): void {
+  attachOutputExtension(
+    extension: XrAudioOutputExtension | null,
+    onResult?: (ok: boolean, error?: unknown) => void,
+  ): void {
     if (this.disposed) {
       extension?.disconnect();
+      onResult?.(false);
       return;
     }
-    if (this.pendingExtensionTimer === null && extension === this.outputExtension) return;
+    if (this.pendingExtensionTimer === null && extension === this.outputExtension) {
+      onResult?.(true);
+      return;
+    }
     const hadPending = this.pendingExtensionTimer !== null;
     this.cancelPendingExtension(extension);
     if (hadPending && extension === this.outputExtension) {
       if (!this.isMuted && this.gainTarget > 0) this.setGain(this.gainTarget, 0.012);
+      onResult?.(true);
       return;
     }
 
@@ -352,7 +368,13 @@ export class XrShowAudio {
       typeof gainParam.linearRampToValueAtTime === 'function';
 
     if (!shouldDipAndDefer) {
-      this.commitOutputExtension(extension);
+      try {
+        this.commitOutputExtension(extension);
+        onResult?.(true);
+      } catch (err) {
+        if (onResult) onResult(false, err);
+        else throw err;
+      }
       return;
     }
 
@@ -361,18 +383,27 @@ export class XrShowAudio {
     gainParam.setValueAtTime(this.gainTarget, now);
     gainParam.linearRampToValueAtTime(0, now + dipSeconds);
     this.pendingExtension = extension;
+    this.pendingExtensionOnResult = onResult;
     this.pendingExtensionTimer = setTimeout(() => {
       this.pendingExtensionTimer = null;
       const targetExt = this.pendingExtension;
+      const cb = this.pendingExtensionOnResult;
       this.pendingExtension = undefined;
+      this.pendingExtensionOnResult = undefined;
       if (this.disposed || targetExt === undefined) {
         if (targetExt && targetExt !== this.outputExtension) {
           try { targetExt.disconnect(); } catch { /* ignore */ }
         }
+        cb?.(false);
         return;
       }
+      let ok = false;
+      let err: unknown;
       try {
         this.commitOutputExtension(targetExt);
+        ok = true;
+      } catch (caught) {
+        err = caught;
       } finally {
         if (!this.disposed && !this.isMuted && this.gainTarget > 0) {
           const t = this.ctx.currentTime;
@@ -383,6 +414,7 @@ export class XrShowAudio {
           this.gainRampEndTime = t + 0.012;
         }
       }
+      cb?.(ok, err);
     }, 12);
   }
 
@@ -1058,6 +1090,7 @@ export class XrShowAudio {
 
   dispose(): void {
     if (this.disposed) return;
+    this.cancelPendingExtension();
     this.reset();
     this.disposed = true;
     this.onTrackEnded = null;
@@ -1069,7 +1102,6 @@ export class XrShowAudio {
       this.media.load();
       URL.revokeObjectURL(this.mediaUrl);
     }
-    this.cancelPendingExtension();
     if (this.outputExtension) {
       try {
         this.outputExtension.disconnect();

@@ -473,3 +473,119 @@ it('B4 R2: XrShowAudio.attachOutputExtension preserves in-flight master gain ram
     globalThis.Audio = origAudio;
   }
 });
+
+it('Sprint 194: attachOutputExtension reports immediate, deferred, and flushed failures cleanly and ignores superseded callbacks', async () => {
+  const origAC = globalThis.AudioContext;
+  const origAudio = globalThis.Audio;
+  const contexts = [];
+  globalThis.AudioContext = function MockAC() {
+    const c = createMockAudioContext({ sampleRate: 48_000 });
+    c.state = 'running';
+    contexts.push(c);
+    return c;
+  };
+  globalThis.Audio = function MockAudio() {
+    return {
+      paused: false, currentTime: 0, preload: 'auto', src: '',
+      addEventListener() {}, removeEventListener() {}, removeAttribute() {}, load() {},
+      play() { return Promise.resolve(); }, pause() {},
+    };
+  };
+  const demoShowMod = await server.ssrLoadModule('/src/data/demoShow.ts');
+  const origCreateObj = URL.createObjectURL;
+  const origRevokeObj = URL.revokeObjectURL;
+  URL.createObjectURL = () => 'blob:mock-track';
+  URL.revokeObjectURL = () => {};
+  const badExt = () => {
+    let disconnected = false;
+    return {
+      get disconnected() { return disconnected; },
+      input: {},
+      output: { connect() { throw new Error('boom'); } },
+      disconnect() { disconnected = true; },
+    };
+  };
+  try {
+    const showAudio = new audioMod.XrShowAudio({
+      file: new Blob([new Uint8Array(64)]),
+      map: { title: 'Mock', bpm: 120, firstDownbeatMs: 0, durationMs: 120_000, timeline: demoShowMod.DEFAULT_DEMO_TIMELINE },
+    });
+    const ctx = contexts[0];
+    const masterGain = ctx.nodes.find((n) => n.kind === 'gain');
+    const analyser = ctx.nodes.find((n) => n.kind === 'analyser');
+
+    // 1. Immediate failure path (ctx.state / ramp not steady state) invokes onResult(false) once and restores direct routing
+    const immResults = [];
+    const immBad = badExt();
+    showAudio.attachOutputExtension(immBad, (ok) => immResults.push(ok));
+    assert.deepEqual(immResults, [false]);
+    assert.equal(immBad.disconnected, true);
+    assert.equal(showAudio.hasOutputExtension(), false);
+    assert.equal(analyser.connections[0].dest, masterGain);
+
+    // Enter steady-state running audio so attachOutputExtension dips & defers
+    showAudio.unlock();
+    showAudio.attach();
+    showAudio.tick(2.0);
+    ctx.currentTime = 1.0;
+    masterGain.gain.value = 1.0;
+
+    // 2. Deferred timer failure restores direct routing, ramps gain back BEFORE invoking onResult(false) once (no throw!)
+    const defResults = [];
+    let rampedBeforeCallback = false;
+    const defBad = badExt();
+    showAudio.attachOutputExtension(defBad, (ok) => {
+      rampedBeforeCallback = masterGain.gain.scheduled.at(-1)?.[1] === 1;
+      defResults.push(ok);
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.deepEqual(defResults, [false]);
+    assert.equal(rampedBeforeCallback, true);
+    assert.equal(defBad.disconnected, true);
+    assert.equal(showAudio.hasOutputExtension(), false);
+    assert.equal(analyser.connections[0].dest, masterGain);
+    assert.equal(masterGain.gain.scheduled.at(-1)[1], 1);
+
+    // 3. Superseded pending extension does NOT invoke its stale callback
+    ctx.currentTime += 1.0;
+    const staleResults = [];
+    const freshResults = [];
+    const staleBad = badExt();
+    const goodExt = { input: {}, output: { connect() {} }, disconnect() {} };
+    showAudio.attachOutputExtension(staleBad, (ok) => staleResults.push(ok));
+    assert.deepEqual(staleResults, []);
+    showAudio.attachOutputExtension(goodExt, (ok) => freshResults.push(ok));
+    assert.deepEqual(freshResults, []);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.deepEqual(staleResults, []);
+    assert.deepEqual(freshResults, [true]);
+    assert.equal(showAudio.hasOutputExtension(), true);
+
+    // 4. Mute during pending extension flushes cleanly and reports failure via onResult(false)
+    ctx.currentTime += 1.0;
+    const flushResults = [];
+    const flushBad = badExt();
+    showAudio.attachOutputExtension(flushBad, (ok) => flushResults.push(ok));
+    assert.deepEqual(flushResults, []);
+    showAudio.toggleMute();
+    assert.deepEqual(flushResults, [false]);
+    assert.equal(showAudio.hasOutputExtension(), false);
+    assert.equal(analyser.connections[0].dest, masterGain);
+
+    // 5. Disposing while an extension is pending cancels it without invoking onResult
+    showAudio.toggleMute();
+    ctx.currentTime += 1.0;
+    const disposedResults = [];
+    const disposeExt = { input: {}, output: { connect() {} }, disconnect() {} };
+    showAudio.attachOutputExtension(disposeExt, (ok) => disposedResults.push(ok));
+    assert.deepEqual(disposedResults, []);
+    showAudio.dispose();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.deepEqual(disposedResults, []);
+  } finally {
+    URL.createObjectURL = origCreateObj;
+    URL.revokeObjectURL = origRevokeObj;
+    globalThis.AudioContext = origAC;
+    globalThis.Audio = origAudio;
+  }
+});

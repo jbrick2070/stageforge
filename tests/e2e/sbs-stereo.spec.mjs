@@ -432,3 +432,73 @@ test('B4: 3840x1080 Full SBS direct stereo hardware benchmark stays inside per-e
   expect(bench.peakRightTris).toBeLessThanOrEqual(420_000);
   expect(bench.frameTimeP95Ms).toBeLessThan(65);
 });
+
+test('Sprint 194: deferred Spatial PA connection failure clears HUD state with zero pageerror and allows clean retry', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+
+  await bootCinemaShow(page);
+  await page.evaluate(() => {
+    const origConnect = AudioNode.prototype.connect;
+    window.__armSpatialFail = false;
+    window.__spatialFailOnceDone = false;
+    AudioNode.prototype.connect = function (dest, ...rest) {
+      // Fail once when XrShowAudio connects its AnalyserNode to SpatialPaGraph.input (a GainNode).
+      if (window.__armSpatialFail && this instanceof AnalyserNode && dest instanceof GainNode) {
+        window.__armSpatialFail = false;
+        window.__spatialFailOnceDone = true;
+        throw new Error('simulated spatial PA connect failure');
+      }
+      return origConnect.call(this, dest, ...rest);
+    };
+  });
+
+  await page.getByTestId('xr-spatial-hint-dismiss').click();
+  await page.evaluate(() => { window.__armSpatialFail = true; });
+  await page.getByRole('button', { name: 'SPATIAL: OFF', exact: true }).click();
+  await expect.poll(
+    () => page.evaluate(() => window.__spatialFailOnceDone),
+    pollOpts,
+  ).toBe(true);
+  await expect.poll(
+    () => page.evaluate(() => {
+      const s = window.stageforgeXrShowProbe.read();
+      return {
+        enabled: s.spatialAudioEnabled,
+        active: s.audioExtensionActive,
+        crowd: s.crowdBedEnabled,
+        hasNotice: String(s.spatialAudioNotice ?? '').includes('Spatial audio unavailable'),
+      };
+    }),
+    pollOpts,
+  ).toEqual({ enabled: false, active: false, crowd: false, hasNotice: true });
+
+  await expect(page.getByTestId('xr-spatial-notice')).toBeVisible();
+  await expect(page.getByTestId('xr-spatial-notice')).toContainText('Spatial audio unavailable');
+
+  const failTime = await page.evaluate(() => {
+    const s = window.stageforgeXrShowProbe.read();
+    return { audioState: s.audioState, timeSeconds: s.timeSeconds };
+  });
+  expect(failTime.audioState).toBe('playing');
+  await expect.poll(
+    () => page.evaluate(() => window.stageforgeXrShowProbe.read().timeSeconds),
+    pollOpts,
+  ).toBeGreaterThan(failTime.timeSeconds);
+
+  // Retry succeeds cleanly and clears the spatial audio failure notice
+  await page.getByRole('button', { name: 'SPATIAL: OFF', exact: true }).click();
+  await expect.poll(
+    () => page.evaluate(() => {
+      const s = window.stageforgeXrShowProbe.read();
+      return {
+        enabled: s.spatialAudioEnabled,
+        active: s.audioExtensionActive,
+        spatialAudioNotice: s.spatialAudioNotice,
+      };
+    }),
+    pollOpts,
+  ).toEqual({ enabled: true, active: true, spatialAudioNotice: '' });
+  await expect(page.getByTestId('xr-spatial-notice')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

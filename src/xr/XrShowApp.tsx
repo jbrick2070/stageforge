@@ -176,6 +176,7 @@ export function XrShowApp() {
     viewpoint: '', viewpointLabel: '', nextViewpointLabel: '', destinationLabel: '',
     crowdDanceMode: 'auto' as CrowdDanceMode, eyeMode: 'standing' as XrEyeMode, vignette: false, hudOpen: true,
     spatialAudioEnabled: false, crowdBedEnabled: false, spatialHintDismissed: readSpatialHintDismissed(),
+    spatialAudioNotice: '',
     sbsMode: 'off' as SbsStereoMode,
   });
 
@@ -324,6 +325,7 @@ export function XrShowApp() {
     let spatialHintDismissed = readSpatialHintDismissed();
     let spatialAudioGen = 0;
     let spatialGraph: SpatialPaGraph | null = null;
+    let spatialAudioNotice = '';
     let cinemaLookGen = 0;
     let cinemaLook: CinemaLookInput | null = null;
     let lastGamepadPollMs = performance.now();
@@ -354,6 +356,7 @@ export function XrShowApp() {
       concertActive: false, actNumber: 1, actCount: DETROIT_CONCERT_ACTS.length,
       actTitle: DETROIT_CONCERT_ACTS[0].title, venueLabel: DETROIT_CONCERT_ACTS[0].venueLabel,
       spatialAudioEnabled: false, crowdBedEnabled: false, spatialHintDismissed,
+      spatialAudioNotice: '',
     };
 
     function dismissSpatialHint() {
@@ -367,6 +370,7 @@ export function XrShowApp() {
       spatialAudioGen++;
       spatialAudioEnabled = false;
       crowdBedEnabled = false;
+      spatialAudioNotice = '';
       if (audio) {
         audio.attachOutputExtension(null);
       } else {
@@ -394,6 +398,7 @@ export function XrShowApp() {
       }
       const gen = ++spatialAudioGen;
       spatialAudioEnabled = true;
+      spatialAudioNotice = '';
       publish();
 
       try {
@@ -410,8 +415,15 @@ export function XrShowApp() {
           authoredHangs: activeStage?.layout?.hangs,
           crowdBed: crowdBedEnabled,
         });
-        audio.attachOutputExtension(graph);
         spatialGraph = graph;
+        audio.attachOutputExtension(graph, (ok) => {
+          if (!ok && !abort.signal.aborted && gen === spatialAudioGen && spatialGraph === graph) {
+            detachSpatialAudio();
+            spatialAudioNotice = 'Spatial audio unavailable — using direct stereo sound.';
+            publish();
+          }
+        });
+        if (spatialGraph !== graph) return false;
         if (engine && mode !== 'xr') {
           engine.getCameraPoseForAudio(audioPosScratch, audioFwdScratch, audioUpScratch);
           graph.updateListenerPose(audioPosScratch, audioFwdScratch, audioUpScratch, performance.now());
@@ -421,6 +433,7 @@ export function XrShowApp() {
       } catch {
         if (gen === spatialAudioGen && !abort.signal.aborted) {
           detachSpatialAudio();
+          spatialAudioNotice = 'Spatial audio unavailable — using direct stereo sound.';
           publish();
         }
         return false;
@@ -946,6 +959,7 @@ export function XrShowApp() {
       hudStatus.spatialAudioEnabled = spatialAudioEnabled;
       hudStatus.crowdBedEnabled = crowdBedEnabled;
       hudStatus.spatialHintDismissed = spatialHintDismissed;
+      hudStatus.spatialAudioNotice = spatialAudioNotice;
       return hudStatus;
     }
 
@@ -958,7 +972,7 @@ export function XrShowApp() {
       const takeDurationSeconds = takePlayer ? takePlayer.getStatus().durationMs / 1000 : 0;
       setView({
         mode, phase, immersive: canEnterXr(), xrCapable: xrSupported,
-        notice: [notice, buildSaveNotice, xrAdmissionDecision?.notice].filter(Boolean).join(' '),
+        notice: [notice, buildSaveNotice, spatialAudioNotice, xrAdmissionDecision?.notice].filter(Boolean).join(' '),
         isCustom, isEasyBuild, hasTake, title,
         builtRecipe: builtStage?.recipe ?? null,
         builtEncoded: builtStage?.encoded ?? '',
@@ -981,6 +995,7 @@ export function XrShowApp() {
         crowdDanceMode,
         eyeMode, vignette, hudOpen,
         spatialAudioEnabled, crowdBedEnabled, spatialHintDismissed,
+        spatialAudioNotice,
         sbsMode,
       });
     }
@@ -2229,6 +2244,7 @@ export function XrShowApp() {
           spatialAudioEnabled,
           crowdBedEnabled,
           spatialHintDismissed,
+          spatialAudioNotice,
           spatialAudio: spatialGraph?.getStats() ?? null,
           audioExtensionActive: audio?.hasOutputExtension() ?? false,
           sbsMode,
@@ -2535,6 +2551,17 @@ export function XrShowApp() {
                       </button>
                     </div>
                   </div>
+                )}
+                {!view.spatialAudioEnabled && view.spatialAudioNotice && !view.audioRetryNeeded && (
+                  <p
+                    id={idFor('xr-spatial-notice')}
+                    className="xr-notice"
+                    role={isMirrorEye ? undefined : 'status'}
+                    data-xr-hud="true"
+                    data-testid={tidFor('xr-spatial-notice')}
+                  >
+                    {view.spatialAudioNotice}
+                  </p>
                 )}
                 <div className="xr-audio-extras" role="group" aria-label="Cinema 3D and spatial audio options">
                   <button

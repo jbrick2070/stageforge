@@ -89,6 +89,7 @@ export interface XrShowHudStatus {
   spatialAudioEnabled?: boolean;
   crowdBedEnabled?: boolean;
   spatialHintDismissed?: boolean;
+  spatialAudioNotice?: string;
 }
 
 interface XrShowSceneConfig {
@@ -1231,6 +1232,17 @@ export class WebXrShowScene {
         this.drawButton(retryControl, status);
       } else if (status.spatialAudioEnabled) {
         this.drawButton(crowdBedControl, status);
+      } else if (status.spatialAudioNotice) {
+        ctx.fillStyle = '#2c1e12';
+        ctx.strokeStyle = '#ffd6a6';
+        ctx.lineWidth = 2;
+        ctx.fillRect(28, 594, 968, 64);
+        ctx.strokeRect(28, 594, 968, 64);
+        ctx.fillStyle = '#ffd6a6';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.font = 'bold 23px sans-serif';
+        ctx.fillText(status.spatialAudioNotice, 48, 626, 928);
       } else if (!status.spatialHintDismissed) {
         ctx.fillStyle = '#0f2839';
         ctx.strokeStyle = '#66e4f4';
