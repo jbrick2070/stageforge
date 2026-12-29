@@ -89,7 +89,7 @@ export function createVisitRecorder(userAgent: string, linkSettings = '', build?
   const sections = new Map<string, VisitSection>();
   const inputTiers = new Set<string>();
   const seats = new Set<string>();
-  const audioSources = new Set<VisitAudioSource>();
+  const audioHistory: VisitAudioSource[] = [];
   let startedAt = NaN;
   let lastSampleAt = -Infinity;
   let activeDurationMs = 0;
@@ -124,7 +124,9 @@ export function createVisitRecorder(userAgent: string, linkSettings = '', build?
       if (meta?.audioSource && ALLOWED_AUDIO_SOURCES.has(meta.audioSource as VisitAudioSource)) {
         const src = meta.audioSource as VisitAudioSource;
         audioSource = src;
-        audioSources.add(src);
+        if (audioHistory[audioHistory.length - 1] !== src && audioHistory.length < 6) {
+          audioHistory.push(src);
+        }
       }
       if (meta?.inputTier && ALLOWED_INPUT_TIERS.has(meta.inputTier as 'gaze-dwell' | 'transient-pointer' | 'tracked-pointer' | 'host')) {
         inputTiers.add(meta.inputTier);
@@ -154,7 +156,7 @@ export function createVisitRecorder(userAgent: string, linkSettings = '', build?
     /** Null when the headset never showed a frame. */
     finish(now = performance.now()): VisitData | null {
       if (!pacing || totalFrames <= 0) return null;
-      const seenSources = [...audioSources];
+      const seenSources = [...audioHistory];
       const allSilent = seenSources.length > 0 && seenSources.every(s => s === 'silent');
       const finalActiveMs = activeDurationMs + Math.min(1000, Math.max(0, now - lastSampleAt));
       return {
@@ -189,10 +191,14 @@ const onTime = (frames: number, late: number) => Math.floor(100 * (frames - late
 const smoothWord = (share: number) => (share >= 95 ? 'Smooth' : share >= 85 ? 'Mostly smooth' : 'Choppy');
 
 /** The three short lines shown on the landing page. */
-export function reportSummary({ durationMs, pacing }: VisitData): string[] {
+export function reportSummary({ durationMs, activeDurationMs, pacing }: VisitData): string[] {
   const share = onTime(pacing.frames, pacing.late);
+  const shownMs = typeof activeDurationMs === 'number' && durationMs - activeDurationMs > 5000
+    ? activeDurationMs
+    : durationMs;
+  const suffix = shownMs === activeDurationMs && durationMs - activeDurationMs > 5000 ? ' in headset' : '';
   return [
-    `How long: ${duration(durationMs)}`,
+    `How long: ${duration(shownMs)}${suffix}`,
     `How smooth: ${smoothWord(share)}, ${share}% of frames on time`,
     `How sharp: ${percent(pacing.scale)} of full size`,
   ];
@@ -215,10 +221,12 @@ export function buildReportText(visit: VisitData): string {
   const off = SWITCHED_OFF.slice(0, visit.fallbackStep).filter(Boolean);
   const resizes = { on: 'yes', checking: 'not needed yet', unsupported: 'no, this browser ignores it', off: 'no' }[pacing.liveScale];
   const slowPage = pacing.late ? `, cause of ${percent(pacing.lateByWork / pacing.late)} of the late frames` : '';
-  const sourcesText = visit.audioSources?.length ? visit.audioSources.join(', then ') : (visit.audioSource ?? '');
+  const sources = visit.audioSources?.length ? visit.audioSources : (visit.audioSource ? [visit.audioSource] : []);
+  const hasNonSilent = sources.some(s => s !== 'silent');
+  const sourcesText = sources.join(', then ');
   const tapSuffix = visit.neededTap && visit.sound !== 'needs a tap' ? ', needed a tap' : '';
   const soundLine = visit.sound === 'silent'
-    ? `Sound: silent${tapSuffix}`
+    ? (hasNonSilent ? `Sound: silent (${sourcesText})${tapSuffix}` : `Sound: silent${tapSuffix}`)
     : sourcesText
       ? `Sound: ${visit.sound} (${sourcesText})${tapSuffix}`
       : `Sound: ${visit.sound}${tapSuffix}`;

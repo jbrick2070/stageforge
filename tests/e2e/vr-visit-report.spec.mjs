@@ -106,17 +106,21 @@ test('Sprint 191: failed re-entry preserves last completed report, and a subsequ
   await expect(report.getByRole('status')).toHaveText('Copied.');
   expect(await page.evaluate(() => window.__copied.at(-1))).toBe(firstText);
 
-  // Entering and completing a new populated visit replaces the earlier report without merging
+  // Entering and completing a new longer populated visit replaces the earlier report without merging
   await enterButton(page).click();
   await page.waitForFunction(() => {
     const show = window.stageforgeXrShowProbe?.read();
     return show?.mode === 'xr' && show.xr?.pacing?.frames > 30 && show.xr.audience?.inputEnabled;
   }, undefined, { timeout: 60_000 });
-  await page.waitForTimeout(400);
+  await page.waitForTimeout(3_000);
   await page.evaluate(() => window.__fakeWebXr.systemExit());
   await expect(enterButton(page)).toBeEnabled({ timeout: 20_000 });
   await expect(report).toBeVisible();
   const secondText = await page.getByTestId('xr-visit-text').textContent();
+  expect(secondText).not.toBe(firstText);
+  const firstSec = Number(/\nVisit: (\d+) s/.exec(firstText)?.[1] ?? NaN);
+  const secondSec = Number(/\nVisit: (\d+) s/.exec(secondText)?.[1] ?? NaN);
+  expect(secondSec).toBeGreaterThan(firstSec);
   expect(secondText).toContain('Build:');
   expect(secondText).toContain('Seats:');
 });

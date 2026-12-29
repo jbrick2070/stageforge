@@ -388,7 +388,7 @@ export class XrStageBuild {
     return { x: origin.x + dir.x * t, z: origin.z + dir.z * t };
   }
 
-  private rayToSurface(origin: XrPoint3, direction: XrPoint3): { x: number; z: number } | null {
+  private rayToSurface(origin: XrPoint3, direction: XrPoint3, excludeId: number | null = null): { x: number; z: number } | null {
     const len = Math.hypot(direction.x, direction.y, direction.z);
     if (!Number.isFinite(len) || len < EPS) return null;
     const dx = direction.x / len;
@@ -401,6 +401,7 @@ export class XrStageBuild {
 
     // Deck piece tops
     for (const p of this.pieces) {
+      if (excludeId !== null && p[0] === excludeId) continue;
       const spec = EASY_PIECE_KINDS.find((k) => k.kind === p[1]);
       if (!spec || spec.category !== 'deck') continue;
       const b = tupleBounds(p, this.pieces, this.space);
@@ -439,7 +440,7 @@ export class XrStageBuild {
   public aim(origin: XrPoint3, direction: XrPoint3): boolean {
     if (this.holding && this.dragId !== null && this.dragTuple) {
       const planeHit = this.moveToSurface
-        ? this.rayToSurface(origin, direction)
+        ? this.rayToSurface(origin, direction, this.dragId)
         : this.rayToPlaneY(origin, direction, this.dragPlaneY);
       if (!planeHit) {
         this.dragOffPlane = true;
@@ -540,6 +541,7 @@ export class XrStageBuild {
         this.dragMoved = false;
         this.dragEdited = false;
         this.dragOffPlane = false;
+        this.moveToSurface = false;
         this.dragTuple = [...piece] as EasyPieceTuple;
         this.previewTuple = null;
         this.previewOk = true;
@@ -551,7 +553,7 @@ export class XrStageBuild {
     // Second press on a free spot starts a previewed move-hold and commits only on release().
     if (this.selectedId !== null) {
       const sel = this.pieces.find((p) => p[0] === this.selectedId);
-      const surface = this.rayToSurface(origin, direction);
+      const surface = this.rayToSurface(origin, direction, sel?.[0] ?? null);
       if (sel && surface) {
         this.holding = true;
         this.dragId = sel[0];
@@ -602,6 +604,13 @@ export class XrStageBuild {
       if (!tuple || !ok) {
         this.showError();
         this.lastOutcome = 'invalid';
+        this.syncVisuals();
+        return false;
+      }
+      const prevPiece = this.pieces.find((p) => p[0] === id);
+      if (prevPiece && prevPiece.every((v, idx) => v === tuple[idx])) {
+        this.selectedId = id;
+        this.lastOutcome = 'select';
         this.syncVisuals();
         return false;
       }

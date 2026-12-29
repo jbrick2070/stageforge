@@ -360,6 +360,14 @@ test('Sprint 190: second-press move waits for release, previews cleanly, and can
     assert.equal(tool.lastOutcome, 'placed');
     assert.equal(tool.result().pieces[0][2], -900);
     assert.equal(changes.length, 2);
+
+    // 7. No-op second-press move onto exact current spot pushes NO undo and fires NO onChanged
+    const [oSame, dSame] = aim([-9, 6, 4], [-9, 1.6, 0]);
+    assert.equal(tool.press(oSame, dSame), true);
+    assert.equal(tool.release(oSame, dSame), false);
+    assert.equal(tool.lastOutcome, 'select');
+    assert.equal(changes.length, 2);
+
     assert.equal(tool.undo(), true);
     assert.deepEqual(tool.result().pieces[0], origTuple);
     assert.equal(tool.undo(), true); // pops original wing placement
