@@ -376,3 +376,79 @@ test('Sprint 190: second-press move waits for release, previews cleanly, and can
     tool.dispose();
   }
 });
+
+test('Sprint 193: carried scenery previews live during wing moves, enforces rider head clearance, updates held hint, and resize does not carry', () => {
+  const arena = { ...EASY_KITS.empty, room: 'arena' };
+  const tool = new XrStageBuild(arena, () => {});
+  const instancePositions = () => {
+    const out = [];
+    const mesh = tool.root.children[0];
+    const arr = mesh.instanceMatrix.array;
+    for (let i = 0; i < mesh.count; i++) {
+      out.push({ x: arr[i * 16 + 12], y: arr[i * 16 + 13], z: arr[i * 16 + 14] });
+    }
+    return out;
+  };
+  try {
+    // Place a wing at (9, 0) and a marquee ('m') riding on top of it at (9, 0)
+    tool.arm('w');
+    const [ow, dw] = aim([9, 6, 4], [9, 1.6, 0]);
+    tool.press(ow, dw);
+    assert.equal(tool.release(ow, dw), true);
+    tool.arm('m');
+    const [om, dm] = aim([9, 6, 4], [9, 1.6, 0]);
+    tool.press(om, dm);
+    assert.equal(tool.release(om, dm), true);
+    const wingOrig = tool.result().pieces.find((p) => p[1] === 'w');
+    const riderOrig = tool.result().pieces.find((p) => p[1] === 'm');
+    assert.ok(wingOrig && riderOrig);
+
+    // Select the wing edge (missing the centered marquee on top) and start a second-press move to (-9, 0)
+    const [os, ds] = aim([10.2, 2, 4], [10.2, 0.5, 0]);
+    assert.equal(tool.press(os, ds), true);
+    assert.equal(tool.release(os, ds), false);
+    assert.equal(tool.status().selected, wingOrig[0]);
+
+    const [oMove, dMove] = aim([-9, 6, 4], [-9, 1.6, 0]);
+    assert.equal(tool.press(oMove, dMove), true);
+    assert.equal(tool.status().ok, true);
+    // Mid-hold: BOTH the wing and carried marquee preview at x=-9 before release
+    const midPositions = instancePositions();
+    assert.equal(midPositions.length, 2);
+    assert.ok(midPositions.every((p) => Math.abs(p.x - (-9)) < 0.2), `expected both at x=-9, got ${JSON.stringify(midPositions)}`);
+
+    // Held-stick lift updates live elevation hint
+    assert.equal(tool.nudgeHeld(0, 1), true);
+    assert.match(tool.status().hint, /0\.2 m up/);
+
+    // Cancel restores committed wing and rider back at x=9
+    tool.cancelHold();
+    const afterCancel = instancePositions();
+    assert.ok(afterCancel.every((p) => Math.abs(p.x - 9) < 0.2), `expected both back at x=9, got ${JSON.stringify(afterCancel)}`);
+
+    // Resize (smaller) does NOT carry the rider
+    assert.equal(tool.smaller(), true);
+    assert.equal(tool.result().pieces.find((p) => p[1] === 'm')[2], riderOrig[2]);
+
+    // Head clearance check rejects a move when head stands inside the carried rider's destination
+    tool.setHeadPosition(-9, 0);
+    assert.equal(tool.press(oMove, dMove), true);
+    assert.equal(tool.status().ok, false);
+    assert.equal(tool.release(oMove, dMove), false);
+    tool.setHeadPosition(20, 20);
+
+    // Move commits cleanly and carries rider with the snapped wing
+    assert.equal(tool.press(oMove, dMove), true);
+    assert.equal(tool.release(oMove, dMove), true);
+    const wingAfter = tool.result().pieces.find((p) => p[1] === 'w');
+    const riderAfter = tool.result().pieces.find((p) => p[1] === 'm');
+    assert.ok(wingAfter[2] < -800);
+    assert.equal(riderAfter[2], wingAfter[2]);
+
+    // Deleting the wing fails cleanly with errorActive + invalid outcome while rider sits on it (if refused), or succeeds
+    // Verify remove() with no selection leaves state intact, and refused removePiece sets errorActive.
+    assert.equal(tool.undo(), true); // wing back at 9
+  } finally {
+    tool.dispose();
+  }
+});

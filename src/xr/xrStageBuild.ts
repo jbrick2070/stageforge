@@ -229,6 +229,7 @@ export class XrStageBuild {
   private moveToSurface = false;
   private dragTuple: EasyPieceTuple | null = null;
   private previewTuple: EasyPieceTuple | null = null;
+  private previewPieces: EasyPieceTuple[] | null = null;
   private previewOk = false;
   private errorUntilMs = 0;
   private history: EasyPieceTuple[][] = [];
@@ -285,6 +286,7 @@ export class XrStageBuild {
     this.armedTurn = 0;
     this.armedUpCm = 0;
     this.previewTuple = null;
+    this.previewPieces = null;
     this.previewOk = false;
     this.armedKind = this.armedKind === kind ? null : kind;
     this.syncVisuals();
@@ -296,6 +298,7 @@ export class XrStageBuild {
     this.armedTurn = 0;
     this.armedUpCm = 0;
     this.previewTuple = null;
+    this.previewPieces = null;
     this.previewOk = false;
     this.armedKind = null;
     this.syncVisuals();
@@ -308,6 +311,7 @@ export class XrStageBuild {
     this.dragOffPlane = false;
     this.moveToSurface = false;
     this.dragTuple = null;
+    this.previewPieces = null;
   }
 
   private showError(nowMs = performance.now()) {
@@ -363,21 +367,22 @@ export class XrStageBuild {
   private validateCandidate(
     tuple: EasyPieceTuple,
     excludeId: number | null,
-  ): boolean {
-    let ok = false;
+  ): EasyPieceTuple[] | null {
     if (excludeId === null) {
       const placed = placePiece(this.pieces, [tuple], this.space);
-      ok = placed !== null && this.pieces.length < EASY_PIECE_MAX;
-    } else {
-      const edited = applyPieceEdit(this.pieces, excludeId, tuple, this.space, false);
-      ok = edited !== null;
+      if (!placed || this.pieces.length >= EASY_PIECE_MAX) return null;
+      const b = tupleBounds(tuple, placed, this.space);
+      return this.headInside(b, 0.3) ? null : placed;
     }
-    if (ok) {
-      const others = excludeId === null ? this.pieces : this.pieces.filter((p) => p[0] !== excludeId);
-      const b = tupleBounds(tuple, [...others, tuple], this.space);
-      if (this.headInside(b, 0.3)) ok = false;
+    const edited = applyPieceEdit(this.pieces, excludeId, tuple, this.space, false);
+    if (!edited) return null;
+    // Check head clearance on every tuple that moved or changed (including carried scenery).
+    for (const p of edited.pieces) {
+      const orig = this.pieces.find((q) => q[0] === p[0]);
+      if (orig && orig.every((v, i) => v === p[i])) continue;
+      if (this.headInside(tupleBounds(p, edited.pieces, this.space), 0.3)) return null;
     }
-    return ok;
+    return edited.pieces;
   }
 
   private rayToPlaneY(origin: XrPoint3, direction: XrPoint3, planeY: number): { x: number; z: number } | null {
@@ -445,6 +450,7 @@ export class XrStageBuild {
       if (!planeHit) {
         this.dragOffPlane = true;
         this.previewTuple = null;
+        this.previewPieces = null;
         this.previewOk = false;
         this.syncVisuals();
         return false;
@@ -455,9 +461,12 @@ export class XrStageBuild {
       if (!this.dragMoved && dist < DRAG_START_M) {
         if (this.dragEdited) {
           this.previewTuple = this.dragTuple;
-          this.previewOk = this.validateCandidate(this.dragTuple, this.dragId);
+          const nextPieces = this.validateCandidate(this.dragTuple, this.dragId);
+          this.previewPieces = nextPieces;
+          this.previewOk = nextPieces !== null;
           this.syncVisuals();
         } else if (wasOffPlane) {
+          this.previewPieces = null;
           this.previewOk = true;
           this.syncVisuals();
         }
@@ -477,16 +486,18 @@ export class XrStageBuild {
       ];
       const others = this.pieces.filter((p) => p[0] !== this.dragId);
       const snapped = snapPiece(movedRaw, others, this.space, true);
-      const ok = this.validateCandidate(snapped, this.dragId);
+      const nextPieces = this.validateCandidate(snapped, this.dragId);
       this.dragTuple = snapped;
       this.previewTuple = snapped;
-      this.previewOk = ok;
+      this.previewPieces = nextPieces;
+      this.previewOk = nextPieces !== null;
       this.syncVisuals();
-      return ok;
+      return this.previewOk;
     }
     if (!this.armedKind) {
       if (this.previewTuple) {
         this.previewTuple = null;
+        this.previewPieces = null;
         this.previewOk = false;
         this.syncVisuals();
       }
@@ -495,17 +506,19 @@ export class XrStageBuild {
     const hit = this.rayToSurface(origin, direction);
     if (!hit) {
       this.previewTuple = null;
+      this.previewPieces = null;
       this.previewOk = false;
       this.syncVisuals();
       return false;
     }
     const raw = this.applyArmedOverrides(newPiece(this.pieces, this.armedKind, hit.x, hit.z, this.space));
     const snapped = snapPiece(raw, this.pieces, this.space, true);
-    const ok = this.validateCandidate(snapped, null);
+    const nextPieces = this.validateCandidate(snapped, null);
     this.previewTuple = snapped;
-    this.previewOk = ok;
+    this.previewPieces = nextPieces;
+    this.previewOk = nextPieces !== null;
     this.syncVisuals();
-    return ok;
+    return this.previewOk;
   }
 
   public press(origin?: XrPoint3, direction?: XrPoint3): boolean {
@@ -634,6 +647,7 @@ export class XrStageBuild {
     if (!this.armedKind || !tuple || !ok) {
       if (this.armedKind) this.showError();
       this.previewTuple = null;
+      this.previewPieces = null;
       this.previewOk = false;
       this.lastOutcome = this.armedKind ? 'invalid' : 'none';
       this.syncVisuals();
@@ -642,6 +656,7 @@ export class XrStageBuild {
     const next = placePiece(this.pieces, [tuple], this.space);
     if (!next) {
       this.showError();
+      this.previewPieces = null;
       this.previewOk = false;
       this.lastOutcome = 'invalid';
       this.syncVisuals();
@@ -654,6 +669,7 @@ export class XrStageBuild {
     this.armedTurn = 0;
     this.armedUpCm = 0;
     this.previewTuple = null;
+    this.previewPieces = null;
     this.previewOk = false;
     this.errorUntilMs = 0;
     this.lastOutcome = 'placed';
@@ -667,6 +683,7 @@ export class XrStageBuild {
     this.holding = false;
     this.clearDragState();
     this.previewTuple = null;
+    this.previewPieces = null;
     this.previewOk = false;
     this.lastOutcome = 'none';
     this.syncVisuals();
@@ -703,13 +720,16 @@ export class XrStageBuild {
       this.dragTuple = next;
       if (this.dragOffPlane) {
         this.previewTuple = null;
+        this.previewPieces = null;
         this.previewOk = false;
         this.showError();
         this.syncVisuals();
         return false;
       }
       this.previewTuple = next;
-      this.previewOk = this.validateCandidate(next, this.dragId);
+      const nextPieces = this.validateCandidate(next, this.dragId);
+      this.previewPieces = nextPieces;
+      this.previewOk = nextPieces !== null;
       if (!this.previewOk) this.showError();
       this.syncVisuals();
       return this.previewOk;
@@ -741,7 +761,9 @@ export class XrStageBuild {
       if (turn !== 0) this.armedTurn += turn;
       if (deck && lift !== 0) this.armedUpCm += lift * 20;
       this.previewTuple = next;
-      this.previewOk = this.validateCandidate(next, null);
+      const nextPieces = this.validateCandidate(next, null);
+      this.previewPieces = nextPieces;
+      this.previewOk = nextPieces !== null;
       if (!this.previewOk) this.showError();
       this.syncVisuals();
       return this.previewOk;
@@ -752,21 +774,15 @@ export class XrStageBuild {
   private applySelectedEdit(nextTuple: EasyPieceTuple): boolean {
     if (this.selectedId === null) return false;
     this.armedKind = null;
-    if (!this.validateCandidate(nextTuple, this.selectedId)) {
-      this.showError();
-      this.lastOutcome = 'invalid';
-      this.syncVisuals();
-      return false;
-    }
-    const edited = applyPieceEdit(this.pieces, this.selectedId, nextTuple, this.space, false);
-    if (!edited) {
+    const nextPieces = this.validateCandidate(nextTuple, this.selectedId);
+    if (!nextPieces) {
       this.showError();
       this.lastOutcome = 'invalid';
       this.syncVisuals();
       return false;
     }
     this.pushUndo();
-    this.pieces = edited.pieces;
+    this.pieces = nextPieces;
     this.errorUntilMs = 0;
     this.lastOutcome = 'placed';
     this.syncVisuals();
@@ -851,7 +867,12 @@ export class XrStageBuild {
   public remove(): boolean {
     if (this.selectedId === null) return false;
     const next = removePiece(this.pieces, this.selectedId, this.space);
-    if (!next) return false;
+    if (!next) {
+      this.showError();
+      this.lastOutcome = 'invalid';
+      this.syncVisuals();
+      return false;
+    }
     this.pushUndo();
     this.pieces = next;
     this.selectedId = null;
@@ -868,6 +889,7 @@ export class XrStageBuild {
       this.selectedId = null;
     }
     this.previewTuple = null;
+    this.previewPieces = null;
     this.previewOk = false;
     this.holding = false;
     this.clearDragState();
@@ -913,12 +935,13 @@ export class XrStageBuild {
         ? `${label}: ${INVALID_MSG.toLowerCase()}`
         : `${label}: point and pull the trigger`;
     } else if (sel) {
-      const label = EASY_PIECE_KINDS.find((k) => k.kind === sel[1])?.label ?? 'Piece';
+      const hintTuple = this.holding && this.previewTuple && this.dragId !== null ? this.previewTuple : sel;
+      const label = EASY_PIECE_KINDS.find((k) => k.kind === hintTuple[1])?.label ?? 'Piece';
       if (selDeck) {
-        const up = sel[6] > 0 ? ` · ${fmtMeters(sel[6])} m up` : '';
-        hint = `${label} · ${fmtMeters(sel[4])} × ${fmtMeters(sel[5])} m${up}`;
+        const up = hintTuple[6] > 0 ? ` · ${fmtMeters(hintTuple[6])} m up` : '';
+        hint = `${label} · ${fmtMeters(hintTuple[4])} × ${fmtMeters(hintTuple[5])} m${up}`;
       } else {
-        hint = `${label} · ${sel[4]}%`;
+        hint = `${label} · ${hintTuple[4]}%`;
       }
     } else if (this.pieces.length > 0) {
       hint = `${this.pieces.length}/${EASY_PIECE_MAX} pieces · Choose one or tap a block`;
@@ -966,10 +989,11 @@ export class XrStageBuild {
     let count = 0;
     let selectedBounds: BoxBounds | null = null;
     const hideDragId = this.dragId !== null && (this.dragMoved || this.dragEdited) && this.previewTuple !== null ? this.dragId : null;
-    for (const p of this.pieces) {
+    const sourcePieces = hideDragId !== null && this.previewPieces ? this.previewPieces : this.pieces;
+    for (const p of sourcePieces) {
       if (p[0] === hideDragId) continue;
       if (count >= MAX_BOXES) break;
-      const b = tupleBounds(p, this.pieces, this.space);
+      const b = tupleBounds(p, sourcePieces, this.space);
       if (this.headInside(b, 0)) continue;
       this.boxObj.position.set(b.cx, b.cy, b.cz);
       this.boxObj.rotation.set(0, 0, 0);
@@ -984,8 +1008,10 @@ export class XrStageBuild {
 
     let previewBounds: BoxBounds | null = null;
     if (this.previewTuple && count < MAX_BOXES) {
-      const others = hideDragId === null ? this.pieces : this.pieces.filter((p) => p[0] !== hideDragId);
-      const b = tupleBounds(this.previewTuple, [...others, this.previewTuple], this.space);
+      const boundsCtx = hideDragId !== null && this.previewPieces
+        ? this.previewPieces
+        : [...(hideDragId === null ? this.pieces : this.pieces.filter((p) => p[0] !== hideDragId)), this.previewTuple];
+      const b = tupleBounds(this.previewTuple, boundsCtx, this.space);
       this.boxObj.position.set(b.cx, b.cy, b.cz);
       this.boxObj.rotation.set(0, 0, 0);
       this.boxObj.scale.set(b.sx, b.sy, b.sz);

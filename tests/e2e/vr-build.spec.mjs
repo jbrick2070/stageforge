@@ -832,3 +832,62 @@ test('Sprint 192: destructive Build commands wait for completed select, cancel o
     await ctx.close();
   }
 });
+
+test('Sprint 193: moving a wing carrying scenery previews and commits cleanly within Quest 3S draw-call budget', async ({ browser }) => {
+  test.setTimeout(180_000);
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await ctx.newPage();
+  try {
+    await enterBuildUrl(page, `/xr-show.html?build=${EMPTY_ARENA}&probe&no-sw`);
+    await startBuildMode(page);
+
+    // Place Wing at (9, 0) and Marquee on top at (9, 0)
+    await page.evaluate(() => window.stageforgeXrShowProbe.transientPointer('build:add-w', 'transient-pointer'));
+    await waitFrames(page, 2);
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([9, 5, 4], [9, 1.6, 0], 0);
+      window.__fakeWebXr.dispatchInput('selectstart', 0);
+    });
+    await waitFrames(page, 2);
+    await page.evaluate(() => window.__fakeWebXr.dispatchPrimary(0));
+    await waitFrames(page, 2);
+
+    await page.evaluate(() => window.stageforgeXrShowProbe.transientPointer('build:add-m', 'transient-pointer'));
+    await waitFrames(page, 2);
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([9, 5, 4], [9, 1.6, 0], 0);
+      window.__fakeWebXr.dispatchInput('selectstart', 0);
+    });
+    await waitFrames(page, 2);
+    await page.evaluate(() => window.__fakeWebXr.dispatchPrimary(0));
+    await waitFrames(page, 2);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().build.count)).toBe(2);
+
+    // Select the wing edge (missing the centered marquee on top) and hold a second-press move to (-9, 0)
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([10.2, 2, 4], [10.2, 0.5, 0], 0);
+      window.__fakeWebXr.dispatchInput('selectstart', 0);
+    });
+    await waitFrames(page, 2);
+    await page.evaluate(() => window.__fakeWebXr.dispatchPrimary(0));
+    await waitFrames(page, 2);
+    const beforeCalls = await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.maxEyeCalls ?? window.stageforgeXrShowProbe.read().xr.budgetPeak?.maxEyeCalls ?? 0);
+
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([-9, 5, 4], [-9, 1.6, 0], 0);
+      window.__fakeWebXr.dispatchInput('selectstart', 0);
+    });
+    await waitFrames(page, 3);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.buildHoldActive)).toBe(true);
+    const duringCalls = await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.maxEyeCalls ?? window.stageforgeXrShowProbe.read().xr.budgetPeak?.maxEyeCalls ?? 0);
+    expect(duringCalls).toBeLessThanOrEqual(165);
+    expect(duringCalls).toBeLessThanOrEqual(beforeCalls + 2);
+
+    await page.evaluate(() => window.__fakeWebXr.dispatchPrimary(0));
+    await waitFrames(page, 3);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().build.count)).toBe(2);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.buildHoldActive)).toBe(false);
+  } finally {
+    await ctx.close();
+  }
+});
