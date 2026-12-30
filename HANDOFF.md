@@ -2232,15 +2232,6 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ## Overnight log
 
-### 2026-12-26 Big show plan Round 2 (Sprints 182–183) — Effects panel & Film look for phone clips
-
-- `516c5a8..6ae81a4` (base `08d1f75`) completes the Big show plan (Sprints 179–183) with zero schema, recipe, share-link, DMX, `presets.ts`, or `demoLooks.ts` changes (all tests run directly on the RTX 4060 laptop so the separate SSH laptop run was skipped; **no real phone or headset tested**).
-  - **Sprint 182 (`516c5a8`):** adds `EasyEffectsPanel.tsx`, lazy `easySky.ts`, and `easySkyId.ts` (Confetti, Flames, Fireworks, Drones synced to song drops >= 12 s apart, honouring blackout, master, and XR = 0); tunes Festival drone star (`centerM [0, 42, -60]`, `sizeM 14`) and fireworks (`x = ±12/0`, `burstHeightM 40/35`, `sizeM 12`) so the full star and fireworks float cleanly above the roof on 390×844 phone; defers `LaserProjectorControls` in `BottomConsole.tsx` behind `ErrorBoundary` (leaving `LaserSafetyPanel` untouched; `laser-projectors.spec.mjs` 4/4 PASS); intentionally updates `StageEngine.ts` normalized SHA-256 in `tests/f6-lagoon.test.mjs` for `spectacleEasy` + `setOwnStageSection`.
-  - **Sprint 183 (`6ae81a4`):** adds strictly lazy `src/capture/motionBlurAccumulator.ts` (3.52 kB chunk, `FILM_STEPS = [5/8, 1/8, 1/8, 1/8]`, exact piecewise sRGB↔linear `RawShaderMaterial` `GLSL3`, full renderer state save/restore), wires `filmLook` into `offlineExport.ts` (memory-cap check, fallback notices, dispose first in `finally`, no `await`, beat on step 0, interpolated `musicClock.beat`), adds `easy-clip-film` switch in `EasyClipPanel.tsx` / `CaptureExportModal.tsx` (starts off, >= 44 px, Easy clips only, 0 B CSS added), and adds `tests/film-look.test.mjs` + `tests/e2e/film-look.spec.mjs`. Visual QA strips confirmed crisp still elements, matching color/brightness, and zero 4-copy ghosting.
-- **10-second 1080×1920 30 fps clip benchmark (warmed-up, Festival drop, RTX 4060):** **1.80 s without Film look** (300 frames, 300 render calls, 12.59 MB) vs **5.16 s with Film look** (300 frames, 1,197 render calls, 12.16 MB, **2.87×**).
-- Review (`big-show-round-2-qa-6ae81a4.md`, Sonnet 5.5): **0 Critical, 0 High, 0 Medium, 4 Low** (Low 1/2 noted, Low 3 dark-frame add intentional per card, Low 4 intentional `StageEngine.ts` SHA bump recorded above).
-- Verification on `6ae81a4`: `check-safety-inventory` PASS (`316/12/27`), `typecheck` PASS, unit **1,739/1,739** + `f4-drones` PASS (`f6-lagoon:222` 429.5 ms vs 300 ms 4060 CPU timing flake; frozen SHA PASS), `build`/`bundle` PASS, `@safety` **308/309** (7 skipped; 304 at 4 workers + 4/4 solo reruns; baseline `phone-frame-pacing:36` identical on `cc8b52f`), `safety-dev-probe` **7/7**, `safety-serial` **11/12** (baseline `showcase:696`), Sprint 182/183 specs (`easy-effects`, `easy-build`, `f4-drones`, `b3-crowd-confetti`, `laser-projectors`, `film-look`, `highlight-clip`, `e4b-offline-export`) ALL PASS. Pages `/stageforge/` bundle guard **PASS**: `index.html non-schema raw` **`-544 B`** (`2,080 B` room), `xr-show.html total raw` **`-4,653 B`** (`6,189 B` room). Default `build:web` restored.
-
 ### 2026-12-29 Overnight VR Waves 1–2 (Sprints 184–191) — Build safety, Easy looks, Quest handoff & field diagnostics
 
 - `675c5a6..9aca7d4` (base `8f97151`, RTX 5080 Laptop `iDream`, Chrome 159) ships Waves 1 & 2 focused on the VR sweet spot with zero schema, `presets.ts`, `demoLooks.ts`, `StageEngine.ts`, DMX/laser, Electron IPC/CSP, or frozen-digest changes (**emulated WebXR / desktop Chrome only; no real phone or Quest 3S tested**; Round 5 archived to `docs/archive/handoff-history.md`):
@@ -2287,3 +2278,16 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - Bundle deltas passed. Default XR −2,540 B and Studio −538 B. Pages XR −2,364 B and Studio −428 B. The default web build was restored.
 - Validation used simulations. Physical hardware checks are pending. No schema, engine or budget changes.
 - Next is Sprint 199.
+
+### 2026-12-30 Sprint 199 — Placement feedback in Easy Build and VR
+
+- `20b4c13` (base `14fd2f8`) shares placement refusal reasons across Easy Build and VR. No-hit drops guide the user to aim at the stage, and VR names the piece blocking viewer clearance.
+- Phone controls keep eight Wing actions in one row at 375 and 390 px. Production toolbar height fell from 102 to 52 px, with 40 × 44 px targets. Desktop stayed at 54 px. The grouped 320 px layout passed in dev.
+- Opus 5.6 approved readiness with corrections. Sol implemented the card. Sonnet 5.6 found zero Critical, High or Medium issues and two Low issues, both fixed. Final agy Gemini Neon High review cleared the 11 patches.
+- Typecheck, 22 focused units and nine final hardware-accelerated browser cases passed, including the HUD repaint, the Quest budget fixtures, and both phone sizes.
+- The fast wrapper exited 0 in 658.7 s. It passed 58 + 1,771 units, 308 safety cases plus the isolated built-in overload in `e4a-offline-engine`, seven dev-probe cases and 12 safety serial cases.
+- Additional production checks passed 36/36 and 2/2 serial. Desktop safety passed 26, with one installed-only case skipped.
+- Bundle deltas were XR −2,540 B and Studio −538 B in the default build, XR −2,364 B and Studio −428 B on Pages. The default build was restored.
+- The 12/12 matched built look sheets against Sprint 198 showed zero changed particle-free pixels. See [look receipt](docs/receipts/look-sprint-199.json).
+- Browser checks used desktop emulation. Physical Quest and touch hardware remain unverified.
+- Continue with Sprint 222, then Sprint 200.
