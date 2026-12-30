@@ -382,7 +382,33 @@ function footStandsLevel(
   return true;
 }
 
+type PlacementFailureCode =
+  | 'invalid-intent'
+  | 'missing-piece'
+  | 'piece-cap'
+  | 'scenery-cap'
+  | 'out-of-bounds'
+  | 'deck-overlap'
+  | 'base-overlap'
+  | 'booth-overlap'
+  | 'scenery-overlap'
+  | 'nonlevel-feet'
+  | 'height-clamp'
+  | 'normalization'
+  | 'does-not-fit';
+
+type PlacementFailure = { ok: false; code: PlacementFailureCode; id?: number };
+type PlacementDiagnostic = (code: PlacementFailureCode, id: number) => void;
+
 export function settlePieces(pieces: readonly EasyPieceTuple[], space: PieceSpace): EasyPieceTuple[] {
+  return settlePlacement(pieces, space);
+}
+
+function settlePlacement(
+  pieces: readonly EasyPieceTuple[],
+  space: PieceSpace,
+  diagnose?: PlacementDiagnostic,
+): EasyPieceTuple[] {
   const decks: EasyPieceTuple[] = [];
   const scenery: EasyPieceTuple[] = [];
   for (const p of pieces) {
@@ -399,19 +425,24 @@ export function settlePieces(pieces: readonly EasyPieceTuple[], space: PieceSpac
   const keptDeckPlatforms: StagePlatform[] = [];
 
   for (const raw of decks) {
-    if (kept.length >= EASY_PIECE_MAX) break;
+    if (kept.length >= EASY_PIECE_MAX) {
+      diagnose?.('piece-cap', raw[0]);
+      break;
+    }
     const [id, kind, xCm, zCm, rawA, rawB, rawUp] = raw;
     const a = normZero(Math.max(100, Math.min(800, Math.round(rawA / 50) * 50)));
     const b = normZero(Math.max(100, Math.min(800, Math.round(rawB / 50) * 50)));
-    const upCm = normZero(Math.max(0, Math.min(maxUpCm, Math.round(rawUp / 20) * 20)));
+    const roundedUp = Math.round(rawUp / 20) * 20;
+    const upCm = normZero(Math.max(0, Math.min(maxUpCm, roundedUp)));
     const x = xCm / 100;
     const z = zCm / 100;
     const w = a / 100;
     const d = b / 100;
 
-    if (z - d / 2 < minRear - EPS) continue;
-    if (z + d / 2 > maxFrontDeck + EPS) continue;
-    if (Math.abs(x) + w / 2 > maxSide + EPS) continue;
+    if (z - d / 2 < minRear - EPS || z + d / 2 > maxFrontDeck + EPS || Math.abs(x) + w / 2 > maxSide + EPS) {
+      diagnose?.('out-of-bounds', id);
+      continue;
+    }
 
     let overlapDeck = false;
     for (const o of keptDeckPlatforms) {
@@ -420,7 +451,10 @@ export function settlePieces(pieces: readonly EasyPieceTuple[], space: PieceSpac
         break;
       }
     }
-    if (overlapDeck) continue;
+    if (overlapDeck) {
+      diagnose?.('deck-overlap', id);
+      continue;
+    }
 
     let overlapBase = false;
     for (const o of space.base) {
@@ -429,7 +463,10 @@ export function settlePieces(pieces: readonly EasyPieceTuple[], space: PieceSpac
         break;
       }
     }
-    if (overlapBase && upCm < 20) continue;
+    if (overlapBase && upCm < 20) {
+      diagnose?.('base-overlap', id);
+      continue;
+    }
 
     if (rectsOverlap(x, z, w, d, 0, DJ_BOOTH_Z, DJ_BOOTH_WIDTH, DJ_BOOTH_DEPTH, -EPS)) {
       const containsDj =
@@ -437,10 +474,15 @@ export function settlePieces(pieces: readonly EasyPieceTuple[], space: PieceSpac
         x + w / 2 >= DJ_BOOTH_WIDTH / 2 - EPS &&
         z - d / 2 <= DJ_BOOTH_Z - DJ_BOOTH_DEPTH / 2 + EPS &&
         z + d / 2 >= DJ_BOOTH_Z + DJ_BOOTH_DEPTH / 2 - EPS;
-      if (!containsDj) continue;
+      if (!containsDj) {
+        diagnose?.('booth-overlap', id);
+        continue;
+      }
     }
 
     const spec = SPEC_BY_KIND.get(kind) as EasyDeckPieceSpec;
+    if (roundedUp > maxUpCm) diagnose?.('height-clamp', id);
+    else if (a !== rawA || b !== rawB || upCm !== rawUp) diagnose?.('normalization', id);
     kept.push([id, kind, xCm, zCm, a, b, upCm]);
     keptDeckPlatforms.push({
       id: `easy-piece-${id}`,
@@ -461,7 +503,10 @@ export function settlePieces(pieces: readonly EasyPieceTuple[], space: PieceSpac
   let keptScenery = 0;
 
   for (const raw of scenery) {
-    if (kept.length >= EASY_PIECE_MAX || keptScenery >= EASY_SCENERY_MAX) break;
+    if (kept.length >= EASY_PIECE_MAX || keptScenery >= EASY_SCENERY_MAX) {
+      diagnose?.(kept.length >= EASY_PIECE_MAX ? 'piece-cap' : 'scenery-cap', raw[0]);
+      break;
+    }
     const [id, kind, xCm, zCm, rawA, rawB] = raw;
     const spec = SPEC_BY_KIND.get(kind) as EasySceneryPieceSpec;
     const turnDeg = normZero(((Math.round(rawB / 45) * 45) % 360 + 360) % 360);
@@ -470,34 +515,46 @@ export function settlePieces(pieces: readonly EasyPieceTuple[], space: PieceSpac
     const midH = surfaceHeight(x, z);
     const maxPct = Math.floor(((space.heightM - 0.2 - midH) / spec.height) * 100 + 1e-6);
     const sizePct = Math.min(Math.max(35, Math.min(200, Math.round(rawA))), maxPct);
-    if (sizePct < 35) continue;
+    if (sizePct < 35) {
+      diagnose?.('height-clamp', id);
+      continue;
+    }
 
-    if (z < minRear - EPS) continue;
+    if (z < minRear - EPS) {
+      diagnose?.('out-of-bounds', id);
+      continue;
+    }
     const feet = sceneryFeet(kind as EasySceneryPieceKind, x, z, sizePct / 100, turnDeg);
     let ok = feet.length > 0;
+    if (!ok) diagnose?.('does-not-fit', id);
     for (const foot of feet) {
       if (!ok) break;
       for (const c of foot.corners) {
         if (c.z < minRear - EPS || Math.abs(c.x) > maxSide + EPS) {
+          diagnose?.('out-of-bounds', id);
           ok = false;
           break;
         }
         if (midH <= EPS && c.z > space.D / 2 + EPS) {
+          diagnose?.('out-of-bounds', id);
           ok = false;
           break;
         }
       }
       if (!ok) break;
       if (!footStandsLevel(foot, midH, allPlatforms, surfaceHeight)) {
+        diagnose?.('nonlevel-feet', id);
         ok = false;
         break;
       }
       if (polysTouchOrOverlap(foot.corners, djCorners)) {
+        diagnose?.('booth-overlap', id);
         ok = false;
         break;
       }
       for (const other of keptFeet) {
         if (polysTouchOrOverlap(foot.corners, other.corners)) {
+          diagnose?.('scenery-overlap', id);
           ok = false;
           break;
         }
@@ -505,6 +562,11 @@ export function settlePieces(pieces: readonly EasyPieceTuple[], space: PieceSpac
     }
     if (!ok) continue;
 
+    if (sizePct !== rawA && maxPct < Math.max(35, Math.min(200, Math.round(rawA)))) {
+      diagnose?.('height-clamp', id);
+    } else if (sizePct !== rawA || turnDeg !== rawB || raw[6] !== 0) {
+      diagnose?.('normalization', id);
+    }
     kept.push([id, kind, xCm, zCm, sizePct, turnDeg, 0]);
     keptScenery++;
     keptFeet.push(...feet);
@@ -624,6 +686,15 @@ export function placePiece(
   changed: readonly EasyPieceTuple[],
   space: PieceSpace,
 ): EasyPieceTuple[] | null {
+  return settleWithChanges(pieces, changed, space);
+}
+
+function settleWithChanges(
+  pieces: readonly EasyPieceTuple[],
+  changed: readonly EasyPieceTuple[],
+  space: PieceSpace,
+  diagnose?: PlacementDiagnostic,
+): EasyPieceTuple[] | null {
   const candidate: EasyPieceTuple[] = pieces.map((p) => [...p] as EasyPieceTuple);
   for (const raw of changed) {
     const next: EasyPieceTuple = [...raw] as EasyPieceTuple;
@@ -631,7 +702,17 @@ export function placePiece(
     if (idx >= 0) candidate[idx] = next;
     else candidate.push(next);
   }
-  const settled = settlePieces(candidate, space);
+  const settled = settlePlacement(candidate, space, diagnose && ((code, id) => {
+    if (code === 'piece-cap' || code === 'scenery-cap') {
+      const capped = code === 'piece-cap' ? candidate : candidate.filter((tuple) => !isDeckKind(tuple[1]));
+      const limit = code === 'piece-cap' ? EASY_PIECE_MAX : EASY_SCENERY_MAX;
+      if (new Set(capped.map((tuple) => tuple[0])).size <= limit) {
+        diagnose('does-not-fit', id);
+        return;
+      }
+    }
+    diagnose(code, id);
+  }));
   if (settled.length !== candidate.length) return null;
   const byId = new Map(settled.map((p) => [p[0], p]));
   for (const expected of candidate) {
@@ -987,6 +1068,17 @@ export function applyPieceEdit(
   space: PieceSpace,
   mirror: boolean,
 ): { pieces: EasyPieceTuple[]; changed: EasyPieceTuple[] } | null {
+  return editPlacement(pieces, id, nextTuple, space, mirror);
+}
+
+function editPlacement(
+  pieces: readonly EasyPieceTuple[],
+  id: number,
+  nextTuple: EasyPieceTuple,
+  space: PieceSpace,
+  mirror: boolean,
+  diagnose?: PlacementDiagnostic,
+): { pieces: EasyPieceTuple[]; changed: EasyPieceTuple[] } | null {
   const src = pieces.find((p) => p[0] === id);
   if (!src) return null;
   const deck = isDeckKind(src[1]);
@@ -1027,8 +1119,71 @@ export function applyPieceEdit(
     }
   }
 
-  const placed = placePiece(pieces, changed, space);
+  const placed = settleWithChanges(pieces, changed, space, diagnose);
   return placed ? { pieces: placed, changed } : null;
+}
+
+export type PiecePlacementIntent =
+  | { type: 'add'; primaryId: number; changed: readonly EasyPieceTuple[] }
+  | { type: 'edit'; primaryId: number; candidate: EasyPieceTuple; mirror: boolean };
+
+export type PiecePlacementProposal =
+  | { ok: true; pieces: EasyPieceTuple[]; changed: EasyPieceTuple[] }
+  | PlacementFailure;
+
+function isPlacementTuple(tuple: EasyPieceTuple): boolean {
+  return Array.isArray(tuple) && tuple.length === 7 && SPEC_BY_KIND.has(tuple[1]) &&
+    tuple[0] >= 1 && tuple[0] <= 99 &&
+    [tuple[0], tuple[2], tuple[3], tuple[4], tuple[5], tuple[6]].every(Number.isSafeInteger);
+}
+
+export function proposePiecePlacement(
+  pieces: readonly EasyPieceTuple[],
+  space: PieceSpace,
+  intent: PiecePlacementIntent,
+): PiecePlacementProposal {
+  if (!intent || typeof intent !== 'object') return { ok: false, code: 'invalid-intent' };
+  const { primaryId } = intent;
+  if (!Number.isSafeInteger(primaryId) || primaryId < 1 || primaryId > 99) {
+    return { ok: false, code: 'invalid-intent' };
+  }
+  let failure: PlacementFailure | undefined;
+  const diagnose: PlacementDiagnostic = (code, id) => {
+    failure ??= { ok: false, code, id };
+  };
+  if (intent.type === 'add') {
+    const used = new Set(pieces.map((tuple) => tuple[0]));
+    const added = new Set<number>();
+    if (!Array.isArray(intent.changed)) return { ok: false, code: 'invalid-intent', id: primaryId };
+    for (const tuple of intent.changed) {
+      if (!isPlacementTuple(tuple)) {
+        return Number.isSafeInteger(tuple?.[0])
+          ? { ok: false, code: 'invalid-intent', id: tuple[0] }
+          : { ok: false, code: 'invalid-intent' };
+      }
+      const id = tuple[0];
+      if (used.has(id) || added.has(id)) return { ok: false, code: 'invalid-intent', id };
+      added.add(id);
+    }
+    if (!added.has(primaryId)) return { ok: false, code: 'invalid-intent', id: primaryId };
+    const placed = settleWithChanges(pieces, intent.changed, space, diagnose);
+    if (placed) {
+      return { ok: true, pieces: placed, changed: placed.filter((tuple) => added.has(tuple[0])) };
+    }
+  } else if (intent.type === 'edit') {
+    const { candidate, mirror } = intent;
+    if (!isPlacementTuple(candidate) || candidate[0] !== primaryId || typeof mirror !== 'boolean') {
+      return { ok: false, code: 'invalid-intent', id: primaryId };
+    }
+    const source = pieces.find((tuple) => tuple[0] === primaryId);
+    if (!source) return { ok: false, code: 'missing-piece', id: primaryId };
+    if (source[1] !== candidate[1]) return { ok: false, code: 'invalid-intent', id: primaryId };
+    const edited = editPlacement(pieces, primaryId, candidate, space, mirror, diagnose);
+    if (edited) return { ok: true, ...edited };
+  } else {
+    return { ok: false, code: 'invalid-intent', id: primaryId };
+  }
+  return failure ?? { ok: false, code: 'does-not-fit' };
 }
 
 export function removePieceMirrored(

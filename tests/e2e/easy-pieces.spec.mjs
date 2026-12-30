@@ -281,7 +281,12 @@ test('Sprint 147: drag piece from tray, move across stage, red DJ booth drop, no
   await page.mouse.down();
   await page.mouse.move(pts.left.x, pts.left.y, { steps: 12 });
   await expect(page.getByTestId('easy-piece-preview')).toHaveAttribute('data-valid', 'true');
+  const mood = page.getByTestId('easy-mood-1');
+  await mood.dispatchEvent('click');
+  await expect(mood).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('easy-piece-preview')).toHaveAttribute('data-valid', 'true');
   await page.mouse.up();
+  await expect(mood).toHaveAttribute('aria-pressed', 'true');
 
   await expect
     .poll(() =>
@@ -292,8 +297,19 @@ test('Sprint 147: drag piece from tray, move across stage, red DJ booth drop, no
     )
     .toBeLessThan(-8.3);
 
-  // One Undo goes back one step (to right side)
-  await page.getByTestId('easy-undo').click();
+  // Undo during an active handle drag keeps the restored ID safe even on release over the tray.
+  const movedHandle = await handle.boundingBox();
+  await page.mouse.move(movedHandle.x + movedHandle.width / 2, movedHandle.y + movedHandle.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(pts.right.x, pts.right.y, { steps: 12 });
+  await expect(page.getByTestId('easy-piece-preview')).toHaveAttribute('data-valid', 'true');
+  await page.getByTestId('easy-undo').dispatchEvent('click');
+  await expect
+    .poll(() => page.evaluate(() => window.stageforgeProbe.rig().platforms.find((p) => p.id === 'easy-piece-1')?.x ?? -999))
+    .toBe(xAfterTray);
+  await expect(page.getByTestId('easy-piece-readout')).toBeHidden();
+  await page.mouse.move(trayBox.x + trayBox.width / 2, trayBox.y + trayBox.height / 2);
+  await page.mouse.up();
   await expect
     .poll(() => page.evaluate(() => window.stageforgeProbe.rig().platforms.find((p) => p.id === 'easy-piece-1')?.x ?? -999))
     .toBe(xAfterTray);
@@ -346,6 +362,24 @@ test('Sprint 147: drag piece from tray, move across stage, red DJ booth drop, no
 
   await page.keyboard.press('k');
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe.showStateSummary()?.blackout)).toBe(true);
+
+  // Cancel a tray drag through Undo, release over its own button, then click it deliberately.
+  await page.getByTestId('easy-view-front').click();
+  await waitForCameraSettled(page);
+  await page.evaluate(() => window.stageforgeProbe.setCameraPose([0, 12, 24], [0, 1.4, 0]));
+  const addX = trayBox.x + trayBox.width / 2;
+  const addY = trayBox.y + trayBox.height / 2;
+  await page.mouse.move(addX, addY);
+  await page.mouse.down();
+  await page.mouse.move(pts.left.x, pts.left.y, { steps: 6 });
+  await expect(page.getByTestId('easy-piece-preview')).toHaveAttribute('data-valid', 'true');
+  await page.getByTestId('easy-undo').dispatchEvent('click');
+  await expect(page.getByTestId('easy-piece-readout')).toBeHidden();
+  await page.mouse.move(addX, addY);
+  await page.mouse.up();
+  await expect(page.getByTestId('easy-piece-count')).toHaveText('0 of 12 pieces');
+  await addWing.click();
+  await expect(page.getByTestId('easy-piece-count')).toHaveText('1 of 12 pieces');
 });
 
 async function setRangeValue(locator, value) {
@@ -401,6 +435,38 @@ test('Sprint 148: bar actions, edge resize, keyboard delete + 5 undos, K blackou
   await expect
     .poll(() => page.evaluate(() => window.stageforgeProbe.rig().platforms.find((p) => p.id === 'easy-piece-1')?.width))
     .toBeGreaterThan(2);
+
+  // A valid resize loses its candidate when the ray leaves the plane before release.
+  const widthAfterResize = await page.evaluate(() => window.stageforgeProbe.rig().platforms.find((p) => p.id === 'easy-piece-1').width);
+  const resizedEdge = await rightEdge.boundingBox();
+  const edgeX = resizedEdge.x + resizedEdge.width / 2;
+  const edgeY = resizedEdge.y + resizedEdge.height / 2;
+  const pointer = { pointerId: 198, pointerType: 'mouse', button: 0, bubbles: true };
+  await rightEdge.dispatchEvent('pointerdown', { ...pointer, clientX: edgeX, clientY: edgeY });
+  const dispatchEdge = (type, clientX, clientY) => page.evaluate(
+    ({ type, init }) => window.dispatchEvent(new PointerEvent(type, init)),
+    { type, init: { ...pointer, clientX, clientY } },
+  );
+  await dispatchEdge('pointermove', edgeX - 24, edgeY);
+  await expect(page.getByTestId('easy-piece-preview')).toHaveAttribute('data-valid', 'true');
+  await page.evaluate(() => window.stageforgeProbe.setCameraPose([0, 12, 24], [0, 12, 0]));
+  await dispatchEdge('pointermove', edgeX, 1);
+  await expect(page.getByTestId('easy-piece-readout')).toBeHidden();
+  await dispatchEdge('pointerup', edgeX, 1);
+  expect(await page.evaluate(() => window.stageforgeProbe.rig().platforms.find((p) => p.id === 'easy-piece-1').width)).toBe(widthAfterResize);
+  await page.evaluate(() => window.stageforgeProbe.setCameraPose([0, 12, 24], [0, 1.4, 0]));
+
+  // Undo invalidates a stationary edge gesture before its valid final pointer coordinates arrive.
+  await rightEdge.dispatchEvent('pointerdown', { ...pointer, clientX: edgeX, clientY: edgeY });
+  await dispatchEdge('pointermove', edgeX - 24, edgeY);
+  await expect(page.getByTestId('easy-piece-preview')).toHaveAttribute('data-valid', 'true');
+  await page.getByTestId('easy-undo').dispatchEvent('click');
+  await expect(page.getByTestId('easy-piece-readout')).toBeHidden();
+  await dispatchEdge('pointerup', edgeX - 24, edgeY);
+  const getWidth = () => page.evaluate(() => window.stageforgeProbe.rig().platforms.find((p) => p.id === 'easy-piece-1').width);
+  expect(await getWidth()).toBe(2);
+  await page.getByTestId('easy-redo').click();
+  await expect.poll(getWidth).toBe(widthAfterResize);
 
   // K with handle focused still blacks out
   const handle = page.getByTestId('easy-piece-handle-1');

@@ -592,6 +592,7 @@ test('Sprint 184: off-plane release, cancel-only selectend, unrelated select, di
       window.__fakeWebXr.aimControllerFrom([-9, 5, 4], [-9, 1.2, 0], 0);
     });
     await waitFrames(page, 2);
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().build.ok)).toBe(true);
     await page.evaluate(() => {
       window.__fakeWebXr.aimControllerFrom([0, 2, 0], [0, 8, -1], 0);
       window.__fakeWebXr.dispatchPrimary(0);
@@ -750,10 +751,17 @@ test('Sprint 190: cancelled second-press move (selectend, disconnect, visibility
       window.__fakeWebXr.dispatchInput('selectstart', 0);
     });
     await waitFrames(page, 2);
-    await page.evaluate(() => window.__fakeWebXr.dispatchPrimary(0));
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([-9, 5, 6], [-9, 1.6, 2], 0);
+      window.__fakeWebXr.dispatchPrimary(0);
+    });
     await waitFrames(page, 3);
     expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.buildHoldActive)).toBe(false);
     expect(page.url()).not.toBe(urlSeeded);
+
+    const committed = new URL(page.url()).searchParams.get('build');
+    const { pieces } = JSON.parse(Buffer.from(committed, 'base64url').toString('utf8'));
+    expect(pieces[0].slice(2, 4)).toEqual([-900, 200]);
   } finally {
     await ctx.close();
   }
@@ -890,6 +898,16 @@ test('Sprint 193: moving a wing carrying scenery previews and commits cleanly wi
     await waitFrames(page, 2);
     await page.evaluate(() => window.__fakeWebXr.dispatchPrimary(0));
     await waitFrames(page, 2);
+    const beforeMoveUrl = page.url();
+    const readPieces = (url) => {
+      const encoded = new URL(url).searchParams.get('build');
+      return JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')).pieces;
+    };
+    const beforePieces = readPieces(beforeMoveUrl);
+    expect(beforePieces.map(([, kind, x, z]) => [kind, x, z])).toEqual([
+      ['w', 900, 0],
+      ['m', 900, 0],
+    ]);
     const beforePeak = await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.budgetPeak);
     expect(beforePeak?.maxEyeCalls ?? 0).toBeGreaterThan(0);
 
@@ -910,6 +928,11 @@ test('Sprint 193: moving a wing carrying scenery previews and commits cleanly wi
     await waitFrames(page, 3);
     expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().build.count)).toBe(2);
     expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.buildHoldActive)).toBe(false);
+    expect(readPieces(page.url())).toEqual(
+      beforePieces.map(([id, kind, x, z, a, b, up]) => [id, kind, x - 1800, z, a, b, up]),
+    );
+    await page.evaluate(() => window.stageforgeXrShowProbe.transientPointer('build:undo', 'transient-pointer'));
+    await expect.poll(() => page.url()).toBe(beforeMoveUrl);
   } finally {
     await ctx.close();
   }

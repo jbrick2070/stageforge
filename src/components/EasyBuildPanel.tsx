@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { EASY_MORE_KITS } from '../data/easyKits';
 import {
   addMyStage,
@@ -59,11 +59,10 @@ import {
   type EasyTruss,
 } from '../data/easyBuild';
 import {
-  applyPieceEdit,
   EASY_PIECE_KINDS,
   newPiece,
   piecePlatforms,
-  placePiece,
+  proposePiecePlacement,
   removePieceMirrored,
   snapPiece,
   type EasyPieceKind,
@@ -205,6 +204,12 @@ function countLetter(recipe: EasyRecipe, letter: string): number {
     if (recipe.floor[i] === letter) n++;
   }
   return n;
+}
+
+function pieceLayoutKey(recipe: EasyRecipe | null): string {
+  if (!recipe) return '';
+  const { mood, haze, name, ...layout } = recipe;
+  return JSON.stringify(layout);
 }
 
 function recipeNeedsHaze(recipe: EasyRecipe): boolean {
@@ -442,7 +447,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   useEffect(() => {
     return () => {
       pieceDragCleanupRef.current?.();
-      pieceDragCleanupRef.current = null;
+      canceledPieceClickRef.current?.();
     };
   }, []);
   useEffect(() => {
@@ -574,12 +579,26 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   const dragCleanupRef = useRef<(() => void) | null>(null);
   const draggedRef = useRef(false);
   const recipeRef = useRef(recipe);
+  const layoutKey = pieceLayoutKey(recipe);
+  const pieceContextRef = useRef({ layoutKey, trayMode, revision: 0 });
+  const updatePieceContext = (key: string) => {
+    const previous = pieceContextRef.current;
+    if (previous.layoutKey !== key || previous.trayMode !== trayMode) {
+      pieceContextRef.current = { layoutKey: key, trayMode, revision: previous.revision + 1 };
+    }
+  };
+  updatePieceContext(layoutKey);
+  const pieceRevision = pieceContextRef.current.revision;
   const rigRef = useRef(rig);
   const lookRef = useRef(look);
   const mirrorRef = useRef(mirror);
   const snapRef = useRef(snap);
   const pieceDraggedRef = useRef(false);
-  const pieceDragCleanupRef = useRef<(() => void) | null>(null);
+  const pieceDragCleanupRef = useRef<((suppressClick?: boolean) => void) | null>(null);
+  const canceledPieceClickRef = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => {
+    pieceDragCleanupRef.current?.(true);
+  }, [pieceRevision]);
   const projectPointRef = useRef(projectPoint);
   const getStageCameraPoseRef = useRef(getStageCameraPose);
   snapRef.current = snap;
@@ -696,6 +715,9 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
       setStatus('Stage change was declined or unavailable');
     } else {
       recipeRef.current = parsed;
+      const revision = pieceContextRef.current.revision;
+      updatePieceContext(pieceLayoutKey(parsed));
+      if (pieceContextRef.current.revision !== revision) pieceDragCleanupRef.current?.(true);
       setShareFallbackUrl(null);
       setStatus('');
       if (popped.length) triggerPop(popped);
@@ -2126,6 +2148,29 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     );
   };
 
+  const suppressCanceledPieceClick = (pointerId: number) => {
+    canceledPieceClickRef.current?.();
+    const cleanup = () => {
+      window.removeEventListener('click', onClick, true);
+      window.removeEventListener('pointerdown', onNewPress, true);
+      window.removeEventListener('pointercancel', onNewPress, true);
+      canceledPieceClickRef.current = null;
+    };
+    const onNewPress = (ev: PointerEvent) => {
+      if (ev.pointerId === pointerId) cleanup();
+    };
+    const onClick = (ev: MouseEvent) => {
+      if (!(ev instanceof PointerEvent) || ev.pointerId !== pointerId || ev.detail === 0) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      cleanup();
+    };
+    canceledPieceClickRef.current = cleanup;
+    window.addEventListener('click', onClick, true);
+    window.addEventListener('pointerdown', onNewPress, true);
+    window.addEventListener('pointercancel', onNewPress, true);
+  };
+
   const beginPieceDrag = (
     e: React.PointerEvent<HTMLButtonElement>,
     source: 'tray' | 'handle',
@@ -2138,9 +2183,10 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     if (!curProj || !curPose || !curRecipe) return;
     e.stopPropagation();
     pieceDragCleanupRef.current?.();
-    pieceDragCleanupRef.current = null;
     pieceDraggedRef.current = false;
 
+    const startRevision = pieceContextRef.current.revision;
+    const isCurrent = () => pieceContextRef.current.revision === startRevision;
     const pointerId = e.pointerId;
     const startX = e.clientX;
     const startY = e.clientY;
@@ -2172,44 +2218,40 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     }
 
     let active = false;
-    let lastValid = false;
-    let lastNextPieces: EasyPieceTuple[] | null = null;
-    let lastPrimaryId: number | null = source === 'handle' ? (kindOrTuple as EasyPieceTuple)[0] : null;
 
     const computePreview = (clientX: number, clientY: number) => {
       const r = recipeRef.current;
       const proj = projectPointRef.current;
       const pose = getStageCameraPoseRef.current?.() ?? null;
-      if (!r || !proj || !pose) return;
+      const hit = isCurrent() && r && proj && pose && isPointInsideWindow(clientX, clientY)
+        ? screenToPlane(proj, pose, clientX, clientY, planeY)
+        : null;
+      if (!r || !hit) {
+        setPieceDragPreview(null);
+        return null;
+      }
       const space = easyPieceSpace(r);
       const curPieces = r.pieces ?? [];
-      const hit = screenToPlane(proj, pose, clientX, clientY, planeY);
-      if (!hit) {
-        lastValid = false;
-        lastNextPieces = null;
-        setPieceDragPreview(null);
-        return;
-      }
       const rawX = hit.x + offsetX;
       const rawZ = hit.z + offsetZ;
       if (source === 'tray') {
         const kind = kindOrTuple as EasyPieceKind;
         const baseTuple = newPiece(curPieces, kind, rawX, rawZ, space);
         const snapped = snapPiece(baseTuple, curPieces, space, snapRef.current);
-        const placed = placePiece(curPieces, [snapped], space);
-        lastValid = placed !== null;
-        lastNextPieces = placed;
-        lastPrimaryId = snapped[0];
+        const placed = proposePiecePlacement(curPieces, space, {
+          type: 'add', primaryId: snapped[0], changed: [snapped],
+        });
         const anchorY =
           EASY_PIECE_KINDS.find((k) => k.kind === kind)?.category === 'deck'
             ? space.stageHeight + snapped[6] / 100
             : stageSurfaceHeight({ platforms: [...space.base, ...piecePlatforms(curPieces, space)] } as RigConfig, snapped[2] / 100, snapped[3] / 100);
         setPieceDragPreview({
           tuples: [snapped],
-          valid: lastValid,
+          valid: placed.ok,
           readout: formatPieceOffset(snapped[2] / 100, snapped[3] / 100),
           anchor: [snapped[2] / 100, anchorY, snapped[3] / 100],
         });
+        return placed.ok ? { pieces: placed.pieces, primaryId: snapped[0] } : null;
       } else {
         const tuple = kindOrTuple as EasyPieceTuple;
         const candidate: EasyPieceTuple = [
@@ -2222,25 +2264,29 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
           tuple[6],
         ];
         const snapped = snapPiece(candidate, curPieces, space, snapRef.current);
-        const edited = applyPieceEdit(curPieces, tuple[0], snapped, space, mirrorRef.current);
-        lastValid = edited !== null;
-        lastNextPieces = edited ? edited.pieces : null;
-        lastPrimaryId = tuple[0];
-        const previewTuples = edited
-          ? edited.changed
-          : [snapped];
+        const edited = proposePiecePlacement(curPieces, space, {
+          type: 'edit', primaryId: tuple[0], candidate: snapped, mirror: mirrorRef.current,
+        });
         setPieceDragPreview({
-          tuples: previewTuples,
-          valid: lastValid,
+          tuples: edited.ok ? edited.changed : [snapped],
+          valid: edited.ok,
           readout: formatPieceOffset(snapped[2] / 100, snapped[3] / 100),
           anchor: [snapped[2] / 100, planeY, snapped[3] / 100],
         });
+        return edited.ok ? { pieces: edited.pieces, primaryId: tuple[0] } : null;
       }
     };
 
-    const finish = () => {
-      pieceDragCleanupRef.current?.();
+    const finish = (suppressClick = false) => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('keydown', onKeyDown, true);
       pieceDragCleanupRef.current = null;
+      if (suppressClick) {
+        pieceDraggedRef.current = false;
+        suppressCanceledPieceClick(pointerId);
+      }
       try {
         if (capturedEl.hasPointerCapture(pointerId)) capturedEl.releasePointerCapture(pointerId);
       } catch {
@@ -2270,15 +2316,13 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
         pieceDraggedRef.current = false;
       }, 0);
       const r = recipeRef.current;
-      const valid = lastValid;
-      const nextPieces = lastNextPieces;
-      const primaryId = lastPrimaryId;
-      finish();
-      if (!r) return;
-      if (source === 'tray' && isPointOverTray(ev.clientX, ev.clientY)) {
+      if (!r || !isCurrent()) {
+        finish();
         return;
       }
-      if (source === 'handle' && isPointOverTray(ev.clientX, ev.clientY)) {
+      if (isPointOverTray(ev.clientX, ev.clientY)) {
+        finish();
+        if (source === 'tray') return;
         const tuple = kindOrTuple as EasyPieceTuple;
         const removed = removePieceMirrored(r.pieces ?? [], tuple[0], easyPieceSpace(r), mirrorRef.current);
         if (!removed) {
@@ -2294,9 +2338,11 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
         }
         return;
       }
-      if (valid && nextPieces) {
-        if (applyRecipe({ ...r, v: 2, pieces: nextPieces })) {
-          if (primaryId !== null) setSelectedPiece(primaryId);
+      const proposal = computePreview(ev.clientX, ev.clientY);
+      finish();
+      if (proposal) {
+        if (applyRecipe({ ...r, v: 2, pieces: proposal.pieces })) {
+          setSelectedPiece(proposal.primaryId);
           setStatus(source === 'tray' ? 'Added. Drag it on the stage to move it.' : '');
         }
       } else if (isPointInsideWindow(ev.clientX, ev.clientY)) {
@@ -2319,13 +2365,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
       if (ev.key === 'Escape') {
         ev.preventDefault();
         ev.stopPropagation();
-        if (active) {
-          pieceDraggedRef.current = true;
-          window.setTimeout(() => {
-            pieceDraggedRef.current = false;
-          }, 0);
-        }
-        finish();
+        finish(true);
       }
     };
 
@@ -2333,12 +2373,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onCancel);
     window.addEventListener('keydown', onKeyDown, true);
-    pieceDragCleanupRef.current = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onCancel);
-      window.removeEventListener('keydown', onKeyDown, true);
-    };
+    pieceDragCleanupRef.current = finish;
   };
 
   const beginEdgeDrag = (
@@ -2353,7 +2388,9 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     if (!curProj || !curPose || !curRecipe) return;
     e.stopPropagation();
     pieceDragCleanupRef.current?.();
-    pieceDragCleanupRef.current = null;
+    pieceDraggedRef.current = false;
+    const startRevision = pieceContextRef.current.revision;
+    const isCurrent = () => pieceContextRef.current.revision === startRevision;
     const pointerId = e.pointerId;
     const capturedEl = e.currentTarget;
     try {
@@ -2369,8 +2406,6 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     const origBack = tuple[3] - tuple[5] / 2;
     const origFront = tuple[3] + tuple[5] / 2;
 
-    let lastValid = false;
-    let lastNextPieces: EasyPieceTuple[] | null = null;
     let moved = false;
 
     const fmtSize = (cm: number) => {
@@ -2378,15 +2413,17 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
       return m % 1 === 0 ? String(m) : m.toFixed(1);
     };
 
-    const onMove = (ev: PointerEvent) => {
-      if (ev.pointerId !== pointerId) return;
+    const computePreview = (clientX: number, clientY: number) => {
       const r = recipeRef.current;
       const proj = projectPointRef.current;
       const pose = getStageCameraPoseRef.current?.() ?? null;
-      if (!r || !proj || !pose) return;
-      const hit = screenToPlane(proj, pose, ev.clientX, ev.clientY, planeY);
-      if (!hit) return;
-      moved = true;
+      const hit = isCurrent() && r && proj && pose && isPointInsideWindow(clientX, clientY)
+        ? screenToPlane(proj, pose, clientX, clientY, planeY)
+        : null;
+      if (!r || !hit) {
+        setPieceDragPreview(null);
+        return null;
+      }
       const space = easyPieceSpace(r);
       const curPieces = r.pieces ?? [];
       let nextW = tuple[4];
@@ -2407,20 +2444,31 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
         nextZ = Math.round(origFront - nextD / 2);
       }
       const nextTuple: EasyPieceTuple = [tuple[0], tuple[1], nextX, nextZ, nextW, nextD, tuple[6]];
-      const edited = applyPieceEdit(curPieces, tuple[0], nextTuple, space, mirrorRef.current);
-      lastValid = edited !== null;
-      lastNextPieces = edited ? edited.pieces : null;
+      const edited = proposePiecePlacement(curPieces, space, {
+        type: 'edit', primaryId: tuple[0], candidate: nextTuple, mirror: mirrorRef.current,
+      });
       setPieceDragPreview({
-        tuples: edited ? edited.changed : [nextTuple],
-        valid: lastValid,
+        tuples: edited.ok ? edited.changed : [nextTuple],
+        valid: edited.ok,
         readout: `${fmtSize(nextW)} × ${fmtSize(nextD)} m`,
         anchor: [nextX / 100, planeY, nextZ / 100],
       });
+      return edited.ok ? edited.pieces : null;
     };
 
-    const finish = () => {
-      pieceDragCleanupRef.current?.();
+    const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      moved = true;
+      computePreview(ev.clientX, ev.clientY);
+    };
+
+    const finish = (suppressClick = false) => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('keydown', onKeyDown, true);
       pieceDragCleanupRef.current = null;
+      if (suppressClick) suppressCanceledPieceClick(pointerId);
       try {
         if (capturedEl.hasPointerCapture(pointerId)) capturedEl.releasePointerCapture(pointerId);
       } catch {
@@ -2432,14 +2480,15 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     const onUp = (ev: PointerEvent) => {
       if (ev.pointerId !== pointerId) return;
       const r = recipeRef.current;
-      const valid = lastValid;
-      const nextPieces = lastNextPieces;
-      const didMove = moved;
+      if (!moved || !r || !isCurrent()) {
+        finish();
+        return;
+      }
+      const nextPieces = computePreview(ev.clientX, ev.clientY);
       finish();
-      if (!didMove || !r) return;
-      if (valid && nextPieces) {
+      if (nextPieces) {
         applyRecipe({ ...r, v: 2, pieces: nextPieces });
-      } else {
+      } else if (isPointInsideWindow(ev.clientX, ev.clientY)) {
         setStatus("There's no room for that.");
       }
     };
@@ -2461,12 +2510,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onCancel);
     window.addEventListener('keydown', onKeyDown, true);
-    pieceDragCleanupRef.current = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onCancel);
-      window.removeEventListener('keydown', onKeyDown, true);
-    };
+    pieceDragCleanupRef.current = finish;
   };
 
   const renderModeSwitch = () => (

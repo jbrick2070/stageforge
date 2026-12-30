@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { slotDepth, type EasyRecipe } from '../data/easyBuild';
 import {
-  applyPieceEdit,
+  proposePiecePlacement,
   copyPiece,
   EASY_PIECE_KINDS,
   piecePlatforms,
@@ -223,8 +223,10 @@ export const EasyPieceLayer: React.FC<EasyPieceLayerProps> = ({
 
   const applySelectedNext = (nextTuple: EasyPieceTuple) => {
     if (!selectedTuple) return;
-    const edited = applyPieceEdit(pieces, selectedTuple[0], nextTuple, space, mirror);
-    if (!edited) {
+    const edited = proposePiecePlacement(pieces, space, {
+      type: 'edit', primaryId: selectedTuple[0], candidate: nextTuple, mirror,
+    });
+    if (!edited.ok) {
       onStatus("There's no room for that.");
       return;
     }

@@ -1,12 +1,11 @@
 import * as THREE from 'three';
 import { easyPieceSpace, type EasyRecipe } from '../data/easyBuild';
 import {
-  applyPieceEdit,
   copyPiece,
   EASY_PIECE_KINDS,
   EASY_PIECE_MAX,
   newPiece,
-  placePiece,
+  proposePiecePlacement,
   removePiece,
   sceneryFeet,
   snapPiece,
@@ -218,6 +217,7 @@ export class XrStageBuild {
   private armedTurn = 0;
   private armedUpCm = 0;
   private holding = false;
+  private holdRevision = 0;
   private dragId: number | null = null;
   private dragStartX = 0;
   private dragStartZ = 0;
@@ -366,25 +366,23 @@ export class XrStageBuild {
     return out;
   }
 
+  private hasHeadClearance(pieces: readonly EasyPieceTuple[], changed: readonly EasyPieceTuple[]): boolean {
+    return changed.every((tuple) => !this.headInside(tupleBounds(tuple, pieces, this.space), 0.3));
+  }
+
   private validateCandidate(
     tuple: EasyPieceTuple,
     excludeId: number | null,
   ): EasyPieceTuple[] | null {
-    if (excludeId === null) {
-      const placed = placePiece(this.pieces, [tuple], this.space);
-      if (!placed || this.pieces.length >= EASY_PIECE_MAX) return null;
-      const b = tupleBounds(tuple, placed, this.space);
-      return this.headInside(b, 0.3) ? null : placed;
-    }
-    const edited = applyPieceEdit(this.pieces, excludeId, tuple, this.space, false);
-    if (!edited) return null;
-    // Check head clearance on every tuple that moved or changed (including carried scenery).
-    for (const p of edited.pieces) {
-      const orig = this.pieces.find((q) => q[0] === p[0]);
-      if (orig && orig.every((v, i) => v === p[i])) continue;
-      if (this.headInside(tupleBounds(p, edited.pieces, this.space), 0.3)) return null;
-    }
-    return edited.pieces;
+    const proposal = proposePiecePlacement(this.pieces, this.space, excludeId === null
+      ? { type: 'add', primaryId: tuple[0], changed: [tuple] }
+      : { type: 'edit', primaryId: excludeId, candidate: tuple, mirror: false });
+    if (!proposal.ok) return null;
+    const changed = proposal.changed.filter((piece) => {
+      const original = this.pieces.find((current) => current[0] === piece[0]);
+      return !original || original.some((value, index) => value !== piece[index]);
+    });
+    return this.hasHeadClearance(proposal.pieces, changed) ? proposal.pieces : null;
   }
 
   private rayToPlaneY(origin: XrPoint3, direction: XrPoint3, planeY: number): { x: number; z: number } | null {
@@ -445,6 +443,11 @@ export class XrStageBuild {
   }
 
   public aim(origin: XrPoint3, direction: XrPoint3): boolean {
+    this.previewPieces = null;
+    if (this.holding && this.holdRevision !== this.editRev) {
+      this.cancelHold();
+      return false;
+    }
     if (this.holding && this.dragId !== null && this.dragTuple) {
       const planeHit = this.moveToSurface
         ? this.rayToSurface(origin, direction, this.dragId)
@@ -527,6 +530,7 @@ export class XrStageBuild {
     if (this.armedKind) {
       this.clearDragState();
       this.holding = true;
+      this.holdRevision = this.editRev;
       this.lastOutcome = 'hold';
       if (origin && direction) this.aim(origin, direction);
       this.syncVisuals();
@@ -547,6 +551,7 @@ export class XrStageBuild {
       this.selectedId = hit.id;
       if (piece) {
         this.holding = true;
+        this.holdRevision = this.editRev;
         this.dragId = hit.id;
         this.dragStartX = hit.point.x;
         this.dragStartZ = hit.point.z;
@@ -571,6 +576,7 @@ export class XrStageBuild {
       const surface = this.rayToSurface(origin, direction, sel?.[0] ?? null);
       if (sel && surface) {
         this.holding = true;
+        this.holdRevision = this.editRev;
         this.dragId = sel[0];
         this.dragStartX = surface.x;
         this.dragStartZ = surface.z;
@@ -599,81 +605,54 @@ export class XrStageBuild {
       this.lastOutcome = 'none';
       return false;
     }
-    if (origin && direction) {
-      this.aim(origin, direction);
+    if (
+      this.holdRevision !== this.editRev ||
+      (this.dragId === null && !this.armedKind) ||
+      Boolean(origin) !== Boolean(direction)
+    ) {
+      this.cancelHold();
+      return false;
     }
-    this.holding = false;
-    if (this.dragId !== null) {
-      const id = this.dragId;
-      const moved = this.dragMoved || this.dragEdited;
-      const tuple = this.previewTuple;
-      const ok = this.previewOk;
-      this.clearDragState();
-      this.previewTuple = null;
-      this.previewOk = false;
-      if (!moved) {
-        this.lastOutcome = 'select';
-        this.syncVisuals();
-        return false;
-      }
-      if (!tuple || !ok) {
-        this.showError();
-        this.lastOutcome = 'invalid';
-        this.syncVisuals();
-        return false;
-      }
-      const prevPiece = this.pieces.find((p) => p[0] === id);
-      if (prevPiece && prevPiece.every((v, idx) => v === tuple[idx])) {
-        this.selectedId = id;
-        this.lastOutcome = 'select';
-        this.syncVisuals();
-        return false;
-      }
-      const edited = applyPieceEdit(this.pieces, id, tuple, this.space, false);
-      if (!edited) {
-        this.showError();
-        this.lastOutcome = 'invalid';
-        this.syncVisuals();
-        return false;
-      }
-      this.pushUndo();
-      this.pieces = edited.pieces;
-      this.selectedId = id;
-      this.lastOutcome = 'placed';
-      this.syncVisuals();
-      this.onChanged(this.result());
-      return true;
-    }
+    if (origin && direction) this.aim(origin, direction);
+    const id = this.dragId;
+    const moved = this.dragMoved || this.dragEdited;
     const tuple = this.previewTuple;
-    const ok = this.previewOk;
-    if (!this.armedKind || !tuple || !ok) {
-      if (this.armedKind) this.showError();
-      this.previewTuple = null;
-      this.previewPieces = null;
-      this.previewOk = false;
-      this.lastOutcome = this.armedKind ? 'invalid' : 'none';
+    const next = origin && direction
+      ? this.previewPieces
+      : tuple && !this.dragOffPlane
+        ? this.validateCandidate(tuple, id)
+        : null;
+    this.holding = false;
+    this.clearDragState();
+    this.previewTuple = null;
+    this.previewOk = false;
+    if (id !== null && !moved) {
+      this.lastOutcome = 'select';
       this.syncVisuals();
       return false;
     }
-    const next = placePiece(this.pieces, [tuple], this.space);
-    if (!next) {
+    if (!tuple || !next) {
       this.showError();
-      this.previewPieces = null;
-      this.previewOk = false;
       this.lastOutcome = 'invalid';
+      this.syncVisuals();
+      return false;
+    }
+    const prevPiece = this.pieces.find((p) => p[0] === id);
+    if (prevPiece && prevPiece.every((value, index) => value === tuple[index])) {
+      this.selectedId = id;
+      this.lastOutcome = 'select';
       this.syncVisuals();
       return false;
     }
     this.pushUndo();
     this.pieces = next;
     this.selectedId = tuple[0];
-    this.armedKind = null;
-    this.armedTurn = 0;
-    this.armedUpCm = 0;
-    this.previewTuple = null;
-    this.previewPieces = null;
-    this.previewOk = false;
-    this.errorUntilMs = 0;
+    if (id === null) {
+      this.armedKind = null;
+      this.armedTurn = 0;
+      this.armedUpCm = 0;
+      this.errorUntilMs = 0;
+    }
     this.lastOutcome = 'placed';
     this.syncVisuals();
     this.onChanged(this.result());
@@ -851,7 +830,7 @@ export class XrStageBuild {
     if (this.selectedId === null) return false;
     this.armedKind = null;
     const copied = copyPiece(this.pieces, this.selectedId, this.space);
-    if (!copied) {
+    if (!copied || !this.hasHeadClearance(copied.pieces, copied.pieces.filter((tuple) => tuple[0] === copied.id))) {
       this.showError();
       this.lastOutcome = 'invalid';
       return false;

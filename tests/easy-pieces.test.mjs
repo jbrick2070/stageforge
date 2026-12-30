@@ -36,6 +36,7 @@ const {
   piecePlatforms,
   pieceProps,
   placePiece,
+  proposePiecePlacement,
   readPieces,
   removePiece,
   removePieceMirrored,
@@ -44,6 +45,7 @@ const {
   snapPiece,
   twinPiece,
 } = await vite.ssrLoadModule('/src/data/easyPieces.ts');
+const { XrStageBuild } = await vite.ssrLoadModule('/src/xr/xrStageBuild.ts');
 const { INITIAL_SHOW_STATE } = await vite.ssrLoadModule('/src/data/showSeed.ts');
 const { DJ_BOOTH_Z } = await vite.ssrLoadModule('/src/data/stageEquipment.ts');
 
@@ -244,6 +246,43 @@ test('round-trips all 8 kinds across all 4 rooms, leaves rig.stageHeight alone, 
     const roundTripped = recipeFromRig(rig, lookFor(recipe));
     assert.deepEqual(roundTripped, recipe, `Room ${room} round-trip mismatch`);
     assert.equal(sameEasyRecipe(roundTripped, recipe), true);
+
+    const v1 = parseEasyRecipe({ ...recipe, v: 1, pieces: undefined });
+    assert.equal(v1.v, 1);
+    const added = proposePiecePlacement([], easyPieceSpace(v1), {
+      type: 'add', primaryId: pieces[0][0], changed: [pieces[0]],
+    });
+    assert.deepEqual(added, { ok: true, pieces: [pieces[0]], changed: [pieces[0]] });
+    const upgraded = parseEasyRecipe({ ...v1, v: 2, pieces: added.pieces });
+    assert.deepEqual(recipeFromRig(buildRigFromRecipe(upgraded), lookFor(upgraded)), upgraded);
+
+    const space = easyPieceSpace(recipe);
+    for (const { tuple, action, candidate } of [
+      { tuple: pieces[0], action: 'higher', candidate: [1, 'b', halfW + 100, 150, 200, 200, 20] },
+      { tuple: pieces[6], action: 'turn', candidate: [7, 's', 380, -150, 45, 90, 0] },
+    ]) {
+      const proposal = proposePiecePlacement(recipe.pieces, space, {
+        type: 'edit', primaryId: tuple[0], candidate, mirror: false,
+      });
+      const edit = applyPieceEdit(recipe.pieces, tuple[0], candidate, space, false);
+      assert.equal(proposal.ok, edit !== null, `${room} ${action}`);
+      if (proposal.ok) assert.deepEqual(proposal, { ok: true, ...edit });
+      const xr = new XrStageBuild(recipe, () => {});
+      try {
+        const origin = { x: tuple[2] / 100, y: 8, z: tuple[3] / 100 };
+        const down = { x: 0, y: -1, z: 0 };
+        assert.equal(xr.press(origin, down), true);
+        assert.equal(xr.release(origin, down), false);
+        assert.equal(xr.status().selected, tuple[0], `${room} ${action} target`);
+        assert.equal(xr[action](), proposal.ok);
+        assert.deepEqual(xr.result().pieces, proposal.ok ? proposal.pieces : recipe.pieces);
+        if (proposal.ok) assert.equal(xr.undo(), true);
+        assert.deepEqual(xr.result().pieces, recipe.pieces);
+        assert.equal(xr.undo(), false);
+      } finally {
+        xr.dispose();
+      }
+    }
   }
 
   // Subtle Pro edits must return null
@@ -447,4 +486,58 @@ test('Sprint 148 helpers: copyPiece fallback beside original and mirrored applyP
   assert.ok(resized);
   assert.equal(resized.pieces.find((p) => p[0] === 1)[2], 875);
   assert.equal(resized.pieces.find((p) => p[0] === 2)[2], 900);
+});
+
+
+test('Sprint 198: direct proposals diagnose the first failed rule, including unchanged pieces', () => {
+  const space = easyPieceSpace(arenaBase);
+  const boothZ = Math.round(DJ_BOOTH_Z * 100);
+  const add = (pieces, ...changed) => proposePiecePlacement(pieces, space, {
+    type: 'add', primaryId: changed[0][0], changed,
+  });
+  const edit = (pieces, candidate, mirror = false) => proposePiecePlacement(pieces, space, {
+    type: 'edit', primaryId: candidate[0], candidate, mirror,
+  });
+  const wing = [1, 'w', 900, 0, 400, 200, 0];
+  const twin = [2, 'w', -900, 0, 400, 200, 0];
+  const rider = [3, 'm', 900, 0, 60, 0, 0];
+  const riser = [1, 'r', 0, boothZ, 600, 300, 40];
+
+  assert.deepEqual(add([wing], wing), { ok: false, code: 'invalid-intent', id: 1 });
+  assert.deepEqual(add([], wing, wing), { ok: false, code: 'invalid-intent', id: 1 });
+  assert.deepEqual(edit([], wing), { ok: false, code: 'missing-piece', id: 1 });
+  assert.deepEqual(edit([wing], [1, 'b', 900, 0, 400, 200, 0]), { ok: false, code: 'invalid-intent', id: 1 });
+  assert.deepEqual(add([], [1, 'b', 800.1, 0, 200, 200, 0]), { ok: false, code: 'invalid-intent', id: 1 });
+  assert.deepEqual(add([], [1, 'b', 800, 0, 201, 200, 0]), { ok: false, code: 'normalization', id: 1 });
+  assert.deepEqual(add([wing], [2, 'b', 900, 0, 200, 200, 0]), { ok: false, code: 'deck-overlap', id: 2 });
+  assert.deepEqual(add([], [1, 'b', 100, boothZ, 200, 200, 20]), { ok: false, code: 'booth-overlap', id: 1 });
+  assert.deepEqual(add([riser], [2, 'a', 0, boothZ, 100, 0, 0]), { ok: false, code: 'nonlevel-feet', id: 2 });
+  assert.deepEqual(edit([wing], [1, 'w', 900, 0, 400, 200, 320]), { ok: false, code: 'height-clamp', id: 1 });
+  assert.deepEqual(edit([wing], [1, 'w', 900, 0, 400, 200, 305]), { ok: false, code: 'normalization', id: 1 });
+  assert.deepEqual(add([], [1, 'b', 1200, 0, 200, 200, 0]), { ok: false, code: 'out-of-bounds', id: 1 });
+  assert.deepEqual(add([], [1, 'b', -400, -100, 200, 200, 0]), { ok: false, code: 'base-overlap', id: 1 });
+  const star = [1, 's', 400, 0, 100, 0, 0];
+  assert.deepEqual(add([star], [2, 's', 512, 112, 100, 90, 0]), { ok: false, code: 'scenery-overlap', id: 2 });
+  // The permissive parser fixes duplicate IDs. Directly supplied duplicates make tuple matching ambiguous.
+  assert.deepEqual(add([wing, [1, ...twin.slice(1)]], [3, 'b', 900, 300, 200, 200, 0]), {
+    ok: false, code: 'does-not-fit',
+  });
+  const sceneryRow = Array.from({ length: 7 }, (_, index) => [index + 1, 'm', -600 + index * 200, -200, 60, 0, 0]);
+  assert.deepEqual(add(sceneryRow.slice(0, 6), sceneryRow[6]), { ok: false, code: 'scenery-cap', id: 7 });
+  assert.deepEqual(edit([wing, twin], [1, 'w', -900, 0, 400, 200, 0]), { ok: false, code: 'deck-overlap', id: 2 });
+
+  const decks = Array.from({ length: 11 }, (_, index) => [
+    index + 1, 'b', index % 2 ? 1000 : -1000, -200 + Math.floor(index / 2) * 200, 100, 100, 0,
+  ]);
+  const scenery = [12, 'm', 400, 0, 60, 0, 0];
+  const full = [...decks, scenery];
+  assert.equal(edit(full, [1, 'b', -1000, -200, 100, 100, 20]).ok, true);
+  assert.deepEqual(add(full, [13, 'b', 1000, 800, 100, 100, 0]), { ok: false, code: 'piece-cap', id: 12 });
+
+  const moved = [1, 'w', 900, 100, 400, 200, 0];
+  const nextTwin = [2, 'w', -900, 100, 400, 200, 0];
+  const nextRider = [3, 'm', 900, 100, 60, 0, 0];
+  assert.deepEqual(add([], wing, twin), { ok: true, pieces: [wing, twin], changed: [wing, twin] });
+  const mirrored = edit([wing, twin, rider], moved, true);
+  assert.deepEqual(mirrored, { ok: true, pieces: [moved, nextTwin, nextRider], changed: [moved, nextRider, nextTwin] });
 });

@@ -516,3 +516,69 @@ test('Wave 3 polish: rider-only head clearance isolates carried scenery from the
     tool.dispose();
   }
 });
+
+
+test('Sprint 198: copy refuses the first fitting destination near the viewer and undoes once after a safe copy', () => {
+  for (const { original, firstCopy } of [
+    { original: [1, 'w', 900, 0, 400, 200, 0], firstCopy: [2, 'w', -900, 0, 400, 200, 0] },
+    { original: [1, 'b', 0, 750, 200, 200, 0], firstCopy: [2, 'b', 200, 750, 200, 200, 0] },
+  ]) {
+    const recipe = { ...EASY_KITS.empty, v: 2, room: 'arena', pieces: [original] };
+    const changes = [];
+    const tool = new XrStageBuild(recipe, (next) => changes.push(next));
+    const x = original[2] / 100;
+    const z = original[3] / 100;
+    const select = aim([x, 6, z], [x, 1.6, z]);
+    try {
+      assert.equal(tool.press(...select), true);
+      assert.equal(tool.release(...select), false);
+      tool.setHeadPosition(firstCopy[2] / 100, firstCopy[3] / 100);
+      assert.equal(tool.copy(), false);
+      assert.deepEqual(tool.result().pieces, recipe.pieces);
+      assert.equal(changes.length, 0);
+      assert.equal(tool.undo(), false);
+
+      tool.setHeadPosition(20, 20);
+      assert.equal(tool.copy(), true);
+      assert.deepEqual(tool.result().pieces.at(-1), firstCopy);
+      assert.equal(tool.undo(), true);
+      assert.deepEqual(tool.result().pieces, recipe.pieces);
+      assert.equal(tool.undo(), false);
+    } finally {
+      tool.dispose();
+    }
+  }
+});
+
+test('Sprint 198: no-ray release uses current clearance and cannot recover a lost hit or a stale hold', () => {
+  const recipe = { ...EASY_KITS.empty, v: 2, room: 'arena', pieces: [[1, 'w', 900, 0, 400, 200, 0]] };
+  const changes = [];
+  const tool = new XrStageBuild(recipe, (next) => changes.push(next));
+  const select = aim([9, 6, 0], [9, 1.6, 0]);
+  const move = aim([-9, 6, 0], [-9, 1.6, 0]);
+  try {
+    assert.equal(tool.press(...select), true);
+    assert.equal(tool.aim(...move), true);
+    tool.setHeadPosition(-9, 0);
+    assert.equal(tool.release(), false);
+    tool.setHeadPosition(20, 20);
+
+    assert.equal(tool.press(...select), true);
+    assert.equal(tool.aim(...move), true);
+    assert.equal(tool.aim(...aim([-9, 6, 0], [-9, 8, 0])), false);
+    assert.equal(tool.release(), false);
+    assert.equal(changes.length, 0);
+    assert.deepEqual(tool.result().pieces, recipe.pieces);
+
+    assert.equal(tool.press(...select), true);
+    assert.equal(tool.aim(...move), true);
+    assert.equal(tool.higher(), true);
+    assert.equal(tool.release(...move), false);
+    assert.deepEqual(tool.result().pieces, [[1, 'w', 900, 0, 400, 200, 20]]);
+    assert.equal(changes.length, 1);
+    assert.equal(tool.undo(), true);
+    assert.equal(tool.undo(), false);
+  } finally {
+    tool.dispose();
+  }
+});
