@@ -6,6 +6,7 @@ const LIMIT_CALLS = 165;
 const LIMIT_TRIANGLES = 420_000;
 const MIN_SAMPLE_GAP_MS = 200;
 const MIN_HARD_FRAMES = 30;
+const MAX_AUDIO_HISTORY = 6;
 const ALLOWED_AUDIO_SOURCES = new Set(['file', 'authored-file', 'synth', 'silent'] as const);
 const ALLOWED_INPUT_TIERS = new Set(['gaze-dwell', 'transient-pointer', 'tracked-pointer', 'host'] as const);
 const ALLOWED_SEATS = new Set(['front-row', 'foh', 'on-stage', 'balcony', 'crowd', 'spot'] as const);
@@ -76,6 +77,7 @@ export interface VisitData {
   readonly sound: 'on' | 'muted' | 'needs a tap' | 'silent';
   readonly audioSource?: VisitAudioSource;
   readonly audioSources?: readonly VisitAudioSource[];
+  readonly audioHistoryTruncated?: boolean;
   readonly neededTap?: boolean;
   readonly inputTiers?: readonly string[];
   readonly seats?: readonly string[];
@@ -128,6 +130,7 @@ export function createVisitRecorder(userAgent: string, linkSettings = '', build?
   let sound: VisitData['sound'] = 'on';
   let audioSource: VisitAudioSource | undefined;
   let neededTap = false;
+  let audioHistoryTruncated = false;
   return {
     sample(
       diagnostics: VisitDiagnostics, fallbackStep: number, place: string, label: string,
@@ -145,8 +148,12 @@ export function createVisitRecorder(userAgent: string, linkSettings = '', build?
       if (meta?.audioSource && ALLOWED_AUDIO_SOURCES.has(meta.audioSource as VisitAudioSource)) {
         const src = meta.audioSource as VisitAudioSource;
         audioSource = src;
-        if (audioHistory[audioHistory.length - 1] !== src && audioHistory.length < 6) {
+        if (audioHistory[audioHistory.length - 1] !== src) {
           audioHistory.push(src);
+          if (audioHistory.length > MAX_AUDIO_HISTORY) {
+            audioHistory.shift();
+            audioHistoryTruncated = true;
+          }
         }
       }
       if (meta?.inputTier && ALLOWED_INPUT_TIERS.has(meta.inputTier as 'gaze-dwell' | 'transient-pointer' | 'tracked-pointer' | 'host')) {
@@ -160,9 +167,11 @@ export function createVisitRecorder(userAgent: string, linkSettings = '', build?
       const key = `${place}|${label}`;
       let section = sections.get(key);
       if (!section) sections.set(key, section = { place, label, frames: 0, late: 0 });
-      const deltaFrames = Math.max(0, next.frames >= prevFrames ? next.frames - prevFrames : next.frames);
-      const deltaLate = Math.max(0, next.late >= prevLate ? next.late - prevLate : next.late);
-      const deltaLateByWork = Math.max(0, next.lateByWork >= prevLateByWork ? next.lateByWork - prevLateByWork : next.lateByWork);
+      // These counters share one epoch. A reset with no decrease needs a producer signal.
+      const reset = next.frames < prevFrames || next.late < prevLate || next.lateByWork < prevLateByWork;
+      const deltaFrames = Math.max(0, next.frames - (reset ? 0 : prevFrames));
+      const deltaLate = Math.max(0, next.late - (reset ? 0 : prevLate));
+      const deltaLateByWork = Math.max(0, next.lateByWork - (reset ? 0 : prevLateByWork));
       prevFrames = next.frames;
       prevLate = next.late;
       prevLateByWork = next.lateByWork;
@@ -178,7 +187,7 @@ export function createVisitRecorder(userAgent: string, linkSettings = '', build?
     finish(now = performance.now()): VisitData | null {
       if (!pacing || totalFrames <= 0) return null;
       const seenSources = [...audioHistory];
-      const allSilent = seenSources.length > 0 && seenSources.every(s => s === 'silent');
+      const allSilent = !audioHistoryTruncated && seenSources.length > 0 && seenSources.every(s => s === 'silent');
       const finalActiveMs = activeDurationMs + Math.min(1000, Math.max(0, now - lastSampleAt));
       return {
         build: cleanBuild,
@@ -190,6 +199,7 @@ export function createVisitRecorder(userAgent: string, linkSettings = '', build?
         sound: allSilent ? 'silent' : sound,
         ...(audioSource ? { audioSource } : {}),
         ...(seenSources.length > 0 ? { audioSources: seenSources } : {}),
+        ...(audioHistoryTruncated ? { audioHistoryTruncated: true } : {}),
         ...(neededTap ? { neededTap: true } : {}),
         ...(inputTiers.size > 0 ? { inputTiers: [...inputTiers] } : {}),
         ...(seats.size > 0 ? { seats: [...seats] } : {}),
@@ -249,10 +259,24 @@ export function buildReportText(visit: VisitData): string {
   const resizes = Object.prototype.hasOwnProperty.call(LIVE_SCALE_LABELS, pacing.liveScale)
     ? LIVE_SCALE_LABELS[pacing.liveScale]
     : 'no';
-  const slowPage = pacing.late ? `, cause of ${percent(pacing.lateByWork / pacing.late)} of the late frames` : '';
-  const sources = Array.isArray(visit.audioSources)
-    ? visit.audioSources.filter((s): s is VisitAudioSource => ALLOWED_AUDIO_SOURCES.has(s)).slice(0, 6)
-    : (visit.audioSource && ALLOWED_AUDIO_SOURCES.has(visit.audioSource) ? [visit.audioSource] : []);
+  const slowPage = pacing.late ? `, ${percent(pacing.lateByWork / pacing.late)} of late frames came during heavy page work` : '';
+  const sources: VisitAudioSource[] = [];
+  let audioHistoryTruncated = visit.audioHistoryTruncated === true;
+  if (Array.isArray(visit.audioSources)) {
+    for (let i = visit.audioSources.length - 1; i >= 0; i--) {
+      const source = visit.audioSources[i];
+      if (!ALLOWED_AUDIO_SOURCES.has(source) || source === sources[sources.length - 1]) continue;
+      if (sources.length === MAX_AUDIO_HISTORY) {
+        audioHistoryTruncated = true;
+        break;
+      }
+      sources.push(source);
+    }
+    sources.reverse();
+  } else if (visit.audioSource && ALLOWED_AUDIO_SOURCES.has(visit.audioSource)) {
+    sources.push(visit.audioSource);
+  }
+  const omission = audioHistoryTruncated ? ', earlier changes omitted' : '';
   const hasNonSilent = sources.some(s => s !== 'silent');
   const sourcesText = sources.join(', then ');
   const safeSound = ALLOWED_SOUNDS.has(visit.sound) ? visit.sound : 'unknown';
@@ -291,7 +315,7 @@ export function buildReportText(visit: VisitData): string {
     `Drawing, most per eye: ${count(visit.peakCalls)} draws of ${LIMIT_CALLS}, ${count(visit.peakTriangles)} triangles of ${count(LIMIT_TRIANGLES)}`,
     `Looks held back to keep up: ${off.join(', ') || 'none'}`,
     `Hardest moment: ${hardestMoment(visit.sections)}`,
-    soundLine,
+    soundLine + omission,
   ];
   if (safeInputTiers.length) lines.push(`Input: ${safeInputTiers.join(', ')}`);
   if (safeSeats.length) lines.push(`Seats: ${safeSeats.join(', ')}`);

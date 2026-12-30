@@ -108,7 +108,7 @@ No real headset has tried this show yet, so one short visit tells us more than a
 
 A setting lasts for that visit only, and nothing is saved. Use `&` instead of `?` if the address already has a question mark.
 
-**Reading the report.** 95% of frames on time or more is Smooth, 85% or more is Mostly smooth, less is Choppy. If most late frames were caused by the page's own work, a smaller picture won't help and the code needs trimming. If not, the graphics chip is the limit. The [longer checklist](./quest-prep-checklist.md) needs developer tools, so use it only if a report shows a problem.
+**Reading the report.** 95% of frames on time or more is Smooth, 85% or more is Mostly smooth, less is Choppy. A high share of late frames during heavy page work is a reason to check the code as well as the picture size. A low share leaves the cause open. The work estimate uses a moving average from earlier frames. The [longer checklist](./quest-prep-checklist.md) needs developer tools, so use it only if a report shows a problem.
 
 ## Your own stage
 

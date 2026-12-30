@@ -42,7 +42,7 @@ test('a smooth visit gives the full report', () => {
     'Headset: Quest 3 or 3S, browser 41',
     'Visit: 2 s in headset (4 min 12 s total), Act 1, Act 2, Act 4',
     'Speed: 72 pictures a second asked, 98% on time, longest wait 48 ms',
-    "Page's own work: 6.1 of 13.9 ms a frame, cause of 0% of the late frames",
+    "Page's own work: 6.1 of 13.9 ms a frame, 0% of late frames came during heavy page work",
     'Sharpness: 85% now, 70% lowest, changes by itself: yes',
     'Edge softening: 65%',
     'Drawing, most per eye: 138 draws of 165, 298,000 triangles of 420,000',
@@ -53,13 +53,13 @@ test('a smooth visit gives the full report', () => {
   ].join('\n'));
 });
 
-test('a choppy visit says so, and names the cause, the looks switched off and the hardest section', () => {
+test('a choppy visit says so, and reports work association, looks switched off and the hardest section', () => {
   const text = buildReportText(visit([
     [pacing(200, 4), 0, 'Act 5', 'Warm Up'],
     [pacing(700, 330, { lateByWork: 165, liveScale: 'unsupported' }), 4, 'Act 5', 'Movement Peak', [165, 420_000], 'muted'],
   ], 'vrhz 90'));
   assert.match(text, /52% on time/);
-  assert.match(text, /cause of 50% of the late frames/);
+  assert.match(text, /50% of late frames came during heavy page work/);
   assert.match(text, /changes by itself: no, this browser ignores it/);
   assert.match(text, /Looks held back to keep up: wristbands, phone lights, mirror ball\n/);
   assert.match(text, /Hardest moment: Act 5, Movement Peak, 34% on time/);
@@ -270,4 +270,64 @@ test('Sprint 197: buildReportText accepts -dirty builds and sanitizes untrusted 
   });
   assert.match(zwText, /\nVisit: 1 s, SignalTower\n/);
   assert.match(zwText, /\nHardest moment: none\n/);
+});
+
+test('a decrease in any XR counter starts a new epoch for all three counters', () => {
+  const cases = [
+    { next: [40, 11, 9], total: [140, 21, 19], section: [40, 11] },
+    { next: [40, 10, 10], total: [140, 20, 20], section: [40, 10] },
+    { next: [120, 11, 9], total: [220, 21, 19], section: [120, 11] },
+    { previousWork: 8, next: [120, 9, 8], total: [220, 19, 16], section: [120, 9] },
+    { next: [120, 11, 10], total: [120, 11, 10], section: [20, 1] },
+    { next: [0, 0, 0], total: [100, 10, 10], section: [0, 0] },
+  ];
+  for (const { previousWork = 10, next: [frames, late, lateByWork], total, section } of cases) {
+    const data = visit([
+      [pacing(100, 10, { lateByWork: previousWork }), 0, 'Club', 'First'],
+      [pacing(frames, late, { lateByWork }), 0, 'Club', 'Second'],
+    ]);
+    assert.deepEqual([data.pacing.frames, data.pacing.late, data.pacing.lateByWork], total);
+    assert.deepEqual([data.sections[1].frames, data.sections[1].late], section);
+    if (frames === 40 && late === 11) {
+      assert.match(buildReportText(data), /85% on time/);
+      assert.match(buildReportText(data), /90% of late frames came during heavy page work/);
+    }
+  }
+});
+
+test('the Sound line keeps the latest six distinct allowed changes and marks overflow', () => {
+  const alternating = createVisitRecorder(QUEST);
+  const sampleTransition = i => alternating.sample(
+    diagnostics(pacing(100 * (i + 1), 0)), 0, 'Club', 'First', 'on',
+    1000 + i * 250, { audioSource: i % 2 ? 'synth' : 'file' },
+  );
+  for (let i = 0; i < 6; i++) sampleTransition(i);
+  const full = alternating.finish(2300);
+  assert.deepEqual(full.audioSources, ['file', 'synth', 'file', 'synth', 'file', 'synth']);
+  assert.equal(full.audioHistoryTruncated, undefined);
+  assert.doesNotMatch(buildReportText(full), /earlier changes omitted/);
+
+  sampleTransition(6);
+  const audio = alternating.finish(3000);
+  assert.equal(audio.audioSource, 'file');
+  assert.deepEqual(audio.audioSources, ['synth', 'file', 'synth', 'file', 'synth', 'file']);
+  assert.equal(audio.audioHistoryTruncated, true);
+
+  const recorder = createVisitRecorder(QUEST);
+  const samples = ['file', 'file', 'private-track', 'synth', 'file', 'synth', 'file', 'synth', 'silent'];
+  samples.forEach((audioSource, i) => recorder.sample(
+    diagnostics(pacing(100 * (i + 1), 0)), 0, 'Club', 'First',
+    audioSource === 'silent' ? 'silent' : 'on', 1000 + i * 250, { audioSource },
+  ));
+  const recorded = recorder.finish(4000);
+  const latest = ['synth', 'file', 'synth', 'file', 'synth', 'silent'];
+  assert.deepEqual(recorded.audioSources, latest);
+  assert.equal(recorded.audioSource, 'silent');
+  assert.equal(recorded.audioHistoryTruncated, true);
+  const sound = /\nSound: silent \(synth, then file, then synth, then file, then synth, then silent\), earlier changes omitted\n/;
+  assert.match(buildReportText(recorded), sound);
+  assert.match(buildReportText({ ...recorded, audioSources: samples, audioHistoryTruncated: undefined }), sound);
+
+  const noOverflow = { ...recorded, audioSources: ['private-track', ...latest, 'silent'], audioHistoryTruncated: undefined };
+  assert.doesNotMatch(buildReportText(noOverflow), /private-track|earlier changes omitted/);
 });

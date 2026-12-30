@@ -7,7 +7,7 @@ export interface XrPacingDiagnostics {
   readonly frames: number;
   /** Frames that took longer than 1.35 times the target time. */
   readonly late: number;
-  /** Late frames where the page's own work alone was too long, so a smaller picture could not have helped. */
+  /** Late frames flagged during heavy page work, based on a moving average of earlier frames. */
   readonly lateByWork: number;
   /** Longest gap between two visible frames, in milliseconds. */
   readonly worstMs: number;
