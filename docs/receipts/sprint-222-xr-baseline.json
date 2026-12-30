@@ -1,0 +1,940 @@
+{
+  "revision": "5775706a3de8aa2bc73cec79e2f5c9fc40805879",
+  "dirty": true,
+  "trackedDiffSha256": "bcaf47a341a535f0a19d10cef13eb53b608a64e6608c1e2852d1727882f0704e",
+  "untrackedSource": [],
+  "browser": "159.0.8154.113",
+  "simulated": true,
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "framesPerPath": 240,
+  "warmupFrames": 60,
+  "venues": [
+    {
+      "name": "Club",
+      "pieces": 0,
+      "start": [
+        6,
+        0
+      ],
+      "fixed": [
+        6,
+        0
+      ],
+      "rejected": [
+        0,
+        0
+      ],
+      "add": "w",
+      "rawFile": "club-frames.json",
+      "closedHud": {
+        "buttons": [],
+        "hintVisible": true,
+        "menuPage": "closed",
+        "buildToolStatus": null
+      },
+      "closedFills": [
+        "Trigger or pinch for the menu",
+        "MENU"
+      ],
+      "quickHud": {
+        "buttons": [
+          "next-look",
+          "spot:pick",
+          "seat:next",
+          "play-pause",
+          "mute",
+          "build:start",
+          "menu:more",
+          "hide-hud",
+          "exit"
+        ],
+        "hintVisible": false,
+        "menuPage": "quick",
+        "buildToolStatus": null,
+        "title": "Walk-on"
+      },
+      "buildHud": {
+        "buttons": [
+          "build:add-b",
+          "build:add-w",
+          "build:add-c",
+          "build:add-r",
+          "build:add-m",
+          "build:add-a",
+          "build:add-s",
+          "build:add-t",
+          "build:undo",
+          "build:turn",
+          "build:lower",
+          "build:higher",
+          "build:smaller",
+          "build:bigger",
+          "build:copy",
+          "build:delete",
+          "build:done",
+          "spot:pick",
+          "build:cancel"
+        ],
+        "hintVisible": false,
+        "menuPage": "build",
+        "buildToolStatus": {
+          "count": 0,
+          "selected": null,
+          "armed": null,
+          "ok": false,
+          "holding": false,
+          "hint": "Choose a piece, or point at one to select",
+          "errorActive": false,
+          "canUndo": false,
+          "canTurn": false,
+          "canLower": false,
+          "canHigher": false,
+          "canSmaller": false,
+          "canBigger": false,
+          "canCopy": false,
+          "canDelete": false,
+          "revision": 0
+        },
+        "title": "Choose a piece, or point at one to select"
+      },
+      "toolbarFills": [
+        "UNDO",
+        "TURN",
+        "LOWER",
+        "HIGHER",
+        "SMALLER",
+        "BIGGER",
+        "COPY",
+        "DELETE"
+      ],
+      "transitions": [
+        {
+          "title": "Wing: point and pull the trigger",
+          "titleFills": 1
+        },
+        {
+          "title": "Clear the main stage",
+          "titleFills": 1
+        },
+        {
+          "title": "Wing: point and pull the trigger",
+          "titleFills": 1
+        }
+      ],
+      "captures": [
+        {
+          "name": "fixed-legal",
+          "titleFills": 240,
+          "titles": [
+            "Wing: point and pull the trigger"
+          ],
+          "bufferVersions": {
+            "matrix": 240,
+            "color": 240,
+            "outline": 240
+          },
+          "worstEye": {
+            "calls": 45,
+            "triangles": 10142
+          },
+          "pacing": {
+            "frames": 240,
+            "late": 0,
+            "lateByWork": 0
+          },
+          "distinctVisuals": 1,
+          "heldFrames": 240,
+          "legalFrames": 240,
+          "hints": [
+            "Wing: point and pull the trigger"
+          ],
+          "elapsedMs": 1600.2,
+          "steadyPaintAllowance": 8,
+          "gapMs": {
+            "p50": 8.3,
+            "p95": 8.5,
+            "p99": 12.5
+          },
+          "callbackCpuMs": {
+            "p50": 1,
+            "p95": 1.3,
+            "p99": 1.7
+          },
+          "bookkeepingMs": {
+            "p50": 0,
+            "p95": 0.1,
+            "p99": 0.1
+          }
+        },
+        {
+          "name": "steady-rejected",
+          "titleFills": 240,
+          "titles": [
+            "Clear the main stage"
+          ],
+          "bufferVersions": {
+            "matrix": 240,
+            "color": 240,
+            "outline": 240
+          },
+          "worstEye": {
+            "calls": 45,
+            "triangles": 10142
+          },
+          "pacing": {
+            "frames": 240,
+            "late": 0,
+            "lateByWork": 0
+          },
+          "distinctVisuals": 1,
+          "heldFrames": 240,
+          "legalFrames": 0,
+          "hints": [
+            "Clear the main stage"
+          ],
+          "elapsedMs": 1658.4,
+          "steadyPaintAllowance": 8,
+          "gapMs": {
+            "p50": 8.3,
+            "p95": 8.4,
+            "p99": 12.6
+          },
+          "callbackCpuMs": {
+            "p50": 1.2,
+            "p95": 1.5,
+            "p99": 1.6
+          },
+          "bookkeepingMs": {
+            "p50": 0,
+            "p95": 0.1,
+            "p99": 0.1
+          }
+        },
+        {
+          "name": "sub-snap-jitter",
+          "titleFills": 240,
+          "titles": [
+            "Wing: point and pull the trigger"
+          ],
+          "bufferVersions": {
+            "matrix": 240,
+            "color": 240,
+            "outline": 240
+          },
+          "worstEye": {
+            "calls": 45,
+            "triangles": 10140
+          },
+          "pacing": {
+            "frames": 240,
+            "late": 0,
+            "lateByWork": 0
+          },
+          "distinctVisuals": 1,
+          "heldFrames": 240,
+          "legalFrames": 240,
+          "hints": [
+            "Wing: point and pull the trigger"
+          ],
+          "elapsedMs": 1620.8,
+          "steadyPaintAllowance": 8,
+          "gapMs": {
+            "p50": 8.3,
+            "p95": 8.4,
+            "p99": 12.6
+          },
+          "callbackCpuMs": {
+            "p50": 1.1,
+            "p95": 1.3,
+            "p99": 1.5
+          },
+          "bookkeepingMs": {
+            "p50": 0,
+            "p95": 0.1,
+            "p99": 0.1
+          }
+        },
+        {
+          "name": "moving-aim",
+          "titleFills": 240,
+          "titles": [
+            "Wing: point and pull the trigger"
+          ],
+          "bufferVersions": {
+            "matrix": 240,
+            "color": 240,
+            "outline": 240
+          },
+          "worstEye": {
+            "calls": 45,
+            "triangles": 10140
+          },
+          "pacing": {
+            "frames": 240,
+            "late": 0,
+            "lateByWork": 0
+          },
+          "distinctVisuals": 4,
+          "heldFrames": 240,
+          "legalFrames": 240,
+          "hints": [
+            "Wing: point and pull the trigger"
+          ],
+          "elapsedMs": 1591.7,
+          "steadyPaintAllowance": 8,
+          "gapMs": {
+            "p50": 8.3,
+            "p95": 8.4,
+            "p99": 12.5
+          },
+          "callbackCpuMs": {
+            "p50": 1,
+            "p95": 1.3,
+            "p99": 1.5
+          },
+          "bookkeepingMs": {
+            "p50": 0,
+            "p95": 0.1,
+            "p99": 0.1
+          }
+        }
+      ]
+    },
+    {
+      "name": "Festival",
+      "pieces": 12,
+      "start": [
+        -12,
+        0
+      ],
+      "fixed": [
+        -12,
+        0.5
+      ],
+      "rejected": [
+        0,
+        0
+      ],
+      "rawFile": "festival-frames.json",
+      "closedHud": {
+        "buttons": [],
+        "hintVisible": true,
+        "menuPage": "closed",
+        "buildToolStatus": null
+      },
+      "closedFills": [
+        "Trigger or pinch for the menu",
+        "MENU"
+      ],
+      "quickHud": {
+        "buttons": [
+          "next-look",
+          "spot:pick",
+          "seat:next",
+          "play-pause",
+          "mute",
+          "build:start",
+          "menu:more",
+          "hide-hud",
+          "exit"
+        ],
+        "hintVisible": false,
+        "menuPage": "quick",
+        "buildToolStatus": null,
+        "title": "Walk-on"
+      },
+      "buildHud": {
+        "buttons": [
+          "build:add-b",
+          "build:add-w",
+          "build:add-c",
+          "build:add-r",
+          "build:add-m",
+          "build:add-a",
+          "build:add-s",
+          "build:add-t",
+          "build:undo",
+          "build:turn",
+          "build:lower",
+          "build:higher",
+          "build:smaller",
+          "build:bigger",
+          "build:copy",
+          "build:delete",
+          "build:done",
+          "spot:pick",
+          "build:cancel"
+        ],
+        "hintVisible": false,
+        "menuPage": "build",
+        "buildToolStatus": {
+          "count": 12,
+          "selected": null,
+          "armed": null,
+          "ok": false,
+          "holding": false,
+          "hint": "12/12 pieces · Choose one or tap a block",
+          "errorActive": false,
+          "canUndo": false,
+          "canTurn": false,
+          "canLower": false,
+          "canHigher": false,
+          "canSmaller": false,
+          "canBigger": false,
+          "canCopy": false,
+          "canDelete": false,
+          "revision": 0
+        },
+        "title": "12/12 pieces · Choose one or tap a block"
+      },
+      "toolbarFills": [
+        "UNDO",
+        "TURN",
+        "LOWER",
+        "HIGHER",
+        "SMALLER",
+        "BIGGER",
+        "COPY",
+        "DELETE"
+      ],
+      "transitions": [],
+      "captures": [
+        {
+          "name": "fixed-legal",
+          "titleFills": 240,
+          "titles": [
+            "Wing · 4 × 5 m"
+          ],
+          "bufferVersions": {
+            "matrix": 240,
+            "color": 240,
+            "outline": 240
+          },
+          "worstEye": {
+            "calls": 45,
+            "triangles": 50518
+          },
+          "pacing": {
+            "frames": 240,
+            "late": 0,
+            "lateByWork": 0
+          },
+          "distinctVisuals": 1,
+          "heldFrames": 240,
+          "legalFrames": 240,
+          "hints": [
+            "Wing · 4 × 5 m"
+          ],
+          "elapsedMs": 1604.2,
+          "steadyPaintAllowance": 8,
+          "gapMs": {
+            "p50": 8.3,
+            "p95": 8.4,
+            "p99": 12.5
+          },
+          "callbackCpuMs": {
+            "p50": 1.1,
+            "p95": 1.5,
+            "p99": 1.8
+          },
+          "bookkeepingMs": {
+            "p50": 0,
+            "p95": 0.1,
+            "p99": 0.1
+          }
+        },
+        {
+          "name": "steady-rejected",
+          "titleFills": 240,
+          "titles": [
+            "Clear the main stage"
+          ],
+          "bufferVersions": {
+            "matrix": 240,
+            "color": 240,
+            "outline": 240
+          },
+          "worstEye": {
+            "calls": 46,
+            "triangles": 50514
+          },
+          "pacing": {
+            "frames": 240,
+            "late": 0,
+            "lateByWork": 0
+          },
+          "distinctVisuals": 1,
+          "heldFrames": 240,
+          "legalFrames": 0,
+          "hints": [
+            "Clear the main stage"
+          ],
+          "elapsedMs": 1587.6,
+          "steadyPaintAllowance": 8,
+          "gapMs": {
+            "p50": 8.3,
+            "p95": 8.4,
+            "p99": 12.5
+          },
+          "callbackCpuMs": {
+            "p50": 1.1,
+            "p95": 1.3,
+            "p99": 1.7
+          },
+          "bookkeepingMs": {
+            "p50": 0,
+            "p95": 0.1,
+            "p99": 0.1
+          }
+        },
+        {
+          "name": "sub-snap-jitter",
+          "titleFills": 240,
+          "titles": [
+            "Wing · 4 × 5 m"
+          ],
+          "bufferVersions": {
+            "matrix": 240,
+            "color": 240,
+            "outline": 240
+          },
+          "worstEye": {
+            "calls": 45,
+            "triangles": 50518
+          },
+          "pacing": {
+            "frames": 240,
+            "late": 0,
+            "lateByWork": 0
+          },
+          "distinctVisuals": 1,
+          "heldFrames": 240,
+          "legalFrames": 240,
+          "hints": [
+            "Wing · 4 × 5 m"
+          ],
+          "elapsedMs": 1604.2,
+          "steadyPaintAllowance": 8,
+          "gapMs": {
+            "p50": 8.3,
+            "p95": 8.5,
+            "p99": 12.6
+          },
+          "callbackCpuMs": {
+            "p50": 1.1,
+            "p95": 1.4,
+            "p99": 1.6
+          },
+          "bookkeepingMs": {
+            "p50": 0,
+            "p95": 0.1,
+            "p99": 0.1
+          }
+        },
+        {
+          "name": "moving-aim",
+          "titleFills": 240,
+          "titles": [
+            "Wing · 4 × 5 m"
+          ],
+          "bufferVersions": {
+            "matrix": 240,
+            "color": 240,
+            "outline": 240
+          },
+          "worstEye": {
+            "calls": 45,
+            "triangles": 50518
+          },
+          "pacing": {
+            "frames": 240,
+            "late": 0,
+            "lateByWork": 0
+          },
+          "distinctVisuals": 4,
+          "heldFrames": 240,
+          "legalFrames": 240,
+          "hints": [
+            "Wing · 4 × 5 m"
+          ],
+          "elapsedMs": 1591.7,
+          "steadyPaintAllowance": 8,
+          "gapMs": {
+            "p50": 8.3,
+            "p95": 8.4,
+            "p99": 12.5
+          },
+          "callbackCpuMs": {
+            "p50": 1.1,
+            "p95": 1.3,
+            "p99": 1.5
+          },
+          "bookkeepingMs": {
+            "p50": 0,
+            "p95": 0.1,
+            "p99": 0.1
+          }
+        }
+      ]
+    },
+    {
+      "name": "Custom",
+      "pieces": 2,
+      "start": [
+        10.2,
+        0
+      ],
+      "fixed": [
+        -9,
+        0
+      ],
+      "rejected": [
+        0,
+        0
+      ],
+      "rawFile": "custom-frames.json",
+      "closedHud": {
+        "buttons": [],
+        "hintVisible": true,
+        "menuPage": "closed",
+        "buildToolStatus": null
+      },
+      "closedFills": [
+        "Trigger or pinch for the menu",
+        "MENU"
+      ],
+      "quickHud": {
+        "buttons": [
+          "next-look",
+          "spot:pick",
+          "seat:next",
+          "play-pause",
+          "mute",
+          "build:start",
+          "menu:more",
+          "hide-hud",
+          "exit"
+        ],
+        "hintVisible": false,
+        "menuPage": "quick",
+        "buildToolStatus": null,
+        "title": "Walk-on"
+      },
+      "buildHud": {
+        "buttons": [
+          "build:add-b",
+          "build:add-w",
+          "build:add-c",
+          "build:add-r",
+          "build:add-m",
+          "build:add-a",
+          "build:add-s",
+          "build:add-t",
+          "build:undo",
+          "build:turn",
+          "build:lower",
+          "build:higher",
+          "build:smaller",
+          "build:bigger",
+          "build:copy",
+          "build:delete",
+          "build:done",
+          "spot:pick",
+          "build:cancel"
+        ],
+        "hintVisible": false,
+        "menuPage": "build",
+        "buildToolStatus": {
+          "count": 2,
+          "selected": null,
+          "armed": null,
+          "ok": false,
+          "holding": false,
+          "hint": "2/12 pieces · Choose one or tap a block",
+          "errorActive": false,
+          "canUndo": false,
+          "canTurn": false,
+          "canLower": false,
+          "canHigher": false,
+          "canSmaller": false,
+          "canBigger": false,
+          "canCopy": false,
+          "canDelete": false,
+          "revision": 0
+        },
+        "title": "2/12 pieces · Choose one or tap a block"
+      },
+      "toolbarFills": [
+        "UNDO",
+        "TURN",
+        "LOWER",
+        "HIGHER",
+        "SMALLER",
+        "BIGGER",
+        "COPY",
+        "DELETE"
+      ],
+      "transitions": [],
+      "captures": [
+        {
+          "name": "fixed-legal",
+          "titleFills": 240,
+          "titles": [
+            "Wing · 4 × 2 m"
+          ],
+          "bufferVersions": {
+            "matrix": 240,
+            "color": 240,
+            "outline": 240
+          },
+          "worstEye": {
+            "calls": 20,
+            "triangles": 10012
+          },
+          "pacing": {
+            "frames": 240,
+            "late": 0,
+            "lateByWork": 0
+          },
+          "distinctVisuals": 1,
+          "heldFrames": 240,
+          "legalFrames": 240,
+          "hints": [
+            "Wing · 4 × 2 m"
+          ],
+          "elapsedMs": 1583.3,
+          "steadyPaintAllowance": 8,
+          "gapMs": {
+            "p50": 8.3,
+            "p95": 8.5,
+            "p99": 12.6
+          },
+          "callbackCpuMs": {
+            "p50": 0.6,
+            "p95": 0.8,
+            "p99": 0.9
+          },
+          "bookkeepingMs": {
+            "p50": 0,
+            "p95": 0.1,
+            "p99": 0.1
+          }
+        },
+        {
+          "name": "steady-rejected",
+          "titleFills": 240,
+          "titles": [
+            "Clear the main stage"
+          ],
+          "bufferVersions": {
+            "matrix": 240,
+            "color": 240,
+            "outline": 240
+          },
+          "worstEye": {
+            "calls": 21,
+            "triangles": 10012
+          },
+          "pacing": {
+            "frames": 240,
+            "late": 0,
+            "lateByWork": 0
+          },
+          "distinctVisuals": 1,
+          "heldFrames": 240,
+          "legalFrames": 0,
+          "hints": [
+            "Clear the main stage"
+          ],
+          "elapsedMs": 1579.3,
+          "steadyPaintAllowance": 8,
+          "gapMs": {
+            "p50": 8.3,
+            "p95": 8.4,
+            "p99": 12.5
+          },
+          "callbackCpuMs": {
+            "p50": 0.6,
+            "p95": 0.9,
+            "p99": 1
+          },
+          "bookkeepingMs": {
+            "p50": 0,
+            "p95": 0.1,
+            "p99": 0.1
+          }
+        },
+        {
+          "name": "sub-snap-jitter",
+          "titleFills": 240,
+          "titles": [
+            "Wing · 4 × 2 m"
+          ],
+          "bufferVersions": {
+            "matrix": 240,
+            "color": 240,
+            "outline": 240
+          },
+          "worstEye": {
+            "calls": 20,
+            "triangles": 10012
+          },
+          "pacing": {
+            "frames": 240,
+            "late": 0,
+            "lateByWork": 0
+          },
+          "distinctVisuals": 1,
+          "heldFrames": 240,
+          "legalFrames": 240,
+          "hints": [
+            "Wing · 4 × 2 m"
+          ],
+          "elapsedMs": 1583.4,
+          "steadyPaintAllowance": 8,
+          "gapMs": {
+            "p50": 8.3,
+            "p95": 8.5,
+            "p99": 12.6
+          },
+          "callbackCpuMs": {
+            "p50": 0.6,
+            "p95": 0.8,
+            "p99": 0.9
+          },
+          "bookkeepingMs": {
+            "p50": 0,
+            "p95": 0.1,
+            "p99": 0.1
+          }
+        },
+        {
+          "name": "moving-aim",
+          "titleFills": 240,
+          "titles": [
+            "Wing · 4 × 2 m"
+          ],
+          "bufferVersions": {
+            "matrix": 240,
+            "color": 240,
+            "outline": 240
+          },
+          "worstEye": {
+            "calls": 20,
+            "triangles": 10012
+          },
+          "pacing": {
+            "frames": 240,
+            "late": 0,
+            "lateByWork": 0
+          },
+          "distinctVisuals": 4,
+          "heldFrames": 240,
+          "legalFrames": 240,
+          "hints": [
+            "Wing · 4 × 2 m"
+          ],
+          "elapsedMs": 1575.1,
+          "steadyPaintAllowance": 8,
+          "gapMs": {
+            "p50": 8.2,
+            "p95": 8.4,
+            "p99": 12.5
+          },
+          "callbackCpuMs": {
+            "p50": 0.6,
+            "p95": 0.8,
+            "p99": 0.9
+          },
+          "bookkeepingMs": {
+            "p50": 0,
+            "p95": 0.1,
+            "p99": 0.1
+          }
+        }
+      ]
+    },
+    {
+      "name": "Detroit",
+      "act": 1,
+      "rawFile": "detroit-frames.json",
+      "closedHud": {
+        "buttons": [],
+        "hintVisible": true,
+        "menuPage": "closed",
+        "buildToolStatus": null
+      },
+      "closedFills": [
+        "Trigger or pinch for the menu",
+        "MENU"
+      ],
+      "quickHud": {
+        "buttons": [
+          "next-act",
+          "seat:next",
+          "play-pause",
+          "mute",
+          "menu:more",
+          "hide-hud",
+          "exit"
+        ],
+        "hintVisible": false,
+        "menuPage": "quick",
+        "buildToolStatus": null,
+        "title": "Act 1/7 · Intro"
+      },
+      "captures": [
+        {
+          "name": "quick-menu",
+          "titleFills": 4,
+          "titles": [
+            "Act 1/7 · Intro"
+          ],
+          "bufferVersions": null,
+          "worstEye": {
+            "calls": 60,
+            "triangles": 130202
+          },
+          "pacing": {
+            "frames": 240,
+            "late": 1,
+            "lateByWork": 1
+          },
+          "distinctVisuals": null,
+          "heldFrames": 0,
+          "legalFrames": 0,
+          "hints": [],
+          "elapsedMs": 1267.1,
+          "steadyPaintAllowance": 7,
+          "gapMs": {
+            "p50": 4.2,
+            "p95": 4.3,
+            "p99": 8.1
+          },
+          "callbackCpuMs": {
+            "p50": 1.3,
+            "p95": 1.8,
+            "p99": 2.5
+          },
+          "bookkeepingMs": {
+            "p50": 0,
+            "p95": 0,
+            "p99": 0.1
+          }
+        }
+      ],
+      "unavailable": "Build title, placement paths and preview buffers"
+    }
+  ],
+  "callbackCpu": "Elapsed wall time inside the application XR animation callback, including WebGL submission but not GPU completion",
+  "bookkeeping": "Per-sample observer time after the application callback",
+  "timingScope": "Frame gaps, late counts, elapsed time and paint allowances include instrumentation",
+  "rawFieldOrder": [
+    "xrFrameGapMs",
+    "callbackCpuMs",
+    "bookkeepingMs"
+  ]
+}
