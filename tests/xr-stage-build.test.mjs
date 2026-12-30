@@ -132,10 +132,13 @@ test('Sprint 155: drag threshold, red revert, turn/raise/size/copy, 1 undo per d
     const [or2, dr2] = aim([0, 6, 4], [0, 1.2, 0.6]);
     tool.aim(or2, dr2);
     assert.equal(tool.status().ok, false);
+    assert.equal(tool.status().hint, 'Clear the main stage');
+    assert.equal(tool.status().errorActive, false);
     assert.equal(tool.release(), false);
     assert.equal(tool.lastOutcome, 'invalid');
     assert.equal(tool.result().pieces[0][2], -900);
-    assert.equal(tool.status().hint, "It doesn't fit there");
+    assert.equal(tool.status().hint, 'Clear the main stage');
+    assert.equal(tool.status().errorActive, true);
 
     // Undo restores right side in ONE step
     assert.equal(tool.undo(), true);
@@ -480,9 +483,16 @@ test('Wave 3 polish: rider-only head clearance isolates carried scenery from the
     assert.equal(tool.press(oSup, dSup), true);
     assert.equal(tool.release(oSup, dSup), false);
     assert.equal(tool.status().selected, 2);
+    const overStage = aim([0, 6, 0], [0, 1.6, 0]);
+    tool.arm('w');
+    assert.equal(tool.aim(...overStage), false);
     assert.equal(tool.remove(), false);
+    assert.equal(tool.aim(...overStage), false);
+    assert.equal(tool.status().hint, 'Move the scenery off this deck first');
     assert.equal(tool.status().errorActive, true);
+    assert.equal(tool.status().armed, 'w');
     assert.equal(tool.status().count, 6);
+    tool.disarm();
 
     // Select wing 1 at (9, 8) (center is clear of arch feet at x=5.5 / x=12.5)
     const [os, ds] = aim([9, 2, 12], [9, 0.5, 8]);
@@ -501,12 +511,23 @@ test('Wave 3 polish: rider-only head clearance isolates carried scenery from the
     tool.setHeadPosition(-12.5, 8);
     assert.equal(tool.press(oMove, dMove), true);
     assert.equal(tool.status().ok, false);
+    assert.equal(tool.status().hint, 'Step clear of the arch');
+    assert.equal(tool.nudgeHeld(0, -1), false);
+    assert.equal(tool.status().hint, 'Step clear of the arch');
+    tool.setHeadPosition(-9, 8);
+    assert.equal(tool.aim(oMove, dMove), false);
+    assert.equal(tool.status().hint, 'Step clear of the wing');
+    tool.setHeadPosition(-12.5, 8);
     assert.equal(tool.release(oMove, dMove), false);
+    assert.equal(tool.status().hint, 'Step clear of the arch');
+    assert.equal(tool.status().errorActive, true);
 
     // Stepping clear lets the exact same wing + carried arch move commit cleanly
     tool.setHeadPosition(20, 20);
     assert.equal(tool.press(oMove, dMove), true);
     assert.equal(tool.status().ok, true);
+    assert.equal(tool.status().errorActive, false);
+    assert.match(tool.status().hint, /^Wing · 4 × 2 m/);
     assert.equal(tool.release(oMove, dMove), true);
     const wingAfter = tool.result().pieces.find((p) => p[0] === 1);
     const archAfter = tool.result().pieces.find((p) => p[0] === 4);
@@ -534,6 +555,7 @@ test('Sprint 198: copy refuses the first fitting destination near the viewer and
       assert.equal(tool.release(...select), false);
       tool.setHeadPosition(firstCopy[2] / 100, firstCopy[3] / 100);
       assert.equal(tool.copy(), false);
+      assert.match(tool.status().hint, /^Step clear of the (wing|floor block)$/);
       assert.deepEqual(tool.result().pieces, recipe.pieces);
       assert.equal(changes.length, 0);
       assert.equal(tool.undo(), false);
@@ -578,6 +600,78 @@ test('Sprint 198: no-ray release uses current clearance and cannot recover a los
     assert.equal(changes.length, 1);
     assert.equal(tool.undo(), true);
     assert.equal(tool.undo(), false);
+  } finally {
+    tool.dispose();
+  }
+});
+
+
+test('Sprint 199: live XR feedback supersedes timed refusals and a valid aim clears placement refusals only', () => {
+  const recipe = { ...EASY_KITS.empty, v: 2, room: 'arena', pieces: [[1, 'w', 900, 0, 400, 200, 0]] };
+  const tool = new XrStageBuild(recipe, () => {});
+  const good = aim([-9, 6, 0], [-9, 1.6, 0]);
+  const overlap = aim([0, 6, 0], [0, 1.6, 0]);
+  const noHit = aim([0, 6, 0], [0, 8, 0]);
+  const select = aim([9, 6, 0], [9, 1.6, 0]);
+  try {
+    tool.arm('w');
+    assert.equal(tool.aim(...overlap), false);
+    assert.equal(tool.status().hint, 'Clear the main stage');
+    assert.equal(tool.press(...overlap), true);
+    assert.equal(tool.release(...overlap), false);
+    assert.equal(tool.status().errorActive, true);
+    assert.equal(tool.aim(...noHit), false);
+    assert.equal(tool.status().hint, 'Aim at the stage');
+    assert.equal(tool.aim(...good), true);
+    assert.equal(tool.status().errorActive, false);
+    assert.match(tool.status().hint, /^Wing: point/);
+
+    assert.equal(tool.press(...overlap), true);
+    assert.equal(tool.nudgeHeld(0, -1), false);
+    assert.equal(tool.aim(...overlap), false);
+    assert.equal(tool.status().hint, 'Deck height limit reached');
+    assert.equal(tool.status(performance.now() + 3000).hint, 'Clear the main stage');
+    assert.equal(tool.aim(...good), true);
+    assert.equal(tool.status().hint, 'Deck height limit reached');
+    assert.equal(tool.nudgeHeld(0, 1), true);
+    assert.equal(tool.status().errorActive, false);
+    assert.match(tool.status().hint, /^Wing: point/);
+    tool.cancelHold();
+    assert.equal(tool.status().errorActive, false);
+    assert.match(tool.status().hint, /^Wing: point/);
+
+    tool.press(...overlap);
+    assert.equal(tool.release(...overlap), false);
+    assert.equal(tool.status().errorActive, true);
+    tool.cancelHold();
+    assert.equal(tool.status().errorActive, false);
+    assert.match(tool.status().hint, /^Wing: point/);
+    tool.disarm();
+
+    assert.equal(tool.press(...select), true);
+    assert.equal(tool.aim(...overlap), false);
+    assert.equal(tool.status().hint, 'Clear the main stage');
+    assert.equal(tool.nudgeHeld(0, -1), false);
+    assert.equal(tool.status().hint, 'Deck height limit reached');
+    assert.equal(tool.aim(...good), true);
+    assert.equal(tool.nudgeHeld(0, 1), true);
+    assert.equal(tool.status().errorActive, false);
+    assert.match(tool.status().hint, /0\.2 m up/);
+    tool.cancelHold();
+
+    assert.equal(tool.press(...select), true);
+    assert.equal(tool.nudgeHeld(0, -1), false);
+    assert.equal(tool.aim(...select), true);
+    assert.equal(tool.status().hint, 'Deck height limit reached');
+    assert.equal(tool.aim(...noHit), false);
+    assert.equal(tool.status().hint, 'Deck height limit reached');
+    assert.equal(tool.status(performance.now() + 3000).hint, 'Aim at the stage');
+    assert.equal(tool.aim(...select), true);
+    assert.equal(tool.status().hint, 'Deck height limit reached');
+    assert.equal(tool.release(...noHit), false);
+    assert.equal(tool.lastOutcome, 'select');
+    assert.match(tool.status(performance.now() + 3000).hint, /^Wing · 4 × 2 m/);
+    assert.deepEqual(tool.result().pieces, recipe.pieces);
   } finally {
     tool.dispose();
   }

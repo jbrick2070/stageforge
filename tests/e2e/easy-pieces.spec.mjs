@@ -200,7 +200,7 @@ async function projectWorldPts(page, list) {
   }, list);
 }
 
-test('Sprint 147: drag piece from tray, move across stage, red DJ booth drop, no-fly keys, and K blackout', async ({ page }, info) => {
+test('Sprint 147: drag piece from tray, move across stage, red overlap drop, no-fly keys, and K blackout', async ({ page }, info) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/?probe&no-sw&ui=focused');
   await page.getByTestId('mode-rail-build').click();
@@ -261,7 +261,7 @@ test('Sprint 147: drag piece from tray, move across stage, red DJ booth drop, no
   const xAfterTray = await page.evaluate(() => window.stageforgeProbe.rig().platforms.find((p) => p.id === 'easy-piece-1').x);
   expect(Math.abs(xAfterTray - 9)).toBeLessThanOrEqual(0.6);
 
-  // Move handle onto DJ booth -> red outline, leave stage unchanged on release
+  // Move the Wing onto the main deck -> red outline, leave the stage unchanged on release
   const handle = page.getByTestId('easy-piece-handle-1');
   await expect(handle).toBeVisible();
   const hBox = await handle.boundingBox();
@@ -270,10 +270,37 @@ test('Sprint 147: drag piece from tray, move across stage, red DJ booth drop, no
   await page.mouse.down();
   await page.mouse.move(pts.dj.x, pts.dj.y, { steps: 12 });
   await expect(page.getByTestId('easy-piece-preview')).toHaveAttribute('data-valid', 'false');
+  await expect(page.getByTestId('easy-piece-readout')).toHaveText('Clear the main stage');
   await page.screenshot({ path: info.outputPath('s147-red-front.png') });
   await page.mouse.up();
-  await expect(page.getByTestId('easy-build-status')).toContainText("It doesn't fit there.");
+  await expect(page.getByTestId('easy-build-status')).toHaveText('Clear the main stage');
   expect(await page.evaluate(() => window.stageforgeProbe.rig().platforms.find((p) => p.id === 'easy-piece-1').x)).toBe(xAfterTray);
+
+  // Scenery reaches the booth rule while a same-height Wing stops at the main deck.
+  const starTray = await page.getByTestId('easy-piece-add-s').boundingBox();
+  await page.mouse.move(starTray.x + starTray.width / 2, starTray.y + starTray.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(pts.dj.x, pts.dj.y, { steps: 12 });
+  await expect(page.getByTestId('easy-piece-readout')).toHaveText('Clear the booth');
+  await page.mouse.up();
+  await expect(page.getByTestId('easy-build-status')).toHaveText('Clear the booth');
+  await expect(page.getByTestId('easy-piece-count')).toHaveText('1 of 12 pieces');
+
+  // Releasing either source above the drag plane gives the same direction.
+  for (const source of [handle, addWing]) {
+    const box = await source.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(pts.left.x, pts.left.y, { steps: 6 });
+    await expect(page.getByTestId('easy-piece-readout')).toBeVisible();
+    await page.evaluate(() => window.stageforgeProbe.setCameraPose([0, 12, 24], [0, 12, 0]));
+    await page.mouse.move(pts.dj.x, 1);
+    await expect(page.getByTestId('easy-piece-readout')).toBeHidden();
+    await page.mouse.up();
+    await expect(page.getByTestId('easy-build-status')).toHaveText('Aim at the stage');
+    await expect(page.getByTestId('easy-piece-count')).toHaveText('1 of 12 pieces');
+    await page.evaluate(() => window.stageforgeProbe.setCameraPose([0, 12, 24], [0, 1.4, 0]));
+  }
 
   // Drag handle from right side to left side
   const hBox2 = await handle.boundingBox();
@@ -348,6 +375,8 @@ test('Sprint 147: drag piece from tray, move across stage, red DJ booth drop, no
   await page.screenshot({ path: info.outputPath('s147-green-angle.png') });
   await page.keyboard.press('Escape');
   await page.mouse.up();
+  await expect(page.getByTestId('easy-piece-readout')).toBeHidden();
+  await expect(page.getByTestId('easy-build-status')).toBeEmpty();
 
   // Holding W/A/S/D with handle focused does not move camera; K blacks out
   await handle.focus();
@@ -453,6 +482,7 @@ test('Sprint 148: bar actions, edge resize, keyboard delete + 5 undos, K blackou
   await dispatchEdge('pointermove', edgeX, 1);
   await expect(page.getByTestId('easy-piece-readout')).toBeHidden();
   await dispatchEdge('pointerup', edgeX, 1);
+  await expect(page.getByTestId('easy-build-status')).toHaveText('Aim at the stage');
   expect(await page.evaluate(() => window.stageforgeProbe.rig().platforms.find((p) => p.id === 'easy-piece-1').width)).toBe(widthAfterResize);
   await page.evaluate(() => window.stageforgeProbe.setCameraPose([0, 12, 24], [0, 1.4, 0]));
 
@@ -463,6 +493,7 @@ test('Sprint 148: bar actions, edge resize, keyboard delete + 5 undos, K blackou
   await page.getByTestId('easy-undo').dispatchEvent('click');
   await expect(page.getByTestId('easy-piece-readout')).toBeHidden();
   await dispatchEdge('pointerup', edgeX - 24, edgeY);
+  await expect(page.getByTestId('easy-build-status')).toBeEmpty();
   const getWidth = () => page.evaluate(() => window.stageforgeProbe.rig().platforms.find((p) => p.id === 'easy-piece-1').width);
   expect(await getWidth()).toBe(2);
   await page.getByTestId('easy-redo').click();
@@ -561,36 +592,6 @@ test('Sprint 148: height slider pull down and back keeps Star at 100% with zero 
   // Undo steps: only the 1 step that added the Star (undoing removes the Star cleanly)
   await page.getByTestId('easy-undo').click();
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe.rig().props?.length ?? 0)).toBe(0);
-});
-
-test.describe('390x844 phone piece bar', () => {
-  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-
-  test('Sprint 148: phone bar fits inside free stage area above sheet and works by touch', async ({ page }, info) => {
-    await page.goto('/?probe&no-sw&ui=focused');
-    await expect(page.getByTestId('cinema-build')).toBeVisible({ timeout: 30_000 });
-    await page.getByTestId('cinema-build').tap();
-    await page.getByTestId('easy-kit-empty').tap();
-    await page.getByTestId('easy-mode-pieces').tap();
-    await page.getByTestId('easy-mirror').tap();
-    await page.getByTestId('easy-piece-add-w').tap();
-
-    const bar = page.getByTestId('easy-piece-bar');
-    await expect(bar).toBeVisible();
-    await page.waitForTimeout(250);
-    const barBox = await bar.boundingBox();
-    const sheetBox = await page.getByTestId('easy-build-sheet').boundingBox();
-    expect(barBox).not.toBeNull();
-    expect(sheetBox).not.toBeNull();
-    expect(barBox.x).toBeGreaterThanOrEqual(0);
-    expect(barBox.x + barBox.width).toBeLessThanOrEqual(390.5);
-    expect(barBox.y + barBox.height).toBeLessThanOrEqual(sheetBox.y + 0.5);
-
-    await page.screenshot({ path: info.outputPath('s148-phone-bar-390.png') });
-    for (const id of ['easy-piece-higher', 'easy-piece-lower', 'easy-piece-turn', 'easy-piece-bigger', 'easy-piece-smaller', 'easy-piece-copy', 'easy-piece-delete']) {
-      await page.getByTestId(id).tap();
-    }
-  });
 });
 
 test('Sprint 157: Side screens switch on Arena/Festival, hidden on Club, survives share link, 1 Undo step, and screenshot check', async ({ browser, page }, info) => {

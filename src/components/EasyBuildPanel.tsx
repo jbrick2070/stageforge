@@ -62,6 +62,7 @@ import {
   EASY_PIECE_KINDS,
   newPiece,
   piecePlatforms,
+  PIECE_PLACEMENT_REASON,
   proposePiecePlacement,
   removePieceMirrored,
   snapPiece,
@@ -2234,47 +2235,28 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
       const curPieces = r.pieces ?? [];
       const rawX = hit.x + offsetX;
       const rawZ = hit.z + offsetZ;
-      if (source === 'tray') {
-        const kind = kindOrTuple as EasyPieceKind;
-        const baseTuple = newPiece(curPieces, kind, rawX, rawZ, space);
-        const snapped = snapPiece(baseTuple, curPieces, space, snapRef.current);
-        const placed = proposePiecePlacement(curPieces, space, {
-          type: 'add', primaryId: snapped[0], changed: [snapped],
-        });
-        const anchorY =
-          EASY_PIECE_KINDS.find((k) => k.kind === kind)?.category === 'deck'
-            ? space.stageHeight + snapped[6] / 100
-            : stageSurfaceHeight({ platforms: [...space.base, ...piecePlatforms(curPieces, space)] } as RigConfig, snapped[2] / 100, snapped[3] / 100);
-        setPieceDragPreview({
-          tuples: [snapped],
-          valid: placed.ok,
-          readout: formatPieceOffset(snapped[2] / 100, snapped[3] / 100),
-          anchor: [snapped[2] / 100, anchorY, snapped[3] / 100],
-        });
-        return placed.ok ? { pieces: placed.pieces, primaryId: snapped[0] } : null;
-      } else {
-        const tuple = kindOrTuple as EasyPieceTuple;
-        const candidate: EasyPieceTuple = [
-          tuple[0],
-          tuple[1],
-          Math.round(rawX * 100),
-          Math.round(rawZ * 100),
-          tuple[4],
-          tuple[5],
-          tuple[6],
-        ];
-        const snapped = snapPiece(candidate, curPieces, space, snapRef.current);
-        const edited = proposePiecePlacement(curPieces, space, {
-          type: 'edit', primaryId: tuple[0], candidate: snapped, mirror: mirrorRef.current,
-        });
-        setPieceDragPreview({
-          tuples: edited.ok ? edited.changed : [snapped],
-          valid: edited.ok,
-          readout: formatPieceOffset(snapped[2] / 100, snapped[3] / 100),
-          anchor: [snapped[2] / 100, planeY, snapped[3] / 100],
-        });
-        return edited.ok ? { pieces: edited.pieces, primaryId: tuple[0] } : null;
-      }
+      const original = source === 'handle' ? kindOrTuple as EasyPieceTuple : null;
+      const candidate: EasyPieceTuple = original
+        ? [original[0], original[1], Math.round(rawX * 100), Math.round(rawZ * 100), original[4], original[5], original[6]]
+        : newPiece(curPieces, kindOrTuple as EasyPieceKind, rawX, rawZ, space);
+      const snapped = snapPiece(candidate, curPieces, space, snapRef.current);
+      const edited = proposePiecePlacement(curPieces, space, original
+        ? { type: 'edit', primaryId: original[0], candidate: snapped, mirror: mirrorRef.current }
+        : { type: 'add', primaryId: snapped[0], changed: [snapped] });
+      const x = snapped[2] / 100;
+      const z = snapped[3] / 100;
+      const anchorY = EASY_PIECE_KINDS.find((k) => k.kind === snapped[1])?.category === 'deck'
+        ? space.stageHeight + snapped[6] / 100
+        : stageSurfaceHeight({
+            platforms: [...space.base, ...piecePlatforms(edited.ok ? edited.pieces : curPieces, space)],
+          } as RigConfig, x, z);
+      setPieceDragPreview({
+        tuples: edited.ok ? edited.changed : [snapped],
+        valid: edited.ok,
+        readout: edited.ok ? formatPieceOffset(x, z) : PIECE_PLACEMENT_REASON[edited.code],
+        anchor: [x, anchorY, z],
+      });
+      return edited;
     };
 
     const finish = (suppressClick = false) => {
@@ -2301,6 +2283,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
         if (Math.hypot(ev.clientX - startX, ev.clientY - startY) <= 6) return;
         active = true;
         pieceDraggedRef.current = true;
+        setStatus('');
       }
       computePreview(ev.clientX, ev.clientY);
     };
@@ -2340,13 +2323,13 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
       }
       const proposal = computePreview(ev.clientX, ev.clientY);
       finish();
-      if (proposal) {
+      if (proposal?.ok) {
         if (applyRecipe({ ...r, v: 2, pieces: proposal.pieces })) {
-          setSelectedPiece(proposal.primaryId);
+          setSelectedPiece(source === 'tray' ? proposal.changed[0][0] : (kindOrTuple as EasyPieceTuple)[0]);
           setStatus(source === 'tray' ? 'Added. Drag it on the stage to move it.' : '');
         }
       } else if (isPointInsideWindow(ev.clientX, ev.clientY)) {
-        setStatus("It doesn't fit there.");
+        setStatus(proposal ? PIECE_PLACEMENT_REASON[proposal.code] : 'Aim at the stage');
       }
     };
 
@@ -2450,14 +2433,15 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
       setPieceDragPreview({
         tuples: edited.ok ? edited.changed : [nextTuple],
         valid: edited.ok,
-        readout: `${fmtSize(nextW)} × ${fmtSize(nextD)} m`,
+        readout: edited.ok ? `${fmtSize(nextW)} × ${fmtSize(nextD)} m` : PIECE_PLACEMENT_REASON[edited.code],
         anchor: [nextX / 100, planeY, nextZ / 100],
       });
-      return edited.ok ? edited.pieces : null;
+      return edited;
     };
 
     const onMove = (ev: PointerEvent) => {
       if (ev.pointerId !== pointerId) return;
+      if (!moved) setStatus('');
       moved = true;
       computePreview(ev.clientX, ev.clientY);
     };
@@ -2484,12 +2468,12 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
         finish();
         return;
       }
-      const nextPieces = computePreview(ev.clientX, ev.clientY);
+      const proposal = computePreview(ev.clientX, ev.clientY);
       finish();
-      if (nextPieces) {
-        applyRecipe({ ...r, v: 2, pieces: nextPieces });
+      if (proposal?.ok) {
+        if (applyRecipe({ ...r, v: 2, pieces: proposal.pieces })) setStatus('');
       } else if (isPointInsideWindow(ev.clientX, ev.clientY)) {
-        setStatus("There's no room for that.");
+        setStatus(proposal ? PIECE_PLACEMENT_REASON[proposal.code] : 'Aim at the stage');
       }
     };
 

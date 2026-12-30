@@ -937,3 +937,50 @@ test('Sprint 193: moving a wing carrying scenery previews and commits cleanly wi
     await ctx.close();
   }
 });
+
+
+test('Sprint 199: armed placement reasons repaint the Build HUD without a held trigger', async ({ page }) => {
+  await page.addInitScript(() => {
+    const fillText = CanvasRenderingContext2D.prototype.fillText;
+    window.buildTitlePaints = [];
+    CanvasRenderingContext2D.prototype.fillText = function (label, x, y, width) {
+      if (x === 512 && y === 330 && width === 960) window.buildTitlePaints.push(label);
+      return fillText.call(this, label, x, y, width);
+    };
+  });
+  const xr = await enterBuildUrl(page, `/xr-show.html?build=${EMPTY_ARENA}&probe&no-sw`);
+  try {
+    await startBuildMode(page);
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([9, 5, 4], [9, 1.6, 0], 0);
+      window.stageforgeXrShowProbe.transientPointer('build:add-w', 'transient-pointer');
+    });
+    await expect.poll(() => page.evaluate(() => window.buildTitlePaints.at(-1))).toBe('Wing: point and pull the trigger');
+    // Freeze the HUD clock after a paint so its periodic refresh cannot satisfy the assertions.
+    await page.evaluate(() => {
+      const now = performance.now();
+      performance.now = () => now;
+      window.__fakeWebXr.aimControllerFrom([0, 5, 4], [0, 1.6, 0], 0);
+    });
+    await expect.poll(() => page.evaluate(() => window.buildTitlePaints.at(-1))).toBe('Clear the main stage');
+    await page.evaluate(() => window.__fakeWebXr.aimControllerFrom([9, 5, 4], [9, 1.6, 0], 0));
+    await expect.poll(() => page.evaluate(() => window.buildTitlePaints.at(-1))).toBe('Wing: point and pull the trigger');
+    expect(await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.buildHoldActive)).toBe(false);
+
+    await page.evaluate(() => {
+      window.__fakeWebXr.aimControllerFrom([0, 5, 4], [0, 1.6, 0], 0);
+      window.__fakeWebXr.dispatchInput('selectstart', 0);
+    });
+    await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.buildHoldActive)).toBe(true);
+    await page.evaluate(() => window.__fakeWebXr.dispatchPrimary(0));
+    await expect.poll(() => page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.buildToolStatus.errorActive)).toBe(true);
+    await page.evaluate(() => window.__fakeWebXr.disconnectController(0));
+    await expect.poll(() => page.evaluate(() => window.buildTitlePaints.at(-1))).toBe('Wing: point and pull the trigger');
+    const afterDisconnect = await page.evaluate(() => window.stageforgeXrShowProbe.read().xr.audience.buildToolStatus);
+    expect(afterDisconnect).toMatchObject({ armed: 'w', errorActive: false, holding: false });
+    expect(xr.errors).toEqual([]);
+  } finally {
+    await page.evaluate(() => { delete performance.now; });
+    xr.dispose();
+  }
+});

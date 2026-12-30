@@ -149,6 +149,96 @@ for (const viewport of touchSizes) {
   });
 }
 
+const wingActions = ['Look closer', 'Lower', 'Higher', 'Turn', 'Smaller', 'Bigger', 'Copy', 'Delete'];
+const sceneryActions = ['Look closer', 'Turn', 'Smaller', 'Bigger', 'Copy', 'Delete'];
+
+async function expectPieceToolbar(page, actions, { rows = 1, maxHeight = 56 } = {}) {
+  const bar = page.getByRole('toolbar', { name: 'Selected piece controls' });
+  await expect(bar).toBeVisible();
+  await expect(bar.getByRole('button')).toHaveCount(actions.length);
+  for (const name of actions) await expect(bar.getByRole('button', { name, exact: true })).toBeVisible();
+  await expect.poll(() => bar.evaluate((el, { rows, maxHeight }) => {
+    const barRect = el.getBoundingClientRect();
+    const sheet = document.querySelector('[data-testid="easy-build-sheet"]').getBoundingClientRect();
+    const header = document.querySelector('header.stage-transport').getBoundingClientRect();
+    const buttons = [...el.querySelectorAll('button')].map((btn) => btn.getBoundingClientRect());
+    return {
+      withinStage: barRect.top >= header.bottom - 0.5 && barRect.bottom <= sheet.top + 0.5,
+      withinViewport: barRect.left >= 0 && barRect.right <= window.innerWidth + 0.5,
+      targetSize: buttons.every(({ width, height }) => width >= 40 && height >= 44),
+      rows: new Set(buttons.map(({ top }) => Math.round(top))).size === rows,
+      deleteGap: buttons.at(-1).left - buttons.at(-2).right >= 7.5,
+      barHeight: barRect.height <= maxHeight,
+      noPageOverflow: document.documentElement.scrollWidth <= window.innerWidth,
+    };
+  }, { rows, maxHeight })).toEqual({
+    withinStage: true, withinViewport: true, targetSize: true, rows: true,
+    deleteGap: true, barHeight: true, noPageOverflow: true,
+  });
+  return bar;
+}
+
+for (const viewport of touchSizes) {
+  test.describe(`Sprint 199 piece toolbar at ${viewport.width}x${viewport.height}`, () => {
+    test.use({ viewport, isMobile: true, hasTouch: true });
+
+    test('fits Wing and scenery controls, stays above the sheet and returns after drag', async ({ page }, info) => {
+      await page.goto('/?probe&no-sw&ui=focused');
+      await expect(page.getByTestId('cinema-build')).toBeVisible({ timeout: 30_000 });
+      await page.getByTestId('cinema-build').tap();
+      await page.getByTestId('easy-kit-empty').tap();
+      await page.getByTestId('easy-mode-pieces').tap();
+      await page.getByTestId('easy-mirror').tap();
+      await page.getByTestId('easy-piece-add-w').tap();
+      const bar = await expectPieceToolbar(page, wingActions);
+      await page.screenshot({ path: info.outputPath(`wing-toolbar-${viewport.width}.png`) });
+
+      await page.evaluate(() => window.stageforgeProbe.setCameraPose([0, 12, 24], [0, 1.6, 0]));
+      const handle = page.getByTestId('easy-piece-handle-1');
+      await expect(handle).toBeVisible();
+      const canvas = page.locator('.stage-viewport canvas');
+      const h = await handle.boundingBox();
+      const c = await canvas.boundingBox();
+      await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(c.x + c.width / 2, c.y + c.height / 2, { steps: 8 });
+      await expect(bar).toBeHidden();
+      const readout = page.getByTestId('easy-piece-readout');
+      await expect(readout).toHaveText('Clear the main stage');
+      await expect(readout).toBeVisible();
+      const readoutBox = await readout.boundingBox();
+      const sheetBox = await page.getByTestId('easy-build-sheet').boundingBox();
+      const headerBox = await page.locator('header.stage-transport').boundingBox();
+      expect(readoutBox.x).toBeGreaterThanOrEqual(0);
+      expect(readoutBox.x + readoutBox.width).toBeLessThanOrEqual(viewport.width);
+      expect(readoutBox.y).toBeGreaterThanOrEqual(headerBox.y + headerBox.height);
+      expect(readoutBox.y + readoutBox.height).toBeLessThanOrEqual(sheetBox.y);
+      await page.mouse.up();
+      await expect(page.getByTestId('easy-build-status')).toHaveText('Clear the main stage');
+      await expectPieceToolbar(page, wingActions);
+
+      if (viewport.width === 375) {
+        await page.setViewportSize({ width: 320, height: 568 });
+        await expectPieceToolbar(page, wingActions, { rows: 2, maxHeight: 100 });
+        await page.setViewportSize(viewport);
+        await expectPieceToolbar(page, wingActions);
+      }
+
+      for (const name of ['Look closer', 'Higher', 'Lower', 'Turn', 'Bigger', 'Smaller', 'Copy', 'Delete']) {
+        await bar.getByRole('button', { name, exact: true }).tap();
+      }
+
+      await page.getByTestId('easy-piece-add-s').tap();
+      await expectPieceToolbar(page, sceneryActions);
+      await page.screenshot({ path: info.outputPath(`scenery-toolbar-${viewport.width}.png`) });
+      if (viewport.width === 375) {
+        await page.setViewportSize({ width: 320, height: 568 });
+        await expectPieceToolbar(page, sceneryActions, { rows: 2, maxHeight: 100 });
+      }
+    });
+  });
+}
+
 const counterLimits = {
   calls: 170,
   triangles: 400_000,

@@ -3,8 +3,10 @@ import { slotDepth, type EasyRecipe } from '../data/easyBuild';
 import {
   proposePiecePlacement,
   copyPiece,
+  copyPieceFailureCode,
   EASY_PIECE_KINDS,
   piecePlatforms,
+  PIECE_PLACEMENT_REASON,
   removePieceMirrored,
   sceneryFeet,
   type EasyPieceKind,
@@ -15,6 +17,29 @@ import {
 import { clipSegmentNearCamera, type CameraPose, type ProjectFn } from '../data/easyPieceView';
 import { stageSurfaceHeight } from '../data/stageDesign';
 import type { RigConfig } from '../types/show';
+
+const PIECE_ACTION_ICONS = {
+  zoom: 'M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13Zm5-2 4.5 4.5M8 10.5h5m-2.5-2.5v5',
+  lower: 'M12 4v13m-5-5 5 5 5-5M5 21h14',
+  higher: 'M12 17V4m-5 5 5-5 5 5M5 21h14',
+  turn: 'M5 9a7.5 7.5 0 1 1-.1 6M4 4v6h6',
+  smaller: 'M3 3l6 6m-5 0h5V4m12 17-6-6m5 0h-5v5',
+  bigger: 'm9 9-6-6m0 5V3h5m7 12 6 6m0-5v5h-5',
+  copy: 'M8 8h12v12H8zM4 16V4h12',
+  delete: 'M4 6h16m-14 0 1 14h10l1-14M9 6V3h6v3m-5 4v6m4-6v6',
+};
+
+function PieceActionLabel({ action, children }: { action: keyof typeof PIECE_ACTION_ICONS; children: string }) {
+  return (
+    <>
+      <svg className="easy-piece-action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d={PIECE_ACTION_ICONS[action]} />
+      </svg>
+      <span className="easy-piece-action-label">{children}</span>
+    </>
+  );
+}
 
 export type PieceEdgeSide = 'left' | 'right' | 'front' | 'back';
 
@@ -227,10 +252,10 @@ export const EasyPieceLayer: React.FC<EasyPieceLayerProps> = ({
       type: 'edit', primaryId: selectedTuple[0], candidate: nextTuple, mirror,
     });
     if (!edited.ok) {
-      onStatus("There's no room for that.");
+      onStatus(PIECE_PLACEMENT_REASON[edited.code]);
       return;
     }
-    onApply({ ...recipe, v: 2, pieces: edited.pieces });
+    if (onApply({ ...recipe, v: 2, pieces: edited.pieces })) onStatus('');
   };
 
   const handleTurn = () => {
@@ -250,14 +275,14 @@ export const EasyPieceLayer: React.FC<EasyPieceLayerProps> = ({
       const na = a + dir * 50;
       const nb = b + dir * 50;
       if (na < 100 || na > 800 || nb < 100 || nb > 800) {
-        onStatus("There's no room for that.");
+        onStatus(PIECE_PLACEMENT_REASON['size-limit']);
         return;
       }
       applySelectedNext([id, kind, xCm, zCm, na, nb, upCm]);
     } else {
       const na = a + dir * 10;
       if (na < 35 || na > 200) {
-        onStatus("There's no room for that.");
+        onStatus(PIECE_PLACEMENT_REASON['size-limit']);
         return;
       }
       applySelectedNext([id, kind, xCm, zCm, na, b, 0]);
@@ -269,7 +294,7 @@ export const EasyPieceLayer: React.FC<EasyPieceLayerProps> = ({
     const [id, kind, xCm, zCm, a, b, upCm] = selectedTuple;
     const nextUp = upCm + dir * 20;
     if (nextUp < 0) {
-      onStatus("There's no room for that.");
+      onStatus(PIECE_PLACEMENT_REASON['height-clamp']);
       return;
     }
     applySelectedNext([id, kind, xCm, zCm, a, b, nextUp]);
@@ -279,11 +304,12 @@ export const EasyPieceLayer: React.FC<EasyPieceLayerProps> = ({
     if (!selectedTuple) return;
     const copied = copyPiece(pieces, selectedTuple[0], space);
     if (!copied) {
-      onStatus("There's no room for that.");
+      onStatus(PIECE_PLACEMENT_REASON[copyPieceFailureCode(pieces, selectedTuple[0])]);
       return;
     }
     if (onApply({ ...recipe, v: 2, pieces: copied.pieces })) {
       onSelect(copied.id);
+      onStatus('');
     }
   };
 
@@ -478,44 +504,46 @@ export const EasyPieceLayer: React.FC<EasyPieceLayerProps> = ({
       }
     }
 
+    const sheetEl = isPhone ? document.querySelector('[data-testid="easy-build-sheet"]') : null;
+    const bottomEl = isPhone ? null : document.querySelector('.easy-build-bottom');
+    const headerEl = document.querySelector('header.stage-transport');
+    const freeLeft = isPhone ? 6 : 138;
+    const freeRight = isPhone ? vw - 6 : vw - 266;
+    const freeTop = (headerEl?.getBoundingClientRect().bottom ?? 64) + 6;
+    const freeBottom = (sheetEl?.getBoundingClientRect().top
+      ?? bottomEl?.getBoundingClientRect().top
+      ?? (isPhone ? vh * 0.58 : vh - 56)) - 6;
+
     let previewPath = '';
     let readoutTransform: string | null = null;
+    const readoutEl = readoutRef.current;
     if (pose && preview && preview.tuples.length > 0) {
-      const previewPlatforms = [...curPlatforms, ...piecePlatforms(preview.tuples, curSpace)];
+      const movedPlatforms = piecePlatforms(preview.tuples, curSpace);
+      const previewPlatforms = [
+        ...curPlatforms.filter((current) => !movedPlatforms.some((moved) => moved.id === current.id)),
+        ...movedPlatforms,
+      ];
       const segs: Array<[[number, number, number], [number, number, number]]> = [];
       for (const t of preview.tuples) {
         segs.push(...pieceEdgeSegments(t, curSpace, previewPlatforms));
       }
       previewPath = buildClippedPath(segs, pose, proj).d;
       const depth = slotDepth(pose, { x: preview.anchor[0], y: preview.anchor[1], z: preview.anchor[2] });
-      if (depth >= 0.5) {
+      if (readoutEl && depth >= 0.5) {
         const ap = proj(preview.anchor[0], preview.anchor[1], preview.anchor[2]);
         if (ap && Number.isFinite(ap.x) && Number.isFinite(ap.y)) {
-          const minX = isPhone ? 8 : 140;
-          const maxX = isPhone ? Math.max(8, vw - 188) : Math.max(140, vw - 260 - 188);
-          const rx = Math.max(minX, Math.min(maxX, ap.x + 18));
-          const ry = Math.max(72, Math.min(vh - (isPhone ? 120 : 96), ap.y - 34));
+          const rx = Math.max(freeLeft, Math.min(freeRight - readoutEl.offsetWidth, ap.x + 18));
+          const ry = Math.max(freeTop, Math.min(freeBottom - readoutEl.offsetHeight, ap.y - 34));
           readoutTransform = `translate(${rx.toFixed(1)}px, ${ry.toFixed(1)}px)`;
         }
       }
     }
 
-    // Measure free stage area for action bar placement
     let barTransform: string | null = null;
     const barEl = barRef.current;
     if (barEl && curSelTuple && selBbox && !preview) {
-      const sheetEl = isPhone ? document.querySelector('[data-testid="easy-build-sheet"]') : null;
-      const bottomEl = !isPhone ? document.querySelector('.easy-build-bottom') : null;
-      const headerEl = document.querySelector('header.stage-transport');
-      const freeLeft = isPhone ? 6 : 138;
-      const freeRight = isPhone ? vw - 6 : vw - 266;
-      const freeTop = (headerEl?.getBoundingClientRect().bottom ?? 64) + 6;
-      const freeBottom = isPhone
-        ? (sheetEl?.getBoundingClientRect().top ?? vh * 0.58) - 6
-        : (bottomEl?.getBoundingClientRect().top ?? vh - 56) - 6;
-
-      const bw = Math.min(freeRight - freeLeft, barEl.offsetWidth || 320);
-      const bh = barEl.offsetHeight || 48;
+      const bw = barEl.offsetWidth;
+      const bh = barEl.offsetHeight;
       const cx = (selBbox.minX + selBbox.maxX) / 2;
       const bx = Math.max(freeLeft, Math.min(freeRight - bw, cx - bw / 2));
       let by = selBbox.maxY + 16;
@@ -554,10 +582,8 @@ export const EasyPieceLayer: React.FC<EasyPieceLayerProps> = ({
       }
     }
     if (barEl) {
-      if (barTransform === null) {
-        if (barEl.style.display !== 'none') barEl.style.display = 'none';
-      } else {
-        if (barEl.style.display !== 'flex') barEl.style.display = 'flex';
+      barEl.style.visibility = barTransform === null ? 'hidden' : 'visible';
+      if (barTransform !== null) {
         barEl.style.transform = barTransform;
       }
     }
@@ -566,19 +592,26 @@ export const EasyPieceLayer: React.FC<EasyPieceLayerProps> = ({
       previewPathRef.current.setAttribute('stroke', preview?.valid ? '#4ade80' : '#f87171');
       previewPathRef.current.setAttribute('fill', preview?.valid ? 'rgba(74, 222, 128, 0.22)' : 'rgba(248, 113, 113, 0.24)');
     }
-    if (readoutRef.current) {
-      if (readoutTransform === null || !preview) {
-        readoutRef.current.style.display = 'none';
-      } else {
-        readoutRef.current.style.display = 'block';
-        readoutRef.current.style.transform = readoutTransform;
-      }
+    if (readoutEl) {
+      readoutEl.style.visibility = readoutTransform === null ? 'hidden' : 'visible';
+      if (readoutTransform !== null) readoutEl.style.transform = readoutTransform;
     }
   };
 
   useLayoutEffect(() => {
     updatePositions(true);
   });
+
+  useLayoutEffect(() => {
+    const observer = new ResizeObserver(() => updatePositions(true));
+    for (const selector of ['header.stage-transport', '[data-testid="easy-build-sheet"]', '.easy-build-bottom']) {
+      const element = document.querySelector(selector);
+      if (element) observer.observe(element);
+    }
+    return () => observer.disconnect();
+    // The frame updater reads the current props through dataRef.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phone]);
 
   useEffect(() => {
     let rafId = 0;
@@ -662,17 +695,17 @@ export const EasyPieceLayer: React.FC<EasyPieceLayerProps> = ({
           data-testid="easy-piece-bar"
           role="toolbar"
           aria-label="Selected piece controls"
-          className="easy-piece-bar"
-          style={{ display: 'none' }}
+          className={selectedIsDeck ? 'easy-piece-bar is-deck' : 'easy-piece-bar'}
         >
           {onFrameStage && (
             <button
               type="button"
               data-testid="easy-piece-zoom"
+              aria-label="Look closer"
               className="easy-piece-bar-btn"
               onClick={handleLookCloser}
             >
-              Look closer
+              <PieceActionLabel action="zoom">Look closer</PieceActionLabel>
             </button>
           )}
           {selectedIsDeck && (
@@ -680,60 +713,67 @@ export const EasyPieceLayer: React.FC<EasyPieceLayerProps> = ({
               <button
                 type="button"
                 data-testid="easy-piece-lower"
+                aria-label="Lower"
                 className="easy-piece-bar-btn"
                 onClick={() => handleElevation(-1)}
               >
-                Lower
+                <PieceActionLabel action="lower">Lower</PieceActionLabel>
               </button>
               <button
                 type="button"
                 data-testid="easy-piece-higher"
+                aria-label="Higher"
                 className="easy-piece-bar-btn"
                 onClick={() => handleElevation(1)}
               >
-                Higher
+                <PieceActionLabel action="higher">Higher</PieceActionLabel>
               </button>
             </>
           )}
           <button
             type="button"
             data-testid="easy-piece-turn"
+            aria-label="Turn"
             className="easy-piece-bar-btn"
             onClick={handleTurn}
           >
-            Turn
+            <PieceActionLabel action="turn">Turn</PieceActionLabel>
           </button>
           <button
             type="button"
             data-testid="easy-piece-smaller"
+            aria-label="Smaller"
             className="easy-piece-bar-btn"
             onClick={() => handleResize(-1)}
           >
-            Smaller
+            <PieceActionLabel action="smaller">Smaller</PieceActionLabel>
           </button>
           <button
             type="button"
             data-testid="easy-piece-bigger"
+            aria-label="Bigger"
             className="easy-piece-bar-btn"
             onClick={() => handleResize(1)}
           >
-            Bigger
+            <PieceActionLabel action="bigger">Bigger</PieceActionLabel>
           </button>
           <button
             type="button"
             data-testid="easy-piece-copy"
+            aria-label="Copy"
             className="easy-piece-bar-btn"
             onClick={handleCopy}
           >
-            Copy
+            <PieceActionLabel action="copy">Copy</PieceActionLabel>
           </button>
           <button
             type="button"
             data-testid="easy-piece-delete"
+            aria-label="Delete"
             className="easy-piece-bar-btn is-danger"
             onClick={handleDelete}
           >
-            Delete
+            <PieceActionLabel action="delete">Delete</PieceActionLabel>
           </button>
         </div>
       )}
@@ -743,7 +783,6 @@ export const EasyPieceLayer: React.FC<EasyPieceLayerProps> = ({
         data-testid="easy-piece-readout"
         className="easy-piece-readout"
         data-valid={dragPreview ? String(dragPreview.valid) : undefined}
-        style={{ display: 'none' }}
       >
         {dragPreview?.readout ?? ''}
       </div>

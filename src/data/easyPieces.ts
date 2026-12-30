@@ -382,7 +382,7 @@ function footStandsLevel(
   return true;
 }
 
-type PlacementFailureCode =
+export type PlacementFailureCode =
   | 'invalid-intent'
   | 'missing-piece'
   | 'piece-cap'
@@ -394,8 +394,28 @@ type PlacementFailureCode =
   | 'scenery-overlap'
   | 'nonlevel-feet'
   | 'height-clamp'
+  | 'size-limit'
   | 'normalization'
   | 'does-not-fit';
+
+const PLACEMENT_FALLBACK = "It doesn't fit there";
+
+export const PIECE_PLACEMENT_REASON: Readonly<Record<PlacementFailureCode, string>> = {
+  'invalid-intent': PLACEMENT_FALLBACK,
+  'missing-piece': PLACEMENT_FALLBACK,
+  'piece-cap': 'Piece limit reached',
+  'scenery-cap': 'Scenery limit reached',
+  'out-of-bounds': 'Keep it inside the build area',
+  'deck-overlap': 'Clear the other deck',
+  'base-overlap': 'Clear the main stage',
+  'booth-overlap': 'Clear the booth',
+  'scenery-overlap': 'Clear the other scenery',
+  'nonlevel-feet': 'Give the feet level support',
+  'height-clamp': 'Deck height limit reached',
+  'size-limit': 'Piece size limit reached',
+  'normalization': PLACEMENT_FALLBACK,
+  'does-not-fit': PLACEMENT_FALLBACK,
+};
 
 type PlacementFailure = { ok: false; code: PlacementFailureCode; id?: number };
 type PlacementDiagnostic = (code: PlacementFailureCode, id: number) => void;
@@ -999,6 +1019,15 @@ export function findMirrorTwin(
     }
   }
   return null;
+}
+
+export function copyPieceFailureCode(pieces: readonly EasyPieceTuple[], id: number): PlacementFailureCode {
+  if (pieces.length >= EASY_PIECE_MAX) return 'piece-cap';
+  const src = pieces.find((tuple) => tuple[0] === id);
+  if (src && !isDeckKind(src[1]) && pieces.filter((tuple) => !isDeckKind(tuple[1])).length >= EASY_SCENERY_MAX) {
+    return 'scenery-cap';
+  }
+  return 'does-not-fit';
 }
 
 export function copyPiece(

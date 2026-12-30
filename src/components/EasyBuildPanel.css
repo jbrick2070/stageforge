@@ -1418,7 +1418,11 @@
   border: 1px solid #4ade80;
   color: #ecfdf5;
   font: 600 11px/1.2 'JetBrains Mono', monospace;
-  white-space: nowrap;
+  visibility: hidden;
+  box-sizing: border-box;
+  max-width: calc(100vw - 12px);
+  width: max-content;
+  overflow-wrap: anywhere;
   pointer-events: none;
 }
 
@@ -1465,11 +1469,13 @@
   left: 0;
   top: 0;
   display: flex;
+  visibility: hidden;
+  box-sizing: border-box;
   align-items: center;
   flex-wrap: wrap;
   gap: 4px;
   padding: 4px;
-  max-width: calc(100vw - 16px);
+  max-width: min(calc(100vw - 16px), max(320px, calc(100vw - 404px)));
   border-radius: 10px;
   background: rgba(18, 22, 28, 0.96);
   border: 1px solid #454e5d;
@@ -1481,6 +1487,8 @@
 .easy-piece-layer--phone .easy-piece-bar {
   max-width: calc(100vw - 12px);
   justify-content: center;
+  gap: 2px;
+  padding: 3px;
 }
 
 .easy-piece-bar-btn {
@@ -1494,6 +1502,46 @@
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
+}
+
+.easy-piece-action-icon {
+  display: none;
+  width: 21px;
+  height: 21px;
+}
+
+.easy-piece-layer--phone .easy-piece-bar-btn {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 40px;
+  padding: 0;
+}
+
+.easy-piece-layer--phone .easy-piece-action-icon {
+  display: block;
+}
+
+.easy-piece-layer--phone .easy-piece-action-label {
+  display: none;
+}
+
+.easy-piece-layer--phone .easy-piece-bar-btn.is-danger {
+  margin-left: 6px;
+  border-color: #784954;
+  color: #fecaca;
+}
+
+@media (width < 360px) {
+  .easy-piece-layer--phone .easy-piece-bar {
+    display: grid;
+    grid-template-columns: repeat(2, 40px) 46px;
+    width: max-content;
+  }
+
+  .easy-piece-layer--phone .easy-piece-bar.is-deck {
+    grid-template-columns: repeat(3, 40px) 46px;
+  }
 }
 
 .easy-piece-bar-btn:hover {

@@ -518,6 +518,9 @@ export class WebXrShowScene {
     }
     if (this.buildHoldSource && event.removed.includes(this.buildHoldSource)) {
       this.cancelBuildHold();
+    } else if (this.buildTool && !this.buildHoldSource && event.removed.some((source) => source.targetRayMode === 'tracked-pointer')) {
+      this.buildTool.cancelHold();
+      this.dirty = true;
     }
     if (this.squeezeSource && event.removed.includes(this.squeezeSource)) {
       this.cancelSpot();
@@ -1546,6 +1549,7 @@ export class WebXrShowScene {
           const dir = xrRayForward(pose.orientation, this.spotRayDirection);
           if (bStatus.armed) {
             this.buildTool.aim(pose.position, dir);
+            if (this.buildTool.status().hint !== bStatus.hint) this.dirty = true;
             break;
           }
           const localHit = this.menuRayHit(pose.position, dir);

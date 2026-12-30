@@ -30,6 +30,8 @@ const {
   applyPieceEdit,
   carryPiece,
   copyPiece,
+  copyPieceFailureCode,
+  PIECE_PLACEMENT_REASON,
   findMirrorTwin,
   newPiece,
   parsePieceTuples,
@@ -48,6 +50,15 @@ const {
 const { XrStageBuild } = await vite.ssrLoadModule('/src/xr/xrStageBuild.ts');
 const { INITIAL_SHOW_STATE } = await vite.ssrLoadModule('/src/data/showSeed.ts');
 const { DJ_BOOTH_Z } = await vite.ssrLoadModule('/src/data/stageEquipment.ts');
+
+test('Sprint 199: copy refusals distinguish piece and scenery capacity from lack of room', () => {
+  const decks = Array.from({ length: 12 }, (_, i) => [i + 1, 'b', 0, 0, 200, 200, 0]);
+  const scenery = Array.from({ length: 6 }, (_, i) => [i + 1, 's', 0, 0, 100, 0, 0]);
+  assert.equal(copyPieceFailureCode(decks, 1), 'piece-cap');
+  assert.equal(copyPieceFailureCode(scenery, 1), 'scenery-cap');
+  assert.equal(copyPieceFailureCode(scenery.slice(0, 5), 1), 'does-not-fit');
+  assert.equal(PIECE_PLACEMENT_REASON['size-limit'], 'Piece size limit reached');
+});
 
 function lookFor(recipe) {
   return {
