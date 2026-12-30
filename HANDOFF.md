@@ -2232,16 +2232,6 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ## Overnight log
 
-### 2026-12-26 Big show plan Round 1 (Sprints 179–181) — Light patterns, stage-only GLB & live DJ camera
-
-- `bde4f18..3022b6c` (base `cc8b52f`) ships Round 1 with zero schema, recipe, share-link, DMX, `presets.ts`, or `demoLooks.ts` changes (all tests run directly on the RTX 4060 laptop, desktop Chrome and phone-sized viewports only; **no real phone or headset tested**).
-  - **Sprint 179 (`bde4f18`):** adds `EasyPatternsPanel.tsx` (8 gobo tiles loaded lazily from `goboAtlas.ts`), `patternZoom = 0.85` (kept) for hanging Easy beams (no prism while active, `effZoom`/DMX untouched), `keepDirector` arg on `commitAuthoredConcertOpticsRef`, and automatic-cue optics retention in `App.tsx`. Visual checks passed on Festival (Top/Front, all 8 distinct), Club & Twin towers (Top/Front), and 390×844 phone panel; rAF gaps `300 / 60 / 304 ms` (all < 2 s).
-  - **Sprint 180 (`f25cae0`):** adds `exportCurrentStageGlb(withRoom = true)` (skips venue shell load and `userData.kind === 'venue'` roots, passes `venue = undefined` when false), `glbStage` (`3D stage, no room`, `.stage.glb`) in `ShowFiles.tsx`/`App.tsx`/`README.md`, and `tests/e2e/stage-only-glb.spec.mjs`. Club `.stage.glb` bounds: `8.00 × 5.39 × 5.20 m` (`movingLights=5, trusses=1, screens=2`, matching full `.glb`).
-  - **Sprint 181 (`c3f0105`):** extends `avCameraPip.ts` (`ownStage`, `MAIN_CAM_MAX_PIXELS = 230_400`, `MAIN_CAM_MAX_SIDE = 640`, kept) and `StageEngine.ts` `sideCamTarget` / `updateSideCamera` (side screens if present, else main screen; loaded media wins; resets/rebinds on target change). Front drop screenshots crisp on Festival, Club, and Twin towers; `StageEngine.ts` SHA-256 updated in `tests/f6-lagoon.test.mjs`.
-- Review (`big-show-round-1-qa-c3f0105.md`, Sonnet 5.5): **0 Critical, 0 High, 0 Medium, 5 Low**; `3022b6c` fixed Low 1 (`docs/easy-build.md` bullet placement) and Low 4 (removed dead `countRoles` helper).
-- Verification on `3022b6c`: `check-safety-inventory` PASS (`316/12/27`), `typecheck` PASS, unit **1,730/1,730** + `f4-drones` PASS (sole laptop timing flake: `f6-lagoon.test.mjs:222` 416–439 ms vs 300 ms desktop budget), `build`/`bundle` PASS, `@safety` **308/309** (7 skipped; `signal-tower-phone-budget:61` passed solo `programs=27`; `phone-frame-pacing:36` failed identically on base `cc8b52f` due to Watch HUD intercept), `safety-dev-probe` **7/7**, `safety-serial` **11/12** (`showcase:696` baseline), Round 1 specs (`easy-patterns`, `easy-build`, `concert-optics`, `stage-only-glb`, `own-stage-camera`, `side-screen-camera`) PASS.
-- Pages `/stageforge/` bundle guard **PASS**: `index.html non-schema raw` **`+61 B`** (`1,475 B` room), `xr-show.html total raw` **`-5,314 B`** (`6,850 B` room), `showFile-*.js` `+2,085 B`. Default `build:web` restored.
-
 ### 2026-12-26 Big show plan Round 2 (Sprints 182–183) — Effects panel & Film look for phone clips
 
 - `516c5a8..6ae81a4` (base `08d1f75`) completes the Big show plan (Sprints 179–183) with zero schema, recipe, share-link, DMX, `presets.ts`, or `demoLooks.ts` changes (all tests run directly on the RTX 4060 laptop so the separate SSH laptop run was skipped; **no real phone or headset tested**).
@@ -2284,3 +2274,16 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - **Verification on `f5f69ea`:** `typecheck` (1.4 s), targeted unit **19/19** + `gate:fast` unit (47.5 s), `build` (1.7 s), `bundle` (0.4 s), `@safety` **309/309** (7 skipped: 301 + 8 overload reruns), `safety-dev-probe` **7/7** (21.5 s), `safety-serial` **12/12** (105.4 s), `GATE_PASS: fast` (960.9 s).
 - **Pages `/stageforge/` bundle guard PASS (`0 B` delta across all of Wave 4):** `xr-show.html` total raw **`1,849,808 B`** (`-2,364 B` vs baseline `1,852,172 B`, **`3,900 B` headroom**); `index.html` non-schema raw **`3,050,855 B`** (`-428 B` vs baseline `3,051,283 B`, **`1,964 B` headroom**).
 - **Pending on real hardware:** Quest 3S Visit Report session (thermals, frame pacing, pinch-release feel) and touchscreen phone/tablet pinch + hybrid palm-rest/mouse check (Fable L3).
+
+### 2026-12-29 Sprint 198 — Shared placement proposals across Easy Build and XR
+
+- Implementation `9adee054` on base `7acd22c`. The owner selected Sol to implement the Opus 5.6 design reviewed with Fable and Neon.
+- Phone, desktop and XR now share strict placement proposals and first-failure diagnostics. Release validates the final aim, stale gestures clear immediately, and look-only edits carry through.
+- XR checks viewer clearance for every changed piece, including riders and the first fitting Copy destination. Geometry, import behavior and UI wording are preserved.
+- Sonnet 5.6 diff QA reported 0 Critical, 0 High, 1 Medium and 1 Low. Both findings were fixed. Final Gemini Neon High review via `agy` was CLEAN across all eight corrected patches.
+- Typecheck and 17 focused units passed. Fast gate passed in 755.8 s with 58 + 1,769 units, 307 safety cases plus two isolated overload passes, seven dev-probe cases and 12 serial cases.
+- Additional production browser cases passed 30/30. Serial XR passed 2/2 on the grouped rerun after the first chooser setup timed out. The trace passed at the original threshold.
+- Desktop passed 26 unique cases (17 plus 9/9 electron-smoke) with one installed-only skip. Two windows closed unexpectedly on the first run. The isolated loopback diagnostic passed.
+- Bundle deltas passed. Default XR −2,540 B and Studio −538 B. Pages XR −2,364 B and Studio −428 B. The default web build was restored.
+- Validation used simulations. Physical hardware checks are pending. No schema, engine or budget changes.
+- Next is Sprint 199.
