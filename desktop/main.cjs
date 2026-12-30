@@ -386,6 +386,8 @@ function handleAboutDialog(win) {
       `Platform: ${process.platform} (${process.arch})`,
       `Electron ${process.versions.electron} · Chromium ${process.versions.chrome}`,
       'Physical DMX/laser outputs default OFF on every launch.',
+      '',
+      'Product and company names are trademarks of their owners and are used only to identify real equipment. StageForge is not affiliated with or endorsed by them.',
     ].join('\n'),
     buttons: ['Copy Diagnostics', 'OK'],
     defaultId: 1,

@@ -121,3 +121,7 @@ Live output to real lights is experimental. It has only been tested against a lo
 ## License
 
 [MIT](LICENSE) for all source code and documentation. The optional bundled demo audio file (`public/demo/track.mp3`) is not covered by the MIT licence (licence terms pending owner decision; see [`docs/assets.md`](docs/assets.md#demo-track-provenance)).
+
+## Trademarks
+
+Product and company names are trademarks of their owners and are used only to identify real equipment. StageForge is not affiliated with or endorsed by them.
