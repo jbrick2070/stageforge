@@ -492,6 +492,16 @@ test('Wave 3 polish: rider-only head clearance isolates carried scenery from the
     assert.equal(tool.status().errorActive, true);
     assert.equal(tool.status().armed, 'w');
     assert.equal(tool.status().count, 6);
+    tool.suspendAim();
+    assert.equal(tool.status().errorActive, false);
+    assert.equal(tool.status().hint, 'Aim at the stage');
+    assert.equal(tool.status().armed, 'w');
+    assert.equal(tool.status().ok, false);
+    const clear = aim([-9, 6, 8], [-9, 0, 8]);
+    assert.equal(tool.aim(...clear), true, tool.status().hint);
+    assert.equal(tool.status().errorActive, false);
+    assert.deepEqual(tool.result().pieces, recipe.pieces);
+    assert.equal(tool.undo(), false);
     tool.disarm();
 
     // Select wing 1 at (9, 8) (center is clear of arch feet at x=5.5 / x=12.5)
@@ -565,6 +575,49 @@ test('Sprint 198: copy refuses the first fitting destination near the viewer and
       assert.deepEqual(tool.result().pieces.at(-1), firstCopy);
       assert.equal(tool.undo(), true);
       assert.deepEqual(tool.result().pieces, recipe.pieces);
+      assert.equal(tool.undo(), false);
+    } finally {
+      tool.dispose();
+    }
+  }
+});
+
+test('armed ghost clears on refused and successful selected-piece actions', () => {
+  const original = [1, 'w', 900, 0, 400, 200, 0];
+  const select = aim([9, 6, 0], [9, 1.6, 0]);
+  const place = aim([-9, 6, 5], [-9, 1.6, 5]);
+  for (const [action, accepted, held] of [
+    ['copy', false, false], ['copy', true, false],
+    ['bigger', false, false], ['higher', true, false], ['copy', false, true],
+  ]) {
+    const edits = [];
+    const tool = new XrStageBuild({ ...EASY_KITS.empty, v: 2, room: 'arena', pieces: [original] }, next => edits.push(next));
+    try {
+      assert.equal(tool.press(...select), true);
+      assert.equal(tool.release(...select), false);
+      const [boxes, outline] = tool.root.children;
+      const selectColor = outline.material.color.getHex();
+      if (action === 'copy' && !accepted) tool.setHeadPosition(-9, 0);
+      tool.arm('w');
+      if (held) assert.equal(tool.press(...place), true);
+      else assert.equal(tool.aim(...place), true);
+      assert.equal(tool.status().ok, true);
+      assert.equal(boxes.count, 2);
+      assert.equal(tool[action](), accepted, action);
+      assert.equal(tool.status().armed, null);
+      assert.equal(tool.status().ok, false);
+      assert.equal(outline.visible, true);
+      assert.equal(outline.material.color.getHex(), selectColor);
+      assert.equal(boxes.count, action === 'copy' && accepted ? 2 : 1);
+      assert.equal(tool.status().selected, action === 'copy' && accepted ? 2 : 1);
+      if (!accepted) assert.deepEqual(tool.result().pieces, [original]);
+      const versions = () => [boxes.instanceMatrix.version, boxes.instanceColor.version, outline.geometry.getAttribute('position').version];
+      const stamped = versions();
+      assert.equal(tool.release(...place), false);
+      assert.deepEqual(versions(), stamped);
+      assert.equal(edits.length, Number(accepted));
+      assert.equal(tool.undo(), accepted);
+      assert.deepEqual(tool.result().pieces, [original]);
       assert.equal(tool.undo(), false);
     } finally {
       tool.dispose();

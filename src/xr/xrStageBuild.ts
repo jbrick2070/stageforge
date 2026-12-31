@@ -824,9 +824,18 @@ export class XrStageBuild {
     return true;
   }
 
+  private clearArmedPreview() {
+    if (!this.armedKind) return;
+    this.armedKind = null;
+    this.previewTuple = null;
+    this.previewPieces = null;
+    this.previewReason = null;
+    this.previewOk = false;
+  }
+
   private applySelectedEdit(nextTuple: EasyPieceTuple): boolean {
     if (this.selectedId === null) return false;
-    this.armedKind = null;
+    this.clearArmedPreview();
     const nextPieces = this.validateCandidate(nextTuple, this.selectedId);
     if (!nextPieces) {
       this.showError(this.previewReasonText());
@@ -901,7 +910,7 @@ export class XrStageBuild {
 
   public copy(): boolean {
     if (this.selectedId === null) return false;
-    this.armedKind = null;
+    this.clearArmedPreview();
     const copied = copyPiece(this.pieces, this.selectedId, this.space);
     this.previewReason = null;
     const reason = copied
@@ -910,6 +919,7 @@ export class XrStageBuild {
     if (!copied || reason) {
       this.showError(reason ?? undefined);
       this.lastOutcome = 'invalid';
+      this.syncVisuals();
       return false;
     }
     this.pushUndo();
