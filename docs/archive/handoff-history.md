@@ -4102,3 +4102,15 @@ Only if the user asks:
 - The 12/12 matched built look sheets against Sprint 198 showed zero changed particle-free pixels. See [look receipt](docs/receipts/look-sprint-199.json).
 - Browser checks used desktop emulation. Physical Quest and touch hardware remain unverified.
 - Continue with Sprint 222, then Sprint 200.
+
+### 2026-12-30 Sprint 222 — XR visit reporting and placement baseline
+
+- Implementation `ee4af62` on base `5775706`. If any pacing counter decreases, the recorder starts a new epoch for all three counters. A reset with no decrease remains undetectable.
+- Sound retains six allowlisted source changes and marks earlier changes as omitted. The report and VR guide describe the association between late frames and heavy page work.
+- The opt-in [baseline receipt](docs/receipts/sprint-222-xr-baseline.json) records 13 paths and 3,120 samples in Chrome fake WebXR, with separate title, buffer, frame-gap, callback-work and observer measurements.
+- Nine steady-geometry paths produced 2,160 title paints against a refresh allowance of 72, with 6,480 buffer version increments in total. Worst eye reached 60 draws and 130,202 triangles.
+- Opus 5.6 approved readiness with corrections. Sonnet 5.6 found one Medium and two Low issues, all fixed. Final agy Gemini Neon High review was CLEAN across all five patches.
+- Typecheck, 44 focused units and four focused Chrome tests passed. Fast passed in 644.5 s with 58 + 1,773 units, 309 production safety cases, seven separate dev probes and 12 serial cases.
+- The production visit-report suite passed 4/4 in 30.1 s. Desktop passed 26 with one installed-only skip.
+- Non-schema XR and Studio bundle deltas passed with −2,540 B and −538 B by default and −2,364 B and −428 B on Pages. The default build restore exited 0.
+- Characterization used desktop emulation. Physical device validation is pending. Sprint 222 makes no rendering changes. Continue with Sprint 200 using the matched fixture.

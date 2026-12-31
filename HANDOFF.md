@@ -2232,18 +2232,6 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ## Overnight log
 
-### 2026-12-30 Sprint 222 — XR visit reporting and placement baseline
-
-- Implementation `ee4af62` on base `5775706`. If any pacing counter decreases, the recorder starts a new epoch for all three counters. A reset with no decrease remains undetectable.
-- Sound retains six allowlisted source changes and marks earlier changes as omitted. The report and VR guide describe the association between late frames and heavy page work.
-- The opt-in [baseline receipt](docs/receipts/sprint-222-xr-baseline.json) records 13 paths and 3,120 samples in Chrome fake WebXR, with separate title, buffer, frame-gap, callback-work and observer measurements.
-- Nine steady-geometry paths produced 2,160 title paints against a refresh allowance of 72, with 6,480 buffer version increments in total. Worst eye reached 60 draws and 130,202 triangles.
-- Opus 5.6 approved readiness with corrections. Sonnet 5.6 found one Medium and two Low issues, all fixed. Final agy Gemini Neon High review was CLEAN across all five patches.
-- Typecheck, 44 focused units and four focused Chrome tests passed. Fast passed in 644.5 s with 58 + 1,773 units, 309 production safety cases, seven separate dev probes and 12 serial cases.
-- The production visit-report suite passed 4/4 in 30.1 s. Desktop passed 26 with one installed-only skip.
-- Non-schema XR and Studio bundle deltas passed with −2,540 B and −538 B by default and −2,364 B and −428 B on Pages. The default build restore exited 0.
-- Characterization used desktop emulation. Physical device validation is pending. Sprint 222 makes no rendering changes. Continue with Sprint 200 using the matched fixture.
-
 ### 2026-12-31 Sprint 200 — VR placement and export verification
 
 - Implementation `e0b60c8` on base `d1f49b8`. XR correction `1d40cc1` clears the armed placement ghost on selected-piece edits and copy, including refused actions. Sonnet 5.6 returned CLEAN on the corrected 55-path sprint.
@@ -2297,3 +2285,17 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - Studio grew by 703 B by default and 813 B on Pages, below the +1,536 B limit. XR fell by 3,187 B and 3,011 B respectively. Both dependency graph checks passed, and the default build was restored.
 - The [Studio look receipt](docs/receipts/look-sprint-203.json) matched 11 of 12 particle-free views against Sprint 202. One front-row pixel changed by a maximum channel delta of 8.
 - Physical headset and phone checks and Mac validation remain pending. The lead will push and verify Pages. Sprint 223 closes the integrated wave from `e2b51ab`.
+
+### 2026-12-31 Sprint 223 — Startup receipts
+
+- Implementation `05659ad` on base `3880916`. The opt-in receipt measures startup on default production Studio. Test tooling only. Integrated Wave B begins at `e2b51ab`.
+- Five alternating fresh and HTTP-primed Club pairs on MRKT RTX 4060 Chrome. Median first useful draw 3,491/2,897 ms, Wing acceptance 5,928/5,888 ms, exact Undo 6,760/6,597 ms, and settled crowd 8,079/7,726 ms.
+- Each leg paired 640/640 Resource Timing entries. Median page transfer was 85,427,411/69,366,167 B. All ten observed first promotion and submitted deck before edit, and settled crowd after Undo. Optional marks follow the requested rig. Timings are observational.
+- Detroit Act 1 used its own dock acknowledgment receipt. Its crowd manifest stayed unrequested during observation.
+- Studio drew and accepted Wing and Undo while deck detail was held. Cinema XR entry still waited. Normal, released and failed-module controls peaked at 51 calls and 46,732 triangles per simulated eye. Split Rig retained its authored blackout until Cue 2.
+- Unsigned Windows package v1.6.2, Signal Tower with a trusted Arena Rock Cue 4 gesture. Chromium proxy-denied fresh and warm launches reached first confirmed usable stage in 4.266/3.387 s including automation. The local main-process canary verified the proxy restriction.
+- The initial packaged idle check observed shell text. A warm dark intro missed the visual criterion, so the final receipt uses the deterministic cue. Package evidence covers Chromium isolation with host networking intact.
+- Opus 5.6 approved readiness. Final Sonnet 5.6 was CLEAN. Wave passed in 5,050.9 s with 58 + 1,828 units, including 11 new tests, and 781 production plus 11 dedicated dev browser cases.
+- All 44 serial and four phone cases passed, with browser QA 3/3 and Desktop QA 2/2. Desktop passed 55 and the packaged P4 ran separately. Combined safety passed 355/355.
+- Studio bundle deltas were +703 B default and +813 B Pages within the +1,536 B limit. XR deltas were -3,187 B and -3,011 B. The default build was restored.
+- Physical Quest and phone witnesses and Mac validation remain pending. The lead will verify the integrated review, push and check Pages. Sprint 230 addresses recovery before preview.
