@@ -302,9 +302,8 @@ test('Sprint 147: drag piece from tray, move across stage, red overlap drop, no-
     await page.evaluate(() => window.stageforgeProbe.setCameraPose([0, 12, 24], [0, 1.4, 0]));
   }
 
-  // Drag handle from right side to left side
-  const hBox2 = await handle.boundingBox();
-  await page.mouse.move(hBox2.x + hBox2.width / 2, hBox2.y + hBox2.height / 2);
+  // The handle is projected on the next render after restoring the camera.
+  await handle.hover();
   await page.mouse.down();
   await page.mouse.move(pts.left.x, pts.left.y, { steps: 12 });
   await expect(page.getByTestId('easy-piece-preview')).toHaveAttribute('data-valid', 'true');

@@ -180,14 +180,17 @@ var moov = (tracks, creationTime, fragmented = false) => box("moov", null, [
   ...tracks.map((x) => trak(x, creationTime)),
   fragmented ? mvex(tracks) : null
 ]);
+// StageForge opt-in for non-fragmented AAC. The movie clock uses audio samples
+// so the edit is exact even at 44.1 kHz. Media tables and chunk offsets stay raw.
+var trackPresentationDuration = (track, timescale) => {
+  if (track.audioPresentation)
+    return track.audioPresentation.durationSamples;
+  const lastSample = lastPresentedSample(track.samples);
+  return intoTimescale(lastSample ? lastSample.presentationTimestamp + lastSample.duration : 0, timescale);
+};
 var mvhd = (creationTime, tracks) => {
-  let duration = intoTimescale(Math.max(
-    0,
-    ...tracks.filter((x) => x.samples.length > 0).map((x) => {
-      const lastSample = lastPresentedSample(x.samples);
-      return lastSample.presentationTimestamp + lastSample.duration;
-    })
-  ), GLOBAL_TIMESCALE);
+  let timescale = tracks[0]?.presentationTimescale ?? GLOBAL_TIMESCALE;
+  let duration = Math.max(0, ...tracks.map((track) => trackPresentationDuration(track, timescale)));
   let nextTrackId = Math.max(...tracks.map((x) => x.id)) + 1;
   let needsU64 = !isU32(creationTime) || !isU32(duration);
   let u32OrU64 = needsU64 ? u64 : u32;
@@ -196,7 +199,7 @@ var mvhd = (creationTime, tracks) => {
     // Creation time
     u32OrU64(creationTime),
     // Modification time
-    u32(GLOBAL_TIMESCALE),
+    u32(timescale),
     // Timescale
     u32OrU64(duration),
     // Duration
@@ -216,14 +219,15 @@ var mvhd = (creationTime, tracks) => {
 };
 var trak = (track, creationTime) => box("trak", null, [
   tkhd(track, creationTime),
+  track.audioPresentation ? box("edts", null, [
+    fullBox("elst", 0, 0, [
+      u32(1), u32(track.audioPresentation.durationSamples), i32(track.audioPresentation.mediaStartSamples), i16(1), i16(0)
+    ])
+  ]) : null,
   mdia(track, creationTime)
 ]);
 var tkhd = (track, creationTime) => {
-  let lastSample = lastPresentedSample(track.samples);
-  let durationInGlobalTimescale = intoTimescale(
-    lastSample ? lastSample.presentationTimestamp + lastSample.duration : 0,
-    GLOBAL_TIMESCALE
-  );
+  let durationInGlobalTimescale = trackPresentationDuration(track, track.presentationTimescale ?? GLOBAL_TIMESCALE);
   let needsU64 = !isU32(creationTime) || !isU32(durationInGlobalTimescale);
   let u32OrU64 = needsU64 ? u64 : u32;
   let matrix;
@@ -343,7 +347,9 @@ var stbl = (track) => {
     stsc(track),
     stsz(track),
     stco(track),
-    needsCtts ? ctts(track) : null
+    needsCtts ? ctts(track) : null,
+    track.audioPresentation ? fullBox("sgpd", 1, 0, [ascii("roll"), u32(2), u32(1), i16(-1)]) : null,
+    track.audioPresentation ? fullBox("sbgp", 0, 0, [ascii("roll"), u32(1), u32(track.samples.length), u32(1)]) : null
   ]);
 };
 var stsd = (track) => fullBox("stsd", 0, 0, [
@@ -1216,6 +1222,7 @@ var Muxer = class {
     __privateMethod(this, _validateOptions, validateOptions_fn).call(this, options);
     options.video = deepClone(options.video);
     options.audio = deepClone(options.audio);
+    options.audioPresentation = deepClone(options.audioPresentation);
     options.fastStart = deepClone(options.fastStart);
     this.target = options.target;
     __privateSet(this, _options, {
@@ -1375,6 +1382,17 @@ var Muxer = class {
         __privateMethod(this, _finalizeCurrentChunk, finalizeCurrentChunk_fn).call(this, __privateGet(this, _audioTrack));
     }
     let tracks = [__privateGet(this, _videoTrack), __privateGet(this, _audioTrack)].filter(Boolean);
+    const audioPresentation = __privateGet(this, _options).audioPresentation;
+    if (audioPresentation) {
+      const audio = __privateGet(this, _audioTrack);
+      const last = lastPresentedSample(audio.samples);
+      const mediaSamples = last ? intoTimescale(last.presentationTimestamp + last.duration, audio.timescale) : 0;
+      if (mediaSamples < audioPresentation.mediaStartSamples + audioPresentation.durationSamples)
+        throw new Error("AAC media does not cover its presentation edit.");
+      audio.audioPresentation = audioPresentation;
+      for (const track of tracks)
+        track.presentationTimescale = audio.timescale;
+    }
     if (__privateGet(this, _options).fastStart === "in-memory") {
       let mdatSize;
       for (let i = 0; i < 2; i++) {
@@ -1448,6 +1466,13 @@ _validateOptions = new WeakSet();
 validateOptions_fn = function(options) {
   if (typeof options !== "object") {
     throw new TypeError("The muxer requires an options object to be passed to its constructor.");
+  }
+  if (options?.audioPresentation !== void 0) {
+    const edit = options.audioPresentation;
+    if (options.fastStart !== false || options.audio?.codec !== "aac" || options.firstTimestampBehavior && options.firstTimestampBehavior !== "strict"
+      || !edit || !Number.isInteger(edit.mediaStartSamples) || edit.mediaStartSamples < 0 || edit.mediaStartSamples > 2 ** 31 - 1
+      || !Number.isInteger(edit.durationSamples) || edit.durationSamples <= 0 || !isU32(edit.durationSamples))
+      throw new TypeError("audioPresentation requires a bounded AAC edit in a non-fast-start MP4 with strict timestamps.");
   }
   if (!(options.target instanceof Target)) {
     throw new TypeError("The target must be provided and an instance of Target.");

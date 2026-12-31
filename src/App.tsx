@@ -2132,8 +2132,15 @@ export const App: React.FC = () => {
   const lastAutoSwitchRef = useRef(0);
   const lastDemoTick = useRef(-1);
   const [hasPreviewedRig, setHasPreviewedRig] = useState(false);
+  const replacementWakeScope = useRef<RigConfig | null>(null);
+  const obsoleteWakeRig = useRef<RigConfig | null>(null);
   const previewRig = useCallback(() => {
-    engineRef.current?.previewRig();
+    if (replacementWakeScope.current) {
+      obsoleteWakeRig.current ??= replacementWakeScope.current;
+    } else {
+      obsoleteWakeRig.current = null;
+      engineRef.current?.previewRig();
+    }
     setHasPreviewedRig(true);
   }, []);
   const publishDmxMonitor = useCallback((engine: StageEngine) => {
@@ -4459,7 +4466,12 @@ export const App: React.FC = () => {
       firstRigMount.current = false;
       return;
     }
-    engineRef.current?.rebuildRig(rig, studioStage, studioCrowd);
+    const engine = engineRef.current;
+    engine?.rebuildRig(rig, studioStage, studioCrowd);
+    if (engine && obsoleteWakeRig.current && rig !== obsoleteWakeRig.current) {
+      obsoleteWakeRig.current = null;
+      engine.previewRig();
+    }
     wallClock.refresh();
   }, [rig, studioStage, studioCrowd, wallClock.refresh]);
   // Sync overlays after the rig rebuild so the authored load report and deck geometry match.
@@ -11152,7 +11164,18 @@ export const App: React.FC = () => {
         clearRigInterchange();
       }
       applyRig(next, replacing && !isPristinePreset(next), replacing ? (isPristinePreset(next) ? 'preset' : 'replace') : 'edit');
-      if (onReplacedLook) onReplacedLook();
+      if (onReplacedLook) {
+        const previousScope = replacementWakeScope.current;
+        if (replacing && rigRef.current !== current && engineRef.current?.getControlLoopHealth().standby) {
+          // The replacement look can request a preview before the passive rig rebuild.
+          replacementWakeScope.current = current;
+        }
+        try {
+          onReplacedLook();
+        } finally {
+          replacementWakeScope.current = previousScope;
+        }
+      }
     }, { replaceLook: replacing || Boolean(onReplacedLook), gesture });
     return true;
   };
@@ -11803,6 +11826,7 @@ export const App: React.FC = () => {
         uiDensity={shownDensity}
         proAllowed={proAllowed}
         onChangeUiDensity={handleChangeUiDensity}
+        easyBuildOpen={easyBuildOpen}
         studioMode={easyBuildOpen || designerRig || linkedEnabled || rigDrawerOpen ? 'build' : 'light'}
         buildLabel={buildLabel}
         onOpenEasyBuild={openEasyBuild}
@@ -12993,6 +13017,10 @@ export const App: React.FC = () => {
             if (info?.source === 'synth' || showStateRef.current.autoDirector) return 'Arena Anthem synth';
             return 'Silent (no audio loaded)';
           })()}
+          offlineAudioSelectionKey={JSON.stringify([
+            linkedVersion, expectedMusic.current.kind, expectedMusic.current.name,
+            expectedMusic.current.playing, showStateRef.current.autoDirector,
+          ])}
           offlineExportHost={createOfflineExportHost()}
         />
       )}

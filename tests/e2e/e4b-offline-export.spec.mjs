@@ -241,6 +241,10 @@ test('E4b Offline Export real UI click-through + WebCodecs MP4/WebM export: exac
       const c = document.querySelector('canvas');
       return { w: c?.width ?? 0, h: c?.height ?? 0 };
     })();
+    const { codecProbe } = await window.stageforgeProbe.loadOfflineExportKit();
+    const advertisedAudioMode = (await codecProbe.probeOfflineExportCodecs({
+      width: 1280, height: 720, fpsPreset: '30', includeAudio: true, sampleRate: 48_000, numberOfChannels: 2,
+    })).audioMode;
 
     const res = await window.stageforgeProbe.runOfflineExportForTest(
       {
@@ -344,6 +348,7 @@ test('E4b Offline Export real UI click-through + WebCodecs MP4/WebM export: exac
       for (let i = 0; i < beat0End; i++) beat0Sq += ch0[i] * ch0[i];
       audioCheck = {
         durationSec: decoded.duration,
+        framesPerChannel: decoded.length,
         channels: decoded.numberOfChannels,
         rms: Math.sqrt(sq / Math.max(1, ch0.length)),
         beat0Rms: Math.sqrt(beat0Sq / Math.max(1, beat0End)),
@@ -355,6 +360,7 @@ test('E4b Offline Export real UI click-through + WebCodecs MP4/WebM export: exac
       container: res.container,
       videoCodec: res.videoCodec,
       audioMode: res.audioMode,
+      advertisedAudioMode,
       width: res.width,
       height: res.height,
       frameCount: res.frameCount,
@@ -386,6 +392,13 @@ test('E4b Offline Export real UI click-through + WebCodecs MP4/WebM export: exac
   expect(outcome.videoMeta.meanLuma).toBeGreaterThan(0.002);
   // Audio duration matches 1.5 s within 1 video frame + 1 AAC/Opus priming frame (~60 ms) and starts cleanly on beat 0.
   expect(outcome.audioCheck).not.toBeNull();
+  if (outcome.advertisedAudioMode === 'aac') {
+    expect(outcome.container).toBe('mp4');
+    expect(outcome.audioMode).toBe('aac');
+  }
+  if (outcome.audioMode === 'aac') {
+    expect(outcome.audioCheck.framesPerChannel).toBe(72_000);
+  }
   expect(Math.abs(outcome.audioCheck.durationSec - 1.5)).toBeLessThanOrEqual(0.06);
   expect(Math.abs(outcome.audioCheck.durationSec - outcome.videoMeta.duration)).toBeLessThanOrEqual(0.06);
   expect(outcome.audioCheck.rms).toBeGreaterThan(0.005);
@@ -395,6 +408,58 @@ test('E4b Offline Export real UI click-through + WebCodecs MP4/WebM export: exac
   expect(outcome.camDrift).toBeLessThan(0.05);
   expect(outcome.interlockAfter).toBe(false);
   expect(outcome.dmxArmedAfter).toBe(false);
+  // Force uncertainty only at AAC calibration decode. The new rate/channel
+  // combination cannot use the successful 48 kHz stereo calibration above.
+  const fallback = await page.evaluate(async () => {
+    const probe = window.stageforgeProbe;
+    const { codecProbe } = await probe.loadOfflineExportKit();
+    const rate = 44_100;
+    const capability = await codecProbe.probeOfflineExportCodecs({
+      width: 1280, height: 720, fpsPreset: '24', includeAudio: true,
+      sampleRate: rate, strictSampleRate: true, numberOfChannels: 1,
+    });
+    if (capability.audioMode !== 'aac') return null;
+    const proto = OfflineAudioContext.prototype;
+    const saved = Object.getOwnPropertyDescriptor(proto, 'decodeAudioData');
+    let decodeCalls = 0;
+    Object.defineProperty(proto, 'decodeAudioData', {
+      configurable: true,
+      value: () => {
+        decodeCalls++;
+        return Promise.reject(new DOMException('Test calibration decode failure', 'EncodingError'));
+      },
+    });
+    try {
+      const mono = new Float32Array(rate).fill(0.25);
+      const result = await probe.runOfflineExportForTest({
+        resolution: '720p', fpsPreset: '24', durationMs: 251,
+        includeAudio: true, destination: 'memory-blob', skipAutoDownload: true,
+      }, {
+        getAudioSourceSpec: () => ({
+          kind: 'pcm', audioOffsetMs: 10,
+          track: { sampleRate: rate, numberOfChannels: 1, length: mono.length, durationMs: 1000,
+            channels: [mono], mono, byteLength: mono.byteLength },
+        }),
+      });
+      const wav = new DataView(await result.wavSidecarBlob?.slice(0, 44).arrayBuffer() ?? new ArrayBuffer(44));
+      return {
+        canceled: result.canceled, container: result.container, audioMode: result.audioMode,
+        video: result.blob?.type, wavRate: wav.getUint32(24, true), wavBytes: wav.getUint32(40, true),
+        notice: result.notices.some(notice => notice.includes('MP4 audio timing could not be verified')),
+        decodeCalls, interlockAfter: probe.captureInterlockActive(),
+      };
+    } finally {
+      if (saved) Object.defineProperty(proto, 'decodeAudioData', saved);
+      else delete proto.decodeAudioData;
+    }
+  });
+  if (fallback) {
+    expect(fallback).toEqual({
+      canceled: false, container: 'mp4', audioMode: 'wav-sidecar', video: 'video/mp4',
+      wavRate: 44_100, wavBytes: Math.round(251 * 44.1) * 2,
+      notice: true, decodeCalls: 1, interlockAfter: false,
+    });
+  }
   expect(errors).toEqual([]);
 });
 

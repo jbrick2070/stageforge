@@ -18,6 +18,7 @@ import type { SongTimelinePart } from '../audio/AudioEngine';
 import type { DemoSectionId } from '../data/demoShow';
 
 const SongPartsStrip = deferredComponent(() => import('./SongPartsStrip').then((m) => m.SongPartsStrip));
+const BuildTransportMore = deferredComponent(() => import('./EasyBuildPanel').then((m) => m.BuildTransportMore));
 
 // Popovers and floating stage banners share the toolbar's bottom edge, even when its buttons wrap.
 export function fitTransportPopovers(header: HTMLElement | null) {
@@ -155,6 +156,7 @@ interface TopBarProps {
   proAllowed?: boolean;
   onChangeUiDensity?: (density: UiDensity) => void;
   studioMode?: 'build' | 'light';
+  easyBuildOpen?: boolean;
   onOpenEasyBuild?: () => void;
   buildLabel?: 'Build' | 'Remix' | 'Change stage';
   onSelectLightMode?: () => void;
@@ -183,7 +185,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onTogglePlay, onStartDemo, onStartDemoTrack, onJumpDemoSection, onUndo, onRedo, layerMenu, linkedViews, onDesignStage, onShowFiles, onUploadAudio, onToggleMic, onToggleSystemAudio, onVolumeChange, onBpmChange,
   onToggleAutoDirector, onToggleAudioReactive, onSelectCamera, onToggleRigDrawer,
   onToggleDmxDrawer, onTogglePsnPanel, onToggleShowControl, onToggleCostModal, onToggleCinemaMode, onToggleMeasure, onOpenPreflight, helpOpen = false, onToggleHelp, captureOpen = false, captureRecording = false, onToggleCapture, audioOpenRequest, displaySettings,
-  uiDensity = 'full', proAllowed = true, onChangeUiDensity, studioMode = 'light', onOpenEasyBuild, buildLabel = 'Build', onSelectLightMode, onWalkInVr,
+  uiDensity = 'full', proAllowed = true, onChangeUiDensity, studioMode = 'light', easyBuildOpen = false, onOpenEasyBuild, buildLabel = 'Build', onSelectLightMode, onWalkInVr,
 }) => {
   const fps = useLive(fpsStore);
   const audio = useLive(audioStore);
@@ -202,6 +204,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   const showsButtonRef = useRef<HTMLButtonElement>(null);
   const [showsOpen, setShowsOpen] = useState(false);
   const focused = uiDensity === 'focused';
+  const buildToolsEligible = focused && !proAllowed && easyBuildOpen;
   const lastAudioRequestRef = useRef(0);
   useEffect(() => {
     if (!audioOpenRequest || audioOpenRequest === lastAudioRequestRef.current || cinemaMode) return;
@@ -674,7 +677,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   ) : null;
 
   return (
-    <header ref={fitTransportPopovers} className="stage-transport" data-ui-density={uiDensity}>
+    <header ref={fitTransportPopovers} className="stage-transport" data-ui-density={uiDensity}
+      data-compact-build={buildToolsEligible || undefined}>
       <div className="transport-brand">
         <Layers aria-hidden="true" />
         <div>
@@ -999,7 +1003,12 @@ export const TopBar: React.FC<TopBarProps> = ({
             aria-pressed={autoDirector} onClick={onToggleAutoDirector}><Sparkles /><span>Auto-LD</span></button>
         )}
       </div>
-      <nav className="transport-tools" aria-label="View and production tools">
+      {buildToolsEligible && (
+        <ErrorBoundary label="Build transport tools" fallback={null}>
+          <BuildTransportMore captureRecording={captureRecording} />
+        </ErrorBoundary>
+      )}
+      <nav id="transport-tools" className="transport-tools" aria-label="View and production tools">
         <button type="button" className="transport-btn" aria-label="Undo document edit"
           title="Undo document edit (Ctrl/⌘+Z)" disabled={!onUndo} onClick={onUndo}><Undo2 /></button>
         <button type="button" className="transport-btn" aria-label="Redo document edit"

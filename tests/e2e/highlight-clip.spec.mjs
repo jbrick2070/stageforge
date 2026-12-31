@@ -29,6 +29,42 @@ function makeBeatGridWav(durationSec, amplitudeForBar = () => 30000) {
   return wav;
 }
 
+for (const failure of ['preflight request failed', 'browser lacks WebCodecs']) {
+  test(`Easy Clip warning distinguishes ${failure}`, async ({ page }) => {
+    let blockedRequests = 0;
+    if (failure === 'preflight request failed') {
+      await page.route(/\/(?:assets\/offlineExport-[^/?]+[.]js|src\/capture\/offlineExport[.]ts)(?:[?]|$)/, async (route) => {
+        blockedRequests++;
+        await route.abort('failed');
+      });
+    } else {
+      await page.addInitScript(() => {
+        Object.defineProperty(window, 'VideoEncoder', { configurable: true, value: undefined });
+      });
+    }
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/?probe&no-sw&ui=focused');
+    await page.getByTestId('mode-rail-build').click();
+    await page.getByTestId('easy-kit-club').click();
+    await page.getByTestId('easy-make-clip').click();
+    const clip = page.getByTestId('easy-clip-panel');
+    await expect(clip).toBeVisible();
+    const unsupported = clip.getByText("This browser can't make a clip. Try Chrome or Edge.", { exact: true });
+    const error = page.getByTestId('offline-export-error');
+    if (failure === 'preflight request failed') {
+      await expect(error).toContainText(/failed.*(?:fetch|load|module)|importing a module script failed/i);
+      expect(blockedRequests).toBeGreaterThan(0);
+      await expect(unsupported).toHaveCount(0);
+    } else {
+      await expect(unsupported).toBeVisible();
+      await expect(error).toHaveCount(0);
+    }
+    await expect(page.getByTestId('easy-clip-export')).toBeDisabled();
+    await expect(page.getByTestId('offline-export-result')).toHaveCount(0);
+  });
+}
+
 test('Easy Build Make a phone clip opens highlight clip box and exports 10s 9:16 clip from drop', async ({ page }) => {
   test.setTimeout(150_000);
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -90,6 +126,11 @@ test('Easy Build Make a phone clip opens highlight clip box and exports 10s 9:16
   await page.getByTestId('easy-clip-more').click();
   await expect(page.getByTestId('offline-duration-input')).toBeVisible();
   await expect(page.getByTestId('offline-duration-input')).not.toHaveValue('10');
+  const capability = page.getByTestId('offline-codec-capability');
+  await expect(capability).toContainText(/MP4|WebM/i);
+  if ((await capability.textContent()).includes('+ AAC')) {
+    await expect(page.getByTestId('offline-aac-timing-notice')).toContainText('separate WAV');
+  }
 });
 
 test('Sprint 176: Listen plays and auto-stops near song end and on short song; Share clip appears without file picker', async ({ page }) => {
@@ -105,7 +146,9 @@ test('Sprint 176: Listen plays and auto-stops near song end and on short song; S
     });
     Object.defineProperty(navigator, 'share', {
       configurable: true,
-      value: async () => {},
+      value: async ({ files }) => {
+        window.__sharedEasyClipTypes = files.map(file => file.type);
+      },
     });
   });
 
@@ -151,10 +194,85 @@ test('Sprint 176: Listen plays and auto-stops near song end and on short song; S
   await expect(listenBtn).toHaveText('Listen', { timeout: 14_000 });
 
   // Export without showSaveFilePicker -> returns blob -> Share clip button appears
-  await expect(page.getByTestId('easy-clip-export')).toBeEnabled({ timeout: 25_000 });
-  await page.getByTestId('easy-clip-export').click();
+  const exportButton = page.getByTestId('easy-clip-export');
+  await expect(exportButton).toBeEnabled({ timeout: 25_000 });
+  const aacAdvertised = await page.getByTestId('offline-aac-timing-notice').isVisible();
+  if (aacAdvertised) {
+    await expect(page.getByTestId('offline-aac-timing-notice')).toContainText('separate WAV');
+  }
+  await page.evaluate(() => {
+    const video = VideoEncoder.isConfigSupported;
+    const proto = OfflineAudioContext.prototype;
+    const decode = Object.getOwnPropertyDescriptor(proto, 'decodeAudioData');
+    const originalDecode = proto.decodeAudioData;
+    const counts = { probes: 0, disabledChanges: 0, calibrationDecodes: 0 };
+    VideoEncoder.isConfigSupported = function (...args) {
+      counts.probes++;
+      return Reflect.apply(video, this, args);
+    };
+    Object.defineProperty(proto, 'decodeAudioData', {
+      configurable: true,
+      value: function (bytes, ...args) {
+        const type = bytes.byteLength >= 8 ? new DataView(bytes).getUint32(4) : 0;
+        if (type === 0x66747970) { // Calibration's synthetic audio-only MP4, never the source WAV.
+          counts.calibrationDecodes++;
+          return Promise.reject(new DOMException('Test AAC timing fallback', 'EncodingError'));
+        }
+        return Reflect.apply(originalDecode, this, [bytes, ...args]);
+      },
+    });
+    const observer = new MutationObserver((records) => { counts.disabledChanges += records.length; });
+    observer.observe(document.querySelector('[data-testid="easy-clip-export"]'), {
+      attributes: true, attributeFilter: ['disabled'],
+    });
+    window.__easyClipProbe = {
+      counts,
+      finishSlider: () => { observer.disconnect(); VideoEncoder.isConfigSupported = video; },
+      restoreDecode: () => {
+        if (decode) Object.defineProperty(proto, 'decodeAudioData', decode);
+        else delete proto.decodeAudioData;
+      },
+    };
+  });
+  await slider.press('Home');
+  await expect(slider).toHaveValue('0');
+  await slider.press('ArrowRight');
+  await expect(slider).not.toHaveValue('0');
+  await slider.fill(maxVal);
+  const activity = await page.evaluate(async () => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const probe = window.__easyClipProbe;
+    probe.finishSlider();
+    return probe.counts;
+  });
+  expect(activity).toEqual({ probes: 0, disabledChanges: 0, calibrationDecodes: 0 });
+  await expect(exportButton).toBeEnabled();
+  await exportButton.click();
   await expect(page.getByTestId('offline-export-result')).toContainText(/1080×1920/, { timeout: 120_000 });
-  await expect(page.getByTestId('easy-clip-share')).toBeVisible();
+  const calibrationDecodes = await page.evaluate(() => {
+    const probe = window.__easyClipProbe;
+    probe.restoreDecode();
+    return probe.counts.calibrationDecodes;
+  });
+  const sharing = page.getByTestId('easy-clip-share');
+  await expect(sharing).toBeVisible();
+  const sidecarSaved = (await page.getByTestId('offline-export-result').textContent()).includes('audio in separate WAV');
+  if (aacAdvertised) {
+    expect(calibrationDecodes).toBe(1);
+    expect(sidecarSaved).toBe(true);
+    await expect(page.getByTestId('offline-export-notices')).toContainText('MP4 audio timing could not be verified');
+  }
+  if (sidecarSaved) {
+    for (const [name, extension] of [['Save video', /\.(mp4|webm)$/], ['Save WAV audio', /\.wav$/]]) {
+      const save = page.getByRole('button', { name, exact: true });
+      const [download] = await Promise.all([page.waitForEvent('download', event => extension.test(event.suggestedFilename())), save.click()]);
+      expect(download.suggestedFilename()).toMatch(extension);
+    }
+  }
+  await sharing.click();
+  const types = await page.evaluate(() => window.__sharedEasyClipTypes);
+  expect(types[0]).toMatch(/^video\/(mp4|webm)$/);
+  expect(types.slice(1)).toEqual(sidecarSaved ? ['audio/wav'] : []);
 });
 
 test('Sprint 176: outputsLive warns before exporting and hides Listen', async ({ page }) => {

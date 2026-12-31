@@ -55,6 +55,7 @@ import type { RenderSettings } from '../engine/renderSettings';
 import { buildOfflineLtcTrackMap, stripLtcChannelFromPcm, type OfflineLtcTrackMap } from '../showControl/ltc/ltcTrackMap';
 import { decodeLtcChannel, type LtcDecodedFrame } from '../showControl/ltc/ltcDecoder';
 import * as Mp4Muxer from './vendor/mp4Muxer.mjs';
+import { AAC_BLOCK_SAMPLES, AAC_LEAD_SAMPLES, AAC_TAIL_SAMPLES, calibrateAacPresentation } from './aacPresentation';
 import * as WebmMuxer from './vendor/webmMuxer.mjs';
 
 /**
@@ -661,6 +662,33 @@ export function createSerializedStreamSink(params: {
 
 const MEMORY_SINK_PAGE_BYTES = 4 * 1024 * 1024;
 
+/** Reserve the actual sidecar size before creating any output buffers. The video sink enforces the remaining cap on writes. */
+export function checkOfflineBlobBudget(params: {
+  readonly sinkKind: OutputSink['kind'];
+  readonly durationMs: number;
+  readonly videoBitrate: number;
+  readonly muxedAudioBitrate: number;
+  readonly aacPaddingMs: number;
+  readonly wavBytes: number;
+}): number {
+  const { sinkKind, durationMs, videoBitrate, muxedAudioBitrate, aacPaddingMs } = params;
+  // Desktop writes any WAV directly to disk. A browser file-picker stream still builds its WAV as a Blob.
+  if (sinkKind === 'desktop-stream') return OFFLINE_WEB_BLOB_MAX_BYTES;
+  const { wavBytes } = params;
+  const videoBytes = sinkKind === 'memory-blob'
+    ? projectOfflineOutputBytes(videoBitrate, muxedAudioBitrate, durationMs)
+      + projectOfflineOutputBytes(0, muxedAudioBitrate, aacPaddingMs)
+    : 0;
+  if (videoBytes + wavBytes > OFFLINE_WEB_BLOB_MAX_BYTES) {
+    const output = wavBytes > 0
+      ? (sinkKind === 'memory-blob' ? 'The video and separate WAV together exceed' : 'The separate WAV exceeds')
+      : 'The in-memory video exceeds';
+    const resolution = sinkKind === 'memory-blob' && videoBytes > 0 ? ' or choose a lower video resolution' : '';
+    throw new Error(`${output} the 512 MiB in-memory export limit. Shorten the export${resolution}, or use StageForge Desktop.`);
+  }
+  return OFFLINE_WEB_BLOB_MAX_BYTES - wavBytes;
+}
+
 /**
  * Bounded in-memory sink for the web fallback. Muxers write through a positional `StreamTarget`
  * into lazily allocated 4 MiB pages, and every write is checked against `maxBytes` BEFORE any
@@ -859,13 +887,13 @@ function createChunkedWavBlob(
   if (layout.totalBytes <= WAV_STREAM_CHUNK_BYTES) {
     return new Blob([encodePcmTrackToWavBytes(track, maxDurationMs, startOffsetMs) as Uint8Array<ArrayBuffer>], { type: 'audio/wav' });
   }
-  const parts: Uint8Array<ArrayBuffer>[] = [encodeWavHeader(layout) as Uint8Array<ArrayBuffer>];
+  // Blob parts compose without retaining a second set of all PCM byte arrays.
+  const parts: Blob[] = [new Blob([encodeWavHeader(layout) as Uint8Array<ArrayBuffer>])];
   const framesPerChunk = Math.max(1, Math.floor(WAV_STREAM_CHUNK_BYTES / layout.blockAlign));
   for (let frameStart = 0; frameStart < layout.frameCount; frameStart += framesPerChunk) {
     const count = Math.min(framesPerChunk, layout.frameCount - frameStart);
-    parts.push(
-      encodePcmChunkToInt16Bytes(track, frameStart, count, layout.sampleShift, layout.numChannels) as Uint8Array<ArrayBuffer>,
-    );
+    const chunk = encodePcmChunkToInt16Bytes(track, frameStart, count, layout.sampleShift, layout.numChannels);
+    parts.push(new Blob([chunk as Uint8Array<ArrayBuffer>]));
   }
   return new Blob(parts, { type: 'audio/wav' });
 }
@@ -1609,6 +1637,39 @@ function clonePcmOwnedAllocationBytes(src: Pick<OfflinePcmTrack, 'channels' | 'm
 function isSpectacleRuntimeActive(spectacle: OfflineSessionHost['spectacle']): boolean {
   if (!spectacle) return false;
   return typeof spectacle.isActive === 'function' ? Boolean(spectacle.isActive()) : true;
+}
+
+/** Read the whole export window so preflight and the click-time picker use the same audio selection as rendering. */
+export function resolveOfflineExportAudio(
+  host: OfflineExportHost,
+  startMs: number,
+  durationMs: number,
+  includeAudio: boolean,
+  hasSpectacle = isSpectacleRuntimeActive(host.getOfflineSessionHost()?.spectacle),
+) {
+  const getAudioSpec = createAudioSpecResolver(host);
+  const rawAudioSpec = getAudioSpec(startMs);
+  const audioSpec = includeAudio ? rawAudioSpec : { kind: 'none' as const };
+  const ltcCfg = host.getOfflineLtc?.();
+  const audioLtc = ltcCfg?.config;
+  const tlCtx = listMidWindowAudioTransitions(host, startMs, durationMs);
+  const ltcCues = listOfflineProgramLtcCues(getAudioSpec, rawAudioSpec, audioLtc, startMs, durationMs, tlCtx.musicTransitions);
+  const useOfflineProgramLtc = ltcCues.length > 0;
+  const wantAudio = includeAudio && (rawAudioSpec.kind !== 'none' || tlCtx.hasPlayingLaterCue || hasSpectacle);
+  const pcm = rawAudioSpec.kind === 'pcm' ? rawAudioSpec : (ltcCues[0]?.spec.kind === 'pcm' ? ltcCues[0].spec : null);
+  const rawChannels = pcm?.track.numberOfChannels ?? 2;
+  const probeChannels = pcm && !tlCtx.transitions.length && !hasSpectacle
+    ? Math.max(1, Math.min(2, rawChannels - (useOfflineProgramLtc ? 1 : 0)))
+    : 2;
+  return {
+    getAudioSpec, rawAudioSpec, audioSpec, ltcCfg, audioLtc, tlCtx, ltcCues, useOfflineProgramLtc, wantAudio,
+    codecAudio: {
+      includeAudio: wantAudio,
+      sampleRate: pcm?.track.sampleRate ?? OFFLINE_DEFAULT_SAMPLE_RATE,
+      strictSampleRate: Boolean(pcm),
+      numberOfChannels: probeChannels,
+    },
+  };
 }
 
 /** Throw a consistent 256 MiB PCM memory ceiling error when live + new bytes exceed `OFFLINE_PCM_MAX_BYTES`. */
@@ -3213,32 +3274,14 @@ export async function runOfflineExport(
     const hasSpectacle = isSpectacleRuntimeActive(sessionHost.spectacle);
 
     // Probe WebCodecs via `isConfigSupported` (`EL10`, zero UA sniffing) using a single cue snapshot (`R12-M3`).
-    const getAudioSpec = createAudioSpecResolver(host);
-    const rawAudioSpec = getAudioSpec(startMs);
-    const includeAudio = options.includeAudio !== false;
-    const audioSpec = includeAudio ? rawAudioSpec : { kind: 'none' as const };
-    const ltcCfg = host.getOfflineLtc?.();
-    const audioLtc = ltcCfg?.config;
-    const tlCtx = listMidWindowAudioTransitions(host, startMs, durationMs);
-    const { transitions, musicTransitions, hasPlayingLaterCue, hasPreCutMusicChange } = tlCtx;
-    // R6-H2 / R7-M1 / R8-M4 / R12-M3: Enumerate ALL file/PCM cue segments in window using the cached cue snapshot.
-    const ltcCues = listOfflineProgramLtcCues(getAudioSpec, rawAudioSpec, audioLtc, startMs, durationMs, musicTransitions);
-    const useOfflineProgramLtc = ltcCues.length > 0;
-    const wantAudio = includeAudio && (audioSpec.kind !== 'none' || hasPlayingLaterCue || (hasSpectacle && hasPreCutMusicChange) || hasSpectacle);
-    const probePcmSpec = rawAudioSpec.kind === 'pcm' ? rawAudioSpec : (ltcCues[0]?.spec.kind === 'pcm' ? ltcCues[0].spec : null);
-    const probeSampleRate = probePcmSpec ? probePcmSpec.track.sampleRate : OFFLINE_DEFAULT_SAMPLE_RATE;
-    const rawPcmChannels = probePcmSpec ? probePcmSpec.track.numberOfChannels : 2;
-    const probeChannels = probePcmSpec && transitions.length === 0 && !hasSpectacle
-      ? Math.max(1, Math.min(2, useOfflineProgramLtc ? Math.max(1, rawPcmChannels - 1) : rawPcmChannels))
-      : 2;
+    const {
+      getAudioSpec, rawAudioSpec, audioSpec, ltcCfg, audioLtc, tlCtx, ltcCues, useOfflineProgramLtc, wantAudio, codecAudio,
+    } = resolveOfflineExportAudio(host, startMs, durationMs, options.includeAudio !== false, hasSpectacle);
     const codecCap = await probeOfflineExportCodecs({
       width: ledger.width,
       height: ledger.height,
       fpsPreset: options.fpsPreset,
-      includeAudio: wantAudio,
-      sampleRate: probeSampleRate,
-      strictSampleRate: Boolean(probePcmSpec),
-      numberOfChannels: probeChannels,
+      ...codecAudio,
     });
     if (!codecCap.available || !codecCap.container || !codecCap.videoCodec || !codecCap.muxerVideoCodec) {
       throw new Error(codecCap.reason ?? 'Offline export is unavailable in this browser. Use Real-Time Recording instead.');
@@ -3251,7 +3294,6 @@ export async function runOfflineExport(
     heightForCancel = codecCap.height;
     videoCodecForCancel = codecCap.videoCodec;
     audioModeForCancel = codecCap.audioMode;
-    if (codecCap.audioNotice) notices.push(codecCap.audioNotice);
 
     // 4. Validate pre-opened Web file picker container match (`M3`) & select bounded output sink BEFORE heavy work.
     if (unclaimedWebStream && options.webExpectedContainer && options.webExpectedContainer !== container) {
@@ -3333,20 +3375,18 @@ export async function runOfflineExport(
           '4K offline export requires streaming disk output (StageForge Desktop or a browser supporting showSaveFilePicker). Choose 1080p or 720p for in-memory web export.',
         );
       }
-      const audioBitrateForBudget = codecCap.audioMode === 'aac' || codecCap.audioMode === 'opus' ? codecCap.audioBitrate : 0;
-      const projectedBytes = projectOfflineOutputBytes(codecCap.videoBitrate, audioBitrateForBudget, durationMs);
-      const allowedMs = maxWebBlobDurationMs(codecCap.videoBitrate, audioBitrateForBudget);
-      if (durationMs > allowedMs) {
+      // Check the minimum viable output now, then reserve the actual audio format after calibration.
+      const projectedBytes = projectOfflineOutputBytes(codecCap.videoBitrate, 0, durationMs);
+      const allowedMs = maxWebBlobDurationMs(codecCap.videoBitrate, 0);
+      if (durationMs > allowedMs || projectedBytes > OFFLINE_WEB_BLOB_MAX_BYTES) {
         const projectedMiB = Math.round(projectedBytes / (1024 * 1024));
         const limitMiB = Math.round(OFFLINE_WEB_BLOB_MAX_BYTES / (1024 * 1024));
         throw new Error(
           `In-memory web export is limited to about ${Math.max(1, Math.floor(allowedMs / 1000))} s at this resolution (projected ${projectedMiB} MiB exceeds the ${limitMiB} MiB limit). Choose a shorter duration or a lower resolution, or use StageForge Desktop or a file-picker browser for longer exports.`,
         );
       }
-      sink = createBoundedMemoryBlobSink(suggestedFileName);
     }
 
-    const activeSink = sink;
     const clock = new OfflineClock(durationMs, fpsSpec);
     const totalFrames = clock.totalFrames;
     const emitProgress = (
@@ -3362,7 +3402,7 @@ export async function runOfflineExport(
         percent: totalFrames > 0 ? Math.min(100, Math.round((frameIndex / totalFrames) * 100)) : 0,
         elapsedWallMs: performance.now() - startedAtWall,
         mediaMs,
-        writtenBytes: activeSink.getWrittenBytes(),
+        writtenBytes: sink?.getWrittenBytes() ?? 0,
         detail,
       });
     };
@@ -3399,10 +3439,13 @@ export async function runOfflineExport(
     // 6. Initialize vendored MIT muxer + WebCodecs VideoEncoder (& optional AudioEncoder).
     const audioChannels = pcmTrack ? Math.max(1, Math.min(2, pcmTrack.numberOfChannels)) : 2;
     const audioSampleRate = pcmTrack ? pcmTrack.sampleRate : codecCap.audioSampleRate;
-    let activeAudioMode = codecCap.audioMode;
+    let activeAudioMode: OfflineCodecProbeResult['audioMode'] = pcmTrack ? codecCap.audioMode : 'none';
     let activeAudioCodec = codecCap.audioCodec;
     let activeAudioBitrate = codecCap.audioBitrate;
-    if (pcmTrack && (audioChannels !== probeChannels || audioSampleRate !== codecCap.audioSampleRate) && (activeAudioMode === 'aac' || activeAudioMode === 'opus')) {
+    let activeAudioNotice = pcmTrack && codecCap.audioMode === 'wav-sidecar'
+      ? 'WebCodecs could not embed audio in this video format.'
+      : pcmTrack ? codecCap.audioNotice : undefined;
+    if (pcmTrack && (audioChannels !== codecAudio.numberOfChannels || audioSampleRate !== codecCap.audioSampleRate) && (activeAudioMode === 'aac' || activeAudioMode === 'opus')) {
       const reprobed = await probeOfflineExportCodecs({
         width: ledger.width,
         height: ledger.height,
@@ -3417,19 +3460,49 @@ export async function runOfflineExport(
         activeAudioCodec = reprobed.audioCodec;
         activeAudioBitrate = reprobed.audioBitrate;
         audioModeForCancel = activeAudioMode;
-        if (reprobed.audioNotice) notices.push(reprobed.audioNotice);
+        activeAudioNotice = activeAudioMode === 'wav-sidecar'
+          ? 'WebCodecs could not embed audio in this video format.'
+          : reprobed.audioNotice;
       } else {
         // Never retain an audio codec rejected for the stripped PCM channel count / sample rate;
         // keep the already-opened video container and fall back cleanly to a synchronized WAV sidecar.
         activeAudioMode = 'wav-sidecar';
         activeAudioCodec = null;
         audioModeForCancel = activeAudioMode;
-        notices.push(
-          `Muxed ${codecCap.audioMode.toUpperCase()} (${audioChannels} ch @ ${audioSampleRate} Hz) is unavailable after stripping the LTC channel; saving synchronized WAV sidecar.`,
-        );
+        activeAudioNotice = `Muxed ${codecCap.audioMode.toUpperCase()} (${audioChannels} ch @ ${audioSampleRate} Hz) is unavailable for the prepared audio. The video has no embedded audio.`;
       }
     }
+    const audioSr = pcmTrack?.sampleRate ?? audioSampleRate;
+    const totalAudioSamples = pcmTrack ? Math.round((durationMs / 1000) * audioSr) : 0;
+    let aacMediaStart: number | null = null;
+    if (pcmTrack && activeAudioMode === 'aac') {
+      emitProgress('preparing', 0, 0, 'Checking MP4 audio timing…');
+      if (activeAudioCodec && totalAudioSamples > 0) {
+        aacMediaStart = await calibrateAacPresentation({
+          codec: activeAudioCodec, sampleRate: audioSampleRate, numberOfChannels: audioChannels, bitrate: activeAudioBitrate,
+        }, signal);
+      }
+      throwIfAborted(signal);
+      if (aacMediaStart === null) {
+        activeAudioMode = 'wav-sidecar';
+        activeAudioCodec = null;
+        audioModeForCancel = activeAudioMode;
+        activeAudioNotice = 'MP4 audio timing could not be verified. The video has no embedded audio.';
+      }
+    }
+    if (activeAudioNotice) notices.push(activeAudioNotice);
     const useMuxedAudio = Boolean(pcmTrack && (activeAudioMode === 'aac' || activeAudioMode === 'opus'));
+    const maxVideoBlobBytes = checkOfflineBlobBudget({
+      sinkKind: sink?.kind ?? 'memory-blob',
+      durationMs,
+      videoBitrate: codecCap.videoBitrate,
+      muxedAudioBitrate: useMuxedAudio ? activeAudioBitrate : 0,
+      aacPaddingMs: aacMediaStart === null ? 0 : ((AAC_LEAD_SAMPLES + AAC_TAIL_SAMPLES + AAC_BLOCK_SAMPLES) * 1000) / audioSr,
+      wavBytes: pcmTrack && activeAudioMode === 'wav-sidecar' && !desktopBridge
+        ? resolveWavEncodeLayout(pcmTrack, durationMs, effectiveAudioOffsetMs).totalBytes : 0,
+    });
+    sink ??= createBoundedMemoryBlobSink(suggestedFileName, maxVideoBlobBytes);
+    const activeSink = sink;
 
     let addVideoChunk: (chunk: EncodedVideoChunk, meta?: EncodedVideoChunkMetadata) => void;
     let addAudioChunk: (chunk: EncodedAudioChunk, meta?: EncodedAudioChunkMetadata) => void;
@@ -3459,6 +3532,9 @@ export async function runOfflineExport(
           : {}),
         fastStart: false,
         firstTimestampBehavior: 'strict',
+        ...(aacMediaStart === null ? {} : {
+          audioPresentation: { mediaStartSamples: aacMediaStart, durationSamples: totalAudioSamples },
+        }),
       });
       addVideoChunk = (chunk, meta) => muxer.addVideoChunk(chunk, meta);
       addAudioChunk = (chunk, meta) => muxer.addAudioChunk(chunk, meta);
@@ -3535,15 +3611,15 @@ export async function runOfflineExport(
 
     // 7 & 8. Execute the single shared offline pre-encode frame pump (`H2`/`M1`/`M2`/`M4`) feeding WebCodecs encoders.
     const keyframeIntervalFrames = Math.max(1, Math.round((fpsSpec.num / fpsSpec.den) * OFFLINE_KEYFRAME_INTERVAL_SEC));
-    const audioSr = pcmTrack?.sampleRate ?? audioSampleRate;
-    const totalAudioSamples = pcmTrack ? Math.round((durationMs / 1000) * audioSr) : 0;
     const sampleShift = Math.round((effectiveAudioOffsetMs / 1000) * audioSr);
-    const audioChunkFrames = 1024;
+    const audioLeadSamples = aacMediaStart === null ? 0 : AAC_LEAD_SAMPLES;
+    const audioTailSamples = aacMediaStart === null ? 0 : AAC_TAIL_SAMPLES;
+    const audioEncodeSamples = audioLeadSamples + totalAudioSamples + audioTailSamples;
     let nextAudioSample = 0;
 
     const encodeAudioUpToSample = async (targetSample: number) => {
       if (!audioEncoder || !pcmTrack) return;
-      const limit = Math.min(totalAudioSamples, targetSample);
+      const limit = Math.min(audioEncodeSamples, targetSample);
       while (nextAudioSample < limit) {
         throwIfAborted(signal);
         if (encoderFatalError) throw encoderFatalError;
@@ -3557,17 +3633,17 @@ export async function runOfflineExport(
         );
         await activeSink.waitBackpressure(signal);
 
-        const count = Math.min(audioChunkFrames, totalAudioSamples - nextAudioSample);
+        const count = Math.min(AAC_BLOCK_SAMPLES, audioEncodeSamples - nextAudioSample);
         const planar = new Float32Array(count * audioChannels);
-        const srcStart = nextAudioSample + sampleShift;
+        const programStart = nextAudioSample - audioLeadSamples;
+        const srcStart = programStart + sampleShift;
         for (let c = 0; c < audioChannels; c++) {
           const srcCh = pcmTrack.channels[c] ?? pcmTrack.channels[0];
           const dstBase = c * count;
-          const validDstStart = srcStart < 0 ? Math.min(count, -srcStart) : 0;
-          const readStart = Math.max(0, srcStart);
-          const avail = Math.max(0, Math.min(count - validDstStart, srcCh.length - readStart));
-          if (avail > 0) {
-            planar.set(srcCh.subarray(readStart, readStart + avail), dstBase + validDstStart);
+          const first = Math.max(0, -programStart, -srcStart);
+          const last = Math.min(count, totalAudioSamples - programStart, srcCh.length - srcStart);
+          if (last > first) {
+            planar.set(srcCh.subarray(srcStart + first, srcStart + last), dstBase + first);
           }
         }
         const timestampUs = Math.round((nextAudioSample / audioSr) * 1_000_000);
@@ -3638,7 +3714,7 @@ export async function runOfflineExport(
         }
         if (audioEncoder && pcmTrack) {
           const targetSample = Math.ceil(((tick.timestampUs + tick.durationUs) / 1_000_000) * audioSr);
-          await encodeAudioUpToSample(targetSample);
+          await encodeAudioUpToSample(Math.min(totalAudioSamples, targetSample) + audioLeadSamples);
         }
         emitProgress('rendering', tick.frameIndex + 1, tick.nowMs);
         if (tick.frameIndex % 2 === 1) {
@@ -3647,10 +3723,10 @@ export async function runOfflineExport(
       },
     });
 
-    // 9. Encode any remaining audio tail samples up to exact export duration.
-    if (audioEncoder && pcmTrack && nextAudioSample < totalAudioSamples) {
+    // 9. Encode remaining program audio and the AAC exit padding.
+    if (audioEncoder && pcmTrack && nextAudioSample < audioEncodeSamples) {
       emitProgress('encoding-audio', totalFrames, durationMs, 'Finishing audio track…');
-      await encodeAudioUpToSample(totalAudioSamples);
+      await encodeAudioUpToSample(audioEncodeSamples);
     }
 
     // 10. Flush encoders, finalize muxer, flush disk stream (fsync + atomic rename).

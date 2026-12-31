@@ -272,13 +272,30 @@ function decodeText(bytes: Uint8Array, label: string): string {
 /** Cooperative async CSV row splitter used when `options.yieldTurn` is active so inline tokenization honors FL9 timeout (`R7-M8`). */
 async function parseCsvRowsAsync(text: string, maxRows: number, options: DroneImportOptions): Promise<string[][]> {
   if (!options.yieldTurn) return parseCsvRows(text, maxRows);
-  const firstLine = text.slice(0, text.indexOf('\n') >= 0 ? text.indexOf('\n') : text.length);
-  const delim = (firstLine.match(/;/g)?.length ?? 0) > (firstLine.match(/,/g)?.length ?? 0) ? ';' : ',';
+  const checkpointChars = 16_384;
+  let nextCheckpoint = checkpointChars;
+  let semicolons = 0;
+  let commas = 0;
+  // Match the synchronous first-line heuristic, including separators inside quotes.
+  for (let n = 0; n < text.length; n++) {
+    const c = text.charCodeAt(n);
+    if (c === 10) break;
+    if (c === 59) semicolons++;
+    else if (c === 44) commas++;
+    if (n + 1 >= nextCheckpoint) {
+      nextCheckpoint = n + 1 + checkpointChars;
+      await yieldIfInline(options);
+    }
+  }
+  const delim = semicolons > commas ? ';' : ',';
   const rows: string[][] = [];
   let row: string[] = [];
   let field = '';
   let quoted = false;
   let i = text.charCodeAt(0) === 0xfeff ? 1 : 0;
+  const earlyEnd = i + 4 * checkpointChars;
+  nextCheckpoint = i + checkpointChars;
+  let nextFieldCheck = nextCheckpoint;
   const end = text.length;
   const endRow = () => {
     row.push(field);
@@ -297,10 +314,19 @@ async function parseCsvRowsAsync(text: string, maxRows: number, options: DroneIm
       } else field += c;
     } else if (c === '"' && field === '') quoted = true;
     else if (c === delim) { row.push(field); field = ''; }
-    else if (c === '\n') {
-      endRow();
-      if ((rows.length & 2047) === 0) await yieldIfInline(options);
-    } else if (c !== '\r') field += c;
+    else if (c === '\n') endRow();
+    else if (c !== '\r') field += c;
+    // Check for long fields every short chunk. Ordinary rows use wider chunks
+    // after the first four checkpoints. Escaped quotes can cross either boundary.
+    const consumed = i + 1;
+    if (consumed >= nextFieldCheck) {
+      nextFieldCheck = consumed + checkpointChars;
+      const longField = field.length >= checkpointChars;
+      if (consumed >= nextCheckpoint || longField) {
+        nextCheckpoint = consumed + (consumed < earlyEnd || longField ? checkpointChars : 4 * checkpointChars);
+        await yieldIfInline(options);
+      }
+    }
   }
   if (field !== '' || row.length) endRow();
   await yieldIfInline(options);

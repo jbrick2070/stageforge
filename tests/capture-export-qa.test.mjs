@@ -259,6 +259,50 @@ describe('R2 cancelable, bounded finalization', () => {
   });
 });
 
+test('offline audio preflight honors later cues, spectacle and the Include audio toggle', () => {
+  const getAudioSourceSpec = () => ({ kind: 'none' });
+  const opening = {
+    getAudioSourceSpec,
+    getOfflineSessionHost: () => null,
+    getCameraTrack: () => ({ timeline: { events: [{ atMs: 500, music: { kind: 'demo', playing: true } }] } }),
+  };
+  const probe = (host, start, duration, include = true) =>
+    exportMod.resolveOfflineExportAudio(host, start, duration, include).codecAudio.includeAudio;
+  assert.equal(probe(opening, 0, 600), true, 'the start is silent but the later cue requests audio');
+  assert.equal(probe(opening, 0, 500), false, 'the end boundary excludes the cue');
+  assert.equal(probe(opening, 0, 600, false), false, 'the toggle takes precedence over later cues');
+  const noCues = { getAudioSourceSpec, getOfflineSessionHost: () => null };
+  assert.equal(probe(noCues, 0, 600), false);
+  const active = { ...noCues, getOfflineSessionHost: () => ({ spectacle: { isActive: () => true } }) };
+  assert.equal(probe(active, 0, 600), true);
+  assert.equal(probe(active, 0, 600, false), false);
+});
+
+test('WAV Blob budget is based on final audio mode and limits the video sink before it allocates', () => {
+  const cap = probeMod.OFFLINE_WEB_BLOB_MAX_BYTES;
+  const durationMs = 400_000;
+  const wavBytes = probeMod.resolveWavEncodeLayout({ numberOfChannels: 2, sampleRate: 48_000, length: 1 }, durationMs).totalBytes;
+  const fallback = { durationMs, videoBitrate: 8_000_000, muxedAudioBitrate: 0, aacPaddingMs: 0, wavBytes };
+  assert.throws(() => exportMod.checkOfflineBlobBudget({ ...fallback, sinkKind: 'memory-blob' }), /video and separate WAV together/);
+  assert.equal(exportMod.checkOfflineBlobBudget({
+    ...fallback, sinkKind: 'memory-blob', muxedAudioBitrate: 192_000, aacPaddingMs: 220, wavBytes: 0,
+  }), cap, 'a viable embedded AAC export never reserves a speculative WAV');
+  assert.doesNotThrow(() => exportMod.checkOfflineBlobBudget({ ...fallback, sinkKind: 'web-fs-stream' }));
+  assert.throws(() => exportMod.checkOfflineBlobBudget({
+    ...fallback, sinkKind: 'web-fs-stream', wavBytes: cap + 1,
+  }), /separate WAV exceeds/);
+  assert.equal(exportMod.checkOfflineBlobBudget({ ...fallback, sinkKind: 'desktop-stream', wavBytes: cap + 1 }), cap);
+
+  const videoLimit = exportMod.checkOfflineBlobBudget({
+    sinkKind: 'memory-blob', videoBitrate: 100, muxedAudioBitrate: 0, aacPaddingMs: 0, durationMs: 1000, wavBytes: cap - 32,
+  });
+  assert.equal(videoLimit, 32);
+  const sink = exportMod.createBoundedMemoryBlobSink('paired.mp4', videoLimit, 16);
+  sink.createMp4Target().options.onData(new Uint8Array(33), 0);
+  assert.equal(sink.getAllocatedBytes(), 0);
+  assert.match(sink.getFatalError().message, /limit/);
+});
+
 describe('T1 renderer save routing', () => {
   const run = async (t, bridge, blob, name) => {
     mockGlobal(t, 'window', { stageforgeDesktop: bridge });

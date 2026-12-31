@@ -41,6 +41,8 @@ export async function installFakeWebXr(page, options = {}) {
       inputEvents: [],
       pulses: [],
       headPitchDeg: 0,
+      viewerCenter: null,
+      renderedViewer: null,
       headYawDeg: 0,
       reducedMotion,
       // Opt-in: `viewportScaling` lets an eye ask for a smaller picture, `minFrameMs` is the time one frame takes.
@@ -447,10 +449,24 @@ export async function installFakeWebXr(page, options = {}) {
                 transform: new FakeRigidTransform(derived.position, derived.orientation),
                 views: [eyeView('left', -0.032, referenceSpace), eyeView('right', 0.032, referenceSpace)],
               };
+              if (state.viewerCenter) {
+                const dx = state.viewerCenter.x - pose.transform.position.x;
+                const dz = state.viewerCenter.z - pose.transform.position.z;
+                const shift = ({ position, orientation }) => new FakeRigidTransform(
+                  { x: position.x + dx, y: position.y, z: position.z + dz }, orientation,
+                );
+                pose.transform = shift(pose.transform);
+                for (const view of pose.views) view.transform = shift(view.transform);
+                state.renderedViewer = {
+                  position: pose.transform.position,
+                  eyes: pose.views.map(({ eye, transform }) => ({ eye, position: transform.position })),
+                };
+              }
               if (capture) for (const view of pose.views) capture.poses.set(view, pose);
               return pose;
             },
             getPose: (space, referenceSpace) => {
+              if (space?.trackingLost) return null;
               const base = space?.pose ?? { position: { x: 0, y: 1.3, z: -0.35 }, orientation: { x: 0, y: 0, z: 0, w: 1 } };
               const derived = referenceSpace?.offset ? compose(inverse(referenceSpace.offset), base) : base;
               return { transform: new FakeRigidTransform(derived.position, derived.orientation) };
@@ -552,6 +568,7 @@ export async function installFakeWebXr(page, options = {}) {
         const frame = {
           session: this,
           getPose: (space, activeReferenceSpace) => {
+            if (space?.trackingLost) return null;
             const base = space.pose;
             const derived = activeReferenceSpace?.offset ? compose(inverse(activeReferenceSpace.offset), base) : base;
             return { transform: new FakeRigidTransform(derived.position, derived.orientation) };
@@ -686,6 +703,12 @@ export async function installFakeWebXr(page, options = {}) {
       systemExit() { return state.activeSession?.end(); },
       setVisibility(value) { state.activeSession?.setVisibility(value); },
       connectController(index = 0) { return state.activeSession?.connectController(index); },
+      setControllerTracking(index, tracked) {
+        state.activeSession.inputSources[index].targetRaySpace.trackingLost = !tracked;
+      },
+      clearGamepad(index = 0) {
+        state.activeSession.inputSources[index].gamepad = null;
+      },
       disconnectController(index = 0) {
         const session = state.activeSession;
         if (!session || index < 0 || index >= session.inputSources.length) return false;
@@ -721,6 +744,9 @@ export async function installFakeWebXr(page, options = {}) {
       clearPulses() { state.pulses.length = 0; },
       // Tilts the head: 40 means 40 degrees down, -20 means 20 degrees up.
       setHeadPitch(degreesDown) { state.headPitchDeg = Number(degreesDown) || 0; },
+      // Rendered center in the current reference space, with both eye offsets preserved.
+      setViewerCenter(x, z) { state.viewerCenter = { x, z }; },
+      renderedViewer() { return state.renderedViewer; },
       // Turns the head: 60 means 60 degrees right, -90 means 90 degrees left.
       setHeadYaw(degreesRight) { state.headYawDeg = Number(degreesRight) || 0; },
       aimControllerAtMenu(menuPose, pixelX = 750, pixelY = 520, index = 0) {

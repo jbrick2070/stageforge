@@ -14,7 +14,7 @@ import {
   type EasySceneryPieceKind,
   type PieceSpace,
 } from '../data/easyPieces';
-import { clipSegmentNearCamera, type CameraPose, type ProjectFn } from '../data/easyPieceView';
+import { clipSegmentNearCamera, phoneBuildStageBounds, type CameraPose, type ProjectFn } from '../data/easyPieceView';
 import { stageSurfaceHeight } from '../data/stageDesign';
 import type { RigConfig } from '../types/show';
 
@@ -507,11 +507,11 @@ export const EasyPieceLayer: React.FC<EasyPieceLayerProps> = ({
     const sheetEl = isPhone ? document.querySelector('[data-testid="easy-build-sheet"]') : null;
     const bottomEl = isPhone ? null : document.querySelector('.easy-build-bottom');
     const headerEl = document.querySelector('header.stage-transport');
-    const freeLeft = isPhone ? 6 : 138;
-    const freeRight = isPhone ? vw - 6 : vw - 266;
-    const freeTop = (headerEl?.getBoundingClientRect().bottom ?? 64) + 6;
-    const freeBottom = (sheetEl?.getBoundingClientRect().top
-      ?? bottomEl?.getBoundingClientRect().top
+    const phoneStage = sheetEl ? phoneBuildStageBounds(sheetEl) : null;
+    const freeLeft = isPhone ? (phoneStage?.left ?? 0) + 6 : 138;
+    const freeRight = isPhone ? (phoneStage?.right ?? vw) - 6 : vw - 266;
+    const freeTop = (phoneStage?.top ?? headerEl?.getBoundingClientRect().bottom ?? 64) + 6;
+    const freeBottom = (phoneStage?.bottom ?? bottomEl?.getBoundingClientRect().top
       ?? (isPhone ? vh * 0.58 : vh - 56)) - 6;
 
     let previewPath = '';

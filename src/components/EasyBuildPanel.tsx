@@ -34,6 +34,7 @@ import {
   easyPieceSpace,
   easyPiecesLost,
   easySlotsFor,
+  easyPhoneReady,
   easyTotals,
   lightStage,
   trussChangeLoss,
@@ -69,7 +70,7 @@ import {
   type EasyPieceKind,
   type EasyPieceTuple,
 } from '../data/easyPieces';
-import { formatPieceOffset, screenToPlane } from '../data/easyPieceView';
+import { formatPieceOffset, phoneBuildStageBounds, screenToPlane } from '../data/easyPieceView';
 import { stageSurfaceHeight } from '../data/stageDesign';
 import { COLOR_PALETTES } from '../data/showSeed';
 import { AI_RECIPE_PARSE_ERROR, buildAiRecipePrompt, extractRecipeFromAiReply } from '../data/easyBuildAi';
@@ -237,6 +238,63 @@ interface SlotMenuState {
   letter: string;
   x: number;
   y: number;
+}
+
+export function BuildTransportMore({ captureRecording }: { captureRecording: boolean }) {
+  const buildToolsButton = useRef<HTMLButtonElement>(null);
+  const [buildToolsOpen, setBuildToolsOpen] = useState(false);
+
+  useEffect(() => {
+    if (!buildToolsOpen) return;
+    const button = buildToolsButton.current;
+    const nav = button?.closest('header')?.querySelector('#transport-tools');
+    if (!button?.offsetWidth || !nav) {
+      setBuildToolsOpen(false);
+      return;
+    }
+    const resize = new ResizeObserver(() => {
+      if (!button.offsetWidth) setBuildToolsOpen(false);
+    });
+    resize.observe(button);
+    const closeOutside = (event: PointerEvent) => {
+      if (!(event.target instanceof Node) || button.contains(event.target) || nav.contains(event.target)) return;
+      if (nav.querySelector(':is([data-help-trigger], [data-testid="topbar-capture-toggle"])[aria-expanded="true"]')) return;
+      setBuildToolsOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || !button.offsetWidth) return;
+      if (nav.querySelector('[aria-controls][aria-expanded="true"], :is([data-help-trigger], [data-testid="topbar-capture-toggle"])[aria-expanded="true"]')) return;
+      event.preventDefault();
+      const layers = nav.querySelector<HTMLDetailsElement>(':scope > details[open]');
+      if (layers) {
+        layers.open = false;
+        layers.querySelector('summary')?.focus();
+        return;
+      }
+      setBuildToolsOpen(false);
+      button.focus();
+    };
+    nav.querySelector<HTMLElement>('button:not(:disabled), select:not(:disabled), a[href]')?.focus();
+    window.addEventListener('pointerdown', closeOutside);
+    window.addEventListener('keydown', escape);
+    return () => {
+      resize.disconnect();
+      const layers = nav.querySelector<HTMLDetailsElement>(':scope > details[open]');
+      if (layers) layers.open = false;
+      window.removeEventListener('pointerdown', closeOutside);
+      window.removeEventListener('keydown', escape);
+    };
+  }, [buildToolsOpen]);
+
+  return (
+    <button ref={buildToolsButton} type="button" className="transport-btn easy-build-transport-more"
+      data-testid="easy-build-transport-more" aria-controls="transport-tools"
+      aria-expanded={buildToolsOpen} onClick={() => setBuildToolsOpen((open) => !open)}>
+      More
+      {captureRecording && <span className="preflight-status-dot" style={{ background: '#f43f5e' }}
+        role="img" aria-label="Recording active" />}
+    </button>
+  );
 }
 
 export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
@@ -590,6 +648,8 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   };
   updatePieceContext(layoutKey);
   const pieceRevision = pieceContextRef.current.revision;
+  const pieceSelectionRef = useRef({ id: selectedPiece });
+  if (pieceSelectionRef.current.id !== selectedPiece) pieceSelectionRef.current = { id: selectedPiece };
   const rigRef = useRef(rig);
   const lookRef = useRef(look);
   const mirrorRef = useRef(mirror);
@@ -1581,18 +1641,56 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     );
   };
 
+  // A resize can put the removal tray under a stationary pointer during a drag.
+  const watchDragLayout = () => {
+    const sheet = sheetRef.current;
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    const bounds = sheet ? phoneBuildStageBounds(sheet) : null;
+    return () => {
+      if (sheet !== sheetRef.current) return true;
+      if (!bounds || !sheet) return false;
+      if (width !== window.innerWidth || height !== window.innerHeight) return true;
+      const current = phoneBuildStageBounds(sheet);
+      return (['left', 'right', 'top', 'bottom'] as const).some(edge =>
+        Math.abs(bounds[edge] - current[edge]) > 0.5);
+    };
+  };
+
+  // Existing slot and piece buttons only open controls. A tray click can edit the rig.
+  const watchStationaryPress = (
+    { currentTarget: button, clientX: x, clientY: y }: React.PointerEvent<HTMLButtonElement>,
+    checkSelection = false,
+  ) => {
+    const sheet = sheetRef.current;
+    const revision = pieceContextRef.current.revision;
+    const selection = pieceSelectionRef.current;
+    let moved = false;
+    return {
+      move(event: PointerEvent) {
+        if (event.clientX !== x || event.clientY !== y) moved = true;
+      },
+      canClick(event: PointerEvent) {
+        return !moved && event.clientX === x && event.clientY === y && sheet !== null && sheetRef.current === sheet
+          && pieceContextRef.current.revision === revision && (!checkSelection || pieceSelectionRef.current === selection)
+          && button.isConnected && !button.disabled
+          && button.contains(document.elementFromPoint(x, y));
+      },
+    };
+  };
+
   const isPointInsideWindow = (clientX: number, clientY: number): boolean =>
     clientX >= 0 && clientX <= window.innerWidth && clientY >= 0 && clientY <= window.innerHeight;
 
   const isPointInOpenStage = (clientX: number, clientY: number): boolean => {
     if (!isPointInsideWindow(clientX, clientY)) return false;
     const vh = window.innerHeight;
+    if (phone) {
+      const { left, right, top, bottom } = phoneBuildStageBounds(sheetRef.current);
+      return clientX >= left && clientX <= right && clientY >= top && clientY < bottom;
+    }
     const topEdge = sectionRef.current?.getBoundingClientRect().top ?? 64;
     if (clientY < topEdge) return false;
-    if (phone) {
-      const sheetTop = sheetRef.current?.getBoundingClientRect().top ?? vh;
-      return clientY < sheetTop;
-    }
     const leftEdge = trayRef.current?.getBoundingClientRect().right ?? 132;
     const rightEdge = stagePanelRef.current?.getBoundingClientRect().left ?? window.innerWidth - 260;
     const bottomEdge = bottomBarRef.current?.getBoundingClientRect().top ?? vh - 56;
@@ -1647,6 +1745,8 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     clearDragUi();
     draggedRef.current = false;
     setSlotMenu(null);
+    const layoutChanged = watchDragLayout();
+    const stationaryPress = source === 'slot' ? watchStationaryPress(e) : null;
     const capturedEl = e.currentTarget;
     try {
       capturedEl.setPointerCapture(e.pointerId);
@@ -1670,6 +1770,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
       const curRecipe = recipeRef.current;
       if (!session || session.pointerId !== ev.pointerId || !curRecipe) return;
       if (!session.active) {
+        stationaryPress?.move(ev);
         if (Math.hypot(ev.clientX - session.startX, ev.clientY - session.startY) <= 6) return;
         session.active = true;
         draggedRef.current = true;
@@ -1689,6 +1790,14 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     const onWindowUp = (ev: PointerEvent) => {
       const session = dragSessionRef.current;
       if (!session || session.pointerId !== ev.pointerId) return;
+      if (layoutChanged()) {
+        const allowClick = !session.active && stationaryPress?.canClick(ev);
+        if (session.active) setStatus('Screen changed. Drag again.');
+        clearDragUi();
+        draggedRef.current = false;
+        if (!allowClick) suppressCanceledDragClick(ev.pointerId);
+        return;
+      }
       const curRecipe = recipeRef.current;
       const curMirror = mirrorRef.current;
       if (!session.active || !curRecipe) {
@@ -1999,7 +2108,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
           )}
           <div className="easy-kits-grid">
             {allKits.map((kit) => {
-              const friendly = easyTotals(kit.recipe).phoneFriendly;
+              const friendly = easyPhoneReady(kit.recipe);
               return (
                 <button
                   key={kit.id}
@@ -2106,7 +2215,9 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   const maxHeight = maxSliderHeightForRoom(recipe.room);
   const totals = easyTotals(recipe);
   const totalsText = `${totals.lights} lights · ${totals.lasers} lasers · ${totals.floor} floor effects · ${totals.size} size`;
-  const phoneBadgeText = totals.phoneFriendly ? 'Runs well on phones' : 'Best on a computer';
+  const phoneFriendly = easyPhoneReady(recipe);
+  const phoneBadgeText = phoneFriendly ? 'Runs well on phones' : 'Best on a computer';
+  const showPhoneCrowdHint = phone && !phoneFriendly && recipe.crowd > 0 && easyPhoneReady({ ...recipe, crowd: 0 });
   const showHazeHint = recipeNeedsHaze(recipe) && look.atmo.hazeLevel < 0.3;
 
   const handleAddPart = (letter: string) => {
@@ -2149,7 +2260,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     );
   };
 
-  const suppressCanceledPieceClick = (pointerId: number) => {
+  const suppressCanceledDragClick = (pointerId: number) => {
     canceledPieceClickRef.current?.();
     const cleanup = () => {
       window.removeEventListener('click', onClick, true);
@@ -2186,6 +2297,8 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     pieceDragCleanupRef.current?.();
     pieceDraggedRef.current = false;
 
+    const layoutChanged = watchDragLayout();
+    const stationaryPress = source === 'handle' ? watchStationaryPress(e, true) : null;
     const startRevision = pieceContextRef.current.revision;
     const isCurrent = () => pieceContextRef.current.revision === startRevision;
     const pointerId = e.pointerId;
@@ -2224,7 +2337,8 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
       const r = recipeRef.current;
       const proj = projectPointRef.current;
       const pose = getStageCameraPoseRef.current?.() ?? null;
-      const hit = isCurrent() && r && proj && pose && isPointInsideWindow(clientX, clientY)
+      const inStage = phone ? isPointInOpenStage(clientX, clientY) : isPointInsideWindow(clientX, clientY);
+      const hit = isCurrent() && r && proj && pose && inStage
         ? screenToPlane(proj, pose, clientX, clientY, planeY)
         : null;
       if (!r || !hit) {
@@ -2267,7 +2381,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
       pieceDragCleanupRef.current = null;
       if (suppressClick) {
         pieceDraggedRef.current = false;
-        suppressCanceledPieceClick(pointerId);
+        suppressCanceledDragClick(pointerId);
       }
       try {
         if (capturedEl.hasPointerCapture(pointerId)) capturedEl.releasePointerCapture(pointerId);
@@ -2280,6 +2394,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     const onMove = (ev: PointerEvent) => {
       if (ev.pointerId !== pointerId) return;
       if (!active) {
+        stationaryPress?.move(ev);
         if (Math.hypot(ev.clientX - startX, ev.clientY - startY) <= 6) return;
         active = true;
         pieceDraggedRef.current = true;
@@ -2290,6 +2405,12 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
 
     const onUp = (ev: PointerEvent) => {
       if (ev.pointerId !== pointerId) return;
+      if (layoutChanged()) {
+        const allowClick = !active && stationaryPress?.canClick(ev);
+        if (active) setStatus('Screen changed. Drag again.');
+        finish(!allowClick);
+        return;
+      }
       if (!active) {
         finish();
         return;
@@ -2372,6 +2493,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     e.stopPropagation();
     pieceDragCleanupRef.current?.();
     pieceDraggedRef.current = false;
+    const layoutChanged = watchDragLayout();
     const startRevision = pieceContextRef.current.revision;
     const isCurrent = () => pieceContextRef.current.revision === startRevision;
     const pointerId = e.pointerId;
@@ -2400,7 +2522,8 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
       const r = recipeRef.current;
       const proj = projectPointRef.current;
       const pose = getStageCameraPoseRef.current?.() ?? null;
-      const hit = isCurrent() && r && proj && pose && isPointInsideWindow(clientX, clientY)
+      const inStage = phone ? isPointInOpenStage(clientX, clientY) : isPointInsideWindow(clientX, clientY);
+      const hit = isCurrent() && r && proj && pose && inStage
         ? screenToPlane(proj, pose, clientX, clientY, planeY)
         : null;
       if (!r || !hit) {
@@ -2452,7 +2575,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
       window.removeEventListener('pointercancel', onCancel);
       window.removeEventListener('keydown', onKeyDown, true);
       pieceDragCleanupRef.current = null;
-      if (suppressClick) suppressCanceledPieceClick(pointerId);
+      if (suppressClick) suppressCanceledDragClick(pointerId);
       try {
         if (capturedEl.hasPointerCapture(pointerId)) capturedEl.releasePointerCapture(pointerId);
       } catch {
@@ -2463,6 +2586,11 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
 
     const onUp = (ev: PointerEvent) => {
       if (ev.pointerId !== pointerId) return;
+      if (layoutChanged()) {
+        if (moved) setStatus('Screen changed. Drag again.');
+        finish(true);
+        return;
+      }
       const r = recipeRef.current;
       if (!moved || !r || !isCurrent()) {
         finish();
@@ -2926,10 +3054,14 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
           onPointerUp={endSliderGesture}
           onPointerCancel={endSliderGesture}
           onBlur={endSliderGesture}
+          aria-describedby={showPhoneCrowdHint ? 'easy-phone-crowd-hint' : undefined}
           onChange={(e) =>
             applyRecipe({ ...recipe, crowd: Number(e.target.value) }, sliderGestureRef.current)
           }
         />
+        {showPhoneCrowdHint && (
+          <small id="easy-phone-crowd-hint">Set Crowd to 0% for smoother phone playback.</small>
+        )}
       </label>
 
       <div>
@@ -3355,92 +3487,100 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
         >
           <div ref={sheetRef} data-testid="easy-build-sheet" className="easy-build-sheet">
             <div className="easy-sheet-top">
-              {renderLightsDriverChip()}
-              <span data-testid="easy-totals" className="easy-totals-text">
-                {totalsText}
-              </span>
-              {renderSongStatus()}
-              <span
-                data-testid="easy-phone-badge"
-                data-friendly={String(totals.phoneFriendly)}
-                className="easy-phone-badge"
-              >
-                {phoneBadgeText}
-              </span>
-              <button
-                type="button"
-                data-testid="easy-undo"
-                aria-label="Undo"
-                className="easy-btn"
-                disabled={!onUndo}
-                onClick={onUndo}
-              >
-                Undo
-              </button>
-              <button
-                type="button"
-                data-testid="easy-redo"
-                aria-label="Redo"
-                className="easy-btn"
-                disabled={!onRedo}
-                onClick={onRedo}
-              >
-                Redo
-              </button>
-              <button
-                type="button"
-                data-testid="easy-ai"
-                className="easy-btn"
-                aria-expanded={aiOpen}
-                onClick={handleToggleAi}
-              >
-                Ask your AI
-              </button>
-              <button
-                type="button"
-                data-testid="easy-share"
-                className="easy-btn"
-                aria-expanded={shareOpen}
-                onClick={handleToggleShare}
-              >
-                Share
-              </button>
-              {onMakeClip && (
+              <div className="easy-sheet-summary">
+                <div className="easy-sheet-details">
+                  <span data-testid="easy-totals" className="easy-totals-text">
+                    {totalsText}
+                  </span>
+                  {renderSongStatus()}
+                </div>
+                <span
+                  data-testid="easy-phone-badge"
+                  data-friendly={String(phoneFriendly)}
+                  className="easy-phone-badge"
+                >
+                  {phoneBadgeText}
+                </span>
+              </div>
+              <div className="easy-sheet-controls">
+                {renderLightsDriverChip()}
+                <div className="easy-sheet-actions">
+                  <button
+                    type="button"
+                    data-testid="easy-undo"
+                    aria-label="Undo"
+                    className="easy-btn"
+                    disabled={!onUndo}
+                    onClick={onUndo}
+                  >
+                    Undo
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="easy-redo"
+                    aria-label="Redo"
+                    className="easy-btn"
+                    disabled={!onRedo}
+                    onClick={onRedo}
+                  >
+                    Redo
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="easy-ai"
+                    className="easy-btn"
+                    aria-expanded={aiOpen}
+                    onClick={handleToggleAi}
+                  >
+                    Ask your AI
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="easy-share"
+                    className="easy-btn"
+                    aria-expanded={shareOpen}
+                    onClick={handleToggleShare}
+                  >
+                    Share
+                  </button>
+                  {onMakeClip && (
+                    <button
+                      type="button"
+                      data-testid="easy-make-clip"
+                      className="easy-btn"
+                      onClick={onMakeClip}
+                    >
+                      Make a phone clip
+                    </button>
+                  )}
+                  {onUseMySong && (
+                    <button
+                      type="button"
+                      data-testid="easy-use-song"
+                      className="easy-btn"
+                      onClick={() => songInputRef.current?.click()}
+                    >
+                      Use my song
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    data-testid="easy-build-play"
+                    className="easy-btn easy-btn--primary"
+                    onClick={onPlay}
+                  >
+                    Play it
+                  </button>
+                </div>
                 <button
                   type="button"
-                  data-testid="easy-make-clip"
+                  data-testid="easy-build-close"
                   className="easy-btn"
-                  onClick={onMakeClip}
+                  onClick={onClose}
                 >
-                  Make a phone clip
+                  Done
                 </button>
-              )}
-              {onUseMySong && (
-                <button
-                  type="button"
-                  data-testid="easy-use-song"
-                  className="easy-btn"
-                  onClick={() => songInputRef.current?.click()}
-                >
-                  Use my song
-                </button>
-              )}
-              <button
-                type="button"
-                data-testid="easy-build-play"
-                className="easy-btn easy-btn--primary"
-                onClick={onPlay}
-              >
-                Play it
-              </button>
-              <button
-                type="button"
-                data-testid="easy-build-close"
-                className="easy-btn"
-                onClick={onClose}
-              >
-                Done
-              </button>
+              </div>
             </div>
 
             {coach && onCoachDone && (
@@ -3452,84 +3592,93 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
                 onDone={onCoachDone}
               />
             )}
-            <div role="tablist" aria-label="Easy Build tabs" className="easy-sheet-tabs">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={phoneTab === 'parts'}
-                data-testid="easy-tab-parts"
-                className="easy-sheet-tab"
-                onClick={() => setPhoneTab('parts')}
-              >
-                Parts
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={phoneTab === 'stage'}
-                data-testid="easy-tab-stage"
-                className="easy-sheet-tab"
-                onClick={() => setPhoneTab('stage')}
-              >
-                Stage
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={phoneTab === 'mood'}
-                data-testid="easy-tab-mood"
-                className="easy-sheet-tab"
-                onClick={() => setPhoneTab('mood')}
-              >
-                Mood
-              </button>
-            </div>
-
-            {phoneTab === 'parts' && renderModeSwitch()}
-
-            <div className="easy-sheet-body">
-              {shareFallbackUrl && (
-                <input
-                  ref={shareInputRef}
-                  type="text"
-                  readOnly
-                  value={shareFallbackUrl}
-                  data-testid="easy-share-url"
-                  aria-label="Share link"
-                  className="easy-share-input"
-                  onFocus={(e) => e.currentTarget.select()}
-                />
-              )}
-              {phoneTab !== 'parts' && status && (
-                <div
-                  role="status"
-                  aria-live="polite"
-                  data-testid="easy-build-status"
-                  className="easy-status-line"
-                >
-                  {status}
+            <div className="easy-sheet-lower">
+              <div className="easy-sheet-content">
+                <div className="easy-sheet-navigation">
+                  <div role="tablist" aria-label="Easy Build tabs" className="easy-sheet-tabs">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={phoneTab === 'parts'}
+                      data-testid="easy-tab-parts"
+                      className="easy-sheet-tab"
+                      onClick={() => setPhoneTab('parts')}
+                    >
+                      Parts
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={phoneTab === 'stage'}
+                      data-testid="easy-tab-stage"
+                      className="easy-sheet-tab"
+                      onClick={() => setPhoneTab('stage')}
+                    >
+                      Stage
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={phoneTab === 'mood'}
+                      data-testid="easy-tab-mood"
+                      className="easy-sheet-tab"
+                      onClick={() => setPhoneTab('mood')}
+                    >
+                      Mood
+                    </button>
+                  </div>
+                  {phoneTab === 'parts' && renderModeSwitch()}
                 </div>
-              )}
-              {phoneTab === 'parts' && renderPartsContent()}
-              {phoneTab === 'stage' && (
-                <>
-                  {renderSharePanel()}
-                  {renderAiSection(false)}
-                  {renderStageCardsAndSliders()}
-                  {renderViewButtons()}
-                  {!phone && (
-                  <button
-                    type="button"
-                    data-testid="easy-build-pro-designer"
-                    className="easy-btn"
-                    onClick={onOpenProDesigner}
-                  >
-                    Stage designer
-                  </button>
+                <div className="easy-sheet-body">
+                  {songStatus && songStatus.state !== 'none' && (
+                    <p className="easy-song-status easy-song-status--full" aria-hidden="true">
+                      {songStatusText(songStatus)}
+                    </p>
                   )}
-                </>
-              )}
-              {phoneTab === 'mood' && renderMoodAndHaze()}
+                  {shareFallbackUrl && (
+                    <input
+                      ref={shareInputRef}
+                      type="text"
+                      readOnly
+                      value={shareFallbackUrl}
+                      data-testid="easy-share-url"
+                      aria-label="Share link"
+                      className="easy-share-input"
+                      onFocus={(e) => e.currentTarget.select()}
+                    />
+                  )}
+                  {phoneTab !== 'parts' && status && (
+                    <div
+                      role="status"
+                      aria-live="polite"
+                      data-testid="easy-build-status"
+                      className="easy-status-line"
+                    >
+                      {status}
+                    </div>
+                  )}
+                  {phoneTab === 'parts' && renderPartsContent()}
+                  {phoneTab === 'stage' && (
+                    <>
+                      {renderSharePanel()}
+                      {renderAiSection(false)}
+                      {renderStageCardsAndSliders()}
+                      {renderViewButtons()}
+                      {!phone && (
+                      <button
+                        type="button"
+                        data-testid="easy-build-pro-designer"
+                        className="easy-btn"
+                        onClick={onOpenProDesigner}
+                      >
+                        Stage designer
+                      </button>
+                      )}
+                    </>
+                  )}
+                  {phoneTab === 'mood' && renderMoodAndHaze()}
+                </div>
+              </div>
             </div>
           </div>
         </section>
@@ -3600,7 +3749,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
             {phone && (
               <span
                 data-testid="easy-phone-badge"
-                data-friendly={String(totals.phoneFriendly)}
+                data-friendly={String(phoneFriendly)}
                 className="easy-phone-badge"
               >
                 {phoneBadgeText}

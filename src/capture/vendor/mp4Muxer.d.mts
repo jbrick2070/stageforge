@@ -60,6 +60,9 @@ declare type MuxerOptions<T extends Target> = {
 	 */
 	audio?: AudioOptions,
 
+	/** StageForge AAC presentation edit in samples. Requires fastStart: false and strict timestamps. */
+	audioPresentation?: { mediaStartSamples: number, durationSamples: number },
+
 	/**
 	 * Controls the placement of metadata in the file. Placing metadata at the start of the file is known as "Fast
 	 * Start", which results in better playback at the cost of more required processing or memory.

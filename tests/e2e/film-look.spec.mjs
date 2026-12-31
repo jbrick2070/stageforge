@@ -134,16 +134,28 @@ test('Sprint 183: Film look sub-frame accumulation determinism, mean RGB, call c
       return true;
     };
 
+    // Live camera easing changes what an export sees. Pin the same starting pose for the pixel comparisons.
+    const openingPose = window.stageforgeProbe.cameraPose();
+    window.stageforgeProbe.setCameraPose(openingPose.position, openingPose.target);
+    const pinnedPose = window.stageforgeProbe.cameraPose();
+    const capturePoses = [];
+    const captureAtPinnedPose = async (filmLook) => {
+      capturePoses.push(window.stageforgeProbe.cameraPose());
+      const result = await runSeq({ filmLook });
+      capturePoses.push(window.stageforgeProbe.cameraPose());
+      return result;
+    };
+
     // 1. Two runs without Film look are byte-identical & 1 call/frame
-    const base1 = await runSeq({ filmLook: false });
-    const base2 = await runSeq({ filmLook: false });
+    const base1 = await captureAtPinnedPose(false);
+    const base2 = await captureAtPinnedPose(false);
     let identicalRuns = base1.frames.length === base2.frames.length;
     for (let i = 0; identicalRuns && i < base1.frames.length; i++) {
       identicalRuns = bytesEqual(base1.frames[i], base2.frames[i]);
     }
 
     // 2. With Film look: frame 0 identical, later frame differs, mean RGB within 3%
-    const film = await runSeq({ filmLook: true });
+    const film = await captureAtPinnedPose(true);
     const frame0Equal = bytesEqual(base1.frames[0], film.frames[0]);
     let anyLaterDiff = false;
     for (let i = 1; i < film.frames.length; i++) {
@@ -209,6 +221,8 @@ test('Sprint 183: Film look sub-frame accumulation determinism, mean RGB, call c
     const recovery = await runSeq({ filmLook: true, durationMs: 500 });
 
     return {
+      pinnedPose,
+      capturePoses,
       frameCount: base1.frames.length,
       baseCalls: base1.callCount,
       filmCalls: film.callCount,
@@ -237,6 +251,15 @@ test('Sprint 183: Film look sub-frame accumulation determinism, mean RGB, call c
   });
 
   console.log('FILM_LOOK_REPORT', JSON.stringify(report));
+  expect(report.capturePoses).toHaveLength(6);
+  for (const pose of report.capturePoses) {
+    expect(pose.target).toEqual(report.pinnedPose.target);
+    for (const [axis, expected] of report.pinnedPose.position.entries()) {
+      const actual = pose.position[axis];
+      expect(Number.isFinite(expected) && Number.isFinite(actual)).toBe(true);
+      expect(Math.abs(actual - expected)).toBeLessThanOrEqual(32 * Number.EPSILON * Math.max(1, Math.abs(expected)));
+    }
+  }
   expect(report.identicalRuns).toBe(true);
   expect(report.baseCalls).toBe(report.frameCount);
   expect(report.frame0Equal).toBe(true);

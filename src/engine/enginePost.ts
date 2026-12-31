@@ -71,6 +71,26 @@ export class ScaledBloomPass extends UnrealBloomPass {
       threshold,
     );
     this.scaleFactor = scaleFactor;
+    const materials = this.separableBlurMaterials;
+    if (materials?.length !== 5) return;
+    const blur = materials[3];
+    const shared = materials[4];
+    if (blur?.defines?.KERNEL_PAIRS !== 9 || shared?.defines?.KERNEL_PAIRS !== 11 ||
+        Object.keys(blur.defines).length !== 1 || Object.keys(shared.defines).length !== 1 ||
+        blur.vertexShader !== shared.vertexShader || blur.fragmentShader !== shared.fragmentShader) return;
+    const offsets = blur.uniforms?.gaussianOffsets;
+    const weights = blur.uniforms?.gaussianWeights;
+    const sharedOffsets = shared.uniforms?.gaussianOffsets?.value;
+    const sharedWeights = shared.uniforms?.gaussianWeights?.value;
+    if (!Array.isArray(offsets?.value) || offsets.value.length !== 9 ||
+        !Array.isArray(weights?.value) || weights.value.length !== 9 ||
+        !Array.isArray(sharedOffsets) || sharedOffsets.length !== 11 ||
+        !Array.isArray(sharedWeights) || sharedWeights.length !== 11) return;
+
+    // Reuse the smallest mip's shader while retaining the second-smallest mip's nine real taps.
+    offsets.value = [...offsets.value, 0, 0];
+    weights.value = [...weights.value, 0, 0];
+    blur.defines.KERNEL_PAIRS = 11;
   }
   public setScaleFactor(scaleFactor: 1 | 0.5, width: number, height: number) {
     this.scaleFactor = scaleFactor;

@@ -1,5 +1,5 @@
 import { memo, useRef, useState } from 'react';
-import { easyPlatforms, easySlotPoints, easyTotals, slotOccupiedLetter, type EasyRecipe } from '../data/easyBuild';
+import { easyPhoneReady, easyPlatforms, easySlotPoints, easyTotals, slotOccupiedLetter, type EasyRecipe } from '../data/easyBuild';
 import { FAVOURITE_LAYOUT_IDS, LAYOUT_LIBRARY } from '../data/layoutLibrary';
 import './LayoutGallery.css';
 
@@ -98,8 +98,8 @@ export default function LayoutGallery({ onPick, onBack, phone, position, onPosit
     if (!terms.length) return true;
     const text = [title, group, description, recipe.room, recipe.stage, recipe.truss,
       recipe.truss === 'v' ? 'chevron' : recipe.truss === 'ring' ? 'circle' : 'bar',
-      recipe.sides ? 'side screens' : '', easyTotals(recipe).phoneFriendly ? 'phone' : '',  `${recipe.widthM}m`].join(' ').toLowerCase();
-    return terms.every((term) => text.includes(term));
+      recipe.sides ? 'side screens' : '', `${recipe.widthM}m`].join(' ').toLowerCase();
+    return terms.every((term) => term === 'phone' ? easyPhoneReady(recipe) : text.includes(term));
   });
   const start = page * pageSize;
   const visible = matches.slice(start, start + pageSize);
@@ -122,7 +122,7 @@ export default function LayoutGallery({ onPick, onBack, phone, position, onPosit
       </div>
       {matches.length === 0 && (
         <div className="layout-toolbar">
-          <span>No matching layouts</span>
+          <span>{phone && trimmed === 'phone' ? 'No matching layouts. Choose Back to starters, then Start empty.' : 'No matching layouts'}</span>
           <button type="button" className="easy-btn" onClick={() => { setQuery(''); setCategory(''); setPage(0); }}>
             Clear filters
           </button>
@@ -130,7 +130,7 @@ export default function LayoutGallery({ onPick, onBack, phone, position, onPosit
       )}
       <div className="layout-results">
         {visible.map(({ id, title, description, recipe }, index) => {
-          const { lights, phoneFriendly } = easyTotals(recipe);
+          const { lights } = easyTotals(recipe);
           return (
             <button type="button" key={id} data-testid={`layout-pick-${id}`} className="layout-choice"
               ref={index === 0 ? firstCard : undefined} onClick={() => { onPosition({ query, category, page }); onPick(recipe); }}>
@@ -157,7 +157,7 @@ export default function LayoutGallery({ onPick, onBack, phone, position, onPosit
                 <strong>{title}</strong>
                 <span>{description}</span>
                 <span className="layout-meta">{recipe.room} · {recipe.widthM} m · {lights} {lights === 1 ? 'light' : 'lights'}</span>
-                {phone && <span>{phoneFriendly ? 'Runs well on phones' : 'Best on a computer'}</span>}
+                {phone && <span>{easyPhoneReady(recipe) ? 'Runs well on phones' : 'Best on a computer'}</span>}
               </span>
             </button>
           );

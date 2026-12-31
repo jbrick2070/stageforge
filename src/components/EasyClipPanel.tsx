@@ -1,6 +1,9 @@
 import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Download, Play, Share2, Square } from 'lucide-react';
 import type { StillCaptureHost } from '../capture/stillCapture';
+import type { OfflineAudioMode } from '../capture/codecProbe';
+
+export const AAC_TIMING_NOTICE = 'If MP4 audio timing can’t be verified, the audio may be saved as a separate WAV.';
 
 export interface EasyClipSongState {
   readonly ms: number;
@@ -39,36 +42,38 @@ export interface EasyClipShareButtonProps {
   readonly blob: Blob | null;
   readonly filename: string;
   readonly mimeType: string;
+  readonly wav?: { readonly blob: Blob; readonly filename: string };
 }
 
-export const EasyClipShareButton: React.FC<EasyClipShareButtonProps> = ({ blob, filename, mimeType }) => {
-  const shareFile = useMemo(() => {
+export const EasyClipShareButton: React.FC<EasyClipShareButtonProps> = ({ blob, filename, mimeType, wav }) => {
+  const shareFiles = useMemo(() => {
     if (!blob) return null;
     try {
-      return new File([blob], filename || 'stageforge-clip.mp4', { type: mimeType || blob.type || 'video/mp4' });
+      const video = new File([blob], filename || 'stageforge-clip.mp4', { type: mimeType || blob.type || 'video/mp4' });
+      return wav ? [video, new File([wav.blob], wav.filename, { type: 'audio/wav' })] : [video];
     } catch {
       return null;
     }
-  }, [blob, filename, mimeType]);
+  }, [blob, filename, mimeType, wav]);
 
   const canShare = useMemo(() => {
-    if (!shareFile || typeof navigator === 'undefined') return false;
+    if (!shareFiles || typeof navigator === 'undefined') return false;
     if (typeof navigator.share !== 'function' || typeof navigator.canShare !== 'function') return false;
     try {
-      return navigator.canShare({ files: [shareFile] });
+      return navigator.canShare({ files: shareFiles });
     } catch {
       return false;
     }
-  }, [shareFile]);
+  }, [shareFiles]);
 
-  if (!shareFile || !canShare) return null;
+  if (!shareFiles || !canShare) return null;
 
   return (
     <button
       type="button"
       data-testid="easy-clip-share"
       onClick={() => {
-        void navigator.share({ files: [shareFile] }).catch((err) => {
+        void navigator.share({ files: shareFiles }).catch((err) => {
           if (err && typeof err === 'object' && 'name' in err && err.name === 'AbortError') return;
         });
       }}
@@ -76,7 +81,7 @@ export const EasyClipShareButton: React.FC<EasyClipShareButtonProps> = ({ blob, 
       style={{ minHeight: 44 }}
     >
       <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
-      Share clip
+      {wav ? 'Share clip and WAV' : 'Share clip'}
     </button>
   );
 };
@@ -90,8 +95,10 @@ export interface EasyClipPanelProps {
   readonly offlineAudioSummary: string;
   readonly offlineExporting: boolean;
   readonly offlineProbing: boolean;
+  readonly preflightFailed: boolean;
   readonly codecAvailable: boolean;
-  readonly codecAudioAvailable: boolean;
+  readonly codecAudioMode?: OfflineAudioMode;
+  readonly codecAudioNotice?: string;
   readonly ledgerBlocked: boolean;
   readonly captureBlocked: boolean;
   readonly liveInputBlocked: boolean;
@@ -119,8 +126,10 @@ export const EasyClipPanel = React.forwardRef<EasyClipPanelHandle, EasyClipPanel
   offlineAudioSummary,
   offlineExporting,
   offlineProbing,
+  preflightFailed,
   codecAvailable,
-  codecAudioAvailable,
+  codecAudioMode,
+  codecAudioNotice,
   ledgerBlocked,
   captureBlocked,
   liveInputBlocked,
@@ -557,15 +566,21 @@ export const EasyClipPanel = React.forwardRef<EasyClipPanelHandle, EasyClipPanel
         </button>
       )}
 
-      {!offlineProbing && !codecAvailable && (
+      {!offlineProbing && !preflightFailed && !codecAvailable && (
         <p className="rounded-lg bg-amber-950/50 border border-amber-500/40 px-3 py-2 text-xs text-amber-200">
           This browser can&apos;t make a clip. Try Chrome or Edge.
         </p>
       )}
-      {!offlineProbing && codecAvailable && !codecAudioAvailable && (
+      {!offlineProbing && codecAvailable && codecAudioMode === 'wav-sidecar' && (
         <p className="text-xs text-amber-200/90">
-          This browser makes the clip without sound.
+          If this clip has audio, the export will save it as a separate WAV.
         </p>
+      )}
+      {!offlineProbing && codecAvailable && codecAudioMode === 'aac' && (
+        <p className="text-xs text-amber-200/90" data-testid="offline-aac-timing-notice">{AAC_TIMING_NOTICE}</p>
+      )}
+      {!offlineProbing && codecAvailable && codecAudioMode === 'opus' && codecAudioNotice && (
+        <p className="text-xs text-amber-200/90">{codecAudioNotice}</p>
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-2">

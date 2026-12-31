@@ -34,6 +34,8 @@ When the active rig was not made by Easy Build (or when you click **Starting sta
 - **Deep sea** — 20 m festival thrust stage framed by giant tentacles around the DJ riser.
 - **Star gate** — 16 m arena thrust stage with an overhead ring truss, central arch, and stepped front blocks.
 
+**Runs well on phones** is a conservative playback recommendation. Empty stages can qualify as-is. For a lit stage, keep Crowd at 0%, use a small truss setup, and leave floor effects, scenery, and side screens off. If Crowd is the only setting keeping your stage from qualifying, the Crowd slider offers a tip. None of the current library layouts qualify for the phone recommendation, so searching the gallery for **phone** returns no layouts. Go **Back to starters** and choose **Start empty** to begin with a recommended stage.
+
 **Browse 120 stage layouts** opens with twelve favourite layouts across the first two pages (six per page), each showing a picture of its lit stage (falling back to the drawn plan if the image can't load). Searching or filtering by category returns to the full library order.
 
 ## My stages

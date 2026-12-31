@@ -56,6 +56,62 @@ async function rendererName(page) {
   });
 }
 
+async function signalTowerLateVariants(page) {
+  return page.evaluate(() => {
+    const probe = window.stageforgeProbe;
+    const { renderer, scene, viewportCamera } = probe.getOfflineSessionHost();
+    const variants = { dj: probe.graphicsProbe().djShown, blockers: false, glare: false };
+    scene.traverseVisible(object => {
+      if (!object.material || !object.layers.test(viewportCamera.layers)) return;
+      const materials = Array.isArray(object.material) ? object.material : [object.material];
+      for (const material of materials) {
+        if (!renderer.properties.has(material)) continue;
+        const program = renderer.properties.get(material).currentProgram;
+        if (!program || !renderer.info.programs.includes(program)) continue;
+        variants.blockers ||= program.cacheKey.includes(',MAX_BLOCKERS,') && material.defines?.MAX_BLOCKERS > 0;
+        variants.glare ||= object.name === 'Optical lens glare batch' && program.name === 'Optical lens glare coronas';
+      }
+    });
+    return variants;
+  });
+}
+
+async function sampleSignalTowerPeak(page, renderedTime) {
+  const active = { dj: true, blockers: true, glare: true };
+  await expect.poll(() => signalTowerLateVariants(page), {
+    timeout: 30_000,
+    message: 'Signal Tower at 60s: DJ, blocker-enabled beams and optical glare are active',
+  }).toEqual(active);
+  const samples = [];
+  const sample = async (seconds, cycle) => {
+    const stats = await page.evaluate(async () => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return window.stageforgeProbe.graphicsProbe().stats;
+    });
+    samples.push({
+      seconds, cycle, gearMeshes: stats.gearMeshes,
+      ...Object.fromEntries(Object.keys(counterLimits).map(key => [key, stats[key]])),
+    });
+  };
+  await sample(60, 0);
+  // Keep the media clock fixed while the late variants settle.
+  await page.waitForTimeout(10_000);
+  const heldTime = await renderedTime();
+  expect(heldTime).not.toBeNull();
+  expect(Math.abs(heldTime - 60)).toBeLessThan(0.1);
+  expect(await signalTowerLateVariants(page)).toEqual(active);
+  await sample(60, 0);
+  for (let cycle = 1; cycle <= 5; cycle++) {
+    for (const seconds of [40, 60]) {
+      await seekRendered(page, 'Signal Tower', renderedTime, seconds);
+      await sample(seconds, cycle);
+    }
+  }
+  const peak = Object.fromEntries(['gearMeshes', ...Object.keys(counterLimits)]
+    .map(key => [key, Math.max(...samples.map(stats => stats[key]))]));
+  return { samples, peak };
+}
+
 // Gate on counters because software-rendered timing swings from 1.07 to 1.77 for the same code.
 // Keep timing as a gross guard.
 test('Signal Tower stays within phone render counters alongside Arena @safety', async ({ context }, testInfo) => {
@@ -83,6 +139,10 @@ test('Signal Tower stays within phone render counters alongside Arena @safety', 
       }
       console.log(JSON.stringify({ stage, renderer, counters }));
       stages[stage] = { renderer, counters };
+      if (stage === 'Signal Tower') {
+        stages[stage].late = await sampleSignalTowerPeak(page, renderedTime);
+        console.log(JSON.stringify({ stage, latePeak: stages[stage].late.peak }));
+      }
       expect(await page.evaluate(() => window.stageforgeProbe.dmxLive())).toBe(false);
       await resume.click();
       await expect(page.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
@@ -104,6 +164,11 @@ test('Signal Tower stays within phone render counters alongside Arena @safety', 
     for (const [key, limit] of Object.entries(counterLimits)) {
       expect.soft(counters[key], `Signal Tower at ${counters.seconds}s: ${key}`).toBeLessThanOrEqual(limit);
     }
+  }
+  const { peak } = stages['Signal Tower'].late;
+  expect.soft(peak.gearMeshes, 'Signal Tower late peak: gearMeshes').toBe(0);
+  for (const [key, limit] of Object.entries(counterLimits)) {
+    expect.soft(peak[key], `Signal Tower late peak: ${key}`).toBeLessThanOrEqual(limit);
   }
 });
 

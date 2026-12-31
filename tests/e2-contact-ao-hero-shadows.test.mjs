@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createServer } from 'vite';
 import * as THREE from 'three';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 
 const REPO_ROOT = resolve('.');
 const CHECK_BUNDLE = join(REPO_ROOT, 'scripts', 'check-bundle.mjs');
@@ -43,6 +44,107 @@ before(async () => {
 
 after(async () => {
   if (server) await server.close();
+});
+
+describe('ScaledBloomPass separable blur', () => {
+  function blurShape(material) {
+    return {
+      defines: { ...material.defines },
+      vertexShader: material.vertexShader,
+      fragmentShader: material.fragmentShader,
+      offsets: material.uniforms.gaussianOffsets?.value,
+      weights: material.uniforms.gaussianWeights?.value,
+      center: material.uniforms.centerWeight.value,
+      invSize: material.uniforms.invSize.value.toArray(),
+    };
+  }
+
+  it('shares the smallest mip shader while preserving all blur coefficients through resize and recreation', () => {
+    const resolution = new THREE.Vector2(801, 451);
+    for (const scale of [1, 0.5]) {
+      const makePass = () => new enginePost.ScaledBloomPass(resolution, 1, 0.35, 0.2, scale);
+      const pass = makePass();
+      const stock = new UnrealBloomPass(new THREE.Vector2(
+        Math.round(resolution.x * scale), Math.round(resolution.y * scale),
+      ), 1, 0.35, 0.2);
+      const assertMips = actual => {
+        assert.deepEqual(stock.separableBlurMaterials.map(material => material.defines.KERNEL_PAIRS), [3, 5, 7, 9, 11]);
+        const expected = stock.separableBlurMaterials.map(blurShape);
+        expected[3] = {
+          ...expected[3],
+          defines: { KERNEL_PAIRS: 11 },
+          offsets: [...expected[3].offsets, 0, 0],
+          weights: [...expected[3].weights, 0, 0],
+        };
+        assert.deepEqual(actual.separableBlurMaterials.map(blurShape), expected);
+        assert.equal(actual.separableBlurMaterials[3].vertexShader, actual.separableBlurMaterials[4].vertexShader);
+        assert.equal(actual.separableBlurMaterials[3].fragmentShader, actual.separableBlurMaterials[4].fragmentShader);
+        for (const name of ['renderTargetsHorizontal', 'renderTargetsVertical']) {
+          assert.deepEqual(actual[name].map(({ width, height }) => [width, height]),
+            stock[name].map(({ width, height }) => [width, height]));
+        }
+      };
+      let disposed = 0;
+      for (const material of pass.separableBlurMaterials) material.addEventListener('dispose', () => disposed++);
+      try {
+        assertMips(pass);
+        for (const nextScale of [0.5, 1]) {
+          pass.setScaleFactor(nextScale, 635, 359);
+          stock.setSize(Math.round(635 * nextScale), Math.round(359 * nextScale));
+          assertMips(pass);
+        }
+      } finally {
+        pass.dispose();
+        stock.dispose();
+      }
+      assert.equal(disposed, 5);
+      const recreated = makePass();
+      try {
+        assert.deepEqual(recreated.separableBlurMaterials.map(material => material.defines.KERNEL_PAIRS),
+          [3, 5, 7, 11, 11]);
+        assert.deepEqual(recreated.separableBlurMaterials[3].uniforms.gaussianOffsets.value.slice(9), [0, 0]);
+        assert.deepEqual(recreated.separableBlurMaterials[3].uniforms.gaussianWeights.value.slice(9), [0, 0]);
+      } finally {
+        recreated.dispose();
+      }
+    }
+  });
+
+  it('keeps stock mip materials when the defines, shader source or uniform arrays differ', () => {
+    const cases = [
+      ['pair count', 18, material => { material.defines.KERNEL_PAIRS = 8; }],
+      ['additional define', 22, material => { material.defines.EXTRA = 1; }],
+      ['vertex shader', 22, material => { material.vertexShader += '\n// different source'; }],
+      ['fragment shader', 18, material => { material.fragmentShader += '\n// different source'; }],
+      ['missing offsets', 18, material => { delete material.uniforms.gaussianOffsets; }],
+      ['typed weights', 18, material => {
+        material.uniforms.gaussianWeights.value = Float32Array.from(material.uniforms.gaussianWeights.value);
+      }],
+      ['short offsets', 22, material => { material.uniforms.gaussianOffsets.value.pop(); }],
+      ['short weights', 22, material => { material.uniforms.gaussianWeights.value.pop(); }],
+    ];
+    for (const [label, radius, alter] of cases) {
+      const original = [];
+      class ChangedBloomPass extends enginePost.ScaledBloomPass {
+        _getSeparableBlurMaterial(kernelRadius) {
+          const material = super._getSeparableBlurMaterial(kernelRadius);
+          if (kernelRadius === radius) alter(material);
+          original.push(structuredClone(blurShape(material)));
+          return material;
+        }
+      }
+      const pass = new ChangedBloomPass(new THREE.Vector2(801, 451), 1, 0.35, 0.2, 0.5);
+      try {
+        assert.equal(original.length, 5);
+        // The stock constructor updates invSize after each individual material is made.
+        const coefficients = ({ invSize: _invSize, ...shape }) => shape;
+        assert.deepEqual(pass.separableBlurMaterials.map(material => coefficients(blurShape(material))),
+          original.map(coefficients), label);
+      } finally {
+        pass.dispose();
+      }
+    }
+  });
 });
 
 function createMockShadowRenderer() {

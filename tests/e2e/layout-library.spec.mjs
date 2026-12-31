@@ -42,7 +42,13 @@ test('first page shows 6 favourite pictures, search shows plans, and aborted ima
   await page.route('**/kits/layout-*.webp', (route) => route.abort());
   await page.goto('/?probe&no-sw&ui=focused');
   await ui('mode-rail-build').click();
-  await ui('browse-layouts').click();
+  const startingStages = ui('easy-start-over');
+  const browseLayouts = ui('browse-layouts');
+  await expect(startingStages.or(browseLayouts).filter({ visible: true }).first()).toBeVisible();
+  if (await startingStages.isVisible()) {
+    await startingStages.click();
+  }
+  await browseLayouts.click();
   await expect(page.locator('.layout-plan')).toHaveCount(6);
   await expect(page.locator('.layout-picture')).toHaveCount(0);
   await ui('layout-pick-amber-room').click();

@@ -61,6 +61,33 @@ async function openDesk(page) {
   }))).toEqual({ live: false, armed: false });
 }
 
+async function settledRendererMemory(page) {
+  const memory = await page.evaluate(async () => {
+    const probe = window.stageforgeProbe;
+    const renderer = probe.getOfflineSessionHost().renderer;
+    const canvas = renderer.domElement;
+    const started = performance.now();
+    let lastFrame = renderer.info.render.frame;
+    let lastSignature;
+    let stableDraws = 0;
+    while (performance.now() - started < 3000) {
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      const { frame, calls } = renderer.info.render;
+      if (frame === lastFrame || calls <= 0) continue;
+      lastFrame = frame;
+      const { width, height } = canvas.getBoundingClientRect();
+      const current = probe.linkedViewDiagnostics().rendererMemory;
+      const signature = JSON.stringify([canvas.width, canvas.height, width, height, current]);
+      stableDraws = signature === lastSignature ? stableDraws + 1 : 1;
+      lastSignature = signature;
+      if (stableDraws === 3) return current;
+    }
+    return null;
+  });
+  expect(memory, 'three draws at stable dimensions and memory').not.toBeNull();
+  return memory;
+}
+
 test('@safety 3D transform gizmo moves and rotates custom GLBs and hung fixtures cleanly without orbiting, pick-through, or unsafe output', async ({ page }) => {
   test.setTimeout(150_000);
   await openDesk(page);
@@ -103,6 +130,7 @@ test('@safety 3D transform gizmo moves and rotates custom GLBs and hung fixtures
   await expect(page.locator('.top-bar [data-testid="gizmo-translate"]')).toHaveCount(0);
 
   // 3. Press G to activate translate gizmo on custom GLB; verify lazy TransformControls attaches.
+  await expect(translateBtn).toBeEnabled();
   await page.keyboard.press('g');
   await expect(translateBtn).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(() => page.evaluate(() => {
@@ -195,7 +223,7 @@ test('@safety 3D transform gizmo moves and rotates custom GLBs and hung fixtures
   await page.keyboard.press('Escape');
   const helperInScene = () => page.evaluate(() => window.stageforgeProbe.gizmoDiagnostics().helperInScene);
   await expect.poll(helperInScene).toBe(false);
-  const memBefore = await page.evaluate(() => window.stageforgeProbe.linkedViewDiagnostics().rendererMemory);
+  const memBefore = await settledRendererMemory(page);
   for (let i = 0; i < 4; i++) {
     await translateBtn.click();
     await expect.poll(helperInScene).toBe(true);
@@ -203,7 +231,7 @@ test('@safety 3D transform gizmo moves and rotates custom GLBs and hung fixtures
     await page.keyboard.press('Escape');
     await expect.poll(helperInScene).toBe(false);
   }
-  const memAfter = await page.evaluate(() => window.stageforgeProbe.linkedViewDiagnostics().rendererMemory);
+  const memAfter = await settledRendererMemory(page);
   expect(memAfter.geometries - memBefore.geometries).toBeLessThanOrEqual(4);
   expect(memAfter.textures - memBefore.textures).toBeLessThanOrEqual(2);
 });

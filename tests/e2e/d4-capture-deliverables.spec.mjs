@@ -86,8 +86,18 @@ test('D4 Saved Camera Shots: save, perspective & ortho viewMode/zoom jump, renam
 
   // Switch back to perspective, rename second shot, and delete first shot.
   await page.evaluate(() => { window.stageforgeProbe.setCaptureViewMode('perspective'); });
-  await page.getByTestId('capture-shot-item').nth(1).getByTestId('capture-shot-rename').click();
-  await page.getByTestId('capture-shot-rename-input').fill('Front Ortho');
+  const frontShot = page.getByTestId('capture-shot-item').nth(1);
+  const renameInput = page.getByTestId('capture-shot-rename-input');
+  await frontShot.getByTestId('capture-shot-rename').click();
+  await renameInput.fill('Discarded rename');
+  await expect(renameInput).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(renameInput).toHaveCount(0);
+  await expect(page.getByTestId('capture-export-modal')).toBeVisible();
+  await expect(frontShot).toContainText('Front Elevation');
+
+  await frontShot.getByTestId('capture-shot-rename').click();
+  await renameInput.fill('Front Ortho');
   await page.getByTestId('capture-shot-rename-confirm').click();
   await expect(page.getByTestId('capture-shot-item').nth(1)).toContainText('Front Ortho');
 

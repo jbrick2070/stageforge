@@ -2,7 +2,17 @@ import { expect } from '@playwright/test';
 
 async function tap(page, id) {
   await page.waitForFunction(() => window.stageforgeXrShowProbe.read().xr.audience?.inputEnabled);
-  await page.evaluate(control => window.stageforgeXrShowProbe.transientPointer(control), id);
+  const tappedFrame = await page.evaluate((control) => {
+    const probe = window.stageforgeXrShowProbe;
+    const frame = probe.read().xr.frames;
+    probe.transientPointer(control);
+    return frame;
+  }, id);
+  // The HUD rejects a second transient tap in the same XR frame.
+  await page.waitForFunction((frame) => {
+    const { xr } = window.stageforgeXrShowProbe.read();
+    return xr.frames > frame && xr.lastViews === 2 && xr.lastCalls > 0 && xr.audience?.inputEnabled;
+  }, tappedFrame);
 }
 
 // Only for before/after comparisons. The seat and section sweeps still run live.
@@ -14,17 +24,26 @@ export async function withPausedXr(page, readViews) {
     return { playing, hudOpen };
   });
   if (resume) await tap(page, 'play-pause');
+  let sampleFailed = false;
   try {
     await page.waitForFunction(() => window.stageforgeXrShowProbe.read().audioState === 'paused');
     return await readViews();
+  } catch (error) {
+    sampleFailed = true;
+    throw error;
   } finally {
-    if (resume) {
-      await tap(page, 'play-pause');
-      await page.waitForFunction(() => window.stageforgeXrShowProbe.read().playing);
-    }
-    if (await page.evaluate(() => window.stageforgeXrShowProbe.read().hudOpen) !== hudOpen) {
-      await tap(page, hudOpen ? 'show-hud' : 'hide-hud');
-      await page.waitForFunction(open => window.stageforgeXrShowProbe.read().hudOpen === open, hudOpen);
+    try {
+      if (resume) {
+        await tap(page, 'play-pause');
+        await page.waitForFunction(() => window.stageforgeXrShowProbe.read().playing);
+      }
+      if (await page.evaluate(() => window.stageforgeXrShowProbe.read().hudOpen) !== hudOpen) {
+        await tap(page, hudOpen ? 'show-hud' : 'hide-hud');
+        await page.waitForFunction(open => window.stageforgeXrShowProbe.read().hudOpen === open, hudOpen);
+      }
+    } catch (cleanupError) {
+      // Restore the original controls when possible without masking a failed sample.
+      if (!sampleFailed) throw cleanupError;
     }
   }
 }

@@ -117,6 +117,19 @@ export function clipSegmentNearCamera(
   return da < minDepth ? [mid, b] : [a, mid];
 }
 
+export function phoneBuildStageBounds(sheet: Element | null) {
+  const workspace = sheet?.closest('.stage-workstation');
+  const stage = workspace?.querySelector('.stage-viewport')?.getBoundingClientRect();
+  const header = workspace?.querySelector('header.stage-transport')?.getBoundingClientRect();
+  return {
+    left: Math.max(0, stage?.left ?? 0),
+    right: Math.min(window.innerWidth, stage?.right ?? window.innerWidth),
+    top: Math.max(0, stage?.top ?? 0, header?.bottom ?? 0),
+    bottom: Math.min(window.innerHeight, stage?.bottom ?? window.innerHeight,
+      sheet?.getBoundingClientRect().top ?? window.innerHeight),
+  };
+}
+
 function fmtDist(v: number): string {
   const rounded = Math.round(Math.abs(v) * 10) / 10;
   return rounded % 1 === 0 ? String(rounded) : rounded.toFixed(1);

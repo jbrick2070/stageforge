@@ -91,20 +91,33 @@ test('XR2 preloads the shipped track and starts immersive VR from one trusted cl
       decorativeRequests.push(request.url());
     }
   });
+  let releaseMap;
+  const mapGate = new Promise(resolve => { releaseMap = resolve; });
+  await page.route('**/demo/track.json', async route => {
+    await mapGate;
+    await route.continue();
+  });
   let releaseTrack;
   const trackGate = new Promise(resolve => { releaseTrack = resolve; });
   await page.route('**/demo/track.mp3', async route => {
     await trackGate;
     await route.continue();
   });
-  const requestedTrack = page.waitForRequest(request => new URL(request.url()).pathname === '/demo/track.mp3');
-  await page.goto(showUrl);
+  const preparing = page.getByText('Preparing Signal Tower…', { exact: true });
   try {
+    await page.goto(showUrl);
+    await expect(preparing).toBeVisible();
+    // Let the loading UI render before the metadata starts the real MP3 idle timer.
+    await preparing.evaluate(() => new Promise(resolve =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const requestedTrack = page.waitForRequest(request => new URL(request.url()).pathname === '/demo/track.mp3');
+    releaseMap();
     await requestedTrack;
     await expect(page.getByRole('heading', { name: 'Signal Tower' })).toBeVisible();
-    await expect(page.getByText('Preparing Signal Tower…', { exact: true })).toBeVisible();
+    await expect(preparing).toBeVisible();
     await expect(immersiveButton(page)).toHaveCount(0);
   } finally {
+    releaseMap();
     releaseTrack();
   }
   await expect(page.getByText('Ready for VR')).toBeVisible();

@@ -6,17 +6,17 @@
       "version": "5.2.2",
       "license": "MIT",
       "sourceUrl": "https://registry.npmjs.org/mp4-muxer/-/mp4-muxer-5.2.2.tgz",
-      "modifications": "Appended exported STAGEFORGE_VENDOR_MP4_MUXER_SENTINEL constant to build/mp4-muxer.mjs and build/mp4-muxer.d.ts for bundle isolation checks.",
+      "modifications": "Appended exported STAGEFORGE_VENDOR_MP4_MUXER_SENTINEL constant to build/mp4-muxer.mjs and build/mp4-muxer.d.ts for bundle isolation checks. Local opt-in non-fast-start AAC edit list and roll sample groups use an audio-rate movie clock while preserving raw media timing.",
       "licenseFile": "LICENSE.mp4-muxer.txt",
       "licenseSha256": "75c54aae7ef6ad652f684f9dd3b71e4dcef86ccebd88cf441ceed7f5eec037c5",
       "files": [
         {
           "path": "mp4Muxer.mjs",
-          "sha256": "771c55cd478193d96ce1fc4036aa0539bc968a251e1581f81af4c5d160df8c88"
+          "sha256": "edba412544cd5f719bbea3669e70b4fd97ad70ec07a3f9e81c0bf4c17c643dc2"
         },
         {
           "path": "mp4Muxer.d.mts",
-          "sha256": "4a359e2c3cc6c4947a04365a677ac38737bcd4d6f881f14228b129de94c00f10"
+          "sha256": "7519068e1874e651d17615782fbe8b715459aecc1185a4eea36e0ad0baac9654"
         }
       ]
     },

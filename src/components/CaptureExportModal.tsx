@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   Check,
@@ -24,10 +24,11 @@ import {
   type ShotViewMode,
 } from '../data/savedShots';
 import { setGuideFlag } from '../data/guideProgress';
-import type {
-  CaptureInterlockController,
-  CaptureSessionCoordinator,
-  EngineCaptureBindingsLike,
+import {
+  triggerBlobDownload,
+  type CaptureInterlockController,
+  type CaptureSessionCoordinator,
+  type EngineCaptureBindingsLike,
 } from '../capture/captureSession';
 import type { RecordingCapabilityResult } from '../capture/recordingCapabilities';
 import type {
@@ -40,6 +41,7 @@ import type {
 } from '../capture/stillCapture';
 import type { OfflineFpsPresetId } from '../capture/offlineClock';
 import type {
+  OfflineCodecProbeRequest,
   OfflineCodecProbeResult,
   OfflineResolutionPreset,
 } from '../capture/codecProbe';
@@ -49,6 +51,7 @@ import type {
   OfflineResolutionLedgerCheck,
 } from '../capture/offlineExport';
 import {
+  AAC_TIMING_NOTICE,
   EasyClipPanel,
   EasyClipShareButton,
   clampStart,
@@ -73,6 +76,7 @@ export interface CaptureExportModalProps {
   readonly loadCaptureSession: () => Promise<typeof import('../capture/captureSession')>;
   readonly onPromoteShotToShow?: (shot: SavedShot) => { readonly ok: boolean; readonly error?: string; readonly name?: string };
   readonly offlineExportHost?: OfflineExportHost;
+  readonly offlineAudioSelectionKey?: string;
   readonly defaultOfflineDurationSec?: number;
   readonly hasShowCameraTrack?: boolean;
   readonly offlineAudioSummary?: string;
@@ -144,6 +148,7 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
   loadCaptureSession,
   onPromoteShotToShow,
   offlineExportHost,
+  offlineAudioSelectionKey,
   defaultOfflineDurationSec = 10,
   hasShowCameraTrack = false,
   offlineAudioSummary = 'Program audio (auto)',
@@ -223,9 +228,11 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
     setEasyStartMs((s) => clampStart(s, easySongMs, easyLengthSec * 1000));
   }, [easySongMs, easyLengthSec]);
   const [exportedClip, setExportedClip] = useState<{
-    readonly blob: Blob;
+    readonly blob: Blob | null;
     readonly filename: string;
     readonly mimeType: string;
+    readonly wav?: { readonly blob: Blob; readonly filename: string };
+    readonly shareable: boolean;
   } | null>(null);
   const easyClipRef = useRef<EasyClipPanelHandle | null>(null);
   const easyExportedRef = useRef(false);
@@ -238,8 +245,19 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
   }, [onClose]);
   const [offlineIncludeAudio, setOfflineIncludeAudio] = useState(true);
   const [offlineUseCameraTrack, setOfflineUseCameraTrack] = useState(hasShowCameraTrack);
-  const [offlineProbing, setOfflineProbing] = useState(false);
-  const [offlineCodecCap, setOfflineCodecCap] = useState<OfflineCodecProbeResult | null>(null);
+  const [offlineModules, setOfflineModules] = useState<{
+    readonly codec: typeof import('../capture/codecProbe');
+    readonly exporter: typeof import('../capture/offlineExport');
+  } | null>(null);
+  const [offlineLoadError, setOfflineLoadError] = useState<string | null>(null);
+  const [offlineProbe, setOfflineProbe] = useState<{
+    readonly key: string;
+    readonly capability: OfflineCodecProbeResult | null;
+    readonly error?: string;
+  } | null>(null);
+  const lastOfflineProbe = useRef(offlineProbe);
+  lastOfflineProbe.current = offlineProbe;
+  const pendingOfflineProbes = useRef(new Map<string, Promise<OfflineCodecProbeResult>>());
   const [offlineLedger, setOfflineLedger] = useState<OfflineResolutionLedgerCheck | null>(null);
   const [offlineExporting, setOfflineExporting] = useState(false);
   const [offlineProgress, setOfflineProgress] = useState<OfflineExportProgress | null>(null);
@@ -249,7 +267,6 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
   const offlineBusyRef = useRef(false);
   const offlineHostRef = useRef(offlineExportHost);
   offlineHostRef.current = offlineExportHost;
-  const offlineExportModRef = useRef<typeof import('../capture/offlineExport') | null>(null);
 
   // Keep latest callbacks accessible without ever re-running mount probe or cancelling an active recording.
   const interlockRef = useRef(interlock);
@@ -369,59 +386,93 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
     };
   }, [ensureSession]);
 
-  // Probe WebCodecs & RT ledger lazily ONLY when the Offline Export tab is opened or its config changes.
+  // Load only when Offline Export opens. Range edits do not reload modules or calibrate AAC.
   useEffect(() => {
-    if (activeTab !== 'offline') return;
+    if (activeTab !== 'offline' || offlineModules) return;
     let cancelled = false;
-    setOfflineProbing(true);
+    setOfflineLoadError(null);
     void Promise.all([
       import('../capture/codecProbe'),
       import('../capture/offlineExport'),
-    ])
-      .then(async ([probeMod, exportMod]) => {
-        if (cancelled) return;
-        offlineExportModRef.current = exportMod;
-        const dims = probeMod.OFFLINE_RESOLUTION_DIMENSIONS[offlineResolution];
-        const stillHost = offlineHostRef.current?.getStillHost() ?? getEngineBindingsRef.current()?.stillHost ?? null;
-        if (stillHost) {
-          setOfflineLedger(exportMod.evaluateOfflineResolutionLedger(stillHost, offlineResolution));
-        } else {
-          setOfflineLedger(null);
-        }
-        const audioSpec = offlineIncludeAudio
-          ? (offlineHostRef.current?.getAudioSourceSpec(offlineStartMs) ?? { kind: 'none' as const })
-          : ({ kind: 'none' as const });
-        const wantAudio = audioSpec.kind !== 'none';
-        const cap = await probeMod.probeOfflineExportCodecs({
-          width: dims.width,
-          height: dims.height,
-          fpsPreset: offlineFps,
-          includeAudio: wantAudio,
-          sampleRate: audioSpec.kind === 'pcm' ? audioSpec.track.sampleRate : 48_000,
-          strictSampleRate: audioSpec.kind === 'pcm',
-          numberOfChannels: audioSpec.kind === 'pcm'
-            ? Math.max(1, Math.min(2, audioSpec.track.numberOfChannels))
-            : 2,
+    ]).then(([codec, exporter]) => {
+      if (!cancelled) setOfflineModules({ codec, exporter });
+    }).catch((err) => {
+      if (!cancelled) setOfflineLoadError(err instanceof Error ? err.message : 'Failed to load offline export.');
+    });
+    return () => { cancelled = true; };
+  }, [activeTab, offlineModules]);
+
+  const hasOfflineHost = Boolean(offlineExportHost);
+  const offlineSessionHost = activeTab === 'offline' ? offlineExportHost?.getOfflineSessionHost() : null;
+  const offlineTimeline = activeTab === 'offline' ? offlineExportHost?.getCameraTrack?.()?.timeline : undefined;
+  const offlineLtcConfig = activeTab === 'offline' ? offlineExportHost?.getOfflineLtc?.()?.config : undefined;
+  const spectacle = offlineSessionHost?.spectacle;
+  const offlineHasSpectacle = Boolean(spectacle && (spectacle.isActive?.() ?? true));
+  useEffect(() => {
+    if (activeTab !== 'offline' || !offlineModules) return;
+    const stillHost = offlineHostRef.current?.getStillHost() ?? getEngineBindingsRef.current()?.stillHost ?? null;
+    setOfflineLedger(stillHost ? offlineModules.exporter.evaluateOfflineResolutionLedger(stillHost, offlineResolution) : null);
+  }, [activeTab, offlineModules, offlineResolution, hasOfflineHost, offlineSessionHost]);
+
+  const offlineRequest = useMemo(() => {
+    if (activeTab !== 'offline' || !offlineModules) return null;
+    try {
+      const { width, height } = offlineModules.codec.OFFLINE_RESOLUTION_DIMENSIONS[offlineResolution];
+      const startMs = Math.max(0, Math.round(easyView ? easyStartMs : offlineStartMs));
+      const seconds = easyView ? easyLengthSec : Number(offlineDurationSec);
+      const durationMs = Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1000) : 0;
+      const host = offlineHostRef.current;
+      const audio = host && offlineIncludeAudio
+        ? offlineModules.exporter.resolveOfflineExportAudio(host, startMs, durationMs, true, offlineHasSpectacle).codecAudio
+        : { includeAudio: offlineIncludeAudio, sampleRate: 48_000, strictSampleRate: false, numberOfChannels: 2 };
+      const request: OfflineCodecProbeRequest = audio.includeAudio
+        ? { width, height, fpsPreset: offlineFps, ...audio }
+        : { width, height, fpsPreset: offlineFps, includeAudio: false };
+      return { key: JSON.stringify(request) };
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : 'Failed to check offline audio selection.' };
+    }
+  }, [activeTab, offlineModules, offlineResolution, hasOfflineHost, offlineTimeline, offlineLtcConfig, offlineHasSpectacle,
+    offlineAudioSummary, offlineAudioSelectionKey, offlineStartMs, easyStartMs, easyView, easyLengthSec,
+    offlineDurationSec, offlineFps, offlineIncludeAudio]);
+
+  const offlineRequestKey = offlineRequest?.key;
+  useEffect(() => {
+    if (!offlineRequestKey || !offlineModules) return;
+    if (lastOfflineProbe.current?.key === offlineRequestKey && lastOfflineProbe.current.capability?.available) return;
+    let cancelled = false;
+    const pending = pendingOfflineProbes.current;
+    let probe = pending.get(offlineRequestKey);
+    if (!probe) {
+      const request = JSON.parse(offlineRequestKey) as OfflineCodecProbeRequest;
+      probe = offlineModules.codec.probeOfflineExportCodecs(request);
+      pending.set(offlineRequestKey, probe);
+      const release = () => { pending.delete(offlineRequestKey); };
+      void probe.then(release, release);
+    }
+    void probe.then((capability) => {
+      if (!cancelled) {
+        setOfflineProbe({ key: offlineRequestKey, capability });
+        if (!offlineBusyRef.current) setOfflineError(null);
+      }
+    }).catch((err) => {
+      if (!cancelled) {
+        setOfflineProbe({
+          key: offlineRequestKey, capability: null,
+          error: err instanceof Error ? err.message : 'Failed to probe offline export codecs.',
         });
-        if (!cancelled) {
-          setOfflineCodecCap(cap);
-          setOfflineError(null);
-          setOfflineProbing(false);
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setOfflineProbing(false);
-          setOfflineError(err instanceof Error ? err.message : 'Failed to probe offline export codecs.');
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [activeTab, offlineResolution, offlineFps, offlineIncludeAudio, offlineAudioSummary, offlineStartMs]);
+      }
+    });
+    return () => { cancelled = true; };
+  }, [offlineModules, offlineRequestKey]);
+  const currentProbe = offlineProbe?.key === offlineRequestKey ? offlineProbe : null;
+  const offlineCodecCap = currentProbe?.capability ?? null;
+  const offlinePreflightError = offlineLoadError ?? offlineRequest?.error ?? currentProbe?.error;
+  const offlineProbing = activeTab === 'offline' && !offlinePreflightError && !currentProbe;
 
   // Escape closes when idle, minimizes when recording, and is blocked while starting/exporting (H1).
-  useEffect(() => {
+  // Subscribe before a deferred dialog can be observed or receive input.
+  useLayoutEffect(() => {
     if (minimized) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
@@ -742,7 +793,7 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
   const handleStartOfflineExport = useCallback(async (override?: { durationSec?: number; startMs?: number }) => {
     const exportedFromEasy = easyView;
     const host = offlineHostRef.current;
-    if (!host || offlineBusyRef.current || stillBusyRef.current || startingRecordingRef.current || recording) return;
+    if (!host || !offlineCodecCap?.available || offlineBusyRef.current || stillBusyRef.current || startingRecordingRef.current || recording) return;
     const parsedSec = override?.durationSec ?? Number(offlineDurationSec);
     const effectiveStartMs = override?.startMs ?? offlineStartMs;
     if (!Number.isFinite(parsedSec) || parsedSec < 0.5 || parsedSec > 3600) {
@@ -772,10 +823,8 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
       // On Web (when Desktop IPC is absent and showSaveFilePicker exists), prompt for writable stream synchronously
       // inside the click gesture using the pre-loaded module (`L9`) and verify container match (`M3`).
       const hasDesktopStream = Boolean(window.stageforgeDesktop?.exportStream);
-      if (!hasDesktopStream && offlineCodecCap?.container) {
-        const exportMod = offlineExportModRef.current ?? await import('../capture/offlineExport');
-        offlineExportModRef.current = exportMod;
-        const picked = await exportMod.promptWebExportWritableStream(
+      if (!hasDesktopStream && offlineCodecCap?.container && offlineModules) {
+        const picked = await offlineModules.exporter.promptWebExportWritableStream(
           `${showTitle || 'stageforge-show'}-${offlineResolution}-${offlineFps}fps`,
           offlineCodecCap.container,
         );
@@ -831,7 +880,14 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
               : ' · video only';
         const summary = `Exported ${files} · ${result.width}×${result.height} · ${result.frameCount} frames · ${formatByteSize(result.totalBytes)}${audioLabel}`;
         setOfflineResult(summary);
-        setExportedClip(result.blob ? { blob: result.blob, filename: result.displayName, mimeType: result.mimeType } : null);
+        const wav = sidecar && result.wavSidecarBlob ? { blob: result.wavSidecarBlob, filename: sidecar } : undefined;
+        setExportedClip(result.blob || wav ? {
+          blob: result.blob ?? null,
+          filename: result.displayName,
+          mimeType: result.mimeType,
+          wav,
+          shareable: result.audioMode !== 'wav-sidecar' || Boolean(wav),
+        } : null);
         onToast(result.notices.length > 0 ? `${summary} (see notices)` : summary);
       }
     } catch (err) {
@@ -853,6 +909,7 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
     offlineDurationSec,
     offlineStartMs,
     offlineCodecCap,
+    offlineModules,
     offlineResolution,
     offlineFps,
     offlineIncludeAudio,
@@ -1039,7 +1096,7 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
                     Deterministic Offline Export (WebCodecs)
                   </h3>
                   <span className="text-[11px] font-mono-tech text-zinc-300" data-testid="offline-codec-capability">
-                    {offlineProbing ? 'Probing WebCodecs…' : offlineCodecCap?.label ?? 'Checking…'}
+                    {offlinePreflightError ? 'Check failed' : offlineProbing ? 'Probing WebCodecs…' : offlineCodecCap?.label ?? 'Checking…'}
                   </span>
                 </div>
 
@@ -1063,11 +1120,13 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
                 onLengthSecChange={setEasyLengthSec}
                 startMs={easyStartMs}
                 onStartMsChange={setEasyStartMs}
-                offlineAudioSummary={offlineAudioSummary}
+                offlineAudioSummary={offlineIncludeAudio ? offlineAudioSummary : 'Off'}
                 offlineExporting={offlineExporting}
                 offlineProbing={offlineProbing}
+                preflightFailed={Boolean(offlinePreflightError)}
                 codecAvailable={Boolean(offlineCodecCap?.available)}
-                codecAudioAvailable={!offlineCodecCap?.audioNotice}
+                codecAudioMode={offlineIncludeAudio ? offlineCodecCap?.audioMode : undefined}
+                codecAudioNotice={offlineIncludeAudio ? offlineCodecCap?.audioNotice : undefined}
                 ledgerBlocked={Boolean(offlineLedger && !offlineLedger.allowed)}
                 captureBlocked={Boolean(captureBlockedReason)}
                 liveInputBlocked={Boolean(offlineLiveBlock)}
@@ -1195,7 +1254,15 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
                 {offlineLedger.notices.map((n) => <li key={n}>{n}</li>)}
               </ul>
             )}
-            {!easyView && offlineCodecCap?.audioNotice && (
+            {!easyView && !offlineProbing && offlineIncludeAudio && offlineCodecCap?.audioMode === 'wav-sidecar' && (
+              <p className="text-[11px] text-amber-200/85">
+                If this export has audio, it will be saved as a separate WAV.
+              </p>
+            )}
+            {!easyView && !offlineProbing && offlineIncludeAudio && offlineCodecCap?.audioMode === 'aac' && (
+              <p className="text-[11px] text-amber-200/85" data-testid="offline-aac-timing-notice">{AAC_TIMING_NOTICE}</p>
+            )}
+            {!easyView && !offlineProbing && offlineIncludeAudio && offlineCodecCap?.audioMode === 'opus' && offlineCodecCap.audioNotice && (
               <p className="text-[11px] text-amber-200/90" data-testid="offline-audio-notice">
                 {offlineCodecCap.audioNotice}
               </p>
@@ -1269,9 +1336,9 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
               </div>
             ) : null}
 
-            {offlineError && (
+            {(offlineError || offlinePreflightError) && (
               <p className="text-xs text-rose-300" role="alert" data-testid="offline-export-error">
-                {offlineError}
+                {offlineError || offlinePreflightError}
               </p>
             )}
             {offlineResult && (
@@ -1279,13 +1346,36 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
                 <p className="text-xs text-emerald-300 font-mono-tech" data-testid="offline-export-result">
                   {offlineResult}
                 </p>
-                {easyView && exportedClip && (
+                {easyView && exportedClip?.shareable && (
                   <EasyClipShareButton
                     blob={exportedClip.blob}
                     filename={exportedClip.filename}
                     mimeType={exportedClip.mimeType}
+                    wav={exportedClip.wav}
                   />
                 )}
+              </div>
+            )}
+            {exportedClip?.wav && (
+              <div className="flex flex-wrap gap-2">
+                {exportedClip.blob && (
+                  <button
+                    type="button"
+                    onClick={() => triggerBlobDownload(exportedClip.blob!, exportedClip.filename)}
+                    className="rounded-lg border border-white/20 px-3 py-2 text-xs text-zinc-100"
+                    style={{ minHeight: 44 }}
+                  >
+                    Save video
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => triggerBlobDownload(exportedClip.wav!.blob, exportedClip.wav!.filename)}
+                  className="rounded-lg border border-white/20 px-3 py-2 text-xs text-zinc-100"
+                  style={{ minHeight: 44 }}
+                >
+                  Save WAV audio
+                </button>
               </div>
             )}
             {offlineNotices.length > 0 && (
@@ -1373,6 +1463,7 @@ export const CaptureExportModal: React.FC<CaptureExportModalProps> = ({
                               handleCommitRename();
                             } else if (e.key === 'Escape') {
                               e.preventDefault();
+                              e.stopPropagation();
                               setEditingShotId(null);
                             }
                           }}

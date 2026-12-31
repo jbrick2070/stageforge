@@ -196,6 +196,7 @@ input[type="range"].vertical-fader::-webkit-slider-thumb {
 }
 .stage-viewport { grid-area: stage; position: relative; min-height: 0; min-width: 0; overflow: hidden; background: #000; }
 .stage-viewport canvas { display: block; }
+.stage-transport .easy-build-transport-more { display: none; }
 .apc-performance {
   grid-area: stage; align-self: end; justify-self: start; z-index: 27; position: relative;
   display: flex; flex-direction: column; align-items: flex-start; gap: 5px;

@@ -17,6 +17,91 @@ const FESTIVAL_KIT = {
 
 const FESTIVAL_ENC = Buffer.from(JSON.stringify(FESTIVAL_KIT)).toString('base64url');
 
+test('a fresh Easy Build share wakes only after its rig is installed in the renderer', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => {
+    const prototype = Object.getPrototypeOf(window);
+    const property = 'stageforgeProbe';
+    const inherited = Object.getOwnPropertyDescriptor(prototype, property);
+    if (inherited) throw new Error('Unexpected existing StageForge probe observer');
+    const installed = new Map();
+    const wakeEvents = [];
+    const readState = (probe, host) => ({
+      standby: host.getControlLoopHealth().standby,
+      requested: probe.rig()?.name,
+      installed: host.currentRig?.name,
+      source: host.lastRebuildSource?.name,
+      requestedPods: probe.rig()?.trussPods?.map(({ id }) => id),
+      installedPods: host.currentRig?.trussPods?.map(({ id }) => id),
+    });
+    // StrictMode can delete and then reinstall the own probe property. The
+    // inherited setter observes each install while allowing that normal cleanup.
+    Object.defineProperty(prototype, property, {
+      configurable: true,
+      set(probe) {
+        Object.defineProperty(this, property, {
+          value: probe, writable: true, configurable: true, enumerable: true,
+        });
+        const host = probe.getOfflineSessionHost();
+        if (installed.has(host)) return;
+        const originalOwn = Object.getOwnPropertyDescriptor(host, 'previewRig');
+        const original = host.previewRig;
+        installed.set(host, { originalOwn, initial: readState(probe, host) });
+        host.previewRig = function (...args) {
+          if (!this.getControlLoopHealth().standby) return original.apply(this, args);
+          const before = readState(probe, this);
+          const result = original.apply(this, args);
+          const after = readState(probe, this);
+          if (!after.standby) wakeEvents.push({ before, after });
+          return result;
+        };
+      },
+    });
+    window.__wakeOrderObserver = {
+      read: () => ({ installs: [...installed.values()].map(({ initial }) => initial), wakeEvents }),
+      dispose: () => {
+        for (const [host, { originalOwn }] of installed) {
+          if (originalOwn) Object.defineProperty(host, 'previewRig', originalOwn);
+          else delete host.previewRig;
+        }
+        delete prototype[property];
+        delete window.__wakeOrderObserver;
+      },
+    };
+  });
+
+  try {
+    await page.goto('/?probe&no-sw&build=' + FESTIVAL_ENC);
+    await expect(page.getByTestId('cinema-build')).toHaveAttribute('aria-label', 'Remix');
+    await expect.poll(() => page.evaluate(() => {
+      const probe = window.stageforgeProbe;
+      return {
+        standby: probe?.controlLoopHealth().standby,
+        rig: probe?.getOfflineSessionHost().currentRig?.name,
+        pods: probe?.getOfflineSessionHost().currentRig?.trussPods?.map(({ id }) => id),
+      };
+    })).toEqual({
+      standby: false,
+      rig: 'Easy Build stage',
+      pods: ['easy-row-0', 'easy-row-1', 'easy-row-2'],
+    });
+    const { installs, wakeEvents } = await page.evaluate(() => window.__wakeOrderObserver.read());
+    expect(installs.some(({ standby }) => standby)).toBe(true);
+    expect(wakeEvents).toHaveLength(1);
+    expect(wakeEvents[0].before).toMatchObject({
+      standby: true,
+      requested: 'Easy Build stage',
+      installed: 'Easy Build stage',
+      source: 'Easy Build stage',
+      requestedPods: ['easy-row-0', 'easy-row-1', 'easy-row-2'],
+      installedPods: ['easy-row-0', 'easy-row-1', 'easy-row-2'],
+    });
+    expect(wakeEvents[0].after.standby).toBe(false);
+  } finally {
+    await page.evaluate(() => window.__wakeOrderObserver?.dispose());
+  }
+});
+
 test('opening a ?build= share link enters Watch with Remix, applies the 3-pod Festival rig, strips build=, and opens Easy Build on Remix', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`/?probe&no-sw&build=${FESTIVAL_ENC}`);

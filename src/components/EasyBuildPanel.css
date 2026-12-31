@@ -561,13 +561,6 @@
   z-index: 32;
 }
 
-.easy-sheet-top .easy-totals-text {
-  white-space: normal;
-  min-width: 118px;
-  max-width: 152px;
-  font-size: 10.5px;
-}
-
 .stage-workstation[data-phone="true"] {
   --easy-sheet-h: 42vh;
 }
@@ -582,6 +575,115 @@
   height: max(160px, calc(100% - var(--easy-sheet-h, 42vh)));
 }
 
+/* Only the focused phone Build sheet reserves the lower grid track. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .stage-workstation[data-phone="true"][data-cinema="false"]:has(> .stage-transport[data-compact-build="true"] > .easy-build-transport-more):has(.easy-build-sheet) {
+    grid-template: "transport" auto "stage" minmax(0, 1fr) "dock" var(--easy-sheet-h, 42vh) / minmax(0, 1fr);
+
+    > .linked-workspace[data-layout="stage"] > .linked-workspace-views > .stage-viewport {
+      height: 100%;
+      min-height: 0;
+    }
+
+    > .stage-transport[data-compact-build="true"] {
+      display: flex;
+      flex-wrap: nowrap;
+      gap: 4px;
+      padding-block: 4px;
+
+      .transport-brand {
+        flex: 1 1 0;
+        min-width: 0;
+      }
+
+      .transport-brand h1 {
+        font-size: 14px;
+      }
+
+      .transport-brand p {
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+
+      .studio-mode-rail {
+        display: flex;
+        flex: none;
+        gap: 3px;
+        padding: 0;
+      }
+
+      .studio-mode-pill {
+        width: 44px;
+        min-height: 44px;
+        padding: 0;
+      }
+
+      .studio-mode-pill .mode-pill-label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+      }
+
+      .transport-playback {
+        flex: none;
+        gap: 4px;
+      }
+
+      .transport-playback .transport-btn,
+      .easy-build-transport-more {
+        min-width: 44px;
+        min-height: 44px;
+      }
+
+      .easy-build-transport-more {
+        display: inline-flex;
+        flex: none;
+        padding-inline: 6px;
+      }
+
+      .transport-tools {
+        display: none;
+        position: absolute;
+        inset: 100% 8px auto;
+        justify-content: flex-start;
+        flex-wrap: wrap;
+        padding: 4px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: #141619;
+      }
+
+      &:has(> .easy-build-transport-more[aria-expanded="true"]) .transport-tools {
+        display: flex;
+      }
+
+      #transport-tools > details {
+        position: static;
+      }
+
+      #transport-tools > details > summary {
+        min-height: 44px;
+      }
+
+      #transport-tools > details > .audio-popover {
+        top: 100%;
+        right: 0;
+        /* The percentage accounts for every row of the wrapped tools nav. */
+        max-height: min(60dvh, calc(100dvh - var(--transport-height) - 100% - max(8px, env(safe-area-inset-bottom))));
+        overflow-y: auto;
+        overscroll-behavior: contain;
+      }
+
+      #transport-tools .display-settings-panel {
+        position: fixed;
+        top: var(--transport-height);
+      }
+    }
+  }
+}
+
 .easy-build-sheet {
   height: var(--easy-sheet-h, 42vh);
   background: rgba(18, 20, 24, 0.98);
@@ -592,13 +694,62 @@
 }
 
 .easy-sheet-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 5px;
   padding: 6px 8px;
   border-bottom: 1px solid #2d323a;
+  flex: none;
+}
+
+.easy-sheet-summary,
+.easy-sheet-controls {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 5px;
+}
+
+.easy-sheet-details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  flex: 1;
+}
+
+.easy-sheet-details .easy-totals-text {
+  white-space: normal;
+  font-size: 10.5px;
+}
+
+.easy-sheet-summary .easy-phone-badge,
+.easy-sheet-controls > .easy-btn,
+.easy-sheet-actions > .easy-btn {
+  flex: none;
+}
+
+.easy-sheet-actions {
+  display: flex;
+  gap: 5px;
+  flex: 1;
+  min-width: 0;
   overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.easy-sheet-lower,
+.easy-sheet-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.easy-sheet-lower {
+  container: easy-sheet-lower / size;
+}
+
+.easy-sheet-navigation {
   flex: none;
 }
 
@@ -634,6 +785,71 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+@media (orientation: landscape) and (max-height: 500px) {
+  .easy-sheet-top {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+    padding-block: 4px;
+  }
+
+  .easy-sheet-navigation {
+    display: flex;
+  }
+
+  .easy-sheet-navigation > * {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .easy-sheet-navigation:has(> .easy-mode-switch) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .easy-build-root--phone .easy-part-btn {
+    flex-direction: row;
+    gap: 8px;
+    padding-block: 2px;
+  }
+
+  .easy-build-root--phone .easy-part-btn > svg {
+    width: 28px;
+    height: 28px;
+    flex: none;
+  }
+
+  .easy-sheet-body {
+    padding-block: 5px;
+  }
+}
+
+/* If fixed controls leave a short tray, let the tabs scroll with the parts.
+   The header and Coach remain outside this one lower scroll area. */
+@container easy-sheet-lower (max-height: 174px) {
+  .easy-sheet-content {
+    overflow-y: auto;
+  }
+
+  .easy-sheet-content > .easy-sheet-body {
+    flex: none;
+    overflow: visible;
+  }
+}
+
+@media (orientation: portrait) and (max-width: 350px) {
+  @container easy-sheet-lower (max-height: 174px) {
+    .easy-build-root--phone .easy-part-btn {
+      flex-direction: row;
+      padding-block: 2px;
+    }
+
+    .easy-build-root--phone .easy-part-btn > svg {
+      width: 24px;
+      height: 24px;
+      flex: none;
+    }
+  }
 }
 
 .easy-build-root--phone button {
@@ -1105,6 +1321,13 @@
   color: #cbd5e1;
 }
 
+.easy-song-status--full {
+  max-width: none;
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .easy-kits-song {
   display: flex;
   flex-direction: column;
@@ -1190,6 +1413,45 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+@media (orientation: landscape) and (max-height: 375px) {
+  .easy-build-sheet:has(> .easy-coach--phone) > .easy-sheet-top,
+  .easy-build-sheet > .easy-coach--phone {
+    padding-block: 0;
+  }
+
+  .easy-build-sheet > .easy-coach--phone {
+    margin-bottom: 0;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 500px) {
+  .easy-build-sheet:has(> .easy-coach--phone) {
+    display: grid;
+    grid-template-columns: minmax(126px, 29%) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .easy-build-sheet:has(> .easy-coach--phone) > .easy-sheet-top {
+    grid-column: 1 / -1;
+  }
+
+  .easy-build-sheet > .easy-coach--phone {
+    min-width: 0;
+    border-radius: 0;
+  }
+
+  .easy-build-sheet > .easy-coach--phone .easy-coach-current {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  @container easy-sheet-lower (max-width: 350px) {
+    .easy-sheet-navigation:has(> .easy-mode-switch) {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
 }
 
 /* Sprint 146: Lights / Pieces switch & Pieces tray */

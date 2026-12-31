@@ -3,9 +3,48 @@ import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { decideOverloadRerun, OVERLOAD_RERUN_MAX, rerunResults } from '../scripts/overload-rerun.mjs';
+import { decideOverloadRerun, OVERLOAD_RERUN_MAX, productionBrowserWorkers, rerunResults } from '../scripts/overload-rerun.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+test('production browser workers require the opt-in on a local Windows IDREAM wave', () => {
+  const env = { COMPUTERNAME: 'IDREAM', STAGEFORGE_WAVE_TEN_WORKERS: '1' };
+  const wave = { gate: 'wave', platform: 'win32', env };
+  assert.equal(productionBrowserWorkers(wave).workers, 10);
+  for (const gate of ['ship', 'fast', 'nightly', 'parity']) {
+    assert.equal(productionBrowserWorkers({ ...wave, gate }).workers, 4, gate);
+  }
+  assert.equal(productionBrowserWorkers({ ...wave, platform: 'darwin' }).workers, 4);
+  assert.equal(productionBrowserWorkers({ ...wave, env: { ...env, CI: 'true' } }).workers, 4);
+  assert.equal(productionBrowserWorkers({ ...wave, env: { ...env, COMPUTERNAME: 'OTHER' } }).workers, 4);
+  assert.equal(productionBrowserWorkers({ ...wave, env: { COMPUTERNAME: 'IDREAM' } }).workers, 4);
+  assert.equal(productionBrowserWorkers({ ...wave, env: { ...env, STAGEFORGE_WAVE_TEN_WORKERS: 'true' } }).workers, 4);
+});
+
+test('production browser workers use one worker only for the opted-in local Windows MRKT wave', () => {
+  const env = { COMPUTERNAME: 'MRKT', STAGEFORGE_WAVE_ONE_WORKER: '1' };
+  const wave = { gate: 'wave', platform: 'win32', env };
+  assert.deepEqual(productionBrowserWorkers(wave), { workers: 1, reason: 'local Windows MRKT wave opt-in' });
+  assert.equal(productionBrowserWorkers({ ...wave, env: { ...env, COMPUTERNAME: 'mrkt' } }).workers, 1);
+
+  const bothFlags = { ...env, STAGEFORGE_WAVE_TEN_WORKERS: '1' };
+  assert.equal(productionBrowserWorkers({ ...wave, env: bothFlags }).workers, 1);
+  assert.equal(productionBrowserWorkers({ ...wave, env: { ...bothFlags, COMPUTERNAME: 'IDREAM' } }).workers, 10);
+
+  for (const gate of ['ship', 'fast', 'nightly', 'parity']) {
+    assert.equal(productionBrowserWorkers({ ...wave, gate, env: bothFlags }).workers, 4, gate);
+  }
+  for (const platform of ['darwin', 'linux']) {
+    assert.equal(productionBrowserWorkers({ ...wave, platform, env: bothFlags }).workers, 4, platform);
+  }
+  for (const COMPUTERNAME of [undefined, 'OTHER', 'IDREAM']) {
+    assert.equal(productionBrowserWorkers({ ...wave, env: { ...env, COMPUTERNAME } }).workers, 4, COMPUTERNAME);
+  }
+  for (const flag of [undefined, '', 'true', '0']) {
+    assert.equal(productionBrowserWorkers({ ...wave, env: { ...env, STAGEFORGE_WAVE_ONE_WORKER: flag } }).workers, 4, flag);
+  }
+  assert.equal(productionBrowserWorkers({ ...wave, env: { ...bothFlags, CI: 'true' } }).workers, 4);
+});
 
 test('decideOverloadRerun rejects null, non-failed statuses, empty lists, non-arrays, and over-limit counts', () => {
   assert.equal(OVERLOAD_RERUN_MAX, 35);

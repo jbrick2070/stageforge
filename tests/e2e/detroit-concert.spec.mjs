@@ -183,12 +183,21 @@ test('Detroit 7-Act WebXR immersive session stays alive across multi-act blackou
   const before = await readXrShow(page);
   expect(before.xr.audience).toMatchObject({ menuPage: 'closed', buttons: [] });
   await expect.poll(async () => (await readXrShow(page)).xr.audience.inputEnabled, pollOptions).toBe(true);
-  await page.evaluate(() => window.stageforgeXrShowProbe.transientPointer('menu:more', 'transient-pointer'));
+  const moreFrame = await page.evaluate(() => {
+    const probe = window.stageforgeXrShowProbe;
+    probe.transientPointer('menu:more', 'transient-pointer');
+    return probe.read().xr.frames;
+  });
   await expect.poll(async () => (await readXrShow(page)).xr.audience, pollOptions).toMatchObject({
     menuPage: 'full', buttons: expect.arrayContaining(['prev-act', 'next-act']),
   });
 
   // Trigger NEXT ACT directly from the 3D VR HUD pointer and verify session remains active across the swap!
+  await expect.poll(async () => {
+    const { xr } = await readXrShow(page);
+    return xr.frames > moreFrame && xr.lastViews === 2 && xr.lastCalls > 0 && xr.audience.inputEnabled
+      && xr.audience.menuPage === 'full' && xr.audience.buttons.includes('next-act');
+  }, pollOptions).toBe(true);
   await page.evaluate(() => window.stageforgeXrShowProbe.transientPointer('next-act', 'transient-pointer'));
   await expect.poll(() => readXrShow(page), pollOptions).toMatchObject({
     mode: 'xr',

@@ -676,3 +676,282 @@ test('Sprint 199: live XR feedback supersedes timed refusals and a valid aim cle
     tool.dispose();
   }
 });
+
+
+test('Sprint 200: steady and sub-snap aim skip uploads, and a head clearance flip uploads only color', () => {
+  const tool = new XrStageBuild({ ...EASY_KITS.empty, room: 'arena' }, () => {});
+  const [boxes, outline] = tool.root.children;
+  const outlinePosition = outline.geometry.getAttribute('position');
+  const versions = () => [boxes.instanceMatrix.version, boxes.instanceColor.version, outlinePosition.version];
+  const pointAt = (x) => aim([x, 5, 4], [x, 1.6, 0]);
+  try {
+    assert.equal(boxes.instanceColor, null);
+    assert.equal(outline.visible, false);
+    tool.arm('w');
+    assert.equal(tool.press(...pointAt(9)), true);
+    assert.equal(boxes.count, 1);
+    assert.equal(outline.visible, true);
+    const first = versions();
+    assert.ok(first.every((version) => version > 0));
+    const validColor = outline.material.color.getHex();
+    const validRGB = boxes.instanceColor.array.slice(0, 3);
+    for (let i = 0; i < 240; i++) {
+      assert.equal(tool.aim(...pointAt(9 + (i % 2 ? 0.01 : -0.01))), true);
+    }
+    assert.deepEqual(versions(), first);
+
+    tool.setHeadPosition(9, 0);
+    assert.equal(tool.aim(...pointAt(9)), false);
+    assert.match(tool.status().hint, /Step clear/i);
+    assert.notEqual(outline.material.color.getHex(), validColor);
+    assert.notDeepEqual(boxes.instanceColor.array.slice(0, 3), validRGB);
+    const rejected = versions();
+    assert.deepEqual(rejected, [first[0], first[1] + 1, first[2]]);
+    for (let i = 0; i < 240; i++) {
+      assert.equal(tool.aim(...pointAt(9)), false);
+    }
+    assert.deepEqual(versions(), rejected);
+
+    tool.setHeadPosition(20, 20);
+    assert.equal(tool.aim(...pointAt(9)), true);
+    assert.equal(outline.material.color.getHex(), validColor);
+    assert.deepEqual(boxes.instanceColor.array.slice(0, 3), validRGB);
+    assert.deepEqual(versions(), [first[0], first[1] + 2, first[2]]);
+
+    tool.cancelHold();
+    assert.equal(boxes.count, 0);
+    assert.equal(outline.visible, false);
+    const canceled = versions();
+    assert.equal(tool.aim(...pointAt(9)), true);
+    assert.equal(boxes.count, 1);
+    assert.equal(outline.visible, true);
+    assert.deepEqual(versions(), canceled);
+    assert.equal(tool.aim(...pointAt(-9)), true);
+    assert.deepEqual(versions(), [canceled[0] + 1, canceled[1], canceled[2] + 1]);
+    assert.equal(boxes.instanceMatrix.array[12], -9);
+  } finally {
+    tool.dispose();
+  }
+});
+
+test('Sprint 200: live slots follow same-count rider moves, hover, head visibility and disposal', () => {
+  const pieces = [[1, 'w', 900, 0, 300, 300, 0], [2, 'm', 900, 0, 100, 0, 0]];
+  const tool = new XrStageBuild({ ...EASY_KITS.empty, room: 'arena', v: 2, pieces }, () => {});
+  const [boxes, outline] = tool.root.children;
+  const rootParent = boxes.parent.clone(false);
+  rootParent.add(tool.root);
+  const outlinePosition = outline.geometry.getAttribute('position');
+  const versions = () => [boxes.instanceMatrix.version, boxes.instanceColor.version, outlinePosition.version];
+  const disposed = new Set();
+  for (const resource of [boxes, boxes.geometry, boxes.material, outline.geometry, outline.material]) {
+    resource.addEventListener('dispose', () => disposed.add(resource));
+  }
+  const select = aim([10.2, 2, 4], [10.2, 0.5, 0]);
+  const move = aim([-9, 5, 4], [-9, 1.6, 0]);
+  try {
+    assert.equal(boxes.count, 2);
+    const initial = versions();
+    assert.equal(tool.hover(...select), 1);
+    assert.equal(tool.hover(...move), null);
+    assert.deepEqual(versions(), initial);
+    assert.equal(tool.press(...select), true);
+    assert.equal(tool.release(...select), false);
+    assert.equal(outline.visible, true);
+    assert.deepEqual(versions(), [initial[0], initial[1], initial[2] + 1]);
+
+    assert.equal(tool.press(...move), true);
+    assert.equal(tool.status().ok, true);
+    assert.equal(boxes.count, 2);
+    assert.deepEqual([boxes.instanceMatrix.array[12], boxes.instanceMatrix.array[28]], [-9, -9]);
+    const moved = versions();
+    assert.ok(moved.every((version, i) => version > initial[i]));
+    assert.equal(tool.aim(...move), true);
+    assert.deepEqual(versions(), moved);
+
+    tool.cancelHold();
+    assert.equal(boxes.count, 2);
+    assert.deepEqual([boxes.instanceMatrix.array[12], boxes.instanceMatrix.array[28]], [9, 9]);
+    tool.setHeadPosition(9, 0);
+    assert.equal(boxes.count, 0);
+    assert.equal(outline.visible, false);
+    const hidden = versions();
+    tool.setHeadPosition(20, 20);
+    assert.equal(boxes.count, 2);
+    assert.equal(outline.visible, true);
+    assert.deepEqual(versions(), hidden);
+  } finally {
+    tool.dispose();
+  }
+  assert.equal(tool.root.parent, null);
+  assert.equal(disposed.size, 5);
+});
+
+test('Sprint 200: suspending aim clears a height refusal even after a natural miss', () => {
+  const tool = new XrStageBuild({ ...EASY_KITS.empty, room: 'arena' }, () => assert.fail('unexpected edit'));
+  const [boxes, outline] = tool.root.children;
+  const versions = () => [boxes.instanceMatrix.version, boxes.instanceColor?.version, outline.geometry.getAttribute('position').version];
+  const valid = aim([9, 5, 4], [9, 1.6, 0]);
+  const blocked = aim([0, 5, 4], [0, 1.6, 0]);
+  const miss = aim([0, 5, 0], [0, 8, 0]);
+  const now = performance.now();
+  try {
+    tool.arm('w');
+    assert.equal(tool.press(...valid), true);
+    assert.equal(tool.nudgeHeld(0, -1), false);
+    assert.equal(tool.aim(...miss), false);
+    assert.equal(tool.status(now).hint, 'Deck height limit reached');
+    const missed = versions();
+    tool.suspendAim();
+    assert.deepEqual(versions(), missed);
+    assert.equal(tool.status(now).hint, 'Aim at the stage');
+    assert.equal(tool.status(now).errorActive, false);
+    assert.equal(tool.status().holding, true);
+    assert.equal(tool.aim(...blocked), false);
+    assert.equal(tool.status(now).hint, 'Clear the main stage');
+    assert.equal(tool.aim(...valid), true);
+    assert.equal(outline.visible, true);
+    tool.suspendAim();
+    assert.equal(tool.status().ok, false);
+    assert.equal(outline.visible, false);
+    assert.equal(boxes.count, 0);
+    const suspended = versions();
+    for (let i = 0; i < 100; i++) tool.suspendAim();
+    assert.deepEqual(versions(), suspended);
+    assert.equal(tool.aim(...valid), true);
+    assert.equal(tool.undo(), false);
+  } finally {
+    tool.dispose();
+  }
+});
+
+test('Sprint 200: suspended drags restore committed riders and retain pending edits', () => {
+  const pieces = [[1, 'w', 900, 0, 300, 300, 0], [2, 'm', 900, 0, 100, 0, 0]];
+  const edits = [];
+  const tool = new XrStageBuild({ ...EASY_KITS.empty, room: 'arena', v: 2, pieces }, edit => edits.push(edit));
+  const [boxes] = tool.root.children;
+  const select = aim([10.2, 2, 4], [10.2, 0.5, 0]);
+  const move = aim([-9, 5, 4], [-9, 1.6, 0]);
+  const x = () => [boxes.instanceMatrix.array[12], boxes.instanceMatrix.array[28]];
+  try {
+    tool.press(...select);
+    tool.suspendAim();
+    assert.equal(tool.release(...select), false);
+    assert.equal(tool.lastOutcome, 'select');
+    assert.equal(edits.length, 0);
+
+    assert.equal(tool.press(...move), true);
+    assert.deepEqual(x(), [-9, -9]);
+    tool.suspendAim();
+    assert.deepEqual(x(), [9, 9]);
+    assert.equal(tool.aim(...move), true);
+    assert.deepEqual(x(), [-9, -9]);
+
+    // A lift plus translation is a deck edit. Only a pure translation carries the rider.
+    assert.equal(tool.nudgeHeld(0, 1), true);
+    tool.suspendAim();
+    assert.deepEqual(x(), [9, 9]);
+    assert.deepEqual(tool.result().pieces, pieces);
+    assert.equal(edits.length, 0);
+    assert.equal(tool.aim(...move), true);
+    assert.deepEqual(x(), [9, -9]);
+    tool.suspendAim();
+    assert.equal(tool.release(...move), true);
+    assert.equal(edits.length, 1);
+    const final = tool.result().pieces;
+    assert.equal(final.find(piece => piece[0] === 1)[2], -900);
+    assert.equal(final.find(piece => piece[0] === 1)[6], 20);
+    assert.deepEqual(final.find(piece => piece[0] === 2), pieces[1]);
+  } finally {
+    tool.dispose();
+  }
+});
+
+test('Sprint 200: a missing idle ray keeps completed placement feedback only until expiry', () => {
+  const tool = new XrStageBuild({ ...EASY_KITS.empty, room: 'arena' }, () => assert.fail('unexpected edit'));
+  const blocked = aim([0, 5, 4], [0, 1.6, 0]);
+  try {
+    tool.arm('w');
+    assert.equal(tool.press(...blocked), true);
+    assert.equal(tool.release(...blocked), false);
+    const now = performance.now();
+    const [boxes, outline] = tool.root.children;
+    tool.suspendAim(now);
+    assert.equal(tool.status(now).hint, 'Clear the main stage');
+    assert.equal(tool.status(now).errorActive, true);
+    assert.equal(boxes.count, 0);
+    assert.equal(outline.visible, false);
+
+    // A frame between release and tracking loss can recreate a rejected tuple.
+    assert.equal(tool.aim(...blocked), false);
+    assert.equal(boxes.count, 1);
+    assert.equal(outline.visible, true);
+    tool.suspendAim(now);
+    assert.equal(tool.status(now).hint, 'Clear the main stage');
+    assert.equal(tool.status(now).errorActive, true);
+    assert.equal(boxes.count, 0);
+    assert.equal(outline.visible, false);
+    tool.suspendAim(now + 3000);
+    assert.equal(tool.status(now + 3000).hint, 'Aim at the stage');
+    assert.equal(tool.status(now + 3000).errorActive, false);
+    assert.equal(tool.status().holding, false);
+  } finally {
+    tool.dispose();
+  }
+});
+
+test('Sprint 200: sub-centimeter viewer movement changes clearance without rewriting geometry', () => {
+  const changes = [];
+  const tool = new XrStageBuild({ ...EASY_KITS.empty, room: 'arena' }, next => changes.push(next));
+  const [boxes, outline] = tool.root.children;
+  const point = aim([9, 5, 4], [9, 1.6, 0]);
+  const versions = () => [boxes.instanceMatrix.version, boxes.instanceColor.version, outline.geometry.getAttribute('position').version];
+  try {
+    tool.setHeadPosition(11.304, 0);
+    tool.arm('w');
+    assert.equal(tool.press(...point), true);
+    assert.equal(tool.status().ok, true);
+    const outside = versions();
+    tool.setHeadPosition(11.296, 0);
+    assert.deepEqual(versions(), outside);
+    assert.equal(tool.aim(...point), false);
+    assert.equal(tool.status().hint, 'Step clear of the wing');
+    assert.deepEqual(versions(), [outside[0], outside[1] + 1, outside[2]]);
+    const inside = versions();
+    for (let i = 0; i < 10; i++) {
+      tool.setHeadPosition(11.296 + (i % 2) * 0.001, 0);
+      assert.equal(tool.aim(...point), false);
+    }
+    assert.deepEqual(versions(), inside);
+    assert.equal(tool.release(...point), false);
+    assert.equal(tool.status().canUndo, false);
+    assert.deepEqual(changes, []);
+    tool.setHeadPosition(11.304, 0);
+    assert.equal(tool.press(...point), true);
+    assert.equal(tool.release(...point), true);
+    assert.equal(changes.length, 1);
+  } finally {
+    tool.dispose();
+  }
+});
+
+test('Sprint 200: tiny idle viewer steps accumulate for hiding committed boxes', () => {
+  const tool = new XrStageBuild({ ...EASY_KITS.empty, room: 'arena', v: 2, pieces: [[1, 'w', 900, 0, 400, 200, 0]] }, () => {});
+  const [boxes] = tool.root.children;
+  try {
+    tool.setHeadPosition(11.009, 0);
+    assert.equal(boxes.count, 1);
+    const version = boxes.instanceMatrix.version;
+    for (const x of [11.006, 11.003, 11.0005]) {
+      tool.setHeadPosition(x, 0);
+      assert.equal(boxes.count, 1);
+      assert.equal(boxes.instanceMatrix.version, version);
+    }
+    tool.setHeadPosition(10.997, 0);
+    assert.equal(boxes.count, 0);
+    tool.invalidateHeadPosition();
+    tool.setHeadPosition(11.001, 0);
+    assert.equal(boxes.count, 1);
+  } finally {
+    tool.dispose();
+  }
+});

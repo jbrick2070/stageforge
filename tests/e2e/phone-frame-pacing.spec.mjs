@@ -71,6 +71,24 @@ test.describe('phone viewport', () => {
     expect(drawn).toContain(true);
     expect(drawn.slice(0, -1).every((draw, i) => draw || drawn[i + 1] || ticks[i + 1].seq > ticks[i].seq + 1)).toBe(true);
 
+    const watch = page.locator('.stage-workstation');
+    if (await watch.getAttribute('data-watch-idle') === 'true') {
+      const wakePoint = await page.evaluate(() => {
+        const stage = document.querySelector('.stage-viewport');
+        const rect = stage?.getBoundingClientRect();
+        if (!rect) return null;
+        for (const [fx, fy] of [[0.5, 0.48], [0.4, 0.55], [0.6, 0.55]]) {
+          const x = Math.round(rect.left + rect.width * fx);
+          const y = Math.round(rect.top + rect.height * fy);
+          const hit = document.elementFromPoint(x, y);
+          if (hit && stage.contains(hit) && !hit.closest('button, input, a, [role="button"], [contenteditable]')) return { x, y };
+        }
+        return null;
+      });
+      expect(wakePoint).not.toBeNull();
+      await page.touchscreen.tap(wakePoint.x, wakePoint.y);
+    }
+    await expect.poll(() => watch.getAttribute('data-watch-idle')).toBeNull();
     await page.getByTitle('Show desk (H)', { exact: true }).click();
     await page.getByTestId('display-settings-toggle').click();
     const frameRate = page.getByRole('combobox', { name: 'Phone frame rate' });

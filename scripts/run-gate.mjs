@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:f
 import { cpus } from 'node:os';
 import { performance } from 'node:perf_hooks';
 import setupBrowserSources from '../tests/support/browser-source-setup.mjs';
-import { decideOverloadRerun, rerunResults } from './overload-rerun.mjs';
+import { decideOverloadRerun, productionBrowserWorkers, rerunResults } from './overload-rerun.mjs';
 
 const gate = process.argv[2];
 const extraArgs = process.argv.slice(3);
@@ -257,7 +257,11 @@ const unifiedShipSteps = [
   {
     name: 'browser',
     usesSharedBrowserSources: true,
-    run: (env) => runNpm([...browser, '--grep-invert', '@serial-perf', '--workers=4', ...reporters], withReport(env, 'browser')),
+    run: (env) => {
+      const { workers, reason } = productionBrowserWorkers({ gate, platform: process.platform, env });
+      console.log(`[browser] ${workers} workers (${reason})`);
+      return runNpm([...browser, '--grep-invert', '@serial-perf', `--workers=${workers}`, ...reporters], withReport(env, 'browser'));
+    },
   },
   // Probe-only cases skip in the production build above; they execute here, selected by the shared tag.
   devProbeStep,

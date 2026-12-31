@@ -622,22 +622,32 @@ test('F6 M1 Walk in VR: imported Skybrush .skyc drone-trajectory assets hydrate 
   await expect(enterXrBtn).toBeEnabled(POLL);
   await enterXrBtn.click();
 
-  await page.waitForFunction(() => {
+  // The first stereo frame measures base cost for admission. Observe drawn drones
+  // after that measurement on two distinct stereo frames with a fresh evaluation.
+  const readyDrones = await page.waitForFunction(() => {
     const s = window.stageforgeXrShowProbe?.read();
-    return Boolean(
-      s
-      && s.mode === 'xr'
-      && s.xr?.active
-      && s.spectacle?.subsystems?.includes('drones')
-      && (s.spectacle?.hydratedDrones ?? 0) === 8
-      && (s.spectacle?.drawnDrones ?? 0) === 8,
-    );
+    if (!s || s.mode !== 'xr' || !s.xr?.active || s.xr.frames < 2
+      || s.xr.lastViews !== 2 || s.xr.maxEyeCalls <= 0
+      || !s.spectacle?.subsystems?.includes('drones')
+      || s.spectacle.hydratedDrones !== 8 || s.spectacle.drawnDrones !== 8) {
+      delete window.__f6ImportedDroneFrame;
+      return false;
+    }
+    const prior = window.__f6ImportedDroneFrame;
+    if (!prior) {
+      window.__f6ImportedDroneFrame = { frame: s.xr.frames, evaluations: s.spectacle.evaluations };
+      return false;
+    }
+    if (s.xr.frames <= prior.frame || s.spectacle.evaluations <= prior.evaluations) return false;
+    delete window.__f6ImportedDroneFrame;
+    return { xr: s.xr, spectacle: s.spectacle };
   }, undefined, POLL);
 
   // R4-L4 / R5-L5: Verify AFTER XR readiness that zero trajectory failure notices appeared AND all 8 imported drones
   // are both hydrated AND actively drawn as live XR instances (not a hidden/dark pool)!
   await expect(page.getByText(/unavailable in local cache|failed VR binary|exceeds the 16 MiB/i)).toHaveCount(0);
-  const vrSnap = await page.evaluate(() => window.stageforgeXrShowProbe.read());
+  const vrSnap = await readyDrones.jsonValue();
+  await readyDrones.dispose();
   expect(vrSnap.spectacle.subsystems).toContain('drones');
   expect(vrSnap.spectacle.hydratedDrones).toBe(8);
   expect(vrSnap.spectacle.drawnDrones).toBe(8);

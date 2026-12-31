@@ -61,6 +61,48 @@ async function loadMode(page, enabled, width = 1280, height = 720) {
   await settleAtmosphere(page);
 }
 
+function readMaskedStageRenderer() {
+  try {
+    const canvas = document.querySelector('.stage-viewport > canvas');
+    const gl = canvas?.getContext('webgl2');
+    const renderer = gl?.getParameter(gl.RENDERER);
+    return typeof renderer === 'string' ? renderer.trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+async function usesSoftwareRenderer(page, debugRenderer) {
+  const renderer = debugRenderer?.trim() || await page.evaluate(readMaskedStageRenderer);
+  return !renderer || /swiftshader|llvmpipe|softpipe|software|swrast|lavapipe|warp|basic render/i.test(renderer);
+}
+
+function crowdCaptureState(humans, softwareRenderer) {
+  const signature = humans.promotions.map(({ id, variant, lod }) => `${id}:${variant}:${lod}`).sort().join('\n');
+  if (softwareRenderer) {
+    return { signature, ready: humans.requested && humans.suppression === 'tier' && humans.promoted === 0 };
+  }
+  const ready = humans.requested && humans.manifest === 'ready' && humans.suppression === null && !humans.warning
+    && humans.promoted > 0 && !humans.fallback.loading && !humans.fallback['pending-frame']
+    && Object.values(humans.versions).every((state) => state === 'ready' || state === 'unrequested');
+  return { signature, ready };
+}
+
+async function settleCrowdViews(page, views, softwareRenderer) {
+  for (const { name, pos, target } of views) {
+    await page.evaluate(({ pos, target }) => window.stageforgeProbe.setCameraPose(pos, target), { pos, target });
+    let previousSignature;
+    // Detailed crowd selection runs every 250 ms. Sample across an evaluation at this pose.
+    await expect.poll(async () => {
+      const humans = await page.evaluate(() => window.stageforgeProbe.crowd().detailedHumans);
+      const { signature, ready } = crowdCaptureState(humans, softwareRenderer);
+      const stable = ready && signature === previousSignature;
+      previousSignature = ready ? signature : undefined;
+      return { stable, promoted: humans.promoted, manifest: humans.manifest, suppression: humans.suppression, fallback: humans.fallback };
+    }, { message: `Detailed crowd settled at ${name}`, intervals: [300] }).toMatchObject({ stable: true });
+  }
+}
+
 async function captureViews(page, views) {
   return page.evaluate((defs) => {
     const p = window.stageforgeProbe, out = [];
@@ -72,7 +114,8 @@ async function captureViews(page, views) {
       for (const view of defs) {
         p.setCameraPose(view.pos, view.target);
         for (let i = 0; i < 4; i++) p.stepAndReadLuminance(16.667);
-        out.push({ name: view.name, dataUrl: p.redrawAndCapture() });
+        const dataUrl = p.redrawAndCapture();
+        out.push({ name: view.name, dataUrl, humans: p.crowd().detailedHumans });
       }
       return out;
     } finally {
@@ -113,7 +156,7 @@ async function compareAndCompose(page, off, on, views) {
       results.push({ name: defs[n].name, changedFraction: changed / count, strongFraction: strong / count, meanDelta: sum / count, blackFraction: black / count, clippedFraction: clipped / count, dataUrl: panel.toDataURL('image/webp', 0.80) });
     }
     return results;
-  }, { before: off, after: on, defs: views });
+  }, { before: off.map(({ dataUrl }) => ({ dataUrl })), after: on.map(({ dataUrl }) => ({ dataUrl })), defs: views });
 }
 
 async function actualExports(page) {
@@ -154,6 +197,8 @@ test('Sprint 23D: coloured depth visuals, policies, exports, lifecycle, safety @
   await loadMode(page, false);
   let probe = await page.evaluate(() => window.stageforgeProbe.graphicsProbe());
   expect(probe.atmosphere.requested).toBe(false); expect(probe.atmosphere.suppressedReason).toBe('disabled');
+  const softwareRenderer = await usesSoftwareRenderer(page, probe.debugRenderer);
+  await settleCrowdViews(page, views, softwareRenderer);
   const offViews = await captureViews(page, views);
   await page.getByRole('button', { name: 'Show files', exact: true }).click();
   let files = page.getByRole('dialog', { name: 'Show files' });
@@ -173,7 +218,16 @@ test('Sprint 23D: coloured depth visuals, policies, exports, lifecycle, safety @
   expect(Math.max(...probe.atmosphere.target)).toBeLessThanOrEqual(0.060001);
   const targetLuma = 0.2126 * probe.atmosphere.target[0] + 0.7152 * probe.atmosphere.target[1] + 0.0722 * probe.atmosphere.target[2];
   expect(targetLuma).toBeLessThanOrEqual(0.025001);
+  await settleCrowdViews(page, views, softwareRenderer);
   const onViews = await captureViews(page, views);
+  for (let index = 0; index < views.length; index++) {
+    const { name } = views[index];
+    const before = crowdCaptureState(offViews[index].humans, softwareRenderer);
+    const after = crowdCaptureState(onViews[index].humans, softwareRenderer);
+    expect(before.ready, `Atmosphere off crowd ready at ${name}`).toBe(true);
+    expect(after.ready, `Atmosphere on crowd ready at ${name}`).toBe(true);
+    expect(after.signature === before.signature, `Matching detailed crowd at ${name}`).toBe(true);
+  }
   const visual = await compareAndCompose(page, offViews, onViews, views);
   console.log('[SPRINT23D_LOCALIZED_LOOK]', JSON.stringify(visual.map(({ dataUrl: _dataUrl, ...x }) => x)));
   for (const result of visual) {

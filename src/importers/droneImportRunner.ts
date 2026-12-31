@@ -66,21 +66,37 @@ async function runInlineWithDeadline(
   files: ReadonlyArray<{ name: string; bytes: Uint8Array }>,
   options: DroneImportRunOptions,
   deadline: SharedImportDeadline,
+  workerFallback = false,
 ): Promise<DroneImportResult> {
-  if (deadline.isTimedOut()) throw timedOutErr(deadline.timeoutMs);
-  if (deadline.ctl.signal.aborted) throw aborted();
+  const checkDeadline = () => {
+    if (deadline.isTimedOut()) throw timedOutErr(deadline.timeoutMs);
+    if (deadline.ctl.signal.aborted) throw aborted();
+  };
+  checkDeadline();
   const callerYield = options.yieldTurn;
   // Count-based slicing (scheduling only; it never influences the imported bytes and reads no clock).
   let checkpoints = 0;
   const yieldTurn = async () => {
-    if (++checkpoints % INLINE_YIELD_EVERY !== 0) return;
+    const checkpoint = ++checkpoints;
+    if (workerFallback && checkpoint === 1) {
+      // The handoff timer may have run just before the shared deadline became due.
+      checkDeadline();
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      checkDeadline();
+    }
+    if (checkpoint % INLINE_YIELD_EVERY !== 0) return;
     if (callerYield) await callerYield();
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
   };
   try {
     return await Promise.race([
-      import('./skybrush/skybrushImport').then(({ importDroneFiles }) => {
-        if (deadline.isTimedOut()) throw timedOutErr(deadline.timeoutMs);
+      import('./skybrush/skybrushImport').then(async ({ importDroneFiles }) => {
+        checkDeadline();
+        if (workerFallback) {
+          // Let the original timer fire if worker startup consumed the remaining budget.
+          await new Promise<void>((resolve) => setTimeout(resolve, 0));
+          checkDeadline();
+        }
         return importDroneFiles(files, { ...options, signal: deadline.ctl.signal, yieldTurn });
       }),
       deadline.timeoutPromise,
@@ -107,7 +123,7 @@ export async function runDroneImportAsync(
     try {
       worker = new Worker(new URL('./droneImportWorker.ts', import.meta.url), { type: 'module' });
     } catch {
-      return await runInlineWithDeadline(files, options, deadline);
+      return await runInlineWithDeadline(files, options, deadline, true);
     }
     // R8-L2: Strip non-cloneable callback/control fields (`signal`, `timeoutMs`, `yieldTurn`) before `postMessage`,
     // and guard `postMessage` so any synchronous error still runs `finish()` and terminates the worker.
@@ -153,7 +169,7 @@ export async function runDroneImportAsync(
     ]);
     if (workerOutcome.kind === 'result') return workerOutcome.value;
     // Reuse the EXACT same shared deadline (never restarts a fresh 10 s timer!).
-    return await runInlineWithDeadline(files, options, deadline);
+    return await runInlineWithDeadline(files, options, deadline, true);
   } finally {
     deadline.dispose();
   }

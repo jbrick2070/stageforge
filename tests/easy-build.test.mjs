@@ -39,6 +39,7 @@ const {
   trussChangeLoss,
   changeTruss,
   setRowCount,
+  easyPhoneReady,
   easyTotals,
   easyLookPatch,
   slotDepth,
@@ -80,6 +81,27 @@ function makePrng(seed) {
     return state / 0x100000000;
   };
 }
+
+test('phone playback recommendation distinguishes measured recipe profiles from count eligibility', () => {
+  const club = { ...EASY_KITS.club, rows: ['wblwbwlw.'], floor: '.........', crowd: 0 };
+  assert.equal(easyPhoneReady(EASY_KITS.empty), true);
+  assert.equal(easyPhoneReady({ ...EASY_KITS.empty, crowd: 1 }), true);
+  assert.equal(easyPhoneReady(club), true);
+  assert.equal(easyPhoneReady({ ...club, crowd: 0.05 }), false);
+  assert.equal(easyTotals(club).phoneFriendly, true);
+  assert.equal(easyPhoneReady({ ...club, floor: 'h........' }), false);
+  assert.equal(easyPhoneReady({ ...club, sides: true }), false);
+  assert.equal(easyPhoneReady({ ...club, v: 2, pieces: [[1, 'a', 0, 190, 45, 0, 0]] }), false);
+  assert.equal(easyPhoneReady({ ...club, rows: ['ss.......'] }), true);
+  assert.equal(easyPhoneReady({ ...club, rows: ['sw.......'] }), false);
+  assert.equal(easyPhoneReady({ ...club, rows: ['x........'] }), false);
+  assert.equal(easyPhoneReady({ ...club, rows: ['wblw.....', 'bwlw.....'] }), true);
+  assert.equal(easyPhoneReady({ ...club, rows: ['wbl......', 'wbl......', 'w.b......'] }), false);
+  assert.equal(easyPhoneReady({ ...club, room: 'festival' }), false);
+  assert.equal(easyPhoneReady({ ...club, rows: ['wwwwwwwww'] }), false);
+  assert.equal(easyPhoneReady({ ...club, rows: ['lll......'] }), false);
+  assert.equal(easyPhoneReady(EASY_KITS['laser-dome']), false);
+});
 
 test('every starter kit parses to itself and builds a fully patched rig', () => {
   for (const [id, kit] of Object.entries(EASY_KITS)) {
@@ -401,6 +423,10 @@ test('Round 1 QA regressions: mismatched mirror removal, Pro rig edits returning
   const lightTrussOnly = easyTotals({ rows: ['w.b.l.b.w'], floor: '.........' });
   assert.deepEqual(lightTrussOnly, { lights: 4, lasers: 1, floor: 0, size: 'Club', phoneFriendly: true });
   const clubTotals = easyTotals(EASY_KITS.club);
+  const laserDomeTotals = easyTotals(EASY_KITS['laser-dome']);
+  assert.equal(laserDomeTotals.lasers, 8);
+  assert.equal(laserDomeTotals.floor, 4);
+  assert.equal(laserDomeTotals.phoneFriendly, false);
   assert.deepEqual(clubTotals, { lights: 5, lasers: 0, floor: 3, size: 'Club', phoneFriendly: false });
   const heavyTotals = easyTotals({
     rows: ['bbbbbbbbb', 'bbbbbbbbb', 'lllllllll'],

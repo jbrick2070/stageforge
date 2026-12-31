@@ -1255,6 +1255,7 @@ export function easyTotals(recipe: Pick<EasyRecipe, 'rows' | 'floor'>): {
   const allParts = trussParts + floorTotal;
   const size: 'Club' | 'Arena' | 'Stadium' =
     allParts <= 12 ? 'Club' : allParts <= 24 ? 'Arena' : 'Stadium';
+  // Count eligibility only. Use easyPhoneReady for a playback recommendation.
   const phoneFriendly = trussParts <= 8 && lasers <= 2 && floorTotal <= 0;
   void floorNonLaser;
   return {
@@ -1264,6 +1265,15 @@ export function easyTotals(recipe: Pick<EasyRecipe, 'rows' | 'floor'>): {
     size,
     phoneFriendly,
   };
+}
+
+/** Conservative phone playback recommendation for a complete Easy Build recipe. */
+export function easyPhoneReady(recipe: EasyRecipe): boolean {
+  if (!easyTotals(recipe).phoneFriendly || recipe.pieces?.length || recipe.sides) return false;
+  const hung = recipe.rows.join('').replaceAll('.', '');
+  if (!hung) return true;
+  if (recipe.crowd !== 0 || recipe.room === 'festival' || recipe.rows.length > 2) return false;
+  return !/[^bwl]/.test(hung) || /^s+$/.test(hung);
 }
 
 export function sameSlotRef(a: EasySlotRef | null | undefined, b: EasySlotRef | null | undefined): boolean {

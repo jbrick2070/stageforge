@@ -91,8 +91,16 @@ test('Sprint 65 A4: asymmetric U2/U3 pixel-map preview, boundary rules, color or
   await designer.getByTestId('av-pixel-map-boundary-rule').selectOption('no-split-pixel');
   await designer.getByTestId('av-pixel-map-color-order').selectOption('GRB');
   await designer.getByTestId('av-pixel-map-serpentine').check();
-  await expect.poll(async () => (await readPixelSummary(page))?.first8?.[0]?.v?.[0]).toBe(`2:505:G=${aG}`);
-  const grbSerpSummary = await readPixelSummary(page);
+  let grbSerpSummary;
+  await expect.poll(async () => {
+    grbSerpSummary = await readPixelSummary(page);
+    const first8 = grbSerpSummary?.first8;
+    return { bytes: first8?.[0]?.v, first: first8?.[4], last: first8?.[7] };
+  }).toMatchObject({
+    bytes: [`2:505:G=${aG}`, `2:506:R=${aR}`, `2:507:B=${aB}`],
+    first: { i: 4, c: 3, r: 1 },
+    last: { i: 7, c: 0, r: 1 },
+  });
   expect(grbSerpSummary.first8[0].v).toEqual([`2:505:G=${aG}`, `2:506:R=${aR}`, `2:507:B=${aB}`]);
   // Serpentine row 1 starts at col 3 (Color B), ends at col 0 (Color A)
   expect(grbSerpSummary.first8[4]).toMatchObject({ i: 4, c: 3, r: 1 });

@@ -241,6 +241,8 @@ export class XrStageBuild {
   private headX = 0;
   private headZ = 0;
   private hasHead = false;
+  private visualHeadX = 0;
+  private visualHeadZ = 0;
 
   private readonly boxGeo: THREE.BoxGeometry;
   private readonly boxMat: THREE.MeshBasicMaterial;
@@ -279,10 +281,18 @@ export class XrStageBuild {
   }
 
   public setHeadPosition(x: number, z: number) {
+    const firstHead = !this.hasHead;
     this.headX = x;
     this.headZ = z;
     this.hasHead = true;
-    this.syncVisuals();
+    const dx = x - this.visualHeadX;
+    const dz = z - this.visualHeadZ;
+    // Placement uses the exact center. Only the idle visual refresh is distance-throttled.
+    if (firstHead || dx * dx + dz * dz > 0.01 ** 2) this.syncVisuals();
+  }
+
+  public invalidateHeadPosition() {
+    this.hasHead = false;
   }
 
   public arm(kind: EasyPieceKind | null) {
@@ -471,6 +481,26 @@ export class XrStageBuild {
       && this.headZ >= b.minZ - pad
       && this.headZ <= b.maxZ + pad
     );
+  }
+
+  public suspendAim(nowMs?: number) {
+    if (this.holding && this.holdRevision !== this.editRev) {
+      this.cancelHold();
+      return;
+    }
+    if (!this.holding && !this.armedKind) return;
+    // An idle ray can draw a rejected preview again after a completed invalid release.
+    const keepRefusal = !this.holding && !this.previewOk && this.lastOutcome === 'invalid'
+      && this.refusal && !this.refusal.limit && (nowMs ?? performance.now()) < this.refusal.untilMs;
+    if (!keepRefusal) this.refusal = null;
+    if (this.dragId !== null) this.dragOffPlane = true;
+    const reason = keepRefusal ? null : AIM_HINT;
+    if (this.previewReason === reason && !this.previewTuple && !this.previewPieces && !this.previewOk) return;
+    this.previewReason = reason;
+    this.previewTuple = null;
+    this.previewPieces = null;
+    this.previewOk = false;
+    this.syncVisuals();
   }
 
   public aim(origin: XrPoint3, direction: XrPoint3): boolean {
@@ -1011,23 +1041,63 @@ export class XrStageBuild {
     if (this.history.length > UNDO_CAP) this.history.shift();
   }
 
-  private writeOutline(b: BoxBounds, colorHex: number) {
-    let o = 0;
-    for (const [x1, y1, z1, x2, y2, z2] of EDGES_LOCAL) {
-      this.outlinePos[o++] = b.cx + x1 * (b.sx + 0.03);
-      this.outlinePos[o++] = b.cy + y1 * (b.sy + 0.03);
-      this.outlinePos[o++] = b.cz + z1 * (b.sz + 0.03);
-      this.outlinePos[o++] = b.cx + x2 * (b.sx + 0.03);
-      this.outlinePos[o++] = b.cy + y2 * (b.sy + 0.03);
-      this.outlinePos[o++] = b.cz + z2 * (b.sz + 0.03);
+  private writeBoxMatrix(index: number, b: BoxBounds): boolean {
+    this.boxObj.position.set(b.cx, b.cy, b.cz);
+    this.boxObj.scale.set(b.sx, b.sy, b.sz);
+    this.boxObj.updateMatrix();
+    const matrix = this.boxObj.matrix;
+    const array = this.boxes.instanceMatrix.array;
+    const offset = index * 16;
+    for (let i = 0; i < 16; i++) {
+      if (array[offset + i] !== Math.fround(matrix.elements[i])) {
+        this.boxes.setMatrixAt(index, matrix);
+        return true;
+      }
     }
-    (this.outlineGeo.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+    return false;
+  }
+
+  private writeBoxColor(index: number, colorHex: number): boolean {
+    const array = this.boxes.instanceColor?.array;
+    const offset = index * 3;
+    const color = this.tmpColor.setHex(colorHex);
+    if (array && array[offset] === Math.fround(color.r)
+        && array[offset + 1] === Math.fround(color.g)
+        && array[offset + 2] === Math.fround(color.b)) return false;
+    this.boxes.setColorAt(index, color);
+    return true;
+  }
+
+  private writeOutline(b: BoxBounds, colorHex: number) {
+    let changed = false;
+    let offset = 0;
+    const write = (value: number) => {
+      const component = Math.fround(value);
+      if (this.outlinePos[offset] !== component) {
+        this.outlinePos[offset] = component;
+        changed = true;
+      }
+      offset++;
+    };
+    for (const [x1, y1, z1, x2, y2, z2] of EDGES_LOCAL) {
+      write(b.cx + x1 * (b.sx + 0.03));
+      write(b.cy + y1 * (b.sy + 0.03));
+      write(b.cz + z1 * (b.sz + 0.03));
+      write(b.cx + x2 * (b.sx + 0.03));
+      write(b.cy + y2 * (b.sy + 0.03));
+      write(b.cz + z2 * (b.sz + 0.03));
+    }
+    if (changed) this.outlineGeo.getAttribute('position').needsUpdate = true;
     this.outlineMat.color.setHex(colorHex);
     this.outline.visible = true;
   }
 
   private syncVisuals() {
+    this.visualHeadX = this.headX;
+    this.visualHeadZ = this.headZ;
     let count = 0;
+    let matrixChanged = false;
+    let colorChanged = false;
     let selectedBounds: BoxBounds | null = null;
     const hideDragId = this.dragId !== null && (this.dragMoved || this.dragEdited) && this.previewTuple !== null ? this.dragId : null;
     const sourcePieces = hideDragId !== null && this.previewPieces ? this.previewPieces : this.pieces;
@@ -1036,13 +1106,8 @@ export class XrStageBuild {
       if (count >= MAX_BOXES) break;
       const b = tupleBounds(p, sourcePieces, this.space);
       if (this.headInside(b, 0)) continue;
-      this.boxObj.position.set(b.cx, b.cy, b.cz);
-      this.boxObj.rotation.set(0, 0, 0);
-      this.boxObj.scale.set(b.sx, b.sy, b.sz);
-      this.boxObj.updateMatrix();
-      this.boxes.setMatrixAt(count, this.boxObj.matrix);
-      this.tmpColor.setHex(pieceColorHex(p[1]));
-      this.boxes.setColorAt(count, this.tmpColor);
+      if (this.writeBoxMatrix(count, b)) matrixChanged = true;
+      if (this.writeBoxColor(count, pieceColorHex(p[1]))) colorChanged = true;
       if (p[0] === this.selectedId) selectedBounds = b;
       count++;
     }
@@ -1053,20 +1118,15 @@ export class XrStageBuild {
         ? this.previewPieces
         : [...(hideDragId === null ? this.pieces : this.pieces.filter((p) => p[0] !== hideDragId)), this.previewTuple];
       const b = tupleBounds(this.previewTuple, boundsCtx, this.space);
-      this.boxObj.position.set(b.cx, b.cy, b.cz);
-      this.boxObj.rotation.set(0, 0, 0);
-      this.boxObj.scale.set(b.sx, b.sy, b.sz);
-      this.boxObj.updateMatrix();
-      this.boxes.setMatrixAt(count, this.boxObj.matrix);
-      this.tmpColor.setHex(this.previewOk ? VALID_COLOR : INVALID_COLOR);
-      this.boxes.setColorAt(count, this.tmpColor);
+      if (this.writeBoxMatrix(count, b)) matrixChanged = true;
+      if (this.writeBoxColor(count, this.previewOk ? VALID_COLOR : INVALID_COLOR)) colorChanged = true;
       previewBounds = b;
       count++;
     }
 
     this.boxes.count = count;
-    this.boxes.instanceMatrix.needsUpdate = true;
-    if (this.boxes.instanceColor) this.boxes.instanceColor.needsUpdate = true;
+    if (matrixChanged) this.boxes.instanceMatrix.needsUpdate = true;
+    if (colorChanged && this.boxes.instanceColor) this.boxes.instanceColor.needsUpdate = true;
 
     if (previewBounds) {
       this.writeOutline(previewBounds, this.previewOk ? VALID_COLOR : INVALID_COLOR);
