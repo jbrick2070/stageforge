@@ -2284,14 +2284,14 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ### 2026-12-31 Sprint 200 — VR placement and export verification
 
-- Implementation `e0b60c8` on base `d1f49b8`. Explicit Sonnet 5.6 review returned CLEAN on the 52-path implementation diff.
+- Implementation `e0b60c8` on base `d1f49b8`. XR correction `1d40cc1` clears the armed placement ghost on selected-piece edits and copy, including refused actions. Sonnet 5.6 returned CLEAN on the corrected 55-path sprint.
 - VR placement avoids repeated HUD redraws and unchanged geometry writes while preserving validation on release. Easy Build and VR retain shared placement feedback and recovery paths.
 - In the historical paired Chrome fake-WebXR fixtures, nine steady paths went from 2,160 to 36 title paints and from 6,480 to zero redundant geometry uploads.
 - MP4 export verifies AAC presentation timing and falls back to a separate WAV within the memory cap. Drone CSV tests cover import yielding, aborts, and worker fallback under the shared deadline.
 - Signal Tower shares the two smallest bloom mips' shader variant and adds a late peak counter check. The production Windows MRKT browser step supports an opt-in single worker.
-- The MRKT gate summary recorded 4,817.0 s. The Pages build and ordinary build restore followed, and the native wrapper exited 0 at 02:28:12 Pacific.
-- Verification covered 1,857 units, 762 production browser cases, 11 dedicated dev probes, 44 serial plus four phone cases, three browser and two desktop QA checks, and 55 desktop cases.
-- All 355 safety cases were accounted for. 354 passed, and the installed P4 case was the sole CI deferral.
-- Default bundle deltas were +1,228 B Studio and −2,540 B XR. Pages deltas were +1,338 B Studio and −2,364 B XR, leaving 198 B of Studio headroom.
+- The 030319 MRKT wave passed 1,858 units, 762 production browser cases and 11 dev probes before failing in performance. After diagnosis, the 085947 wave resumed at performance and passed 44 serial cases, four phone cases, three browser and two desktop QA checks, and 55 desktop cases.
+- The resumed wave logged `GATE_PASS` with 354 of 355 safety cases passed and the installed P4 case deferred in CI.
+- Default bundle deltas were +1,228 B Studio and −2,540 B XR. Pages logged `PAGES_BUNDLE_PASS` at +1,338 B Studio and −2,364 B XR, leaving 198 B of Studio headroom. All six restored default asset hashes matched.
+- The separate supervisor failed to record the outer wrapper exit integer. The gate, Pages and restore evidence is in `checks200-20261230-0012/mrkt-4060/takeover-2327/m0630/resume/wrapper-evidence.md` under the StageForge handoff plan.
 - [Studio look receipt](docs/receipts/look-sprint-200.json) and [XR placement receipt](docs/receipts/sprint-200-xr-placement.json) retain their measured provenance. The later MRKT placement audit is separate.
 - Integrated Neon review, guarded push, and deployed Pages verification remain pending. Physical Quest, Mac, and live output hardware remain unverified.
