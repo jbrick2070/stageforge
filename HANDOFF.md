@@ -2232,18 +2232,6 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ## Overnight log
 
-### 2026-12-29 Overnight VR Wave 4 (Sprints 195–197 + polish) — Cinema pinch, handoff fault isolation & provenance
-
-- `cca8d1b..f5f69ea` (base `15b397a`, RTX 5080 Laptop `iDream`, Chrome 159) completes Wave 4 with zero schema, `presets.ts`, `demoLooks.ts`, `StageEngine.ts`, DMX/laser, Electron IPC/CSP, or frozen-digest changes (**emulated WebXR / desktop Chrome + CDP touch emulation only; no real phone, tablet, or Quest 3S tested**; Round 7 archived to `docs/archive/handoff-history.md`):
-  - **Sprint 195 (`cca8d1b`):** separates `lostpointercapture` from `pointerup`/`pointercancel`, tracks `activePointerType`, retains touch pointer capture on Touch 2 (cancelling non-touch drags cleanly), adds shared `clearGestureState()` across blur/reset/dispose/`!isAllowed()`/primary-touch-on-HUD, re-anchors `3→2`, keeps surviving `2→1` finger inert, and blocks mouse/pen during active touch (`src/xr/cinemaLookInput.ts`). Unit test with stateful sync+async capture mock (`tests/spatial-pa.test.mjs`) + real multi-touch CDP test (`tests/e2e/sbs-stereo.spec.mjs`).
-  - **Sprint 196 (`7a7c37a`):** adds `safeReadCachedAsset` (preserving `readCachedAsset === getCachedAsset` and per-site `skipVerify`), `safeSha256Matches` (fail-closed `false`), upfront `parseBundleAssetEntries([manifestEntry])` per-alias validation (no `fetchedByDigest` poison), and memoized `verifyBundleAssetInputs` `try/catch` (`src/xr/xrHandoffVerify.ts`). Added both-order alias, rejecting reader, `crypto.subtle` fault, real 900/901-char `OpenOnQuest` QR render, and `loadCustomStageForXrWalk ?build=` fallback tests.
-  - **Sprint 197 (`29ee9c0`):** extracts build-only `scripts/build-provenance.mjs` (`git --no-optional-locks rev-parse --short HEAD` + `status --porcelain --untracked-files=no`, timeout 3000 ms, `windowsHide: true`, fail-closed `-dirty` on status error, `STAGEFORGE_BUILD_SHA` → `GITHUB_SHA` → `'dev'`) wired in `vite.config.ts`; adds `-dirty` support and strict allowlisting/sanitization in `src/xr/xrVisitReport.ts` (+ `vr-visit-report.spec.mjs` regex, `tests/build-provenance.test.mjs`).
-  - **Wave 4 polish (`f5f69ea`):** raises `hardestMoment` cap `64 → 256` for Detroit's 84-section concert, relaxes `vrscale` decimals `6 → 20`, adds `\u061c\u200b-\u200f\ufeff` to `UNSAFE_TEXT_RE`, replaces swallowed `assert.fail` with `rejectedIdReads === 0`, restores `crypto.subtle.digest` via `Object.hasOwn`/`delete`, and loosens `extraLooks.length` assertion (`tests/xr-visit-report.test.mjs`, `tests/xr-build-recovery.test.mjs`, `tests/xr-easy-looks.test.mjs`).
-- **Advisor & QA receipts:** Fable 5.2 + Astra 6.3 agreed (`wave4-sprint-plan.md`); per-sprint Sonnet 5.5 QA (`sprint-195-qa-cca8d1b.md`, `sprint-196-qa-7a7c37a.md`, `sprint-197-qa-29ee9c0.md`) all `0/0/0`; end-of-wave reviews (`wave-4-sweep-qa-29ee9c0.md` `CLEAN`, `wave-4-astra-29ee9c0.md` `NO BLOCKERS`, `wave-4-opus-29ee9c0.md` `NO BLOCKERS`); polish recheck (`wave-4-polish-recheck-f5f69ea.md`) `0 Critical / 0 High / 0 Medium / 2 Low`.
-- **Verification on `f5f69ea`:** `typecheck` (1.4 s), targeted unit **19/19** + `gate:fast` unit (47.5 s), `build` (1.7 s), `bundle` (0.4 s), `@safety` **309/309** (7 skipped: 301 + 8 overload reruns), `safety-dev-probe` **7/7** (21.5 s), `safety-serial` **12/12** (105.4 s), `GATE_PASS: fast` (960.9 s).
-- **Pages `/stageforge/` bundle guard PASS (`0 B` delta across all of Wave 4):** `xr-show.html` total raw **`1,849,808 B`** (`-2,364 B` vs baseline `1,852,172 B`, **`3,900 B` headroom**); `index.html` non-schema raw **`3,050,855 B`** (`-428 B` vs baseline `3,051,283 B`, **`1,964 B` headroom**).
-- **Pending on real hardware:** Quest 3S Visit Report session (thermals, frame pacing, pinch-release feel) and touchscreen phone/tablet pinch + hybrid palm-rest/mouse check (Fable L3).
-
 ### 2026-12-29 Sprint 198 — Shared placement proposals across Easy Build and XR
 
 - Implementation `9adee054` on base `7acd22c`. The owner selected Sol to implement the Opus 5.6 design reviewed with Fable and Neon.
@@ -2295,3 +2283,17 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - The separate supervisor failed to record the outer wrapper exit integer. The gate, Pages and restore evidence is in `checks200-20261230-0012/mrkt-4060/takeover-2327/m0630/resume/wrapper-evidence.md` under the StageForge handoff plan.
 - [Studio look receipt](docs/receipts/look-sprint-200.json) and [XR placement receipt](docs/receipts/sprint-200-xr-placement.json) retain their measured provenance. The later MRKT placement audit is separate.
 - Integrated Neon review, guarded push, and deployed Pages verification remain pending. Physical Quest, Mac, and live output hardware remain unverified.
+
+### 2026-12-31 Sprint 201 — Mirror Wing
+
+- Implementation `0c17513a3ce8f5fb813169442ca27e52084b98e8` on base `e2b51ab`. Easy Build and VR Build reflect the selected Wing and its scenery as one Undo step.
+- The placement proposal preserves dimensions, elevation and scenery scale, reflects scenery yaw, allocates free IDs and checks the whole group. VR also checks viewer clearance for every new piece.
+- Regressions cover keyboard Undo focus, later removals, repeated visible refusals, stale pointer and controller input, repeat Enter, and same-task repeat activation.
+- Explicit Sonnet 5.6 reviewed all 14 paths and returned CLEAN after a catalog warning. CLI Gemini Neon High returned NO BLOCKERS.
+- MRKT supervisor exited 0 with all checks complete. Fast passed in 982.9 s with 58 + 1,806 unit tests and 316 safety cases.
+- Safety included 306 immediate passes, automatic one-worker passes for audio-mappings:336, d5-linked-views:305 and e4a-offline-engine:179, and seven dedicated dev probes.
+- Additional runs passed 12 serial safety cases, 71 production feature cases and two serial cases. Desktop passed 26 safety cases. Packaged P4 was skipped pending an installed executable.
+- Browser emulation at 320 × 568 and 568 × 320 with Coach and a song verified all eight controls and the 44 px action.
+- Default bundle deltas were +1,272 B Studio and −2,498 B XR. Pages passed at +1,382 B Studio and −2,322 B XR, leaving 154 B of Studio margin. The default build was restored.
+- [Studio look receipt](docs/receipts/look-sprint-201.json) matched 11 of 12 particle-free views exactly. Front row differed at one pixel (1183, 796), with a maximum channel delta of 8 and no visible change.
+- Guarded push and Pages deployment are pending. This round used MRKT, desktop browser emulation and fake WebXR.
