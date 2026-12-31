@@ -4089,3 +4089,16 @@ Only if the user asks:
 - Bundle deltas passed. Default XR −2,540 B and Studio −538 B. Pages XR −2,364 B and Studio −428 B. The default web build was restored.
 - Validation used simulations. Physical hardware checks are pending. No schema, engine or budget changes.
 - Next is Sprint 199.
+
+### 2026-12-30 Sprint 199 — Placement feedback in Easy Build and VR
+
+- `20b4c13` (base `14fd2f8`) shares placement refusal reasons across Easy Build and VR. No-hit drops guide the user to aim at the stage, and VR names the piece blocking viewer clearance.
+- Phone controls keep eight Wing actions in one row at 375 and 390 px. Production toolbar height fell from 102 to 52 px, with 40 × 44 px targets. Desktop stayed at 54 px. The grouped 320 px layout passed in dev.
+- Opus 5.6 approved readiness with corrections. Sol implemented the card. Sonnet 5.6 found zero Critical, High or Medium issues and two Low issues, both fixed. Final agy Gemini Neon High review cleared the 11 patches.
+- Typecheck, 22 focused units and nine final hardware-accelerated browser cases passed, including the HUD repaint, the Quest budget fixtures, and both phone sizes.
+- The fast wrapper exited 0 in 658.7 s. It passed 58 + 1,771 units, 308 safety cases plus the isolated built-in overload in `e4a-offline-engine`, seven dev-probe cases and 12 safety serial cases.
+- Additional production checks passed 36/36 and 2/2 serial. Desktop safety passed 26, with one installed-only case skipped.
+- Bundle deltas were XR −2,540 B and Studio −538 B in the default build, XR −2,364 B and Studio −428 B on Pages. The default build was restored.
+- The 12/12 matched built look sheets against Sprint 198 showed zero changed particle-free pixels. See [look receipt](docs/receipts/look-sprint-199.json).
+- Browser checks used desktop emulation. Physical Quest and touch hardware remain unverified.
+- Continue with Sprint 222, then Sprint 200.

@@ -2232,19 +2232,6 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ## Overnight log
 
-### 2026-12-30 Sprint 199 — Placement feedback in Easy Build and VR
-
-- `20b4c13` (base `14fd2f8`) shares placement refusal reasons across Easy Build and VR. No-hit drops guide the user to aim at the stage, and VR names the piece blocking viewer clearance.
-- Phone controls keep eight Wing actions in one row at 375 and 390 px. Production toolbar height fell from 102 to 52 px, with 40 × 44 px targets. Desktop stayed at 54 px. The grouped 320 px layout passed in dev.
-- Opus 5.6 approved readiness with corrections. Sol implemented the card. Sonnet 5.6 found zero Critical, High or Medium issues and two Low issues, both fixed. Final agy Gemini Neon High review cleared the 11 patches.
-- Typecheck, 22 focused units and nine final hardware-accelerated browser cases passed, including the HUD repaint, the Quest budget fixtures, and both phone sizes.
-- The fast wrapper exited 0 in 658.7 s. It passed 58 + 1,771 units, 308 safety cases plus the isolated built-in overload in `e4a-offline-engine`, seven dev-probe cases and 12 safety serial cases.
-- Additional production checks passed 36/36 and 2/2 serial. Desktop safety passed 26, with one installed-only case skipped.
-- Bundle deltas were XR −2,540 B and Studio −538 B in the default build, XR −2,364 B and Studio −428 B on Pages. The default build was restored.
-- The 12/12 matched built look sheets against Sprint 198 showed zero changed particle-free pixels. See [look receipt](docs/receipts/look-sprint-199.json).
-- Browser checks used desktop emulation. Physical Quest and touch hardware remain unverified.
-- Continue with Sprint 222, then Sprint 200.
-
 ### 2026-12-30 Sprint 222 — XR visit reporting and placement baseline
 
 - Implementation `ee4af62` on base `5775706`. If any pacing counter decreases, the recorder starts a new epoch for all three counters. A reset with no decrease remains undetectable.
@@ -2298,3 +2285,15 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - The [Studio look receipt](docs/receipts/look-sprint-202.json) matched 11 of 12 particle-free views against Sprint 201. Front row differed at one pixel with a maximum channel delta of 8.
 - MRKT ran the browser and phone checks. Physical headset validation remains pending. The Mac stayed free and store work stayed outside this round.
 - The lead will push the reviewed commits and verify Pages. Continue with Sprint 203, then wave 223.
+
+### 2026-12-31 Sprint 203 — Easy Build outline updates
+
+- Outline deduplication `068d5edf58a623918bceb4a2abe023782e582b38` and lazy deck access `193f6c9a56eee2651a101075f68fd195ebf3927f` on base `d01aaa7`.
+- Two matched 12-piece runs each cut redundant outline writes from 132 to 0. The five-piece Wing drag cut them from 45 to 0. These measurements establish reduced work. Input-to-paint latency improvement remains unverified.
+- Club Pieces and Audience work while deck detail is held. Wing edit and Undo pass while held, and releasing the chunk preserves the manual Audience seat and outline.
+- Opus 5.6 reviewed design and readiness. Sonnet 5.6 returned CLEAN. Gemini Neon High found NO BLOCKERS across all six paths. Deliberately releasing late crowd data in dev and production confirmed the manual camera stayed fixed.
+- Fast passed in 1,117.9 s with typecheck and 58 + 1,817 unit tests. Safety passed 307 production cases, two Detroit overload cases in isolation, seven dev probes and 12 serial cases.
+- Affected production passed 97 cases. The cold Coach timeout passed in an isolated traced run. Four serial cases and 26 Desktop checks passed. Packaged P4 was skipped because an installed executable was unavailable.
+- Studio grew by 703 B by default and 813 B on Pages, below the +1,536 B limit. XR fell by 3,187 B and 3,011 B respectively. Both dependency graph checks passed, and the default build was restored.
+- The [Studio look receipt](docs/receipts/look-sprint-203.json) matched 11 of 12 particle-free views against Sprint 202. One front-row pixel changed by a maximum channel delta of 8.
+- Physical headset and phone checks and Mac validation remain pending. The lead will push and verify Pages. Sprint 223 closes the integrated wave from `e2b51ab`.
