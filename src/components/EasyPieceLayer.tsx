@@ -462,14 +462,15 @@ export const EasyPieceLayer: React.FC<EasyPieceLayerProps> = ({
 
     // Phase 1: reads & projections only
     const handleTransforms: Array<string | null> = new Array(curPieces.length);
-    const piecePaths: string[] = new Array(curPieces.length);
+    const changedPiecePaths: Array<[SVGPathElement, string]> = [];
     let selBbox: { minX: number; maxX: number; minY: number; maxY: number } | null = null;
 
     for (let i = 0; i < curPieces.length; i++) {
       const tuple = curPieces[i];
+      const path = pathRefs.current[i];
       if (!pose) {
         handleTransforms[i] = null;
-        piecePaths[i] = '';
+        if (path && path.getAttribute('d') !== '') changedPiecePaths.push([path, '']);
         continue;
       }
       const center = pieceCenterPoint(tuple, curSpace, curPlatforms);
@@ -485,7 +486,7 @@ export const EasyPieceLayer: React.FC<EasyPieceLayerProps> = ({
         }
       }
       const built = buildClippedPath(pieceEdgeSegments(tuple, curSpace, curPlatforms), pose, proj);
-      piecePaths[i] = built.d;
+      if (path && path.getAttribute('d') !== built.d) changedPiecePaths.push([path, built.d]);
       if (tuple[0] === curSel && Number.isFinite(built.minX)) {
         selBbox = { minX: built.minX, maxX: built.maxX, minY: built.minY, maxY: built.maxY };
       }
@@ -515,6 +516,7 @@ export const EasyPieceLayer: React.FC<EasyPieceLayerProps> = ({
       ?? (isPhone ? vh * 0.58 : vh - 56)) - 6;
 
     let previewPath = '';
+    const previewPathEl = previewPathRef.current;
     let readoutTransform: string | null = null;
     const readoutEl = readoutRef.current;
     if (pose && preview && preview.tuples.length > 0) {
@@ -538,6 +540,8 @@ export const EasyPieceLayer: React.FC<EasyPieceLayerProps> = ({
         }
       }
     }
+
+    const previewPathChanged = previewPathEl?.getAttribute('d') !== previewPath;
 
     let barTransform: string | null = null;
     const barEl = barRef.current;
@@ -567,9 +571,8 @@ export const EasyPieceLayer: React.FC<EasyPieceLayerProps> = ({
           btn.style.transform = t;
         }
       }
-      const path = pathRefs.current[i];
-      if (path) path.setAttribute('d', piecePaths[i]);
     }
+    for (const [path, d] of changedPiecePaths) path.setAttribute('d', d);
     for (let i = 0; i < EDGE_SIDES.length; i++) {
       const eb = edgeRefs.current[i];
       if (!eb) continue;
@@ -587,10 +590,10 @@ export const EasyPieceLayer: React.FC<EasyPieceLayerProps> = ({
         barEl.style.transform = barTransform;
       }
     }
-    if (previewPathRef.current) {
-      previewPathRef.current.setAttribute('d', previewPath);
-      previewPathRef.current.setAttribute('stroke', preview?.valid ? '#4ade80' : '#f87171');
-      previewPathRef.current.setAttribute('fill', preview?.valid ? 'rgba(74, 222, 128, 0.22)' : 'rgba(248, 113, 113, 0.24)');
+    if (previewPathEl) {
+      if (previewPathChanged) previewPathEl.setAttribute('d', previewPath);
+      previewPathEl.setAttribute('stroke', preview?.valid ? '#4ade80' : '#f87171');
+      previewPathEl.setAttribute('fill', preview?.valid ? 'rgba(74, 222, 128, 0.22)' : 'rgba(248, 113, 113, 0.24)');
     }
     if (readoutEl) {
       readoutEl.style.visibility = readoutTransform === null ? 'hidden' : 'visible';
