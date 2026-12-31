@@ -2232,18 +2232,6 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ## Overnight log
 
-### 2026-12-29 Overnight VR Wave 3 (Sprints 192–194 + polish) — Safe confirm, carried previews & Spatial PA recovery
-
-- `2311437..3889e20` (base `824a308`, RTX 5080 Laptop `iDream`, Chrome 159) completes Wave 3 with zero schema, `presets.ts`, `demoLooks.ts`, `StageEngine.ts`, DMX/laser, Electron IPC/CSP, or frozen-digest changes (**emulated WebXR / desktop Chrome only; no real Quest 3S tested**; Round 6 archived to `docs/archive/handoff-history.md`):
-  - **Sprint 192 (`2311437`, `bac2878`):** adds lazy classifiers in `src/xr/xrShowMenuLayout.ts` and defers destructive VR Build & Exit commands to release with slide-off cancel (incl. empty-space `releaseOffMenu`), zero haptics on disabled press, and dwell suppression on `build:cancel`/`build:delete` even without a controller (`src/xr/xrShowScene.ts`). `tests/xr-show-menu.test.mjs`, `tests/e2e/vr-build.spec.mjs`.
-  - **Sprint 193 (`a989450`):** previews carried scenery live during wing moves on the existing single `InstancedMesh`, enforces `headInside` on every moved/changed tuple including riders, updates live held elevation hints, and surfaces `showError()`/`invalid` on refused `remove()` (`src/xr/xrStageBuild.ts`).
-  - **Sprint 194 (`cbcbe98`):** adds `onResult` recovery on `XrShowAudio.attachOutputExtension` across immediate, deferred, and flushed paths (plus fixes `dispose()` cancelling pending attachments before `reset()` and ramps gain back before invoking `cb`), adds `spatialAudioNotice` on the Cinema overlay, probe, and 3D XR HUD (`src/xr/XrShowApp.tsx`, `src/xr/xrShowScene.ts`), and adds unit + Playwright deferred-failure recovery tests (`tests/spatial-pa.test.mjs`, `tests/e2e/sbs-stereo.spec.mjs`).
-  - **Wave 3 polish (`3889e20`):** adds `editRev`/`revision` on `XrStageBuild`, rejects stale confirm releases when `buildHoldSource` is active or `selected`/`revision` changed, short-circuits `advanceDwell` `buildTool.status()` allocations, moves `flushPendingExtension` `cb` outside `try/catch` (+ JSDoc), removes duplicate `spatialAudioNotice` from `view.notice`, and strengthens tests (real fake haptic actuator, multi-frame dual-controller race, `budgetPeak` calls/tris `> 0`, isolated festival Arch rider-only head clearance, refused `remove()`).
-- **Advisor & QA receipts:** Fable 5.2 + Astra 6.3 agreed on Wave 3 (`wave3-sprint-plan.md`); per-sprint Sonnet 5.5 QA (`sprint-192-recheck-bac2878.md`, `sprint-193-qa-a989450.md`, `sprint-194-qa-cbcbe98.md`) all `0/0/0`; end-of-wave reviews (`wave-3-opus-cbcbe98.md`, `wave-3-astra-cbcbe98.md`, `wave-3-sweep-qa-cbcbe98.md`) all `NO BLOCKERS` / `0/0/0`; final polish recheck (`wave-3-polish-recheck-3889e20.md`) returned `0 Critical / 0 High / 0 Medium / 2 Low`.
-- **Verification on `3889e20`:** `typecheck` (1.6 s), targeted unit tests **19/19** + `gate:fast` unit (49.0 s), `build` (1.8 s), `bundle` (0.4 s), `@safety` **309/309** (7 skipped: 305 + 4 overload reruns), `safety-dev-probe` **7/7** (22.7 s), `safety-serial` **12/12** (104.4 s), `GATE_PASS: fast` (768.9 s).
-- **Pages `/stageforge/` bundle guard PASS:** `xr-show.html` total raw **`1,849,808 B`** (`-2,364 B` vs baseline `1,852,172 B`, **`3,900 B` headroom**); `index.html` non-schema raw **`3,050,855 B`** (`-428 B` vs baseline `3,051,283 B`, **`1,964 B` headroom**, `0 B` delta). Default `build:web` restored.
-- **Pending on real Quest 3S:** comfort/thermals, frame pacing, and silent-press / slide-off pinch-release feel (Fable L4).
-
 ### 2026-12-29 Overnight VR Wave 4 (Sprints 195–197 + polish) — Cinema pinch, handoff fault isolation & provenance
 
 - `cca8d1b..f5f69ea` (base `15b397a`, RTX 5080 Laptop `iDream`, Chrome 159) completes Wave 4 with zero schema, `presets.ts`, `demoLooks.ts`, `StageEngine.ts`, DMX/laser, Electron IPC/CSP, or frozen-digest changes (**emulated WebXR / desktop Chrome + CDP touch emulation only; no real phone, tablet, or Quest 3S tested**; Round 7 archived to `docs/archive/handoff-history.md`):
@@ -2293,3 +2281,16 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - The production visit-report suite passed 4/4 in 30.1 s. Desktop passed 26 with one installed-only skip.
 - Non-schema XR and Studio bundle deltas passed with −2,540 B and −538 B by default and −2,364 B and −428 B on Pages. The default build restore exited 0.
 - Characterization used desktop emulation. Physical device validation is pending. Sprint 222 makes no rendering changes. Continue with Sprint 200 using the matched fixture.
+
+### 2026-12-31 Sprint 200 — VR placement and export verification
+
+- Implementation `e0b60c8` on base `d1f49b8`. Explicit Sonnet 5.6 review returned CLEAN on the 52-path implementation diff.
+- Easy Build and VR placement changes cover safe confirmation, shared placement feedback, and recovery paths.
+- MP4 export verifies AAC presentation timing and falls back to a separate WAV within the memory cap. Drone CSV cadence checks cover export timing.
+- Signal Tower shares the two smallest bloom mips' shader variant and adds a late peak counter check. The production Windows MRKT browser step supports an opt-in single worker.
+- The native MRKT wave exited 0 at 02:28:12 Pacific after 4,817.0 s, including the Pages build and successful ordinary build restore.
+- Verification covered 1,857 units, 762 production browser cases, 11 dedicated dev probes, 44 serial plus four phone cases, three browser and two desktop QA checks, and 55 desktop cases.
+- Safety accounted for 354 of 355 cases. Packaged P4 is the sole CI deferral.
+- Default bundle deltas were +1,228 B Studio and −2,540 B XR. Pages deltas were +1,338 B Studio and −2,364 B XR, leaving 198 B of Studio headroom.
+- [Studio look receipt](docs/receipts/look-sprint-200.json) and [XR placement receipt](docs/receipts/sprint-200-xr-placement.json) retain their measured provenance. The later MRKT placement audit is separate.
+- Integrated Neon review, guarded push, and deployed Pages verification remain pending. Physical Quest, Mac, and live output hardware remain unverified.
