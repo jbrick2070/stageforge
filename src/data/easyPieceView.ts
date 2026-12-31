@@ -42,6 +42,7 @@ export function screenToPlane(
   px: number,
   py: number,
   planeY: number,
+  onShallowRay?: () => void,
 ): { x: number; z: number } | null {
   if (!Number.isFinite(px) || !Number.isFinite(py) || !Number.isFinite(planeY)) return null;
   const basis = cameraBasis(pose);
@@ -68,7 +69,10 @@ export function screenToPlane(
   const dz = f.z + r.z * sx - u.z * sy;
   const dLen = Math.hypot(dx, dy, dz);
   if (!Number.isFinite(dLen) || dLen < 1e-6) return null;
-  if (Math.abs(dy) / dLen < 0.05) return null;
+  if (Math.abs(dy) / dLen < 0.05) {
+    onShallowRay?.();
+    return null;
+  }
 
   const t = (planeY - pose.position[1]) / dy;
   if (!Number.isFinite(t) || t <= 0) return null;

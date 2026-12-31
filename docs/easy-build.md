@@ -58,6 +58,12 @@ Easy Build starts with a **Lights | Pieces** switch above the tray (opening on *
 
 Select a **Wing** in **On your stage** and press **Mirror wing with scenery**. In VR Build, select the Wing and choose **MIRROR WING**. The new Wing keeps the original dimensions and height, and its scenery keeps its scale with reflected positions and angles. You can undo the whole addition in one step. If the other side is occupied, the reflected scenery lacks support, or the addition exceeds a piece limit, the builder explains why it cannot place the group.
 
+## Audience view
+
+Choose **Audience** beside the stage view controls, or on the **Stage** tab on a phone. The view is available in the Easy Build rooms (Club, Warehouse, Arena, and Festival). The preview places your eye 1.6 m above a usable standing spot. It tries the stage front, then the audience floor, then explains when it uses front of house. A deep runway or solid scenery can block the view. An open arch can leave a view through to the performer.
+
+On a populated audience floor, **Try front of house** appears when that spot is available. The preview checks Easy Build decks and scenery for standing clearance and sightlines, and uses crowd spacing to find room to stand. People, imported objects, and other venue geometry may still obscure either view. Choose **Front** to restore the full-stage frame. Viewing the stage from the audience leaves your show edits and playback as they were.
+
 ## Undo, Desk Controls, and Pro Edits
 
 - **Undo / Redo** covers structural rig changes: kits, parts, room, truss shape, stage shape, truss height, stage width, truss rows, and crowd density. Dragging a slider records a single Undo step per drag gesture.

@@ -1475,6 +1475,10 @@ export const App: React.FC = () => {
   const [activeCamera, setActiveCamera] = useState<CameraPreset>('foh');
   const activeCameraRef = useRef(activeCamera);
   const demoCameraManual = useRef(false);
+  const takeManualCamera = () => {
+    demoCameraManual.current = true;
+    cameraDirectorRef.current?.onManualOrbit();
+  };
   const ownShowMap = () =>
     isEasyStageRig(rigRef.current)
     && concertActIndexRef.current === null
@@ -3856,10 +3860,7 @@ export const App: React.FC = () => {
           stage: studioStage,
           crowd: studioCrowd,
           onPreviewRig: () => setHasPreviewedRig(true),
-          onManualOrbit: () => {
-            demoCameraManual.current = true;
-            cameraDirectorRef.current?.onManualOrbit();
-          },
+          onManualOrbit: takeManualCamera,
           onScreenPlayingChange: setScreenPlaying,
           onDetailedHumanDisplay: setDetailedHumanDisplay,
           onFrameRendered: crowd => {
@@ -4635,8 +4636,7 @@ export const App: React.FC = () => {
 
   const handleCamera = (cam: CameraPreset) => {
     setViewMode('perspective');
-    demoCameraManual.current = true;
-    cameraDirectorRef.current?.onManualOrbit();
+    takeManualCamera();
     previewRig();
     setActiveCamera(cam);
     const engine = engineRef.current;
@@ -12520,10 +12520,19 @@ export const App: React.FC = () => {
             onClose={closeEasyBuild}
             projectPoint={viewMode === 'perspective' ? (x, y, z) => engineRef.current?.projectPreviewSpotlightPoint(x, y, z) ?? null : undefined}
             getStageCameraPose={() => engineRef.current?.getCameraPose() ?? null}
-            onFrameStage={(p, t) => {
-              demoCameraManual.current = true;
-              cameraDirectorRef.current?.onManualOrbit();
-              engineRef.current?.frameCameraOn(p, t);
+            getAudienceViewContext={viewMode === 'perspective' && workspaceLayout !== 'plan' && !webXrOutputBlocked && !webglContextLost
+              ? (source) => engineRef.current?.getAudienceViewContext(source) : undefined}
+            audienceDocumentRevision={gizmoDocRevision}
+            audienceLayerView={layerView}
+            onFrameStage={(p, t, audience) => {
+              const engine = engineRef.current;
+              if (audience && (!engine || rigRef.current !== rig || engine.isOrthoOrXrActive())) return false;
+              takeManualCamera();
+              if (audience) {
+                previewRig();
+                engine?.frameAudienceCamera(p, t, activeCameraRef.current);
+              } else engine?.frameCameraOn(p, t);
+              return true;
             }}
           />
         </ErrorBoundary>

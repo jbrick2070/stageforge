@@ -478,6 +478,23 @@
   flex-wrap: wrap;
 }
 
+.easy-audience-hint {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: #e6ebf2;
+  font-size: 12px;
+}
+
+.easy-audience-hint--empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
 .easy-btn {
   display: inline-flex;
   align-items: center;

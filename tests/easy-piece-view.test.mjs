@@ -80,6 +80,21 @@ test('screenToPlane rejects rays above horizon and cameras looking straight down
   assert.equal(screenToPlane(() => ({ x: 640, y: 400 }), topDownPose, 640, 400, 1.0), null);
 });
 
+test('screenToPlane reports a too-shallow ray while preserving valid intersections', () => {
+  const pose = { position: [0, 1.6, 35], target: [0, 0.9, 0] };
+  const project = makeProjector(pose);
+  const shallow = project(1, 1.2, 2);
+  let reported = 0;
+  const onShallow = () => { reported++; };
+  assert.equal(screenToPlane(project, pose, shallow.x, shallow.y, 1.2, onShallow), null);
+  assert.equal(reported, 1);
+
+  const steep = project(1, 1.2, 30);
+  const hit = screenToPlane(project, pose, steep.x, steep.y, 1.2, onShallow);
+  assert.ok(hit && Math.hypot(hit.x - 1, hit.z - 30) < 0.02);
+  assert.equal(reported, 1);
+});
+
 test('clipSegmentNearCamera clips edges crossing behind the camera and formatPieceOffset prints plain offsets', () => {
   const pose = { position: [0, 2, 10], target: [0, 2, 0] };
   assert.equal(clipSegmentNearCamera(pose, [0, 2, 12], [0, 2, 11], 0.5), null);

@@ -276,10 +276,15 @@ test('Sprint 167: camera follows song on Easy Club stage, respects Easy Build op
   await page.waitForTimeout(400);
   expect(await page.evaluate(() => window.stageforgeProbe.camera())).toBe('foh');
 
+  await page.getByTestId('easy-view-audience').click();
+  await expect(page.getByTestId('easy-audience-hint')).toHaveText('Stage front.');
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.cameraPose().position[1])).toBeCloseTo(1.6, 3);
+
   // Close Easy Build with Play it and seek to start (intro -> foh) then drop (wide_arena)
   await page.getByRole('button', { name: 'Play it', exact: true }).click();
   await page.evaluate(() => window.stageforgeProbe.seekTrack(3));
   await expect.poll(() => page.evaluate(() => window.stageforgeProbe.camera()), { timeout: 10_000 }).toBe('foh');
+  await expect.poll(() => page.evaluate(() => window.stageforgeProbe.cameraPose().position[1])).toBeGreaterThan(2);
   await page.waitForTimeout(1_200);
   await page.screenshot({ path: test.info().outputPath('sprint167-club-intro-1280.png') });
 

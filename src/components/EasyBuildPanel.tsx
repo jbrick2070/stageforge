@@ -72,6 +72,7 @@ import {
 } from '../data/easyPieces';
 import { formatPieceOffset, phoneBuildStageBounds, screenToPlane } from '../data/easyPieceView';
 import { stageSurfaceHeight } from '../data/stageDesign';
+import type { LayerView } from '../data/stageOrganization';
 import { COLOR_PALETTES } from '../data/showSeed';
 import { AI_RECIPE_PARSE_ERROR, buildAiRecipePrompt, extractRecipeFromAiReply } from '../data/easyBuildAi';
 import { EasySlotLayer, slotKey, type ProjectedSlotCandidate } from './EasySlotLayer';
@@ -86,10 +87,16 @@ import type { ConcertOptics } from '../data/concertOptics';
 import type { EasyLookPatches } from '../data/easyLooks';
 import { deferredComponent } from './deferred';
 import { ErrorBoundary } from './ErrorBoundary';
+import { checkAudienceViews, sameAudiencePose, type AudienceCameraPose, type AudienceViewContext } from './easyAudienceView';
 import './EasyBuildPanel.css';
 
 const LayoutGallery = deferredComponent(() => import('./LayoutGallery').then((m) => m.default));
 const EasyCueListPanel = React.lazy(() => import('./EasyCueListPanel'));
+const pieceDragCameraHint = 'Choose Front or Top to drag pieces.';
+const pieceDragShallowHint = 'Aim at the stage or try Top.';
+type PieceDragViewHint = '' | typeof pieceDragCameraHint | typeof pieceDragShallowHint;
+const isPieceDragViewHint = (message: string) => message === pieceDragCameraHint || message === pieceDragShallowHint;
+const eyeAbovePiecePlane = (eyeY: number, planeY: number) => eyeY > planeY + 0.01;
 
 export interface EasyBuildPanelProps {
   rig: RigConfig;
@@ -125,7 +132,10 @@ export interface EasyBuildPanelProps {
   onClose: () => void;
   projectPoint?: (x: number, y: number, z: number) => { x: number; y: number } | null | undefined;
   getStageCameraPose?: () => { position: [number, number, number]; target: [number, number, number] } | null | undefined;
-  onFrameStage?: (pos: [number, number, number], target: [number, number, number]) => void;
+  onFrameStage?: (pos: [number, number, number], target: [number, number, number], audience?: boolean) => boolean;
+  getAudienceViewContext?: (rig: RigConfig) => AudienceViewContext | null | undefined;
+  audienceDocumentRevision?: number;
+  audienceLayerView?: LayerView;
 }
 
 const ROOM_CARDS: ReadonlyArray<{ id: EasyRoom; label: string }> = [
@@ -332,6 +342,9 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   projectPoint,
   getStageCameraPose,
   onFrameStage,
+  getAudienceViewContext,
+  audienceDocumentRevision,
+  audienceLayerView,
 }) => {
   const recipe = recipeFromRig(rig, look);
   const [mirror, setMirror] = useState(true);
@@ -663,6 +676,54 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   }, [pieceRevision]);
   const projectPointRef = useRef(projectPoint);
   const getStageCameraPoseRef = useRef(getStageCameraPose);
+  const [audienceHint, setAudienceHint] = useState<{
+    message: string; pose?: AudienceCameraPose | null; foh?: AudienceCameraPose;
+  } | null>(null);
+  const audienceHintRef = useRef<HTMLDivElement>(null);
+  const audienceButtonRef = useRef<HTMLButtonElement>(null);
+  const audienceEnabled = Boolean(getAudienceViewContext && onFrameStage);
+  useLayoutEffect(() => { setAudienceHint(null); }, [rig, audienceDocumentRevision, audienceLayerView, pieceRevision, audienceEnabled]);
+  useLayoutEffect(() => {
+    const hint = audienceHintRef.current;
+    if (!phone || !hint || !audienceHint) return;
+    for (let pane = hint.parentElement; pane && pane !== sheetRef.current; pane = pane.parentElement) {
+      if (getComputedStyle(pane).overflowY !== 'auto') continue;
+      const bounds = hint.getBoundingClientRect();
+      const clip = pane.getBoundingClientRect();
+      if (bounds.bottom > clip.bottom) pane.scrollTop += bounds.bottom - clip.bottom + 2;
+      else if (bounds.top < clip.top) pane.scrollTop -= clip.top - bounds.top + 2;
+      return;
+    }
+  }, [audienceHint, phone]);
+  useEffect(() => {
+    if (!audienceHint) return;
+    if (!audienceHint.pose) {
+      const timeout = setTimeout(() => setAudienceHint(null), 5000);
+      return () => clearTimeout(timeout);
+    }
+    const pose = audienceHint.pose;
+    let frame = requestAnimationFrame(function checkPose() {
+      if (sameAudiencePose(getStageCameraPoseRef.current?.(), pose)) frame = requestAnimationFrame(checkPose);
+      else setAudienceHint(null);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [audienceHint]);
+  useEffect(() => {
+    if (!isPieceDragViewHint(status)) return;
+    const pose = getStageCameraPoseRef.current?.();
+    if (!pose) return;
+    let frame: number | undefined;
+    const checkPose = () => {
+      if (sameAudiencePose(getStageCameraPoseRef.current?.(), pose)) frame = requestAnimationFrame(checkPose);
+      else setStatus(current => current === status ? '' : current);
+    };
+    // Give the warning time to be read even when the camera is already settling.
+    const timer = setTimeout(checkPose, 1500);
+    return () => {
+      clearTimeout(timer);
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
+  }, [status]);
   snapRef.current = snap;
   projectPointRef.current = projectPoint;
   getStageCameraPoseRef.current = getStageCameraPose;
@@ -1743,6 +1804,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     if (!letter) return;
     e.stopPropagation();
+    setAudienceHint(null);
     clearDragUi();
     draggedRef.current = false;
     setSlotMenu(null);
@@ -2284,6 +2346,18 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     window.addEventListener('pointercancel', onNewPress, true);
   };
 
+  const projectPieceDrag = (clientX: number, clientY: number, planeY: number, startHint: PieceDragViewHint) => {
+    const proj = projectPointRef.current;
+    const pose = getStageCameraPoseRef.current?.();
+    const inStage = phone ? isPointInOpenStage(clientX, clientY) : isPointInsideWindow(clientX, clientY);
+    if (!proj || !pose || !inStage) return { hit: null, viewHint: '' };
+    if (!eyeAbovePiecePlane(pose.position[1], planeY)) return { hit: null, viewHint: pieceDragCameraHint };
+    if (startHint) return { hit: null, viewHint: startHint };
+    let viewHint: PieceDragViewHint = '';
+    const hit = screenToPlane(proj, pose, clientX, clientY, planeY, () => { viewHint = pieceDragShallowHint; });
+    return { hit, viewHint };
+  };
+
   const beginPieceDrag = (
     e: React.PointerEvent<HTMLButtonElement>,
     source: 'tray' | 'handle',
@@ -2295,6 +2369,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     const curRecipe = recipeRef.current;
     if (!curProj || !curPose || !curRecipe) return;
     e.stopPropagation();
+    setAudienceHint(null);
     pieceDragCleanupRef.current?.();
     pieceDraggedRef.current = false;
 
@@ -2316,6 +2391,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     const pieces0 = curRecipe.pieces ?? [];
     const allPlatforms0 = [...space0.base, ...piecePlatforms(pieces0, space0)];
     let planeY = space0.stageHeight;
+    let startHint: PieceDragViewHint = eyeAbovePiecePlane(curPose.position[1], planeY) ? '' : pieceDragCameraHint;
     let offsetX = 0;
     let offsetZ = 0;
     if (source === 'handle') {
@@ -2325,7 +2401,8 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
         spec?.category === 'deck'
           ? space0.stageHeight + tuple[6] / 100
           : stageSurfaceHeight({ platforms: allPlatforms0 } as RigConfig, tuple[2] / 100, tuple[3] / 100);
-      const hit0 = screenToPlane(curProj, curPose, startX, startY, planeY);
+      startHint = eyeAbovePiecePlane(curPose.position[1], planeY) ? '' : pieceDragCameraHint;
+      const hit0 = !startHint && screenToPlane(curProj, curPose, startX, startY, planeY, () => { startHint = pieceDragShallowHint; });
       if (hit0) {
         offsetX = tuple[2] / 100 - hit0.x;
         offsetZ = tuple[3] / 100 - hit0.z;
@@ -2336,15 +2413,11 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
 
     const computePreview = (clientX: number, clientY: number) => {
       const r = recipeRef.current;
-      const proj = projectPointRef.current;
-      const pose = getStageCameraPoseRef.current?.() ?? null;
-      const inStage = phone ? isPointInOpenStage(clientX, clientY) : isPointInsideWindow(clientX, clientY);
-      const hit = isCurrent() && r && proj && pose && inStage
-        ? screenToPlane(proj, pose, clientX, clientY, planeY)
-        : null;
+      const point = isCurrent() && r ? projectPieceDrag(clientX, clientY, planeY, startHint) : null;
+      const hit = point?.hit;
       if (!r || !hit) {
         setPieceDragPreview(null);
-        return null;
+        return { proposal: null, viewHint: point?.viewHint ?? '' };
       }
       const space = easyPieceSpace(r);
       const curPieces = r.pieces ?? [];
@@ -2371,7 +2444,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
         readout: edited.ok ? formatPieceOffset(x, z) : PIECE_PLACEMENT_REASON[edited.code],
         anchor: [x, anchorY, z],
       });
-      return edited;
+      return { proposal: edited, viewHint: '' };
     };
 
     const finish = (suppressClick = false) => {
@@ -2443,7 +2516,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
         }
         return;
       }
-      const proposal = computePreview(ev.clientX, ev.clientY);
+      const { proposal, viewHint } = computePreview(ev.clientX, ev.clientY);
       finish();
       if (proposal?.ok) {
         if (applyRecipe({ ...r, v: 2, pieces: proposal.pieces })) {
@@ -2451,7 +2524,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
           setStatus(source === 'tray' ? 'Added. Drag it on the stage to move it.' : '');
         }
       } else if (isPointInsideWindow(ev.clientX, ev.clientY)) {
-        setStatus(proposal ? PIECE_PLACEMENT_REASON[proposal.code] : 'Aim at the stage');
+        setStatus(viewHint || (proposal ? PIECE_PLACEMENT_REASON[proposal.code] : 'Aim at the stage'));
       }
     };
 
@@ -2487,11 +2560,11 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     edge: PieceEdgeSide,
   ) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
-    const curProj = projectPointRef.current;
     const curPose = getStageCameraPoseRef.current?.() ?? null;
     const curRecipe = recipeRef.current;
-    if (!curProj || !curPose || !curRecipe) return;
+    if (!projectPointRef.current || !curPose || !curRecipe) return;
     e.stopPropagation();
+    setAudienceHint(null);
     pieceDragCleanupRef.current?.();
     pieceDraggedRef.current = false;
     const layoutChanged = watchDragLayout();
@@ -2507,6 +2580,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
 
     const space0 = easyPieceSpace(curRecipe);
     const planeY = space0.stageHeight + tuple[6] / 100;
+    const startHint = eyeAbovePiecePlane(curPose.position[1], planeY) ? '' : pieceDragCameraHint;
     const origLeft = tuple[2] - tuple[4] / 2;
     const origRight = tuple[2] + tuple[4] / 2;
     const origBack = tuple[3] - tuple[5] / 2;
@@ -2521,15 +2595,11 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
 
     const computePreview = (clientX: number, clientY: number) => {
       const r = recipeRef.current;
-      const proj = projectPointRef.current;
-      const pose = getStageCameraPoseRef.current?.() ?? null;
-      const inStage = phone ? isPointInOpenStage(clientX, clientY) : isPointInsideWindow(clientX, clientY);
-      const hit = isCurrent() && r && proj && pose && inStage
-        ? screenToPlane(proj, pose, clientX, clientY, planeY)
-        : null;
+      const point = isCurrent() && r ? projectPieceDrag(clientX, clientY, planeY, startHint) : null;
+      const hit = point?.hit;
       if (!r || !hit) {
         setPieceDragPreview(null);
-        return null;
+        return { proposal: null, viewHint: point?.viewHint ?? '' };
       }
       const space = easyPieceSpace(r);
       const curPieces = r.pieces ?? [];
@@ -2560,7 +2630,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
         readout: edited.ok ? `${fmtSize(nextW)} × ${fmtSize(nextD)} m` : PIECE_PLACEMENT_REASON[edited.code],
         anchor: [nextX / 100, planeY, nextZ / 100],
       });
-      return edited;
+      return { proposal: edited, viewHint: '' };
     };
 
     const onMove = (ev: PointerEvent) => {
@@ -2597,12 +2667,12 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
         finish();
         return;
       }
-      const proposal = computePreview(ev.clientX, ev.clientY);
+      const { proposal, viewHint } = computePreview(ev.clientX, ev.clientY);
       finish();
       if (proposal?.ok) {
         if (applyRecipe({ ...r, v: 2, pieces: proposal.pieces })) setStatus('');
       } else if (isPointInsideWindow(ev.clientX, ev.clientY)) {
-        setStatus(proposal ? PIECE_PLACEMENT_REASON[proposal.code] : 'Aim at the stage');
+        setStatus(viewHint || (proposal ? PIECE_PLACEMENT_REASON[proposal.code] : 'Aim at the stage'));
       }
     };
 
@@ -2810,14 +2880,14 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
         </>
       )}
 
-      <div
+      {(!phone || !isPieceDragViewHint(status)) && <div
         role="status"
         aria-live="polite"
         data-testid="easy-build-status"
         className="easy-status-line"
       >
         {status}
-      </div>
+      </div>}
     </>
   );
 
@@ -3228,7 +3298,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
                 look={look}
                 hasMovingLights={hasMovingLights}
                 onChangeOptics={onChangeOptics}
-                onSelectCamera={onSelectCamera}
+                onSelectCamera={selectBuildCamera}
                 onAddMovingLights={() => handleAddPart('b')}
                 onClose={() => setPatternsOpen(false)}
               />
@@ -3323,13 +3393,74 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
     </>
   );
 
+  const clearPieceDragViewHint = () => setStatus(current => isPieceDragViewHint(current) ? '' : current);
+
+  const selectBuildCamera = (camera: CameraPreset) => {
+    setAudienceHint(null);
+    clearPieceDragViewHint();
+    onSelectCamera(camera);
+  };
+
+  const viewFromAudience = (checkedFoh?: AudienceCameraPose) => {
+    const previousPose = getStageCameraPoseRef.current?.();
+    if (checkedFoh && (!audienceHint?.pose || !sameAudiencePose(previousPose, audienceHint.pose))) {
+      setAudienceHint(null);
+      return;
+    }
+    const context = getAudienceViewContext?.(rig);
+    if (!context || !onFrameStage) return;
+    const views = checkAudienceViews(context);
+    if (!views) return;
+    const { seats, populated } = views;
+    const front = seats['stage-front'], floor = seats.floor, foh = seats.foh;
+    if (checkedFoh && (!foh || !sameAudiencePose(foh.pose, checkedFoh))) {
+      setAudienceHint({ message: 'That front-of-house spot changed. Check the audience view again.' });
+      return;
+    }
+    const id = checkedFoh ? 'foh' : front?.clear ? 'stage-front' : floor?.clear ? 'floor' : 'foh';
+    const seat = seats[id];
+    if (!seat) {
+      const message = front || floor
+        ? 'The stage or scenery blocks the closer views. Front of house is unavailable.'
+        : 'No usable audience spot is available for this layout.';
+      setAudienceHint({ message });
+      return;
+    }
+    if (!onFrameStage(seat.pose.position, seat.pose.target, true)) return;
+    clearPieceDragViewHint();
+    const message = id === 'foh'
+      ? checkedFoh ? (seat.clear ? 'Front of house.' : 'The stage or scenery crosses the front-of-house view.')
+        : seat.clear ? 'The closer views are blocked or unavailable. Viewing from front of house.'
+          : 'The closer views are blocked or unavailable. The stage or scenery also crosses the front-of-house view.'
+      : id === 'stage-front' ? 'Stage front.'
+        : populated ? 'Audience floor. People may block the view.' : 'Audience floor.';
+    setAudienceHint({
+      message, pose: getStageCameraPoseRef.current?.(),
+      foh: id === 'floor' && populated ? foh?.pose : undefined,
+    });
+  };
+
+  const renderAudienceHint = () => (
+    <div className={audienceHint ? 'easy-audience-hint' : 'easy-audience-hint easy-audience-hint--empty'} ref={audienceHintRef}>
+      <span role="status" data-testid={audienceHint ? 'easy-audience-hint' : undefined}>{audienceHint?.message}</span>
+      {audienceHint?.foh && (
+        <button type="button" className="easy-btn" data-testid="easy-audience-foh" onClick={(event) => {
+          if (event.currentTarget === document.activeElement) audienceButtonRef.current?.focus({ preventScroll: true });
+          viewFromAudience(audienceHint.foh);
+        }}>
+          Try front of house
+        </button>
+      )}
+    </div>
+  );
+
   const renderViewButtons = () => (
     <div className="easy-bottom-group">
       <button
         type="button"
         data-testid="easy-view-front"
         className="easy-btn"
-        onClick={() => onSelectCamera('foh')}
+        onClick={() => selectBuildCamera('foh')}
       >
         Front
       </button>
@@ -3337,7 +3468,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
         type="button"
         data-testid="easy-view-angle"
         className="easy-btn"
-        onClick={() => onSelectCamera('wide_arena')}
+        onClick={() => selectBuildCamera('wide_arena')}
       >
         Angle
       </button>
@@ -3345,9 +3476,19 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
         type="button"
         data-testid="easy-view-top"
         className="easy-btn"
-        onClick={() => onSelectCamera('overhead')}
+        onClick={() => selectBuildCamera('overhead')}
       >
         Top
+      </button>
+      <button
+        type="button"
+        data-testid="easy-view-audience"
+        className="easy-btn"
+        ref={audienceButtonRef}
+        disabled={!audienceEnabled}
+        onClick={() => viewFromAudience()}
+      >
+        Audience
       </button>
     </div>
   );
@@ -3363,7 +3504,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
           mirror={mirror}
           projectPoint={projectPoint}
           getStageCameraPose={getStageCameraPose}
-          onFrameStage={onFrameStage}
+          onFrameStage={onFrameStage && ((p, t) => { setAudienceHint(null); onFrameStage(p, t); })}
           dragPreview={pieceDragPreview}
           phone={phone}
           onSelect={setSelectedPiece}
@@ -3483,6 +3624,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   );
 
   if (phone) {
+    const showDragHint = phoneTab === 'parts' && isPieceDragViewHint(status);
     return (
       <>
         {renderSongInput()}
@@ -3502,6 +3644,13 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
                     {totalsText}
                   </span>
                   {renderSongStatus()}
+                  <span
+                    role="status"
+                    data-testid={showDragHint ? 'easy-build-status' : undefined}
+                    className={showDragHint ? 'easy-status-line' : 'easy-audience-hint--empty'}
+                  >
+                    {showDragHint ? status : ''}
+                  </span>
                 </div>
                 <span
                   data-testid="easy-phone-badge"
@@ -3673,6 +3822,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
                       {renderAiSection(false)}
                       {renderStageCardsAndSliders()}
                       {renderViewButtons()}
+                      {renderAudienceHint()}
                       {!phone && (
                       <button
                         type="button"
@@ -3750,6 +3900,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
           </div>
 
           <div className="easy-bottom-group easy-bottom-group--info">
+            {renderAudienceHint()}
             {renderLightsDriverChip()}
             <span data-testid="easy-totals" className="easy-totals-text">
               {totalsText}

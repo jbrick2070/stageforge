@@ -107,13 +107,13 @@ const LANDING_OFFSETS = (() => {
 function findLanding(
   preferred: Landing,
   limits: { minX: number; maxX: number; minZ: number; maxZ: number },
-  obstacles: readonly XrAudienceObstacle[],
+  isClear: (landing: Landing) => boolean,
 ): Landing | undefined {
   for (const offset of LANDING_OFFSETS) {
     const x = preferred.x + offset.x, z = preferred.z + offset.z;
     if (x < limits.minX || x > limits.maxX || z < limits.minZ || z > limits.maxZ) continue;
     const candidate = { x, z, floorY: preferred.floorY };
-    if (landingClear(candidate, obstacles)) return candidate;
+    if (isClear(candidate)) return candidate;
   }
   return undefined;
 }
@@ -170,6 +170,7 @@ export function deriveAudienceViewpoints(
   rig: Pick<RigConfig, 'venue' | 'stageWidth' | 'stageDepth'>,
   foh?: XrFohFrame,
   obstacles: readonly XrAudienceObstacle[] = [],
+  hasStandingSpace?: (landing: Landing) => boolean,
 ): XrViewpoint[] {
   const bounds = computeVenueBounds(rig);
   const { maxX, minZ, maxZ, frontMinZ, sightlineMinZ, front, floor } = audienceFloorLandings(bounds);
@@ -199,12 +200,13 @@ export function deriveAudienceViewpoints(
     ...obstacles,
     ...theatreSeats.map(seat => ({ x: seat.x, y: seat.y, z: seat.z - 0.015, radius: 0.36, height: 1.02 })),
   ] : obstacles;
+  const isClear = (spot: Landing) => (!hasStandingSpace || hasStandingSpace(spot)) && landingClear(spot, landingObstacles);
   const clearAisle = (preferred: Landing) => theatreAisleLandings(theatreSeats, preferred)
-    .find(spot => spot.x >= minX && spot.x <= maxX && spot.z >= minZ && spot.z <= maxZ && landingClear(spot, landingObstacles));
-  const frontLanding = findLanding(front, frontLimits, landingObstacles);
+    .find(spot => spot.x >= minX && spot.x <= maxX && spot.z >= minZ && spot.z <= maxZ && isClear(spot));
+  const frontLanding = findLanding(front, frontLimits, isClear);
   const floorLanding = theatreSeats.length
     ? clearAisle(floor)
-    : findLanding(floor, { ...limits, minZ: frontMinZ }, landingObstacles);
+    : findLanding(floor, { ...limits, minZ: frontMinZ }, isClear);
   const fromLanding = (id: XrViewpointId, label: string, preferred: Landing, found?: Landing, virtualTier = false): XrViewpoint => {
     const point = found ?? preferred;
     return { ...make(id, label, point.x, point.z, point.floorY, virtualTier), ...(found ? {} : { blocked: true }) };
@@ -236,11 +238,11 @@ export function deriveAudienceViewpoints(
     // Use a supported row aisle or the flat space behind the last riser at low Theatre FOH positions.
     const rearFloorMinZ = rearSeat.z - 0.05 + 0.95 / 2 + LANDING_RADIUS_M;
     const rearPreferred = { ...preferredFoh, z: Math.max(preferredFoh.z, rearFloorMinZ), floorY: 0 };
-    const rearFloor = findLanding(rearPreferred, { ...limits, minZ: rearFloorMinZ }, landingObstacles);
+    const rearFloor = findLanding(rearPreferred, { ...limits, minZ: rearFloorMinZ }, isClear);
     const aisle = clearAisle(preferredFoh);
     fohLanding = preferredFoh.z < rearFloorMinZ ? aisle ?? rearFloor : rearFloor ?? aisle;
   } else {
-    fohLanding = findLanding(preferredFoh, { ...limits, minZ: frontMinZ }, landingObstacles);
+    fohLanding = findLanding(preferredFoh, { ...limits, minZ: frontMinZ }, isClear);
   }
   const fohViewpoint = fromLanding('foh', 'Front of house', preferredFoh, fohLanding);
   fohViewpoint.yawRad = yawToward(fohViewpoint, fohTarget);

@@ -849,6 +849,7 @@ export class StageEngine {
   private fixtureProxiesApplied = false;
   private lastWorkLightEnvIntensity = 0;
   private activeView: CameraPreset = 'foh';
+  private audienceResetPreset?: CameraPreset;
 
   // Dynamic rig root so rebuilding templates is clean & leak-free
   private rigGroup = new THREE.Group();
@@ -2280,26 +2281,30 @@ export class StageEngine {
     return this.opticsDirector.setMirrorBallEnabled(enabled, options);
   }
 
-  private buildWebXrFohFrame() {
-    const rig = this.currentRig;
-    if (!rig) return undefined;
-    const rearLimit = this.room
+  private fohRearLimit() {
+    return this.room
       ? this.room.rearZ - 1.5
-      : rig.venue === 'warehouse'
+      : this.currentRig?.venue === 'warehouse'
         ? 32
-        : rig.venue === 'arena'
+        : this.currentRig?.venue === 'arena'
           ? 45
           : 60;
-    const eyeCeiling = this.room ? this.room.ceilingY : this.roofY;
-    const subjects = [...this.rigGroup.children.slice(1), ...Array.from(this.scenicPieces.values(), (piece) => piece.root)];
-    const frame = fitAuthoredFoh(subjects, this.ledWallMats, this.camera.aspect, eyeCeiling, rearLimit, CAMERA_FOV);
-    return {
-      position: { x: frame.position.x, y: frame.position.y, z: frame.position.z },
-      target: { x: frame.target.x, y: frame.target.y, z: frame.target.z },
-    };
   }
 
-  public getWebXrViewpointContext() {
+  private fitCurrentAuthoredFoh(rearLimit = this.fohRearLimit()) {
+    const eyeCeiling = this.room ? this.room.ceilingY : this.roofY;
+    // The first rig child is the venue shell. Remaining children are stage equipment.
+    const subjects = [...this.rigGroup.children.slice(1), ...Array.from(this.scenicPieces.values(), (piece) => piece.root)];
+    return fitAuthoredFoh(subjects, this.ledWallMats, this.camera.aspect, eyeCeiling, rearLimit, CAMERA_FOV);
+  }
+
+  private buildWebXrFohFrame() {
+    if (!this.currentRig) return undefined;
+    const { position, target } = this.fitCurrentAuthoredFoh();
+    return { position: { ...position }, target: { ...target } };
+  }
+
+  public getWebXrViewpointContext(fitFoh = true) {
     const obstacles = this.crowdBaseTransforms.map((person) => {
       const pose = crowdModel(person.modelId ?? 'stageforge-human-v1')
         .poses[person.pose ?? (this.crowdSeated ? 'seated' : 'standing')];
@@ -2311,15 +2316,22 @@ export class StageEngine {
         height: envelopeSafe ? pose.maxHeightM : Math.max(pose.maxHeightM, pose.submittedHeightM * person.scaleY) + 0.32,
       };
     });
-    return { foh: this.buildWebXrFohFrame(), obstacles };
+    return { foh: fitFoh ? this.buildWebXrFohFrame() : undefined, obstacles };
+  }
+
+  public getAudienceViewContext(source: RigConfig) {
+    if (this.lastRebuildSource !== source || !this.currentRig || this.isOrthoOrXrActive()) return null;
+    return {
+      rig: this.currentRig, venue: this.lastRebuildStage?.venue, scenery: this.scenicPieces.values(),
+      hidden: this.layerAccess.hidden, aspect: this.camera.aspect, fov: CAMERA_FOV,
+      obstacles: this.getWebXrViewpointContext(false).obstacles,
+    };
   }
 
   public setXrShowCinemaView(pose: XrPose, pitchRad: number) {
     if (!this.xrShowLighting || this.webXrLease || this.disposed) return;
     this.controls.enabled = false;
-    this.cameraLerpActive = false;
-    this.orbitAuto = false;
-    this.fitCameraOnResize = false;
+    this.holdCamera();
     const { position, orientation } = pose;
     this.camera.position.set(position.x, position.y, position.z);
     this.camera.quaternion.set(orientation.x, orientation.y, orientation.z, orientation.w);
@@ -2468,9 +2480,7 @@ export class StageEngine {
       }
       this.stopControlFallbackTimer();
       this.controls.enabled = false;
-      this.cameraLerpActive = false;
-      this.orbitAuto = false;
-      this.fitCameraOnResize = false;
+      this.holdCamera();
       this.effectiveFullRateStrobe = false;
       this.camera.position.set(0, 0, 18);
       this.camera.quaternion.identity();
@@ -2930,12 +2940,8 @@ export class StageEngine {
     (previousOrtho?.controls ?? this.controls).disconnect();
     if (!previousOrtho) {
       // Settle pending damping while preserving the saved pose for the return to Perspective.
-      this.controls.enableDamping = false;
-      this.controls.update();
-      this.controls.enableDamping = true;
-      this.cameraLerpActive = false;
-      this.orbitAuto = false;
-      this.fitCameraOnResize = false;
+      this.flushCameraDamping(this.controls);
+      this.holdCamera();
     }
     if (mode === 'perspective') {
       if (restore) {
@@ -2948,9 +2954,7 @@ export class StageEngine {
         this.camera.updateProjectionMatrix();
         this.camera.updateMatrixWorld();
       }
-      this.cameraLerpActive = false;
-      this.orbitAuto = false;
-      this.fitCameraOnResize = false;
+      this.holdCamera();
       this.controls.connect(this.renderer.domElement);
     } else {
       let ortho = this.orthoViews.get(mode);
@@ -3834,12 +3838,8 @@ export class StageEngine {
     const radius = size.length() / 2;
     const distance = Math.max(controls.minDistance, 1.12 * radius / Math.sin(Math.atan(tangent)));
     controls.maxDistance = Math.max(controls.maxDistance, distance);
-    this.cameraLerpActive = false;
-    this.orbitAuto = false;
-    this.fitCameraOnResize = false;
-    controls.enableDamping = false;
-    controls.update();
-    controls.enableDamping = true;
+    this.holdCamera();
+    this.flushCameraDamping(controls);
     controls.target.copy(center);
     camera.position.copy(center).addScaledVector(direction, distance);
     camera.far = Math.max(camera.far, distance + radius + 1);
@@ -5636,9 +5636,19 @@ export class StageEngine {
   private beginManualOrbit() {
     this.onManualOrbit?.();
     if (!this.linkedViewportActive) this.previewRig();
-    this.fitCameraOnResize = false;
+    this.holdCamera();
+  }
+
+  private holdCamera() {
     this.cameraLerpActive = false;
     this.orbitAuto = false;
+    this.fitCameraOnResize = false;
+  }
+
+  private flushCameraDamping(controls: StageEngine['controls']) {
+    controls.enableDamping = false;
+    controls.update();
+    controls.enableDamping = true;
   }
 
   public isOrthoOrXrActive(): boolean {
@@ -5745,20 +5755,26 @@ export class StageEngine {
     this.frameCameraOn(pos, target, true);
   }
 
+  public frameAudienceCamera(pos: [number, number, number], target: [number, number, number], resetPreset: CameraPreset) {
+    this.setCameraPreset('wide_arena');
+    this.frameCameraOn(pos, target);
+    this.audienceResetPreset = resetPreset;
+  }
+
   public setCameraPreset(preset: CameraPreset) {
     // Demo and document updates must leave the resting Perspective camera untouched during an ortho edit.
     if (this.orthoView && !this.webXrLease) return;
+    this.audienceResetPreset = undefined;
+    const { camera, controls, currentRig: rig, room, cameraTargetPos, cameraTargetLook } = this;
     this.detailedHumans?.invalidate();
-    if (!this.webXrLease && this.controls?.enableDamping) {
+    if (!this.webXrLease && controls?.enableDamping) {
       // Clear pending orbit and pan deltas without moving the start of the preset transition.
-      const position = this.camera.position.clone();
-      const target = this.controls.target.clone();
-      this.controls.enableDamping = false;
-      this.controls.update();
-      this.controls.enableDamping = true;
-      this.camera.position.copy(position);
-      this.controls.target.copy(target);
-      this.camera.lookAt(target);
+      const position = camera.position.clone();
+      const target = controls.target.clone();
+      this.flushCameraDamping(controls);
+      camera.position.copy(position);
+      controls.target.copy(target);
+      camera.lookAt(target);
     }
     this.activeView = preset;
     this.fitCameraOnResize = preset === 'foh' || preset === 'overhead';
@@ -5768,46 +5784,41 @@ export class StageEngine {
     switch (preset) {
       case 'foh':
         {
-          const rig = this.currentRig;
-          const room = this.room;
           // Keep the eye inside the room: in front of the rear wall and under the ceiling.
-          const rearLimit = room ? room.rearZ - 1.5 : rig?.venue === 'warehouse' ? 32 : rig?.venue === 'arena' ? 45 : 60;
-          const eyeCeiling = room ? room.ceilingY : this.roofY;
+          const rearLimit = this.fohRearLimit();
           if (rig?.venue === 'theatre' && !this.xrShowLighting && this.opticsDirector.getActiveDetroitActId() === 'detroit-act-1') {
             const frame = fitTheatreConcertFoh(rig.stageWidth, rig.stageDepth / 2, rig.stageHeight,
-              this.camera.aspect, rearLimit, CAMERA_FOV);
-            this.cameraTargetPos.copy(frame.position);
-            this.cameraTargetLook.copy(frame.target);
-            this.controls.maxDistance = 95;
-            this.camera.far = 220;
+              camera.aspect, rearLimit, CAMERA_FOV);
+            cameraTargetPos.copy(frame.position);
+            cameraTargetLook.copy(frame.target);
+            controls.maxDistance = 95;
+            camera.far = 220;
             fov = frame.fov;
-            this.camera.updateProjectionMatrix();
+            camera.updateProjectionMatrix();
             break;
           }
           const easyFestival = Boolean(rig && rig.venue === 'festival' && isEasyStageRig(rig) && !this.xrShowLighting && !this.webXrLease);
           if (!easyFestival && rig && (this.screenLayout?.some(w => w.id !== 'main-led' || isCustomMainWall(w)) || rig.platforms !== undefined || rig.trussPods.some(pod => pod.shape === 'path'))) {
-            // The first rig child is the venue shell. Remaining children are stage equipment.
-            const subjects = [...this.rigGroup.children.slice(1), ...Array.from(this.scenicPieces.values(), p => p.root)];
-            const frame = fitAuthoredFoh(subjects, this.ledWallMats, this.camera.aspect, eyeCeiling, rearLimit, CAMERA_FOV);
-            this.cameraTargetPos.copy(frame.position);
-            this.cameraTargetLook.copy(frame.target);
-            this.controls.maxDistance = Math.max(95, frame.distance * 1.2);
-            this.camera.far = frame.far;
-            this.camera.fov = frame.fov;
-            this.camera.updateProjectionMatrix();
+            const frame = this.fitCurrentAuthoredFoh(rearLimit);
+            cameraTargetPos.copy(frame.position);
+            cameraTargetLook.copy(frame.target);
+            controls.maxDistance = Math.max(95, frame.distance * 1.2);
+            camera.far = frame.far;
+            camera.fov = frame.fov;
+            camera.updateProjectionMatrix();
             return;
           }
-          this.controls.maxDistance = 95;
-          if (this.camera.far !== 220) {
-            this.camera.far = 220;
-            this.camera.updateProjectionMatrix();
+          controls.maxDistance = 95;
+          if (camera.far !== 220) {
+            camera.far = 220;
+            camera.updateProjectionMatrix();
           }
           const wall = rig?.ledWall.enabled ? ledPlacement(rig) : null;
           const screenWidth = wall ? wall.width + (wall.wing.width > 0 ? 2 * (wall.wing.width + wall.wingGap) : 0) : 0;
-          const width = Math.max((this.currentRig?.stageWidth ?? 22) + 8, screenWidth + 1);
+          const width = Math.max((rig?.stageWidth ?? 22) + 8, screenWidth + 1);
           const halfAngle = Math.tan(THREE.MathUtils.degToRad(CAMERA_FOV / 2));
-          const stageFront = (this.currentRig?.stageDepth ?? 11) / 2;
-          const fitZ = 1 + width / (2 * halfAngle * this.camera.aspect);
+          const stageFront = (rig?.stageDepth ?? 11) / 2;
+          const fitZ = 1 + width / (2 * halfAngle * camera.aspect);
           // Arenas frame from at least 25 m; a small room frames the stage from a mix-position distance.
           const desiredZ = room
             ? Math.max(stageFront + 8, fitZ, stageFront + 0.6 * (room.rearZ - stageFront))
@@ -5820,57 +5831,54 @@ export class StageEngine {
           if (room) {
             // Mid-house (theatre) or just ahead of the mix position (club), at audience eye height.
             // Aim a little down so the nearest heads sit along the bottom of the frame.
-            this.cameraTargetPos.set(1.2, Math.min(6.6, room.ceilingY * 0.45 + 1), z);
-            this.cameraTargetLook.set(0, (rig?.stageHeight ?? 1) + room.ceilingY * 0.15, -0.6);
+            cameraTargetPos.set(1.2, Math.min(6.6, room.ceilingY * 0.45 + 1), z);
+            cameraTargetLook.set(0, (rig?.stageHeight ?? 1) + room.ceilingY * 0.15, -0.6);
           } else {
-            this.cameraTargetPos.set(3.8, 6.6, z);
-            this.cameraTargetLook.set(0, 5.8, -0.6);
+            cameraTargetPos.set(3.8, 6.6, z);
+            cameraTargetLook.set(0, 5.8, -0.6);
           }
         }
         break;
       case 'front_row':
-        this.cameraTargetPos.set(0, 2.5, 11.4);
-        this.cameraTargetLook.set(0, this.room ? Math.min(6.2, this.room.ceilingY * 0.55) : 6.2, -2.5);
+        cameraTargetPos.set(0, 2.5, 11.4);
+        cameraTargetLook.set(0, room ? Math.min(6.2, room.ceilingY * 0.55) : 6.2, -2.5);
         break;
       case 'wide_arena':
-        if (this.room) {
-          this.cameraTargetPos.set(this.room.halfWidth * 0.75, this.room.ceilingY * 0.82, this.room.rearZ - 1.2);
-          this.cameraTargetLook.set(0, this.room.ceilingY * 0.35, 0);
-        } else if (this.currentRig?.venue === 'warehouse') {
-          this.cameraTargetPos.set(13, 7.5, 26);
-          this.cameraTargetLook.set(0, 4.5, 0);
+        if (room) {
+          cameraTargetPos.set(room.halfWidth * 0.75, room.ceilingY * 0.82, room.rearZ - 1.2);
+          cameraTargetLook.set(0, room.ceilingY * 0.35, 0);
+        } else if (rig?.venue === 'warehouse') {
+          cameraTargetPos.set(13, 7.5, 26);
+          cameraTargetLook.set(0, 4.5, 0);
         } else {
-          this.cameraTargetPos.set(22, 12.8, 30.5);
-          this.cameraTargetLook.set(0, 5.2, 0);
+          cameraTargetPos.set(22, 12.8, 30.5);
+          cameraTargetLook.set(0, 5.2, 0);
         }
         break;
       case 'stage_side':
-        if (this.signalTower && !this.room) {
+        if (this.signalTower && !room) {
           // Frame the deck from the audience wing, outside the downstage fixture and speaker line.
-          const rig = this.currentRig;
           const x = rig?.venue === 'warehouse'
             ? Math.max(-17, -stageBayWidth(rig.venue, rig.stageWidth) / 2 + 1.2)
             : -17;
-          this.cameraTargetPos.set(x, 7.5, 18);
-          this.cameraTargetLook.set(0, 6, 0);
-        } else if (this.room) {
-          const x = -Math.min(14.5, this.room.halfWidth - 0.8);
-          const rig = this.currentRig;
+          cameraTargetPos.set(x, 7.5, 18);
+          cameraTargetLook.set(0, 6, 0);
+        } else if (room) {
+          const x = -Math.min(14.5, room.halfWidth - 0.8);
           const front = rig ? rig.stageDepth / 2 : 5.5;
           // Stand just upstage of the flown stack, looking across the deck.
           const sideZ = rig?.audioRig.lineArrays ? Math.min(5.5, front - 2.4) : 5.5;
-          this.cameraTargetPos.set(x, Math.min(4.6, this.room.ceilingY - 0.8), sideZ);
-          this.cameraTargetLook.set(2.5, Math.min(5.5, this.room.ceilingY * 0.55), Math.min(3.5, sideZ));
-        } else if (this.currentRig?.venue === 'warehouse') {
-          this.cameraTargetPos.set(-10, 4.6, 11);
-          this.cameraTargetLook.set(2, 4, 0);
+          cameraTargetPos.set(x, Math.min(4.6, room.ceilingY - 0.8), sideZ);
+          cameraTargetLook.set(2.5, Math.min(5.5, room.ceilingY * 0.55), Math.min(3.5, sideZ));
+        } else if (rig?.venue === 'warehouse') {
+          cameraTargetPos.set(-10, 4.6, 11);
+          cameraTargetLook.set(2, 4, 0);
         } else {
-          this.cameraTargetPos.set(-14.5, 4.6, 5.5);
-          this.cameraTargetLook.set(2.5, 5.5, 3.5);
+          cameraTargetPos.set(-14.5, 4.6, 5.5);
+          cameraTargetLook.set(2.5, 5.5, 3.5);
         }
         break;
       case 'pa_closeup': {
-        const rig = this.currentRig;
         if (!rig) break;
         const x = -rig.stageWidth / 2 - 1.35;
         const z = rig.stageDepth / 2 - 0.4;
@@ -5880,30 +5888,29 @@ export class StageEngine {
           const lookY = hang.y - hang.count * height / 2;
           const sideInward = hang.x === 0 ? -1 : -Math.sign(hang.x);
           const rawX = hang.x + sideInward * 2.4;
-          const camX = this.room ? THREE.MathUtils.clamp(rawX, -this.room.halfWidth + 0.8, this.room.halfWidth - 0.8) : rawX;
-          const camZ = this.room ? Math.min(this.room.rearZ - 1.0, hang.z + 5.0) : hang.z + 5.0;
-          this.cameraTargetLook.set(hang.x, lookY, hang.z);
-          this.cameraTargetPos.set(camX, lookY + 0.45, camZ);
+          const camX = room ? THREE.MathUtils.clamp(rawX, -room.halfWidth + 0.8, room.halfWidth - 0.8) : rawX;
+          const camZ = room ? Math.min(room.rearZ - 1.0, hang.z + 5.0) : hang.z + 5.0;
+          cameraTargetLook.set(hang.x, lookY, hang.z);
+          cameraTargetPos.set(camX, lookY + 0.45, camZ);
         } else if (rig.audioRig.lineArrays) {
           const y = Math.min(this.roofY - 1.65, 11.65) - (rig.audioRig.boxesPerSide ?? 9) * 0.185;
-          this.cameraTargetPos.set(x - 2.4, y - 0.6, z + 6.1);
-          this.cameraTargetLook.set(x + 0.55, y, z);
+          cameraTargetPos.set(x - 2.4, y - 0.6, z + 6.1);
+          cameraTargetLook.set(x + 0.55, y, z);
         } else {
           const [monitor] = monitorPositions(rig);
           const speakerX = monitor?.x ?? 0;
           const speakerZ = monitor?.z ?? rig.stageDepth / 2 + 0.6;
           const speakerY = monitor ? monitor.y + 0.25 : (rig.audioRig.subWall ? 0.5 : 0);
-          this.cameraTargetPos.set(speakerX - 2.4, speakerY + 1.3, speakerZ + 4.7);
-          this.cameraTargetLook.set(speakerX, speakerY, speakerZ);
+          cameraTargetPos.set(speakerX - 2.4, speakerY + 1.3, speakerZ + 4.7);
+          cameraTargetLook.set(speakerX, speakerY, speakerZ);
         }
         break;
       }
       case 'overhead': {
-        const rig = this.currentRig;
         if (!rig || !this.overheadDeck) break;
         const venue = rig.venue;
         // Festival bracing spans hang lower than the arena and warehouse cross beams.
-        const ceilingY = this.room ? this.room.ceilingY - (venue === 'club' ? 0.08 : 0)
+        const ceilingY = room ? room.ceilingY - (venue === 'club' ? 0.08 : 0)
           : this.roofY - (venue === 'festival' ? 0.48 : 0.21);
         const trussBounds = new THREE.Box3();
         let trussTop = -Infinity;
@@ -5920,19 +5927,19 @@ export class StageEngine {
           this.overheadScreen.updateWorldMatrix(true, false);
           screenBounds.setFromObject(this.overheadScreen);
         }
-        const frame = fitAuthoredOverhead(this.overheadDeck, screenBounds, this.camera.aspect, ceilingY, trussTop, fov, rig);
-        this.cameraTargetPos.copy(frame.position);
-        this.cameraTargetLook.copy(frame.target);
+        const frame = fitAuthoredOverhead(this.overheadDeck, screenBounds, camera.aspect, ceilingY, trussTop, fov, rig);
+        cameraTargetPos.copy(frame.position);
+        cameraTargetLook.copy(frame.target);
         fov = frame.fov;
         break;
       }
       case 'orbit':
-        this.cameraTargetLook.set(0, this.room ? Math.min(5.6, this.room.ceilingY * 0.45) : 5.6, 0);
+        cameraTargetLook.set(0, room ? Math.min(5.6, room.ceilingY * 0.45) : 5.6, 0);
         break;
     }
-    if (this.camera.fov !== fov) {
-      this.camera.fov = fov;
-      this.camera.updateProjectionMatrix();
+    if (camera.fov !== fov) {
+      camera.fov = fov;
+      camera.updateProjectionMatrix();
     }
   }
 
@@ -7786,7 +7793,7 @@ export class StageEngine {
     this.spillFluxGain = this.movingFixtures.reduce((total, fx) => total + fx.optics.fluxRatio, 0)
       / Math.max(1, this.movingFixtures.length);
     if ((old && old.venue !== rig.venue) || this.fitCameraOnResize || this.activeView === 'pa_closeup') {
-      this.setCameraPreset(this.activeView);
+      this.setCameraPreset(this.audienceResetPreset ?? this.activeView);
     }
     // Prepare exclusive blade/cone assignment before rebuilding the rig batcher, and kick off
     // lazy Pixel FX + Curtain Blade preload whenever the rig contains multi-cell fixtures.
