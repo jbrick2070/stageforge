@@ -2285,12 +2285,13 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 ### 2026-12-31 Sprint 200 — VR placement and export verification
 
 - Implementation `e0b60c8` on base `d1f49b8`. Explicit Sonnet 5.6 review returned CLEAN on the 52-path implementation diff.
-- Easy Build and VR placement changes cover safe confirmation, shared placement feedback, and recovery paths.
-- MP4 export verifies AAC presentation timing and falls back to a separate WAV within the memory cap. Drone CSV cadence checks cover export timing.
+- VR placement avoids repeated HUD redraws and unchanged geometry writes while preserving validation on release. Easy Build and VR retain shared placement feedback and recovery paths.
+- In the historical paired Chrome fake-WebXR fixtures, nine steady paths went from 2,160 to 36 title paints and from 6,480 to zero redundant geometry uploads.
+- MP4 export verifies AAC presentation timing and falls back to a separate WAV within the memory cap. Drone CSV tests cover import yielding, aborts, and worker fallback under the shared deadline.
 - Signal Tower shares the two smallest bloom mips' shader variant and adds a late peak counter check. The production Windows MRKT browser step supports an opt-in single worker.
-- The native MRKT wave exited 0 at 02:28:12 Pacific after 4,817.0 s, including the Pages build and successful ordinary build restore.
+- The MRKT gate summary recorded 4,817.0 s. The Pages build and ordinary build restore followed, and the native wrapper exited 0 at 02:28:12 Pacific.
 - Verification covered 1,857 units, 762 production browser cases, 11 dedicated dev probes, 44 serial plus four phone cases, three browser and two desktop QA checks, and 55 desktop cases.
-- Safety accounted for 354 of 355 cases. Packaged P4 is the sole CI deferral.
+- All 355 safety cases were accounted for. 354 passed, and the installed P4 case was the sole CI deferral.
 - Default bundle deltas were +1,228 B Studio and −2,540 B XR. Pages deltas were +1,338 B Studio and −2,364 B XR, leaving 198 B of Studio headroom.
 - [Studio look receipt](docs/receipts/look-sprint-200.json) and [XR placement receipt](docs/receipts/sprint-200-xr-placement.json) retain their measured provenance. The later MRKT placement audit is separate.
 - Integrated Neon review, guarded push, and deployed Pages verification remain pending. Physical Quest, Mac, and live output hardware remain unverified.
