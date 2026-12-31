@@ -5,7 +5,7 @@ import { DJ_BOOTH_Z } from '../data/stageEquipment';
 import { AUDIENCE_FRONT_RAILS, clubStandingArea, computeVenueBounds } from '../data/venueBounds';
 import { axisAlignedRectToOriented, buildAuthoredAccessReservations, orientedRectsOverlap } from '../data/venueAccessDrapes';
 import { BATCH_HIDDEN_LAYER } from '../engine/renderBatcher';
-import { layoutDeckAccess } from '../engine/stageDetail';
+import { layoutDeckAccess } from '../engine/deckAccessLayout';
 import type { StageEngine } from '../engine/StageEngine';
 import { deriveAudienceViewpoints, XR_STANDING_EYE_HEIGHT_M, type XrViewpoint } from '../xr/audienceExperience';
 import { easyStageObstacles } from '../xr/xrShowChoreography';
