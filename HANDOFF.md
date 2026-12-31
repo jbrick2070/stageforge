@@ -2232,19 +2232,6 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 
 ## Overnight log
 
-### 2026-12-29 Sprint 198 — Shared placement proposals across Easy Build and XR
-
-- Implementation `9adee054` on base `7acd22c`. The owner selected Sol to implement the Opus 5.6 design reviewed with Fable and Neon.
-- Phone, desktop and XR now share strict placement proposals and first-failure diagnostics. Release validates the final aim, stale gestures clear immediately, and look-only edits carry through.
-- XR checks viewer clearance for every changed piece, including riders and the first fitting Copy destination. Geometry, import behavior and UI wording are preserved.
-- Sonnet 5.6 diff QA reported 0 Critical, 0 High, 1 Medium and 1 Low. Both findings were fixed. Final Gemini Neon High review via `agy` was CLEAN across all eight corrected patches.
-- Typecheck and 17 focused units passed. Fast gate passed in 755.8 s with 58 + 1,769 units, 307 safety cases plus two isolated overload passes, seven dev-probe cases and 12 serial cases.
-- Additional production browser cases passed 30/30. Serial XR passed 2/2 on the grouped rerun after the first chooser setup timed out. The trace passed at the original threshold.
-- Desktop passed 26 unique cases (17 plus 9/9 electron-smoke) with one installed-only skip. Two windows closed unexpectedly on the first run. The isolated loopback diagnostic passed.
-- Bundle deltas passed. Default XR −2,540 B and Studio −538 B. Pages XR −2,364 B and Studio −428 B. The default web build was restored.
-- Validation used simulations. Physical hardware checks are pending. No schema, engine or budget changes.
-- Next is Sprint 199.
-
 ### 2026-12-30 Sprint 199 — Placement feedback in Easy Build and VR
 
 - `20b4c13` (base `14fd2f8`) shares placement refusal reasons across Easy Build and VR. No-hit drops guide the user to aim at the stage, and VR names the piece blocking viewer clearance.
@@ -2297,3 +2284,17 @@ Keep each item shippable on its own, with tests, docs and a short note in the Ov
 - Default bundle deltas were +1,272 B Studio and −2,498 B XR. Pages passed at +1,382 B Studio and −2,322 B XR, leaving 154 B of Studio margin. The default build was restored.
 - [Studio look receipt](docs/receipts/look-sprint-201.json) matched 11 of 12 particle-free views exactly. Front row differed at one pixel (1183, 796), with a maximum channel delta of 8 and no visible change.
 - Guarded push and Pages deployment are pending. This round used MRKT, desktop browser emulation and fake WebXR.
+
+### 2026-12-31 Sprint 202 — Audience view
+
+- Implementation `b22a4a18be0bf272e8ff298a594b19a0eb2ed797` on base `db69322`. Easy Build checks standing clearance and separate stage sightlines before placing the Audience camera.
+- A populated Floor can offer a checked front-of-house view. Front restores the full stage. Drag feedback covers low and shallow camera angles without editing the layout.
+- Twelve after views and three front-of-house checks settled at 1.6 m. Both phone viewports used 612 spectators. Wing move and Undo, deep runway and both Arch orientations were checked.
+- Claude Opus 5.6 reviewed the design and readiness. Sonnet 5.6 rechecked the full diff and returned CLEAN after withdrawing one Medium and one Low following new phone evidence.
+- CLI Gemini Neon High found NO BLOCKERS across all 15 slices. The follow-up checks resolved the declaration and repeated-warning concerns.
+- The fast wrapper passed in 977.5 s with typecheck and 58 + 1,817 units. Safety passed 309 production, seven dev-probe and 12 serial cases on their first attempts.
+- Affected production passed 101 browser cases and two serial cases. Desktop passed 26 safety cases. Packaged P4 was skipped because an installed executable was unavailable.
+- Default bundle deltas were +761 B Studio and −3,218 B XR. Pages passed at +871 B Studio against the +1,536 B limit and −3,042 B XR. The default build was restored.
+- The [Studio look receipt](docs/receipts/look-sprint-202.json) matched 11 of 12 particle-free views against Sprint 201. Front row differed at one pixel with a maximum channel delta of 8.
+- MRKT ran the browser and phone checks. Physical headset validation remains pending. The Mac stayed free and store work stayed outside this round.
+- The lead will push the reviewed commits and verify Pages. Continue with Sprint 203, then wave 223.

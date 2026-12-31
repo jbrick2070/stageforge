@@ -4076,3 +4076,16 @@ Only if the user asks:
 - **Verification on `f5f69ea`:** `typecheck` (1.4 s), targeted unit **19/19** + `gate:fast` unit (47.5 s), `build` (1.7 s), `bundle` (0.4 s), `@safety` **309/309** (7 skipped: 301 + 8 overload reruns), `safety-dev-probe` **7/7** (21.5 s), `safety-serial` **12/12** (105.4 s), `GATE_PASS: fast` (960.9 s).
 - **Pages `/stageforge/` bundle guard PASS (`0 B` delta across all of Wave 4):** `xr-show.html` total raw **`1,849,808 B`** (`-2,364 B` vs baseline `1,852,172 B`, **`3,900 B` headroom**); `index.html` non-schema raw **`3,050,855 B`** (`-428 B` vs baseline `3,051,283 B`, **`1,964 B` headroom**).
 - **Pending on real hardware:** Quest 3S Visit Report session (thermals, frame pacing, pinch-release feel) and touchscreen phone/tablet pinch + hybrid palm-rest/mouse check (Fable L3).
+
+### 2026-12-29 Sprint 198 — Shared placement proposals across Easy Build and XR
+
+- Implementation `9adee054` on base `7acd22c`. The owner selected Sol to implement the Opus 5.6 design reviewed with Fable and Neon.
+- Phone, desktop and XR now share strict placement proposals and first-failure diagnostics. Release validates the final aim, stale gestures clear immediately, and look-only edits carry through.
+- XR checks viewer clearance for every changed piece, including riders and the first fitting Copy destination. Geometry, import behavior and UI wording are preserved.
+- Sonnet 5.6 diff QA reported 0 Critical, 0 High, 1 Medium and 1 Low. Both findings were fixed. Final Gemini Neon High review via `agy` was CLEAN across all eight corrected patches.
+- Typecheck and 17 focused units passed. Fast gate passed in 755.8 s with 58 + 1,769 units, 307 safety cases plus two isolated overload passes, seven dev-probe cases and 12 serial cases.
+- Additional production browser cases passed 30/30. Serial XR passed 2/2 on the grouped rerun after the first chooser setup timed out. The trace passed at the original threshold.
+- Desktop passed 26 unique cases (17 plus 9/9 electron-smoke) with one installed-only skip. Two windows closed unexpectedly on the first run. The isolated loopback diagnostic passed.
+- Bundle deltas passed. Default XR −2,540 B and Studio −538 B. Pages XR −2,364 B and Studio −428 B. The default web build was restored.
+- Validation used simulations. Physical hardware checks are pending. No schema, engine or budget changes.
+- Next is Sprint 199.
