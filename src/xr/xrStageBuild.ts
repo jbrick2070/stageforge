@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { easyPieceSpace, type EasyRecipe } from '../data/easyBuild';
+import { proposeMirrorWing } from '../data/easyMirrorWing';
 import {
   copyPiece,
   copyPieceFailureCode,
@@ -82,6 +83,7 @@ export interface XrStageBuildStatus {
   readonly canSmaller: boolean;
   readonly canBigger: boolean;
   readonly canCopy: boolean;
+  readonly canMirrorWing: boolean;
   readonly canDelete: boolean;
   readonly revision: number;
 }
@@ -236,6 +238,7 @@ export class XrStageBuild {
   private previewOk = false;
   private previewReason: string | { clearance: string } | null = null;
   private refusal: { reason: string; untilMs: number; limit: boolean } | null = null;
+  private mirroredWing: { id: number; revision: number; untilMs: number } | null = null;
   private history: EasyPieceTuple[][] = [];
   private editRev = 0;
   private headX = 0;
@@ -932,6 +935,33 @@ export class XrStageBuild {
     return true;
   }
 
+  public mirrorWing(): boolean {
+    if (this.holding || this.selectedId === null || !this.pieces.some((p) => p[0] === this.selectedId && p[1] === 'w')) {
+      return false;
+    }
+    this.clearArmedPreview();
+    this.previewReason = null;
+    const proposal = proposeMirrorWing(this.pieces, this.selectedId, this.space);
+    const reason = proposal.ok
+      ? this.headClearanceReason(proposal.pieces, proposal.changed, proposal.primaryId)
+      : proposal.reason;
+    if (!proposal.ok || reason) {
+      this.showError(reason ?? undefined);
+      this.lastOutcome = 'invalid';
+      this.syncVisuals();
+      return false;
+    }
+    this.pushUndo();
+    this.pieces = proposal.pieces;
+    this.selectedId = proposal.primaryId;
+    this.refusal = null;
+    this.mirroredWing = { id: proposal.primaryId, revision: this.editRev, untilMs: performance.now() + ERROR_MS };
+    this.lastOutcome = 'placed';
+    this.syncVisuals();
+    this.onChanged(this.result());
+    return true;
+  }
+
   public remove(): boolean {
     if (this.selectedId === null) return false;
     const next = removePiece(this.pieces, this.selectedId, this.space);
@@ -1013,6 +1043,9 @@ export class XrStageBuild {
     } else if (this.armedKind) {
       const label = EASY_PIECE_KINDS.find((k) => k.kind === this.armedKind)?.label ?? 'Piece';
       hint = `${label}: point and pull the trigger`;
+    } else if (!this.holding && this.mirroredWing && this.mirroredWing.id === sel?.[0]
+      && this.mirroredWing.revision === this.editRev && nowMs < this.mirroredWing.untilMs) {
+      hint = 'Wing mirrored';
     } else if (sel) {
       const hintTuple = this.holding && this.previewTuple && this.dragId !== null ? this.previewTuple : sel;
       const label = EASY_PIECE_KINDS.find((k) => k.kind === hintTuple[1])?.label ?? 'Piece';
@@ -1040,6 +1073,7 @@ export class XrStageBuild {
       canSmaller: sel !== null && (selDeck ? sel[4] >= 150 && sel[5] >= 150 : sel[4] >= 45),
       canBigger: sel !== null && (selDeck ? sel[4] <= 750 && sel[5] <= 750 : sel[4] <= 190),
       canCopy: sel !== null && this.pieces.length < EASY_PIECE_MAX,
+      canMirrorWing: sel?.[1] === 'w' && !this.holding,
       canDelete: sel !== null,
       revision: this.editRev,
     };

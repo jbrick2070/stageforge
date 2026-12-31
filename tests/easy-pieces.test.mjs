@@ -50,6 +50,94 @@ const {
 const { XrStageBuild } = await vite.ssrLoadModule('/src/xr/xrStageBuild.ts');
 const { INITIAL_SHOW_STATE } = await vite.ssrLoadModule('/src/data/showSeed.ts');
 const { DJ_BOOTH_Z } = await vite.ssrLoadModule('/src/data/stageEquipment.ts');
+const { proposeMirrorWing } = await vite.ssrLoadModule('/src/data/easyMirrorWing.ts');
+const { encodeEasyRecipe, decodeEasyRecipe } = await vite.ssrLoadModule('/src/data/easyShare.ts');
+
+test('Sprint 201: mirror an elevated Wing and rotated arch in one strict add with sparse IDs', () => {
+  const source = [
+    [1, 'w', 450, 400, 700, 100, 40],
+    [3, 'b', 0, 600, 800, 200, 40],
+    [5, 'b', 675, 200, 200, 200, 40],
+    [6, 'b', -675, 200, 200, 200, 40],
+    [7, 'a', 475, 400, 80, 45, 0],
+  ];
+  const extras = [-1000, -500, 0, 500, 1000].map((x, i) => [i + 8, 'b', x, -350, 100, 100, 40]);
+  const recipe = parseEasyRecipe({ ...EASY_KITS.empty, v: 2, room: 'festival', widthM: 26, heightM: 8, pieces: [...source, ...extras] });
+  const space = easyPieceSpace(recipe);
+  assert.equal(recipe.pieces.length, 10);
+  const result = proposeMirrorWing(recipe.pieces, 1, space);
+  assert.ok(result.ok);
+  assert.equal(result.primaryId, 2);
+  assert.equal(result.pieces.length, 12);
+  assert.deepEqual(result.changed, [[2, 'w', -450, 400, 700, 100, 40], [4, 'a', -475, 400, 80, 315, 0]]);
+  const token = encodeEasyRecipe({ ...recipe, pieces: result.pieces });
+  assert.deepEqual(decodeEasyRecipe(token).pieces, result.pieces);
+
+  const over = [...recipe.pieces, [13, 'b', 250, -350, 100, 100, 40]];
+  assert.deepEqual(proposeMirrorWing(over, 1, space), { ok: false, reason: 'Piece limit reached' });
+  const missingSupport = source.filter((p) => p[0] !== 6);
+  assert.deepEqual(proposeMirrorWing(missingSupport, 1, space), { ok: false, reason: 'Give the feet level support' });
+  assert.deepEqual(recipe.pieces, settlePieces([...source, ...extras], space));
+});
+
+test('Sprint 201: distinguish center, matching twin, overlap and independent scenery capacity', () => {
+  const space = easyPieceSpace(arenaBase);
+  const wing = [7, 'w', 900, 0, 400, 200, 0];
+  assert.deepEqual(proposeMirrorWing([[7, 'w', 25, 0, 400, 200, 0]], 7, space),
+    { ok: false, reason: 'Move the wing away from the center' });
+  assert.deepEqual(proposeMirrorWing([wing, [9, 'w', -900, 0, 400, 200, 0]], 7, space),
+    { ok: false, reason: 'This wing already has a mirror twin' });
+  assert.deepEqual(proposeMirrorWing([wing, [9, 'w', -900, 198, 400, 200, 0]], 7, space),
+    { ok: false, reason: 'Clear the other deck' });
+  assert.ok(proposeMirrorWing([wing, [9, 'w', -900, 199, 400, 200, 0]], 7, space).ok);
+  const acrossCenter = [7, 'w', 100, 450, 400, 200, 0];
+  const clearCenter = [7, 'w', 200, 450, 400, 200, 0];
+  assert.deepEqual(settlePieces([acrossCenter], space), [acrossCenter]);
+  assert.deepEqual(settlePieces([clearCenter], space), [clearCenter]);
+  assert.deepEqual(proposeMirrorWing([acrossCenter], 7, space),
+    { ok: false, reason: 'Move the wing away from the center' });
+  assert.ok(proposeMirrorWing([clearCenter], 7, space).ok);
+
+  const scenery = Array.from({ length: 6 }, (_, i) => [i + 1, 'm', -600 + i * 200, -200, 60, 0, 0]);
+  const emptyWing = [wing, ...scenery];
+  assert.deepEqual(settlePieces(emptyWing, space), emptyWing);
+  assert.ok(proposeMirrorWing(emptyWing, 7, space).ok);
+  const occupiedWing = [...emptyWing.slice(0, -1), [6, 'm', 900, 0, 60, 0, 0]];
+  assert.deepEqual(settlePieces(occupiedWing, space), occupiedWing);
+  assert.deepEqual(proposeMirrorWing(occupiedWing, 7, space), { ok: false, reason: 'Scenery limit reached' });
+
+  const riders = [
+    [7, 'w', 1500, 0, 400, 200, 0],
+    ...[1350, 1500, 1650].map((x, i) => [i + 1, 'm', x, 0, 60, 0, 0]),
+  ];
+  const festivalSpace = easyPieceSpace({ ...arenaBase, room: 'festival', widthM: 26, heightM: 8 });
+  assert.deepEqual(settlePieces(riders, festivalSpace), riders);
+  const six = proposeMirrorWing(riders, 7, festivalSpace);
+  assert.ok(six.ok);
+  assert.equal(six.pieces.filter((p) => p[1] === 'm').length, 6);
+  assert.deepEqual(proposeMirrorWing([...riders, scenery[3]], 7, festivalSpace), { ok: false, reason: 'Scenery limit reached' });
+});
+
+test('Sprint 201: after link reopen, Mirror controls whether a Wing edit carries both groups', () => {
+  const pieces = [[1, 'c', 0, 900, 100, 600, 0], [2, 'w', 250, 1100, 400, 200, 0], [3, 'm', 100, 1100, 50, 0, 0]];
+  const recipe = { ...EASY_KITS.empty, v: 2, room: 'festival', widthM: 26, heightM: 8, pieces };
+  const space = easyPieceSpace(recipe);
+  const added = proposeMirrorWing(pieces, 2, space);
+  assert.ok(added.ok);
+  assert.equal(added.primaryId, 4);
+  const reopened = decodeEasyRecipe(encodeEasyRecipe({ ...recipe, pieces: added.pieces })).pieces;
+  const byId = (tuples) => [...tuples].sort((a, b) => a[0] - b[0]);
+  const pair = [[4, 'w', -250, 1100, 400, 200, 0], [5, 'm', -100, 1100, 50, 0, 0]];
+  assert.deepEqual(byId(reopened), [...pieces, ...pair]);
+  const left = [[4, 'w', -350, 1100, 400, 200, 0], [5, 'm', -200, 1100, 50, 0, 0]];
+  const right = [[2, 'w', 350, 1100, 400, 200, 0], [3, 'm', 200, 1100, 50, 0, 0]];
+  for (const mirror of [true, false]) {
+    const moved = proposePiecePlacement(reopened, space, { type: 'edit', primaryId: 4, candidate: left[0], mirror });
+    assert.ok(moved.ok);
+    assert.deepEqual(byId(moved.changed), mirror ? [...right, ...left] : left);
+    assert.deepEqual(byId(moved.pieces), [pieces[0], ...(mirror ? right : pieces.slice(1)), ...left]);
+  }
+});
 
 test('Sprint 199: copy refusals distinguish piece and scenery capacity from lack of room', () => {
   const decks = Array.from({ length: 12 }, (_, i) => [i + 1, 'b', 0, 0, 200, 200, 0]);

@@ -12,10 +12,26 @@ const server = await createServer({
 after(() => server.close());
 
 const {
+  buildStageBuildControls,
   isDeferredAudioControl,
   isDeferredConfirmControl,
   isDwellBlockedBuildControl,
 } = await server.ssrLoadModule('/src/xr/xrShowMenuLayout.ts');
+
+test('Sprint 201: Mirror Wing uses the fourth-target row and supports intentional dwell', () => {
+  const controls = buildStageBuildControls();
+  const bottom = controls.filter((button) => button.y === 550);
+  assert.deepEqual(bottom.map(({ id, x, width, height }) => [id, x + width / 2, width, height]), [
+    ['build:done', 143, 230, 84],
+    ['spot:pick', 389, 230, 84],
+    ['build:mirror-wing', 635, 230, 84],
+    ['build:cancel', 881, 230, 84],
+  ]);
+  assert.ok(bottom.every(({ x, width }) => 512 < x || 512 >= x + width));
+  assert.equal(controls.find(({ id }) => id === 'build:copy').y, 454);
+  assert.equal(isDeferredConfirmControl('build:mirror-wing'), true);
+  assert.equal(isDwellBlockedBuildControl('build:mirror-wing'), false);
+});
 
 test('Sprint 192: deferred audio, destructive confirm, and dwell-blocked Build classifiers stay disjoint and accurate', () => {
   for (const id of ['retry-audio', 'play-pause', 'restart', 'spatial-audio']) {

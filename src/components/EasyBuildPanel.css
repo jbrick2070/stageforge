@@ -1581,6 +1581,29 @@
   color: #b4fceb;
 }
 
+.easy-piece-mirror-btn,
+.easy-piece-mirror-refusal {
+  grid-column: 1 / -1;
+}
+
+.easy-piece-mirror-btn,
+.easy-build-root--phone .easy-piece-mirror-btn {
+  min-height: 44px;
+  touch-action: pan-y;
+}
+
+.easy-piece-mirror-refusal {
+  margin: 0;
+  color: #ffd6a2;
+  font-size: 11px;
+}
+
+@media (orientation: landscape) and (max-height: 375px) {
+  .easy-piece-mirror-refusal {
+    margin-top: -2px;
+  }
+}
+
 .easy-piece-count {
   margin: 6px 0 0;
   font-size: 10.5px;

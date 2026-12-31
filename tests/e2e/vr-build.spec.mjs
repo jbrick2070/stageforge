@@ -71,6 +71,135 @@ async function finishBuildMode(page, action = 'build:done') {
   );
 }
 
+test('Sprint 201: Mirror Wing confirms the selected Wing once, supports dwell, and saves via DONE', async ({ page }) => {
+  test.setTimeout(120_000);
+  const pieces = [[1, 'w', 900, 0, 400, 200, 0], [2, 'w', -900, 250, 400, 200, 0]];
+  const recipe = { ...JSON.parse(Buffer.from(EMPTY_ARENA, 'base64url').toString()), v: 2, room: 'festival', pieces };
+  const token = Buffer.from(JSON.stringify(recipe)).toString('base64url');
+  const xr = await enterBuildUrl(page, `/xr-show.html?build=${token}&probe&no-sw`);
+  const read = () => page.evaluate(() => {
+    const probe = window.stageforgeXrShowProbe.read();
+    return { tool: probe.xr.audience.buildToolStatus, frame: probe.xr.frames,
+      token: new URL(location.href).searchParams.get('build'), history: history.length, pulses: window.__fakeWebXr.pulses() };
+  });
+  const afterStereo = async () => {
+    const { frame } = await read();
+    await page.waitForFunction((before) => {
+      const { xr } = window.stageforgeXrShowProbe.read();
+      return xr.frames >= before + 2 && xr.lastViews === 2 && xr.audience.inputEnabled;
+    }, frame);
+  };
+  const aimMenu = async (hand, x, y = 592) => {
+    await page.evaluate(({ hand, x, y }) => {
+      const { menuPose, menuWidth, menuHeight, canvasWidth, canvasHeight } =
+        window.stageforgeXrShowProbe.read().xr.audience;
+      const localX = (x / canvasWidth - 0.5) * menuWidth;
+      const localY = (0.5 - y / canvasHeight) * menuHeight;
+      window.__fakeWebXr.aimControllerAtMenu(menuPose, (0.5 + localX / 1.25) * 1024, (0.5 - localY / 1.25) * 1024, hand);
+    }, { hand, x, y });
+    await afterStereo();
+  };
+  const press = hand => page.evaluate(hand => window.__fakeWebXr.dispatchInput('selectstart', hand), hand);
+  const release = hand => page.evaluate(hand => window.__fakeWebXr.dispatchPrimary(hand), hand);
+  const selectWing = async (x, z, id, hand = 1) => {
+    await page.evaluate(({ x, z, hand }) => window.__fakeWebXr.aimControllerFrom([x, 5, z + 4], [x, 2.2, z], hand), { x, z, hand });
+    await afterStereo();
+    await press(hand);
+    await release(hand);
+    await expect.poll(async () => (await read()).tool).toMatchObject({ selected: id, holding: false, canMirrorWing: true });
+    await afterStereo();
+  };
+
+  try {
+    await startBuildMode(page);
+    await page.evaluate(() => {
+      const fake = window.__fakeWebXr;
+      fake.connectController(0);
+      fake.connectController(1);
+      fake.setGamepad(0);
+      fake.setGamepad(1);
+    });
+    await selectWing(9, 0, 1);
+    const first = await read();
+    expect(first.tool).toMatchObject({ count: 2, revision: 0, canUndo: false, hint: 'Wing · 4 × 2 m' });
+    await aimMenu(0, 635);
+    await press(0);
+    await selectWing(-9, 2.5, 2);
+    const nextSelection = await read();
+    expect(nextSelection.tool.hint).toBe(first.tool.hint);
+    await release(0);
+    await afterStereo();
+    expect(await read()).toMatchObject({
+      tool: { selected: 2, count: 2, revision: 0, canUndo: false }, token,
+      history: first.history, pulses: nextSelection.pulses,
+    });
+
+    await aimMenu(0, 635);
+    await press(0);
+    await aimMenu(0, 512);
+    await release(0);
+    await afterStereo();
+    expect(await read()).toMatchObject({ tool: { count: 2, revision: 0, canUndo: false }, token });
+
+    await aimMenu(0, 635);
+    await aimMenu(1, 635);
+    await press(0);
+    await afterStereo();
+    await press(1);
+    await afterStereo();
+    await release(0);
+    await release(1);
+    await expect.poll(read).toMatchObject({ tool: { selected: 3, count: 3, revision: 1, canUndo: true } });
+    const reflected = (await read()).token;
+    expect(reflected).not.toBe(token);
+    expect(JSON.parse(Buffer.from(reflected, 'base64url').toString()).pieces).toEqual([
+      ...pieces, [3, 'w', 900, 250, 400, 200, 0],
+    ]);
+    await page.evaluate(() => window.stageforgeXrShowProbe.transientPointer('build:undo', 'tracked-pointer'));
+    await expect.poll(read).toMatchObject({ tool: { count: 2, selected: null, revision: 2, canUndo: false }, token });
+
+    await selectWing(9, 0, 1);
+    await page.evaluate(() => {
+      const fake = window.__fakeWebXr;
+      fake.disconnectController(1);
+      fake.disconnectController(0);
+    });
+    await afterStereo();
+    await page.evaluate(() => {
+      const p = window.stageforgeXrShowProbe;
+      const start = performance.now();
+      p.gaze('build:mirror-wing', start);
+      p.gaze('build:mirror-wing', start + 700);
+      p.gaze('build:mirror-wing', start + 1600);
+    });
+    await expect.poll(read).toMatchObject({ tool: { selected: 3, count: 3, revision: 3 } });
+    await afterStereo();
+    const saved = (await read()).token;
+    await finishBuildMode(page);
+    expect((await read()).token).toBe(saved);
+    expect(JSON.parse(Buffer.from(saved, 'base64url').toString()).pieces).toEqual([
+      ...pieces, [3, 'w', -900, 0, 400, 200, 0],
+    ]);
+
+    await startBuildMode(page);
+    await page.evaluate(() => {
+      window.__fakeWebXr.connectController(0);
+      window.__fakeWebXr.setGamepad(0);
+    });
+    await selectWing(-9, 2.5, 2, 0);
+    await aimMenu(0, 635);
+    await press(0);
+    await release(0);
+    await expect.poll(read).toMatchObject({ tool: { count: 4 } });
+    await afterStereo();
+    await finishBuildMode(page, 'build:cancel');
+    expect((await read()).token).toBe(saved);
+    expect(xr.errors).toEqual([]);
+  } finally {
+    xr.dispose();
+  }
+});
+
 test('Sprint 154: BUILD -> Wing -> DONE rebuilds twice, CANCEL restores, and systemExit keeps finished work', async ({ browser }, info) => {
   test.setTimeout(240_000);
 

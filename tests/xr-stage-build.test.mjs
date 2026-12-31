@@ -18,6 +18,85 @@ const aim = (from, to) => [
   { x: to[0] - from[0], y: to[1] - from[1], z: to[2] - from[2] },
 ];
 
+test('Sprint 201: Mirror Wing checks rider-only viewer clearance, blocks holds and records one edit', () => {
+  const pieces = [
+    [1, 'w', 450, 400, 700, 100, 40],
+    [3, 'b', 0, 600, 800, 200, 40],
+    [5, 'b', 675, 200, 200, 200, 40],
+    [6, 'b', -675, 200, 200, 200, 40],
+    [7, 'a', 475, 400, 80, 45, 0],
+  ];
+  const recipe = { ...EASY_KITS.empty, v: 2, room: 'festival', widthM: 26, heightM: 8, pieces };
+  const changes = [];
+  const tool = new XrStageBuild(recipe, (next) => changes.push(next));
+  try {
+    const original = tool.result();
+    const sourceRay = aim([1.2, 6, 4], [1.2, 2.6, 4]);
+    assert.equal(tool.press(...sourceRay), true);
+    assert.equal(tool.status().holding, true);
+    assert.equal(tool.status().selected, 1);
+    assert.equal(tool.status().canMirrorWing, false);
+    assert.equal(tool.mirrorWing(), false);
+    assert.equal(tool.status().holding, true);
+    tool.release();
+    assert.equal(tool.status().canMirrorWing, true);
+
+    tool.setHeadPosition(-6.75, 2);
+    tool.arm('b');
+    assert.equal(tool.mirrorWing(), false);
+    assert.equal(tool.status().armed, null);
+    assert.equal(tool.status().hint, 'Step clear of the arch');
+    assert.equal(tool.status().revision, 0);
+    assert.equal(changes.length, 0);
+    assert.deepEqual(tool.result(), original);
+
+    tool.setHeadPosition(20, 20);
+    assert.equal(tool.mirrorWing(), true);
+    assert.equal(tool.status().hint, 'Wing mirrored');
+    assert.equal(tool.status().selected, 2);
+    assert.equal(tool.status().revision, 1);
+    assert.equal(changes.length, 1);
+    assert.deepEqual(tool.result().pieces.filter((p) => p[0] === 2 || p[0] === 4),
+      [[2, 'w', -450, 400, 700, 100, 40], [4, 'a', -475, 400, 80, 315, 0]]);
+    assert.equal(tool.mirrorWing(), false);
+    assert.match(tool.status().hint, /already has a mirror twin/);
+    assert.equal(changes.length, 1);
+    assert.equal(tool.undo(), true);
+    assert.equal(tool.status().selected, null);
+    assert.equal(tool.status().canMirrorWing, false);
+    assert.deepEqual(tool.result(), original);
+    assert.equal(tool.undo(), false);
+  } finally {
+    tool.dispose();
+  }
+});
+
+test('Sprint 201: clearance checks the last rider when Wing and riders have sparse IDs', () => {
+  const pieces = [[1, 'w', 350, 450, 400, 200, 0], [3, 's', 255, 490, 35, 135, 0], [5, 'm', 390, 360, 35, 45, 0]];
+  const changes = [];
+  const tool = new XrStageBuild({ ...EASY_KITS.empty, v: 2, pieces }, (next) => changes.push(next));
+  try {
+    const original = tool.result();
+    assert.equal(tool.press(...aim([1.7, 5, 4.5], [1.7, 2.2, 4.5])), true);
+    tool.release();
+    assert.equal(tool.status().selected, 1);
+    tool.setHeadPosition(-4.4, 3.1);
+    assert.equal(tool.mirrorWing(), false);
+    assert.equal(tool.status().hint, 'Step clear of the marquee');
+    assert.deepEqual(tool.result(), original);
+    assert.equal(changes.length, 0);
+    tool.setHeadPosition(20, 20);
+    assert.equal(tool.mirrorWing(), true);
+    assert.equal(tool.status().selected, 2);
+    assert.equal(changes.length, 1);
+    assert.deepEqual(tool.result().pieces.filter((p) => p[0] % 2 === 0), [
+      [2, 'w', -350, 450, 400, 200, 0], [4, 's', -255, 490, 35, 225, 0], [6, 'm', -390, 360, 35, 315, 0],
+    ]);
+  } finally {
+    tool.dispose();
+  }
+});
+
 test('Sprint 154: XrStageBuild arms, places, rejects red, selects, deletes, undoes, caps at 12, and matches parseEasyRecipe', () => {
   const arena = { ...EASY_KITS.empty, room: 'arena' };
   const changes = [];

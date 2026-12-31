@@ -498,6 +498,7 @@ export class WebXrShowScene {
       || (id === 'build:smaller' && !buildStatus.canSmaller)
       || (id === 'build:bigger' && !buildStatus.canBigger)
       || (id === 'build:copy' && !buildStatus.canCopy)
+      || (id === 'build:mirror-wing' && !buildStatus.canMirrorWing)
       || (id === 'build:delete' && !buildStatus.canDelete)
     );
   }
@@ -1040,6 +1041,7 @@ export class WebXrShowScene {
         else if (id === 'build:smaller' && st.canSmaller) ok = tool.smaller();
         else if (id === 'build:bigger' && st.canBigger) ok = tool.bigger();
         else if (id === 'build:copy' && st.canCopy) ok = tool.copy();
+        else if (id === 'build:mirror-wing' && st.canMirrorWing) ok = tool.mirrorWing();
         else if (id === 'build:delete' && st.canDelete) ok = tool.remove();
         if (ok === false) this.pulseBuildInvalid(this.lastActivateSource);
       }
@@ -1358,6 +1360,7 @@ export class WebXrShowScene {
       || drawn.canSmaller !== current.canSmaller
       || drawn.canBigger !== current.canBigger
       || drawn.canCopy !== current.canCopy
+      || drawn.canMirrorWing !== current.canMirrorWing
       || drawn.canDelete !== current.canDelete;
   }
 

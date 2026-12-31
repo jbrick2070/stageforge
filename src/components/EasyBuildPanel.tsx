@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { EASY_MORE_KITS } from '../data/easyKits';
 import {
   addMyStage,
@@ -656,6 +656,7 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
   const snapRef = useRef(snap);
   const pieceDraggedRef = useRef(false);
   const pieceDragCleanupRef = useRef<((suppressClick?: boolean) => void) | null>(null);
+  const wasPieceDragged = useCallback(() => pieceDraggedRef.current, []);
   const canceledPieceClickRef = useRef<(() => void) | null>(null);
   useLayoutEffect(() => {
     pieceDragCleanupRef.current?.(true);
@@ -2718,11 +2719,19 @@ export const EasyBuildPanel: React.FC<EasyBuildPanelProps> = ({
           recipe={recipe}
           mirror={mirror}
           selectedId={selectedPiece}
+          pieceRevision={pieceRevision}
+          layoutKey={layoutKey}
           onSelect={setSelectedPiece}
           onApply={(next) => applyRecipe(next)}
+          onApplyMirror={(id, pieces) => {
+            const current = recipeRef.current;
+            if (!current || pieceDragCleanupRef.current || pieceSelectionRef.current.id !== id
+              || pieceContextRef.current.revision !== pieceRevision) return false;
+            return applyRecipe({ ...current, v: 2, pieces });
+          }}
           onStatus={setStatus}
           onPieceAddPointerDown={(e, kind) => beginPieceDrag(e, 'tray', kind)}
-          wasPieceDragged={() => pieceDraggedRef.current}
+          wasPieceDragged={wasPieceDragged}
           phone={phone}
         />
       ) : (

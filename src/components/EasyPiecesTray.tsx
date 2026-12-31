@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { easyPieceSpace, type EasyRecipe } from '../data/easyBuild';
+import { proposeMirrorWing } from '../data/easyMirrorWing';
 import {
   addPiece,
   EASY_PIECE_KINDS,
@@ -14,8 +15,11 @@ export interface EasyPiecesTrayProps {
   recipe: EasyRecipe;
   mirror: boolean;
   selectedId: number | null;
+  pieceRevision: number;
+  layoutKey: string;
   onSelect: (id: number | null) => void;
   onApply: (next: EasyRecipe) => boolean;
+  onApplyMirror: (id: number, pieces: NonNullable<EasyRecipe['pieces']>) => boolean;
   onStatus: (text: string) => void;
   onPieceAddPointerDown?: (e: React.PointerEvent<HTMLButtonElement>, kind: EasyPieceKind) => void;
   wasPieceDragged?: () => boolean;
@@ -51,12 +55,29 @@ const DECK_KINDS = EASY_PIECE_KINDS.filter((k) => k.category === 'deck');
 const SCENERY_KINDS = EASY_PIECE_KINDS.filter((k) => k.category === 'scenery');
 const LABEL_BY_KIND = new Map(EASY_PIECE_KINDS.map((k) => [k.kind, k.label]));
 
+function revealInTray(target: HTMLElement) {
+  for (let parent = target.parentElement; parent; parent = parent.parentElement) {
+    if (!parent.matches('.easy-build-tray, .easy-sheet-content, .easy-sheet-body')) continue;
+    if (getComputedStyle(parent).overflowY !== 'auto' || parent.scrollHeight <= parent.clientHeight) continue;
+    const box = target.getBoundingClientRect();
+    const area = parent.getBoundingClientRect();
+    const top = area.top + parent.clientTop + 3;
+    const bottom = area.top + parent.clientTop + parent.clientHeight - 3;
+    if (box.bottom > bottom) parent.scrollTop += box.bottom - bottom;
+    else if (box.top < top) parent.scrollTop += box.top - top;
+    return;
+  }
+}
+
 const EasyPiecesTray: React.FC<EasyPiecesTrayProps> = ({
   recipe,
   mirror,
   selectedId,
+  pieceRevision,
+  layoutKey,
   onSelect,
   onApply,
+  onApplyMirror,
   onStatus,
   onPieceAddPointerDown,
   wasPieceDragged,
@@ -66,6 +87,71 @@ const EasyPiecesTray: React.FC<EasyPiecesTrayProps> = ({
   const full = pieces.length >= EASY_PIECE_MAX;
   const sceneryCount = pieces.filter((p) => SCENERY_KINDS.some((s) => s.kind === p[1])).length;
   const sceneryFull = sceneryCount >= EASY_SCENERY_MAX;
+  const selection = useRef({ id: selectedId, revision: pieceRevision });
+  if (selection.current.id !== selectedId || selection.current.revision !== pieceRevision) {
+    selection.current = { id: selectedId, revision: pieceRevision };
+  }
+  const pointerPress = useRef<typeof selection.current | null>(null);
+  const keyPress = useRef<typeof selection.current | null>(null);
+  const actionRef = useRef<HTMLButtonElement>(null);
+  const feedbackRef = useRef<HTMLParagraphElement>(null);
+  const trayRef = useRef<HTMLDivElement>(null);
+  const focusTransfer = useRef<{ source: number; result: number; revision: number | null; before: string } | null>(null);
+  const [refusal, setRefusal] = useState<{ selection: typeof selection.current; text: string } | null>(null);
+  const activeRefusal = refusal?.selection === selection.current ? refusal : null;
+  const selectedWing = pieces.some((p) => p[0] === selectedId && p[1] === 'w');
+
+  useLayoutEffect(() => {
+    const transfer = focusTransfer.current;
+    if (transfer && transfer.revision === null && selectedId === transfer.result) return;
+    if (actionRef.current && !wasPieceDragged?.()) revealInTray(actionRef.current);
+  }, [selectedId, selectedWing, wasPieceDragged]);
+
+  useLayoutEffect(() => {
+    const transfer = focusTransfer.current;
+    if (!transfer) return;
+    if (transfer.revision === null && selectedId === transfer.result) {
+      transfer.revision = pieceRevision;
+      const row = trayRef.current?.querySelector<HTMLButtonElement>(`[data-testid="easy-piece-row-${transfer.result}"]`);
+      row?.focus({ preventScroll: true });
+      if (row && document.activeElement === row) revealInTray(row);
+      else focusTransfer.current = null;
+      return;
+    }
+    if (selectedId === transfer.result && transfer.revision === pieceRevision) return;
+    focusTransfer.current = null;
+    // Both keyboard and toolbar Undo restore the exact layout that preceded the mirror.
+    if (transfer.revision !== null && pieceRevision === transfer.revision + 1 && layoutKey === transfer.before
+      && document.activeElement === document.body
+      && !trayRef.current?.querySelector(`[data-testid="easy-piece-row-${transfer.result}"]`)) {
+      const row = trayRef.current?.querySelector<HTMLButtonElement>(`[data-testid="easy-piece-row-${transfer.source}"]`);
+      row?.focus({ preventScroll: true });
+      if (row) revealInTray(row);
+    }
+  }, [selectedId, pieceRevision, layoutKey]);
+
+  useLayoutEffect(() => {
+    if (activeRefusal && feedbackRef.current) revealInTray(feedbackRef.current);
+  }, [activeRefusal]);
+
+  const handleMirror = (id: number, detail: number) => {
+    const press = detail > 0 ? pointerPress : keyPress;
+    const started = press.current;
+    press.current = null;
+    if ((started && started !== selection.current) || id !== selectedId || wasPieceDragged?.()) return;
+    const proposal = proposeMirrorWing(pieces, id, easyPieceSpace(recipe));
+    if (!proposal.ok) {
+      setRefusal({ selection: selection.current, text: proposal.reason });
+      onStatus(proposal.reason);
+      return;
+    }
+    if (onApplyMirror(id, proposal.pieces)) {
+      focusTransfer.current = { source: id, result: proposal.primaryId, revision: null, before: layoutKey };
+      setRefusal(null);
+      onSelect(proposal.primaryId);
+      onStatus('Wing mirrored.');
+    }
+  };
 
   const handleAdd = (kind: EasyPieceKind) => {
     if (wasPieceDragged?.()) return;
@@ -99,6 +185,7 @@ const EasyPiecesTray: React.FC<EasyPiecesTrayProps> = ({
       ? { ...recipe, v: 2, pieces: nextPieces }
       : { ...recipe, pieces: undefined };
     if (onApply(nextRecipe)) {
+      if (focusTransfer.current?.result === id) focusTransfer.current = null;
       if (selectedId === id) onSelect(null);
       onStatus('Removed.');
     }
@@ -109,11 +196,11 @@ const EasyPiecesTray: React.FC<EasyPiecesTrayProps> = ({
     const [id, kind] = tuple;
     const n = (seenByKind.get(kind) ?? 0) + 1;
     seenByKind.set(kind, n);
-    return { id, label: `${LABEL_BY_KIND.get(kind) ?? kind} ${n}` };
+    return { id, kind, label: `${LABEL_BY_KIND.get(kind) ?? kind} ${n}` };
   });
 
   return (
-    <div className={phone ? 'easy-pieces-tray easy-pieces-tray--phone' : 'easy-pieces-tray'}>
+    <div ref={trayRef} className={phone ? 'easy-pieces-tray easy-pieces-tray--phone' : 'easy-pieces-tray'}>
       <div>
         <p className="easy-group-title">Decks</p>
         <div className="easy-piece-grid">
@@ -164,6 +251,12 @@ const EasyPiecesTray: React.FC<EasyPiecesTrayProps> = ({
                 data-testid={`easy-piece-row-${row.id}`}
                 aria-pressed={selectedId === row.id}
                 className="easy-piece-row-btn"
+                onKeyDown={(event) => {
+                  if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault();
+                }}
+                onBlur={(event) => {
+                  if (event.relatedTarget && focusTransfer.current?.result === row.id) focusTransfer.current = null;
+                }}
                 onClick={() => onSelect(selectedId === row.id ? null : row.id)}
               >
                 {row.label}
@@ -177,6 +270,32 @@ const EasyPiecesTray: React.FC<EasyPiecesTrayProps> = ({
               >
                 −
               </button>
+              {row.kind === 'w' && selectedId === row.id && (
+                <>
+                  <button
+                    ref={actionRef}
+                    type="button"
+                    data-testid="easy-piece-mirror-wing"
+                    className="easy-piece-row-btn easy-piece-mirror-btn"
+                    onPointerDown={() => { pointerPress.current = selection.current; }}
+                    onPointerCancel={() => { pointerPress.current = null; }}
+                    onKeyDown={(event) => {
+                      if (event.key !== 'Enter' && event.key !== ' ') return;
+                      if (event.repeat) event.preventDefault();
+                      else keyPress.current = selection.current;
+                    }}
+                    onBlur={() => { keyPress.current = null; }}
+                    onClick={(event) => handleMirror(row.id, event.detail)}
+                  >
+                    Mirror wing with scenery
+                  </button>
+                  {activeRefusal && (
+                    <p ref={feedbackRef} className="easy-piece-mirror-refusal" data-testid="easy-piece-mirror-refusal">
+                      {activeRefusal.text}
+                    </p>
+                  )}
+                </>
+              )}
             </div>
           ))}
         </div>

@@ -90,6 +90,7 @@ export function buildStageBuildControls(): readonly XrShowPageButton[] {
     ...row(550, 84, 26, [
       ['build:done', 'DONE'],
       ['spot:pick', 'MOVE'],
+      ['build:mirror-wing', 'MIRROR WING'],
       ['build:cancel', 'CANCEL'],
     ]),
   ];
@@ -110,7 +111,7 @@ export function quickButtonLabel(
 }
 
 const DEFERRED_AUDIO_CONTROLS = new Set<string>(['retry-audio', 'play-pause', 'restart', 'spatial-audio']);
-const DEFERRED_CONFIRM_CONTROLS = new Set<string>(['build:delete', 'build:undo', 'build:done', 'build:cancel', 'exit']);
+const DEFERRED_CONFIRM_CONTROLS = new Set<string>(['build:delete', 'build:undo', 'build:done', 'build:mirror-wing', 'build:cancel', 'exit']);
 const DWELL_BLOCKED_BUILD_CONTROLS = new Set<string>(['build:cancel', 'build:delete']);
 
 /** Audio controls that need WebXR transient activation from the completed `select` event. */

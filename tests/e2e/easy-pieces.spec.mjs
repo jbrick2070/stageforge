@@ -1,5 +1,253 @@
 import { expect, test } from '@playwright/test';
 
+const mirrorFestivalPieces = [
+  [1, 'w', 450, 400, 700, 100, 40],
+  [3, 'b', 0, 600, 800, 200, 40],
+  [5, 'b', 675, 200, 200, 200, 40],
+  [6, 'b', -675, 200, 200, 200, 40],
+  [7, 'a', 475, 400, 80, 45, 0],
+  ...[-1000, -500, 0, 500, 1000].map((x, i) => [i + 8, 'b', x, -350, 100, 100, 40]),
+];
+
+function mirrorFestivalLink(pieces = mirrorFestivalPieces) {
+  const recipe = { v: 2, room: 'festival', truss: 'straight', stage: 'plain', heightM: 8, widthM: 26,
+    rows: ['.........'], floor: '.........', crowd: 0.6, mood: 0, haze: 0.4, name: '', pieces };
+  return `/?probe&no-sw&ui=focused&coach=1&build=${Buffer.from(JSON.stringify(recipe)).toString('base64url')}`;
+}
+
+function mirrorTestTrack() {
+  const wav = Buffer.alloc(44 + 22050 * 2 * 5);
+  wav.write('RIFF');
+  wav.writeUInt32LE(wav.length - 8, 4);
+  wav.write('WAVEfmt ', 8);
+  for (const [offset, value] of [[16, 16], [24, 22050], [28, 44100], [40, wav.length - 44]]) {
+    wav.writeUInt32LE(value, offset);
+  }
+  for (const [offset, value] of [[20, 1], [22, 1], [32, 2], [34, 16]]) {
+    wav.writeUInt16LE(value, offset);
+  }
+  wav.write('data', 36);
+  return { name: 'mirror-test-silence.wav', mimeType: 'audio/wav', buffer: wav };
+}
+
+async function measureTrayAction(action) {
+  return action.evaluate((element) => {
+    const bounds = element.getBoundingClientRect();
+    let top = Math.max(0, bounds.top);
+    let bottom = Math.min(window.visualViewport.height, bounds.bottom);
+    for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+      if (getComputedStyle(parent).overflowY === 'visible') continue;
+      const clip = parent.getBoundingClientRect();
+      top = Math.max(top, clip.top);
+      bottom = Math.min(bottom, clip.bottom);
+    }
+    const center = document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+    return { height: bounds.height, visibleHeight: Math.max(0, bottom - top),
+      hit: element.contains(center), x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+  });
+}
+
+for (const [width, height] of [[320, 568], [568, 320]]) {
+  test.describe(`Sprint 201: Mirror Wing on a ${width} × ${height} phone`, () => {
+    test.use({ viewport: { width, height }, isMobile: true, hasTouch: true });
+    test('keeps the 44 px action, local feedback, eight controls and Coach reachable', async ({ page }) => {
+      const refuse = width === 568;
+      const ui = id => page.getByTestId(id).filter({ visible: true }).first();
+      const pieces = refuse ? [...mirrorFestivalPieces, [13, 'b', 250, -350, 100, 100, 40]] : mirrorFestivalPieces;
+      await page.goto(mirrorFestivalLink(pieces));
+      await ui('cinema-build').tap();
+      await ui('easy-tab-stage').tap();
+      await page.getByTestId('easy-use-song-input').first().setInputFiles(mirrorTestTrack());
+      await expect(ui('easy-song-status')).toContainText('Your song is playing.', { timeout: 30_000 });
+      await ui('easy-tab-parts').tap();
+      await ui('easy-mode-pieces').tap();
+      await ui('easy-piece-row-1').tap();
+      await expect(ui('easy-piece-row-1')).toHaveAttribute('aria-pressed', 'true');
+      await expect(ui('easy-coach')).toBeInViewport({ ratio: 1 });
+      const action = ui('easy-piece-mirror-wing');
+      const initial = await measureTrayAction(action);
+      expect(initial.height).toBeGreaterThanOrEqual(44);
+      expect(initial.visibleHeight).toBeGreaterThanOrEqual(initial.height - 0.01);
+      expect(initial.hit).toBe(true);
+      const pageScroll = await page.evaluate(() => window.scrollY);
+      const controls = page.getByRole('toolbar', { name: 'Selected piece controls' }).getByRole('button');
+      await expect(controls).toHaveCount(8);
+      expect(await controls.evaluateAll((buttons) => buttons.every((button) => {
+        const rect = button.getBoundingClientRect();
+        return button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+      }))).toBe(true);
+      await page.touchscreen.tap(initial.x, initial.y);
+      if (refuse) {
+        const feedback = ui('easy-piece-mirror-refusal');
+        await expect(feedback).toHaveText('Piece limit reached');
+        await expect(ui('easy-piece-row-1')).toHaveAttribute('aria-pressed', 'true');
+        await expect(ui('easy-piece-count')).toHaveText('11 of 12 pieces');
+        const rejected = await measureTrayAction(action);
+        const note = await measureTrayAction(feedback);
+        expect(rejected.visibleHeight).toBeGreaterThanOrEqual(43.99);
+        expect(rejected.hit).toBe(true);
+        expect(note.visibleHeight).toBeGreaterThanOrEqual(note.height - 0.01);
+        await expect(page.getByRole('status').filter({ hasText: 'Piece limit reached' })).toHaveCount(1);
+        await page.locator('.easy-sheet-content').evaluate((element) => { element.scrollTop -= 19; });
+        expect((await measureTrayAction(feedback)).visibleHeight).toBeLessThanOrEqual(0.5);
+        const retry = await measureTrayAction(action);
+        expect(retry.hit).toBe(true);
+        await page.touchscreen.tap(retry.x, retry.y);
+        const shownAgain = await measureTrayAction(feedback);
+        expect(shownAgain.visibleHeight).toBeGreaterThanOrEqual(shownAgain.height - 0.01);
+        await expect(ui('easy-piece-count')).toHaveText('11 of 12 pieces');
+      } else {
+        await expect(ui('easy-piece-row-2')).toBeFocused();
+        await expect(ui('easy-piece-row-2')).toHaveAttribute('aria-pressed', 'true');
+        await expect(ui('easy-piece-row-4')).toHaveText('Arch 2');
+        await expect(ui('easy-piece-count')).toContainText('12 of 12 pieces');
+        await ui('easy-undo').tap();
+        await expect(page.getByTestId('easy-piece-row-2')).toHaveCount(0);
+        await expect(ui('easy-piece-count')).toHaveText('10 of 12 pieces');
+        await expect(ui('easy-undo')).toBeFocused();
+
+        await ui('easy-piece-row-1').tap();
+        const remove = ui('easy-piece-remove-8');
+        await remove.evaluate((button) => button.scrollIntoView({ block: 'center', inline: 'nearest' }));
+        const scrollOwner = page.locator('.easy-sheet-content');
+        const beforeRemoval = await scrollOwner.evaluate((element) => element.scrollTop);
+        expect((await measureTrayAction(action)).hit).toBe(false);
+        await remove.tap();
+        await expect(ui('easy-piece-count')).toHaveText('9 of 12 pieces');
+        await expect(ui('easy-piece-row-1')).toHaveAttribute('aria-pressed', 'true');
+        expect(await scrollOwner.evaluate((element) => element.scrollTop)).toBeCloseTo(beforeRemoval, 0);
+        expect((await measureTrayAction(action)).hit).toBe(false);
+      }
+      expect(await page.evaluate(() => window.scrollY)).toBe(pageScroll);
+    });
+  });
+}
+
+test('Sprint 201: desktop keyboard Mirror Wing saves one exact group that reopens on a phone', async ({ browser, page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const ui = id => page.getByTestId(id).filter({ visible: true }).first();
+  await page.goto(mirrorFestivalLink());
+  await ui('cinema-build').click();
+  await ui('easy-mode-pieces').click();
+  await expect(ui('easy-mirror')).toHaveAttribute('aria-pressed', 'true');
+  await ui('easy-piece-row-1').click();
+  const action = ui('easy-piece-mirror-wing');
+  await action.focus();
+  await page.keyboard.down('Enter');
+  await expect(ui('easy-piece-row-2')).toBeFocused();
+  await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  await expect(ui('easy-piece-row-2')).toBeFocused();
+  await expect(ui('easy-piece-row-2')).toHaveAttribute('aria-pressed', 'true');
+  await expect(ui('easy-piece-count')).toContainText('12 of 12 pieces');
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async () => { throw new Error('denied'); } },
+    });
+  });
+  await ui('easy-share').click();
+  await ui('easy-share-stage').click();
+  const shareUrl = await ui('easy-share-url').inputValue();
+  const token = new URL(shareUrl).searchParams.get('build');
+  expect(token).toBeTruthy();
+  const save = JSON.parse(Buffer.from(token, 'base64url').toString()).pieces;
+  expect([...save].sort((a, b) => a[0] - b[0])).toEqual(
+    [...mirrorFestivalPieces, [2, 'w', -450, 400, 700, 100, 40], [4, 'a', -475, 400, 80, 315, 0]]
+      .sort((a, b) => a[0] - b[0]),
+  );
+  await ui('easy-undo').click();
+  await expect(page.getByTestId('easy-piece-row-2')).toHaveCount(0);
+  await expect(ui('easy-piece-count')).toHaveText('10 of 12 pieces');
+
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  try {
+    const reopened = await phone.newPage();
+    await reopened.goto(`/?build=${token}&probe&no-sw&ui=focused`);
+    await reopened.getByTestId('cinema-build').tap();
+    await reopened.getByTestId('easy-mode-pieces').tap();
+    await expect(reopened.getByTestId('easy-piece-count')).toContainText('12 of 12 pieces');
+    await expect(reopened.getByTestId('easy-piece-row-2')).toHaveText('Wing 2');
+    await expect(reopened.getByTestId('easy-piece-row-4')).toHaveText('Arch 2');
+    await reopened.getByTestId('easy-piece-row-2').tap();
+    const action = await measureTrayAction(reopened.getByTestId('easy-piece-mirror-wing'));
+    expect(action.visibleHeight).toBeGreaterThanOrEqual(43.99);
+    expect(action.hit).toBe(true);
+    await reopened.touchscreen.tap(action.x, action.y);
+    await expect(reopened.getByTestId('easy-piece-mirror-refusal')).toHaveText('This wing already has a mirror twin');
+  } finally {
+    await phone.close();
+  }
+});
+
+test('Sprint 201: a stationary Mirror Wing press cannot commit after an intervening layout edit', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const ui = id => page.getByTestId(id).filter({ visible: true }).first();
+  await page.goto(mirrorFestivalLink());
+  await ui('cinema-build').click();
+  await ui('easy-mode-pieces').click();
+  await ui('easy-piece-row-1').click();
+  const action = ui('easy-piece-mirror-wing');
+  const initial = await measureTrayAction(action);
+  expect(initial.hit).toBe(true);
+  await page.mouse.move(initial.x, initial.y);
+  await page.mouse.down();
+  await expect(action).toBeFocused();
+  // Another control edits the layout and takes focus while the original pointer remains over Mirror.
+  await ui('easy-piece-remove-8').evaluate((button) => {
+    button.focus({ preventScroll: true });
+    button.click();
+  });
+  await expect(ui('easy-piece-count')).toHaveText('9 of 12 pieces');
+  const stillOverAction = await action.evaluate((button, { x, y }) => button.contains(document.elementFromPoint(x, y)), initial);
+  expect(stillOverAction).toBe(true);
+  await page.mouse.up();
+  await expect(ui('easy-piece-row-1')).toHaveAttribute('aria-pressed', 'true');
+  await expect(ui('easy-piece-count')).toHaveText('9 of 12 pieces');
+  await expect(page.getByTestId('easy-piece-row-2')).toHaveCount(0);
+
+  // Detail-zero clicks model assistive activation. Two requests in one task still make one edit.
+  await action.evaluate((button) => {
+    button.click();
+    button.click();
+  });
+  await expect(ui('easy-piece-row-2')).toBeFocused();
+  await expect(ui('easy-piece-count')).toHaveText('11 of 12 pieces');
+  await page.keyboard.press('Control+z');
+  await expect(ui('easy-piece-count')).toHaveText('9 of 12 pieces');
+  await expect(ui('easy-piece-row-1')).toBeFocused();
+});
+
+test('Sprint 201: Mirror Wing hands focus back on immediate Undo only', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const ui = id => page.getByTestId(id).filter({ visible: true }).first();
+  await page.goto(mirrorFestivalLink());
+  await ui('cinema-build').click();
+  await ui('easy-mode-pieces').click();
+  const source = ui('easy-piece-row-1');
+  const result = ui('easy-piece-row-2');
+  const mirror = async () => {
+    await source.click();
+    await ui('easy-piece-mirror-wing').press('Enter');
+    await expect(result).toBeFocused();
+  };
+
+  await mirror();
+  await page.keyboard.press('Control+z');
+  await expect(page.getByTestId('easy-piece-row-2')).toHaveCount(0);
+  await expect(source).toBeFocused();
+  await expect(source).toHaveAttribute('aria-pressed', 'false');
+
+  await mirror();
+  await ui('easy-piece-remove-4').evaluate((button) => button.click());
+  await expect(page.getByTestId('easy-piece-row-4')).toHaveCount(0);
+  await expect(result).toBeFocused();
+  await ui('easy-piece-remove-2').evaluate((button) => button.click());
+  await expect(page.getByTestId('easy-piece-row-2')).toHaveCount(0);
+  await expect(source).not.toBeFocused();
+  await expect(ui('easy-piece-count')).toHaveText('10 of 12 pieces');
+});
+
 async function assertSheetButtonsAtLeast40Px(sheet, label) {
   const shortButtons = await sheet.evaluate((root) => {
     const out = [];
